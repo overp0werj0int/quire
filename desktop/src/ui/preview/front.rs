@@ -152,7 +152,7 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
         rows = rows.child(row().key(format!("f-{i}")).w_full().items_start().child(key).child(el().key("value").grow(1.0).min_w(0.0).child(value)));
     }
     body = body.child(rows);
-    el().w_full().padding(pad).radius(6.0).fill(c.card).border(1.0, c.on_page(c.hairline)).child(body)
+    el().w_full().padding(pad).radius(6.0).fill(c.card).child(body)
 }
 
 #[cfg(test)]

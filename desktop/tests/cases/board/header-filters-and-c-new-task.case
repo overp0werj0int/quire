@@ -1,0 +1,35 @@
+Board header ephemeral filters (Hide done and #tag chips) hide non-matching cards without editing the note, Esc clears them, and c opens the new-task mini editor in the active column.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-filter-done@0.2 tap:board-filter-tag:design@0.4 key:Escape@0.6 key:c@0.8 type:Ship_board_polish@1.0 key:Enter+cmd@1.8 key:s+cmd@2.0
+expect: rect:board-progress: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Quire Board Polish
+
+## Backlog
+
+- [ ] Refine column cadence and spacing #design
+- [ ] Unrelated task #ux
+
+## Done
+
+- [x] Finished task #design
+--- after
+---
+kanban-plugin: board
+---
+
+# Quire Board Polish
+
+## Backlog
+
+- [ ] Refine column cadence and spacing #design
+- [ ] Unrelated task #ux
+- [ ] Ship board polish
+
+## Done
+
+- [x] Finished task #design

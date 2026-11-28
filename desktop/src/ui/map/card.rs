@@ -298,7 +298,6 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
         .size(w, h)
         .radius(4.0)
         .fill(c.panel)
-        .border(1.0, c.on_page(c.hairline_soft))
         .hover_group()
         .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
         .child(clip);
@@ -389,7 +388,6 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
         .radius(4.0)
         .clip_rounded(4.0)
         .fill(c.panel)
-        .border(1.0, c.on_page(c.hairline_soft))
         .child(head.pin(Some(0.0), Some(0.0), None, None))
         .child(body);
     if rest > 0 {
@@ -566,7 +564,7 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
     };
     let w = rows.iter().map(|l| size(l)[0]).fold(0.0, f32::max) + 2.0 * pad;
     let h = rows.iter().map(|l| size(l)[1]).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32 + 2.0 * pad;
-    let mut out = rune::col().key(format!("map-gallery:{tail}")).size(w, h).padding(pad).gap(gap).radius(4.0).fill(c.panel).border(1.0, c.on_page(c.hairline_soft));
+    let mut out = rune::col().key(format!("map-gallery:{tail}")).size(w, h).padding(pad).gap(gap).radius(4.0).fill(c.panel);
     for (n, line) in rows.into_iter().enumerate() {
         let lh = size(&line)[1];
         let mut rw = row().key(format!("row-{n}")).gap(gap);

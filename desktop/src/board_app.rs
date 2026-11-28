@@ -102,6 +102,13 @@ pub struct BoardState {
     pub col_glide: HashMap<u64, (f32, f64)>,
     /// Active PageUp/PageDown horizontal scroll glide target on `board-scroll`.
     pub row_glide: Option<(f32, f64)>,
+    /// Ephemeral "Hide done" filter per note path (never persisted to Markdown or state).
+    pub hide_done: HashSet<String>,
+    /// Ephemeral `#tag` filter per note path (never persisted to Markdown or state).
+    pub tag_filter: HashMap<String, String>,
+    /// Last applied temporary in-card Find scroll `(card_id, match_k, query)` so stepping matches
+    /// scrolls once without fighting manual wheel scrolling inside a matched card.
+    pub find_card_scrolled: RefCell<Option<(NodeId, usize, String)>>,
 }
 
 impl Default for BoardState {
@@ -124,6 +131,9 @@ impl Default for BoardState {
             pending_reveal: None,
             col_glide: HashMap::new(),
             row_glide: None,
+            hide_done: HashSet::new(),
+            tag_filter: HashMap::new(),
+            find_card_scrolled: RefCell::new(None),
         }
     }
 }
@@ -176,6 +186,76 @@ impl App {
             self.board.header_expanded.insert(rel);
         }
         self.keys_to_note(tx);
+    }
+
+    /// True when the ephemeral "Hide done" filter is active on the current board.
+    pub fn board_hide_done(&self) -> bool {
+        self.active.as_deref().is_some_and(|rel| self.board.hide_done.contains(rel))
+    }
+
+    /// Active ephemeral `#tag` filter on the current board, if any.
+    pub fn board_tag_filter(&self) -> Option<String> {
+        self.active.as_deref().and_then(|rel| self.board.tag_filter.get(rel).cloned())
+    }
+
+    /// Toggles the ephemeral "Hide done" filter for the active board.
+    pub fn board_toggle_hide_done(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        if !self.board.hide_done.remove(&rel) {
+            self.board.hide_done.insert(rel);
+        }
+        self.board_ensure_selection();
+        self.keys_to_note(tx);
+    }
+
+    /// Toggles an ephemeral `#tag` filter for the active board (clicking the active tag clears it).
+    pub fn board_toggle_tag_filter(&mut self, tag: &str, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        if self.board.tag_filter.get(&rel).is_some_and(|cur| cur.eq_ignore_ascii_case(tag)) {
+            self.board.tag_filter.remove(&rel);
+        } else {
+            self.board.tag_filter.insert(rel, tag.to_string());
+        }
+        self.board_ensure_selection();
+        self.keys_to_note(tx);
+    }
+
+    /// Clears all ephemeral filters on the active board, returning true if anything changed.
+    pub fn board_clear_filters(&mut self, tx: &mut Tx) -> bool {
+        let Some(rel) = self.active.clone() else { return false };
+        let a = self.board.hide_done.remove(&rel);
+        let b = self.board.tag_filter.remove(&rel).is_some();
+        if a || b {
+            self.board_ensure_selection();
+            self.keys_to_note(tx);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Scrolls a card's temporary 3-line Find viewport (`board-card-scroll:{id}`) once when a new
+    /// current Find match lands inside an overflowing card.
+    pub fn board_card_find_scroll_laid_out(&self, id: NodeId, match_k: usize, q: &str, target_y: f32, tx: &mut Tx) {
+        let mut last = self.board.find_card_scrolled.borrow_mut();
+        let same = last.as_ref().is_some_and(|(lid, lk, lq)| *lid == id && *lk == match_k && lq == q);
+        if !same {
+            *last = Some((id, match_k, q.to_string()));
+            let key = format!("board-card-scroll:{id}");
+            if crate::motion::reduced() {
+                tx.scroll_to_instant(key, 0.0, target_y);
+            } else {
+                tx.animated();
+                tx.scroll_to(key, 0.0, target_y);
+            }
+        }
+        tx.live_only();
     }
 
     /// Builds the current task-only board projection from `map::Tree`.
@@ -363,17 +443,29 @@ impl App {
     }
 
     /// Selected board item index in `t`, reading `MapView::selected` and projecting any hidden or
-    /// nested node to its deepest visible card/column heading, falling back to the first item.
+    /// nested node to its deepest visible card/column heading, falling back to the first visible item.
     pub fn board_selected_index(&self, t: &map::Tree) -> Option<usize> {
         let b = board::build(t);
         let expanded = self.board_expanded();
+        let hide_done = self.board_hide_done();
+        let tag = self.board_tag_filter();
         if let Some(v) = self.map_view()
             && let Some(i) = t.find(v.selected)
             && let Some(item) = board::item_of(t, &b, &expanded, i)
         {
-            return Some(item);
+            if b.find_column(item).is_some()
+                || b.card(item).is_some_and(|c| c.matches_filter(t, hide_done, tag.as_deref()))
+            {
+                return Some(item);
+            }
         }
-        board::default_selection(&b)
+        for col in &b.columns {
+            if let Some(&(first, _)) = col.visible_cards_filtered(t, &expanded, None, hide_done, tag.as_deref()).first() {
+                return Some(first);
+            }
+            return Some(col.heading);
+        }
+        None
     }
 
     /// Selected board item's `NodeId`, if the board has any selectable card or column header.
@@ -496,6 +588,55 @@ impl App {
     /// `"- [ ] "` and the caret positioned after `"- [ ] "` for immediate name input.
     pub fn board_new_card(&mut self, col_heading: NodeId, tx: &mut Tx) {
         self.open_new_card_sheet(col_heading, tx);
+    }
+
+    /// `c` (`board.new-task`): opens the new-task mini editor in the active column (the selected
+    /// card's or header's column, falling back to the first column).
+    pub fn board_new_card_in_active_column(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        let col_idx = self
+            .board_selected_index(&t)
+            .and_then(|cur| model.find_column(cur).or_else(|| model.find_card_column(cur)))
+            .or_else(|| (!model.columns.is_empty()).then_some(0));
+        let Some(ci) = col_idx else { return };
+        let hid = model.columns[ci].key_id(&t);
+        self.board_new_card(hid, tx);
+    }
+
+    /// `M` (`board.move-to-column`): opens a quick-move column picker popup anchored to the
+    /// selected card (choosing a column or pressing `1`..`9` moves it immediately).
+    pub fn board_move_menu(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        let Some(cur) = self.board_selected_index(&t) else { return };
+        if model.card(cur).is_none() {
+            self.toast("Select a card to move to another column", tx);
+            return;
+        }
+        let cur_col = model.find_card_column(cur);
+        let has_dest = model.columns.iter().enumerate().any(|(ci, _)| {
+            !(Some(ci) == cur_col && model.find_card_slot(cur).is_some_and(|(p, _)| p == SlotParent::Column(ci)))
+        });
+        if !has_dest {
+            self.toast("No other column to move to", tx);
+            return;
+        }
+        let id = t.nodes[cur].id;
+        let pos = self
+            .board
+            .layout
+            .borrow()
+            .cards
+            .get(&id)
+            .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0));
+        self.open_menu(crate::layer::MenuOf::BoardMove(id), pos, tx);
     }
 
     /// `Enter` (`board.open`): opens the selected card's mini window in Preview mode, or edits
@@ -747,9 +888,8 @@ impl App {
         {
             let vw = layout.view[2];
             let cur_x = self.board.scroll_x.get();
-            // `col_r` is the inner bordered rect (1 px inside `board-col-host`), so expand by 1 px.
-            let col_left_in_row = col_r[0] - layout.row_origin[0] - 1.0;
-            let col_right_in_row = col_left_in_row + col_r[2] + 2.0;
+            let col_left_in_row = col_r[0] - layout.row_origin[0];
+            let col_right_in_row = col_left_in_row + col_r[2];
             let vis_left = col_left_in_row - cur_x;
             let vis_right = col_right_in_row - cur_x;
             let delta = if vis_left < outer_pad {
@@ -836,10 +976,12 @@ impl App {
         let t = self.map_tree();
         let model = board::build(&t);
         let expanded = self.board_expanded();
+        let hide_done = self.board_hide_done();
+        let tag = self.board_tag_filter();
         let Some(cur) = self.board_selected_index(&t) else { return };
         if let Some(ci) = model.find_column(cur) {
             if dir > 0 {
-                let vis = model.columns[ci].visible_cards(&t, &expanded, None);
+                let vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
                 if let Some(&(first, _)) = vis.first() {
                     self.board_select_and_show(first, &t, tx);
                 }
@@ -847,7 +989,7 @@ impl App {
             return;
         }
         let Some(ci) = model.find_card_column(cur) else { return };
-        let vis = model.columns[ci].visible_cards(&t, &expanded, None);
+        let vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
         let Some(pos) = vis.iter().position(|&(n, _)| n == cur) else { return };
         if dir < 0 {
             if pos > 0 {
@@ -870,6 +1012,8 @@ impl App {
         let t = self.map_tree();
         let model = board::build(&t);
         let expanded = self.board_expanded();
+        let hide_done = self.board_hide_done();
+        let tag = self.board_tag_filter();
         let Some(cur) = self.board_selected_index(&t) else { return };
         let (ci, is_card) = if let Some(ci) = model.find_column(cur) {
             (ci, false)
@@ -882,7 +1026,7 @@ impl App {
         let Some(next_col) = model.columns.get(next_ci) else { return };
 
         let target = if is_card {
-            let vis = next_col.visible_cards(&t, &expanded, None);
+            let vis = next_col.visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
             if vis.is_empty() {
                 Some(next_col.heading)
             } else {
@@ -905,7 +1049,7 @@ impl App {
                         })
                         .or_else(|| vis.last().map(|&(c, _)| c))
                 } else {
-                    let cur_vis = model.columns[ci].visible_cards(&t, &expanded, None);
+                    let cur_vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
                     let ki = cur_vis.iter().position(|&(c, _)| c == cur).unwrap_or(0);
                     vis.get(ki).or_else(|| vis.last()).map(|&(c, _)| c)
                 }
@@ -1258,7 +1402,7 @@ impl App {
     }
 
     /// `Esc` in Board mode (BRD-019, BRD-030): cancels an active hold, else dismisses notice,
-    /// else closes Find, else runs `app.escape`.
+    /// else closes Find, else clears active ephemeral board filters, else runs `app.escape`.
     pub fn board_escape(&mut self, tx: &mut Tx) -> bool {
         if self.board_escape_hold(tx) {
             return true;
@@ -1267,7 +1411,11 @@ impl App {
             return true;
         }
         if self.reader.find.open {
+            self.board.find_card_scrolled.borrow_mut().take();
             self.close_find(tx);
+            return true;
+        }
+        if self.board_clear_filters(tx) {
             return true;
         }
         self.escape(tx)
@@ -1325,13 +1473,26 @@ impl App {
         hits.iter().position(|h| h.node >= sel).unwrap_or(0)
     }
 
-    /// Selects and scrolls to the current Board Find match, unfolding ancestor cards if needed.
+    /// Selects and scrolls to the current Board Find match, unfolding ancestor cards and clearing
+    /// conflicting ephemeral filters if needed.
     pub(crate) fn board_show_hit(&mut self, tx: &mut Tx) {
         let hits = self.board_hits();
         if let Some(h) = hits.get(self.reader.find.cur) {
             let t = self.map_tree();
             let model = board::build(&t);
             if h.node < t.nodes.len() {
+                if let Some(rel) = self.active.clone()
+                    && let Some(card) = model.card(h.node)
+                {
+                    if self.board.hide_done.contains(&rel) && board::task_state(&t, h.node) == Some(crate::blocks::Task::Done) {
+                        self.board.hide_done.remove(&rel);
+                    }
+                    if let Some(tg) = self.board.tag_filter.get(&rel)
+                        && !card.has_tag(&t, tg)
+                    {
+                        self.board.tag_filter.remove(&rel);
+                    }
+                }
                 self.board_expand_ancestors(h.node, &t, &model);
                 self.board_select_and_show(h.node, &t, tx);
             }

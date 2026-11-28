@@ -52,6 +52,7 @@ struct Item {
     key: Option<&'static str>,
     dyn_key: Option<String>,
     icon: &'static Icon,
+    dot: Option<rune::Color>,
     label: Cow<'static, str>,
     keys: Option<String>,
     enabled: bool,
@@ -64,6 +65,7 @@ fn item(ic: &'static Icon, label: impl Into<Cow<'static, str>>, run: Run) -> Ite
         key: None,
         dyn_key: None,
         icon: ic,
+        dot: None,
         label: label.into(),
         keys: None,
         enabled: true,
@@ -92,9 +94,12 @@ pub(super) fn menu(v: V, m: &Menu) -> Card {
         MenuOf::Edit(_) => list(v, "edit-menu", m.at, 208.0, None, 0.0, edit(v)),
         MenuOf::Block(line) => list(v, "block-menu", m.at, 208.0, None, 0.0, block(v, *line)),
         MenuOf::Node(id) => list(v, "node-menu", m.at, 224.0, None, 0.0, node(v, *id)),
+        MenuOf::MapMove(id) => map_move(v, *id, m.at),
         MenuOf::BoardCard(id) => list(v, "board-card-menu", m.at, 216.0, None, 0.0, board_card(v, *id)),
+        MenuOf::BoardMove(id) => board_move(v, *id, m.at),
+        MenuOf::MoveNote(path) => move_note_menu(v, path, m.at),
         MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
-        MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t)),
+        MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
     };
     Card { el, plane: None }
 }
@@ -160,6 +165,7 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
         .children(head);
 
     let mut item_idx = 0usize;
+    let mut digit_runs: Vec<(char, std::rc::Rc<dyn Fn(&mut App, &mut rune::Tx)>)> = Vec::new();
     for entry in entries {
         match entry {
             Entry::Sep => {
@@ -177,6 +183,14 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
                 let text_ink = if it.destructive { err_ink } else { p.ink };
                 let ic_ink = if it.destructive { err_ink } else { icon_rest };
                 let row_key = it.dyn_key.or_else(|| it.key.map(str::to_string)).unwrap_or_else(|| format!("tm-{idx}"));
+                let lead = if let Some(col) = it.dot {
+                    row()
+                        .size(MENU_ICON, MENU_ICON)
+                        .center()
+                        .child(el().size(3.0, 12.0).radius(1.5).fill(col))
+                } else {
+                    icon(it.icon, MENU_ICON).color(ic_ink)
+                };
                 let mut r = row()
                     .key(row_key)
                     .w_full()
@@ -187,13 +201,21 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
                     .radius(radius::CONTROL)
                     .role("menuitem")
                     .label(it.label.as_ref())
-                    .child(icon(it.icon, MENU_ICON).color(ic_ink))
+                    .child(lead)
                     .child(label(it.label.as_ref(), lbl_style, text_ink).grow(1.0));
+                let digit_key = it
+                    .keys
+                    .as_deref()
+                    .and_then(|k| (k.len() == 1).then(|| k.chars().next()).flatten())
+                    .filter(|ch| ch.is_ascii_digit() && *ch != '0');
                 if let Some(k) = it.keys {
                     r = r.child(el().ml(space::GAP_CONTROL).child(kbd(p, k, true)));
                 }
                 if it.enabled {
                     let run = std::rc::Rc::new(it.run);
+                    if let Some(ch) = digit_key {
+                        digit_runs.push((ch, run.clone()));
+                    }
                     let on_enter = run.clone();
                     r = r
                         .cursor(rune::Cursor::Pointer)
@@ -213,6 +235,20 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
                 panel_el = panel_el.child(r);
             }
         }
+    }
+    if !digit_runs.is_empty() {
+        panel_el = panel_el.on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
+            if ev.mods == rune::Mods::default()
+                && let rune::Key::Text(ch) = &ev.key
+                && let Some(c) = ch.chars().next()
+                && ch.len() == 1
+                && let Some((_, run)) = digit_runs.iter().find(|(d, _)| *d == c)
+            {
+                s.pick(&**run, tx);
+                return true;
+            }
+            false
+        });
     }
     panel_el
 }
@@ -309,7 +345,7 @@ fn lock_menu_items(v: V, path: &str) -> Vec<Item> {
 }
 
 /// An Open shelf tab's context menu: note actions, lock actions, then tab close actions.
-fn tab_menu(v: V, t: &crate::app::Shelved) -> Vec<Entry> {
+fn tab_menu(v: V, t: &crate::app::Shelved, at: (f32, f32)) -> Vec<Entry> {
     let mut entries = Vec::new();
     if let crate::app::Shelved::Tab(p) = t {
         let (p1, p2) = (p.clone(), p.clone());
@@ -319,7 +355,7 @@ fn tab_menu(v: V, t: &crate::app::Shelved) -> Vec<Entry> {
         }));
         entries.push(entry(Item {
             key: Some("menu-tab-move"),
-            ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_picker(&p2, tx)))
+            ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_note_menu(&p2, at, tx)))
         }));
     }
     let (t1, t2, t3) = (t.clone(), t.clone(), t.clone());
@@ -397,7 +433,7 @@ fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
                 }))),
                 entry(Item {
                     key: Some("menu-move-folder"),
-                    ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_picker(&n4, tx)))
+                    ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_note_menu(&n4, at, tx)))
                 }),
             ];
             if !md::dir(&n).is_empty() {
@@ -653,6 +689,155 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         }))
     }));
     entries
+}
+
+/// Shared uppercase caption header + hairline divider for lightweight quick-picker popups.
+fn picker_head(title: &str, p: &crate::theme::Pal) -> (Option<El>, f32) {
+    let head_h = (14.0 + space::PX_6 + space::PX_4 + MENU_SEP_H).ceil();
+    let head = Some(
+        col()
+            .w_full()
+            .child(styles::caption(title, true, p).pt(space::PX_6).px(space::PX_8).pb(space::PX_4))
+            .child(el().w_full().px(space::PX_6).py(space::PX_4).inert().child(el().w_full().h(space::PX_1).fill(p.line))),
+    );
+    (head, head_h)
+}
+
+/// Quick-move column picker popup (`M` in Board mode): lists destination columns with each
+/// column's branch-colour bar and `1`..`9` single-key shortcuts.
+fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
+    let p = v.p;
+    let c = crate::roles::Roles::new(p);
+    let t = v.s.map_tree();
+    let mut entries = Vec::new();
+    if let Some(i) = t.find(id) {
+        let model = crate::board::build(&t);
+        if model.card(i).is_some() {
+            let cur_col = model.find_card_column(i);
+            let mut slot_num = 1usize;
+            for (ci, col_data) in model.columns.iter().enumerate() {
+                if Some(ci) == cur_col
+                    && model.find_card_slot(i).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci))
+                {
+                    continue;
+                }
+                let target_slot = crate::board::Slot {
+                    parent: crate::board::SlotParent::Column(ci),
+                    index: col_data.cards.len(),
+                };
+                let allowed = crate::board::nearest_allowed(&model, &t, i, target_slot).is_some();
+                let target_key = col_data.key_id(&t);
+                let col_name = t.nodes[col_data.heading].label.clone();
+                let branch = t.nodes[col_data.heading].branch;
+                let bar_col = crate::roles::Roles::readable_on(super::map::branch_color(&c, branch), c.bg, 3.1);
+                let shortcut = (slot_num <= 9).then(|| slot_num.to_string());
+                slot_num += 1;
+                entries.push(entry(Item {
+                    dyn_key: Some(format!("board-move-col-{target_key}")),
+                    dot: Some(bar_col),
+                    keys: shortcut,
+                    enabled: allowed,
+                    ..item(
+                        &icons::ARROW_RIGHT,
+                        col_name,
+                        Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
+                    )
+                }));
+            }
+        }
+    }
+    let (head, head_h) = picker_head("Move to column", p);
+    list(v, "board-move-menu", at, 208.0, head, head_h, entries)
+}
+
+/// Quick-move heading picker popup (`M` in Map mode): lists valid destination headings with each
+/// branch's `3 × 12` colour bar and `1`..`9` single-key shortcuts.
+fn map_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
+    let p = v.p;
+    let c = crate::roles::Roles::new(p);
+    let t = v.s.map_tree();
+    let mut entries = Vec::new();
+    if let Some(cur) = t.find(id) {
+        let mut slot_num = 1usize;
+        for (h, n) in t.nodes.iter().enumerate() {
+            if h == cur
+                || !matches!(n.kind, crate::map::NodeKind::Heading { .. })
+                || t.nodes[cur].parent == Some(h)
+                || crate::map::zone(&t, cur, crate::map::Add::Child(h)).is_err()
+            {
+                continue;
+            }
+            let target_id = n.id;
+            let bar_col = crate::roles::Roles::readable_on(super::map::branch_color(&c, n.branch), c.bg, 3.1);
+            let shortcut = (slot_num <= 9).then(|| slot_num.to_string());
+            slot_num += 1;
+            let name = if n.label.is_empty() { "Untitled".to_string() } else { n.label.clone() };
+            entries.push(entry(Item {
+                dyn_key: Some(format!("map-move-head-{target_id}")),
+                dot: Some(bar_col),
+                keys: shortcut,
+                ..item(
+                    &icons::ARROW_RIGHT,
+                    name,
+                    Box::new(move |s, tx| s.map_move_node_to_heading(id, target_id, tx)),
+                )
+            }));
+        }
+    }
+    let (head, head_h) = picker_head("Move to heading", p);
+    list(v, "map-move-menu", at, 208.0, head, head_h, entries)
+}
+
+/// Quick-move folder picker popup for sidebar/tab notes: lists up to 9 destination folders with
+/// `1`..`9` single-key shortcuts and falls back to the folder palette when more folders exist.
+fn move_note_menu(v: V, note_path: &str, at: (f32, f32)) -> El {
+    let p = v.p;
+    let cur_dir = md::dir(note_path);
+    let mut folders: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    folders.insert(String::new());
+    if let Some(vault) = &v.s.vault {
+        for f in &vault.folders {
+            if !f.is_empty() {
+                folders.insert(f.clone());
+            }
+        }
+        for path in vault.files().keys() {
+            let mut d = md::dir(path).to_string();
+            while !d.is_empty() {
+                folders.insert(d.clone());
+                d = md::dir(&d).to_string();
+            }
+        }
+    }
+    let dests: Vec<String> = folders.into_iter().filter(|f| f.as_str() != cur_dir).collect();
+    let mut entries = Vec::new();
+    if dests.is_empty() {
+        entries.push(entry(Item {
+            enabled: false,
+            ..item(&icons::FOLDER, "No other folders", Box::new(|_, _| {}))
+        }));
+    } else {
+        for (idx, folder) in dests.iter().take(9).enumerate() {
+            let from = note_path.to_string();
+            let target = folder.clone();
+            let display = if folder.is_empty() { "Folder root".to_string() } else { folder.clone() };
+            entries.push(entry(Item {
+                dyn_key: Some(format!("move-note-dir-{idx}")),
+                keys: Some((idx + 1).to_string()),
+                ..item(&icons::FOLDER, display, Box::new(move |s, tx| s.move_note(&from, &target, tx)))
+            }));
+        }
+        if dests.len() > 9 {
+            push_sep(&mut entries);
+            let from = note_path.to_string();
+            entries.push(entry(Item {
+                key: Some("move-note-more"),
+                ..item(&icons::SEARCH, "More folders…", Box::new(move |s, tx| s.open_move_picker(&from, tx)))
+            }));
+        }
+    }
+    let (head, head_h) = picker_head("Move to folder", p);
+    list(v, "move-note-menu", at, 208.0, head, head_h, entries)
 }
 
 /// The tree menu's second step for a folder with notes: what moves to the trash, and two

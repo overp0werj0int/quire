@@ -48,13 +48,30 @@ pub fn outline(v: V) -> El {
         }
         (map.reading || map.writing, map.reading, map.outline_gen)
     };
-    // On the map or board, the row of the heading holding the selected node is marked (MAP-067, BRD-030).
-    let on_map = (super::mapping(s) || super::boarding(s)).then(|| s.map_heading_line(4).and_then(|l| shown.iter().position(|&j| heads[j].line == l)));
+    // On the map or board, the row of the heading holding the selected node is marked (MAP-067, BRD-030),
+    // and top-level branch headings show their matching 3 × 12 branch-colour bar for visual unity.
+    let spatial = super::mapping(s) || super::boarding(s);
+    let on_map = spatial.then(|| s.map_heading_line(4).and_then(|l| shown.iter().position(|&j| heads[j].line == l)));
+    let branch_by_line: std::collections::HashMap<usize, usize> = if spatial {
+        let t = s.map_tree();
+        t.nodes
+            .iter()
+            .filter(|n| {
+                n.parent == Some(crate::map::ROOT)
+                    && n.branch > 0
+                    && matches!(n.kind, crate::map::NodeKind::Heading { .. })
+                    && !n.own.is_empty()
+            })
+            .map(|n| (n.own.start, n.branch))
+            .collect()
+    } else {
+        std::collections::HashMap::new()
+    };
     let pal_id = p as *const crate::theme::Pal as usize;
     let panel_font = &s.settings().panel_font;
     let heads_version = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (heads_ver, live, reading, outline_gen, if reading { s.doc_hash() } else { None }, pal_id, panel_font, on_map).hash(&mut h);
+        (heads_ver, live, reading, outline_gen, if reading { s.doc_hash() } else { None }, pal_id, panel_font, on_map, spatial).hash(&mut h);
         h.finish()
     };
     let contents = rune::memo("outline-heads", heads_version, || {
@@ -113,7 +130,15 @@ pub fn outline(v: V) -> El {
                 name = name.live_text_color(&mark.ink);
                 map.outline.marks.push(mark);
             }
-            contents = contents.child(lists::opener(shade.role("button"), v.p, on, move |s: &mut App, tx| s.jump(line, tx)).child(name));
+            let mut row_el = lists::opener(shade.role("button"), v.p, on, move |s: &mut App, tx| s.jump(line, tx));
+            if let Some(&branch) = branch_by_line.get(&line) {
+                let page_roles = Roles::new(p);
+                let bar_col = Roles::readable_on(super::map::branch_color(&page_roles, branch), p.side, 3.1);
+                row_el = row_el
+                    .gap(super::tokens::space::PX_8)
+                    .child(rune::el().size(3.0, 12.0).radius(1.5).fill(bar_col));
+            }
+            contents = contents.child(row_el.child(name));
         }
         contents
     });

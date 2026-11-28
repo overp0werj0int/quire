@@ -196,6 +196,7 @@ const MAP: &[Group] = &[
             h("Delete the branch", &["map.delete"]),
             h("Tick the task", &["map.toggle-task"]),
             h("Move the node", &["map.move-up", "map.move-down", "map.move-left", "map.move-right"]),
+            h("Move node to heading", &["map.move-to-heading"]),
             h("Outdent", &["map.outdent"]),
             k("Heading 1 to 6", &["map.heading-1", "map.heading-6"]),
             h("Convert to paragraph / task / bullet / number", &["map.paragraph", "map.task", "map.bulleted", "map.numbered"]),
@@ -274,6 +275,8 @@ const BOARD: &[Group] = &[
         &[
             h("Move card up / down", &["board.move-up", "board.move-down"]),
             h("Move card or column left / right", &["board.move-left", "board.move-right"]),
+            h("Move card to column", &["board.move-to-column"]),
+            h("New task", &["board.new-task"]),
             h("Tick the task", &["board.toggle-task"]),
             h("Open card", &["board.open"]),
             h("Edit card", &["board.edit"]),

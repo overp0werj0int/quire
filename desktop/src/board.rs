@@ -125,14 +125,23 @@ impl Card {
         None
     }
 
-    fn collect_visible(&self, t: &Tree, expanded: &HashSet<NodeId>, held: Option<usize>, depth: usize, out: &mut Vec<(usize, usize)>) {
-        if Some(self.node) == held {
+    fn collect_visible(
+        &self,
+        t: &Tree,
+        expanded: &HashSet<NodeId>,
+        held: Option<usize>,
+        hide_done: bool,
+        tag: Option<&str>,
+        depth: usize,
+        out: &mut Vec<(usize, usize)>,
+    ) {
+        if Some(self.node) == held || !self.matches_filter(t, hide_done, tag) {
             return;
         }
         out.push((self.node, depth));
         if !self.subtasks.is_empty() && expanded.contains(&t.nodes[self.node].id) {
             for sub in &self.subtasks {
-                sub.collect_visible(t, expanded, held, depth + 1, out);
+                sub.collect_visible(t, expanded, held, hide_done, tag, depth + 1, out);
             }
         }
     }
@@ -142,6 +151,46 @@ impl Card {
         for sub in &self.subtasks {
             sub.collect_all(out);
         }
+    }
+
+    /// Collects all `#tag` names appearing in this card's own inline runs (and subtasks).
+    pub fn collect_tags(&self, t: &Tree, seen: &mut HashSet<String>, out: &mut Vec<String>) {
+        if let map::Body::Runs(runs) = &t.nodes[self.node].body {
+            for r in runs {
+                if let Some(crate::blocks::Link::Tag(tag)) = &r.link {
+                    let key = tag.to_ascii_lowercase();
+                    if seen.insert(key) {
+                        out.push(tag.clone());
+                    }
+                }
+            }
+        }
+        for sub in &self.subtasks {
+            sub.collect_tags(t, seen, out);
+        }
+    }
+
+    /// True when this card or any subtask contains `#tag` (case-insensitive).
+    pub fn has_tag(&self, t: &Tree, tag: &str) -> bool {
+        if let map::Body::Runs(runs) = &t.nodes[self.node].body
+            && runs.iter().any(|r| matches!(&r.link, Some(crate::blocks::Link::Tag(tg)) if tg.eq_ignore_ascii_case(tag)))
+        {
+            return true;
+        }
+        self.subtasks.iter().any(|sub| sub.has_tag(t, tag))
+    }
+
+    /// True when this card should remain visible under ephemeral board filters (`hide_done`, `tag`).
+    pub fn matches_filter(&self, t: &Tree, hide_done: bool, tag: Option<&str>) -> bool {
+        if hide_done && task_state(t, self.node) == Some(Task::Done) {
+            return false;
+        }
+        if let Some(tg) = tag
+            && !self.has_tag(t, tg)
+        {
+            return false;
+        }
+        true
     }
 }
 
@@ -154,11 +203,28 @@ impl Column {
     /// Visible cards `(node_idx, depth)` in visual preorder, respecting `expanded` and omitting
     /// `held` (and its subtree).
     pub fn visible_cards(&self, t: &Tree, expanded: &HashSet<NodeId>, held: Option<usize>) -> Vec<(usize, usize)> {
+        self.visible_cards_filtered(t, expanded, held, false, None)
+    }
+
+    /// Visible cards `(node_idx, depth)` respecting ephemeral `hide_done` and `tag` filters.
+    pub fn visible_cards_filtered(
+        &self,
+        t: &Tree,
+        expanded: &HashSet<NodeId>,
+        held: Option<usize>,
+        hide_done: bool,
+        tag: Option<&str>,
+    ) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         for card in &self.cards {
-            card.collect_visible(t, expanded, held, 0, &mut out);
+            card.collect_visible(t, expanded, held, hide_done, tag, 0, &mut out);
         }
         out
+    }
+
+    /// Top-level cards matching the active ephemeral board filters.
+    pub fn filtered_cards<'a>(&'a self, t: &Tree, hide_done: bool, tag: Option<&str>) -> Vec<&'a Card> {
+        self.cards.iter().filter(|c| c.matches_filter(t, hide_done, tag)).collect()
     }
 
     /// Every task card in this column (including folded subtasks), in note order.
@@ -175,6 +241,33 @@ impl Board {
     /// Whether the board has any heading columns.
     pub fn has_headings(&self) -> bool {
         !self.columns.is_empty()
+    }
+
+    /// `(done_count, total_count)` of top-level task cards across all columns.
+    pub fn stats(&self, t: &Tree) -> (usize, usize) {
+        let mut done = 0usize;
+        let mut total = 0usize;
+        for col in &self.columns {
+            for card in &col.cards {
+                total += 1;
+                if task_state(t, card.node) == Some(Task::Done) {
+                    done += 1;
+                }
+            }
+        }
+        (done, total)
+    }
+
+    /// All unique `#tag` names appearing across board cards in note order (case-insensitive dedup).
+    pub fn tags(&self, t: &Tree) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for col in &self.columns {
+            for card in &col.cards {
+                card.collect_tags(t, &mut seen, &mut out);
+            }
+        }
+        out
     }
 
     /// Finds the `Card` for tree node `i` anywhere on the board (top-level or subtask).

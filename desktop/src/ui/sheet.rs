@@ -10,7 +10,7 @@
 use rune::{El, Key, KeyEvent, ScrollFade, ScrollSpec, TextHighlight, Tx, col, el, row, text, text_input};
 
 use super::V;
-use super::components::{Control, MiniCard, dots, error_line, mini_button, progress_dot};
+use super::components::{Control, MiniCard, dots, error_line, mini_button, progress_dot, subtask_progress};
 use super::icons;
 use super::layer::Card;
 use super::map as ui_map;
@@ -301,16 +301,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
                 .child(text(col_name).font(styles::small()).color(c.readable_dim()).truncate()),
         );
         if !subtask_dots.is_empty() {
-            let done_n = subtask_dots.iter().filter(|&&d| d).count();
-            let mut dots_row = row()
-                .key("card-sheet-dots")
-                .gap(space::GAP_TIGHT)
-                .center_y()
-                .label(format!("{done_n} of {} subtasks done", subtask_dots.len()));
-            for d in subtask_dots {
-                dots_row = dots_row.child(progress_dot(dot_col, d));
-            }
-            meta = meta.child(dots_row);
+            meta = meta.child(subtask_progress(&subtask_dots, dot_col, c.readable_dim(), "card-sheet-dots"));
         }
     }
     meta = meta.child(status_pill);

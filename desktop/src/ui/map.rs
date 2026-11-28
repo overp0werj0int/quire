@@ -738,17 +738,55 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     if !selected && !editing && !no_hover {
         e = e.radius(4.0).hover(c.hover).hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
     }
+    let show_task_actions = room > 0.0 && !n.card() && !editing && !lite && !no_hover && !cx.v.s.active_locked();
     if !n.children.is_empty() {
         e = e.expanded(!folded);
         if !folded && !editing && !lite {
             e = e.hover_group_shared(format!("map-row:{tail}"));
+        } else if show_task_actions {
+            e = e.hover_group().hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
         }
+    } else if show_task_actions {
+        e = e.hover_group().hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
     }
-    e.on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
+    e = e
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
         .on_double_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx))
-        .child(body)
+        .child(body);
+    if show_task_actions {
+        let k = chip_compact
+            .unwrap_or(1.0)
+            .min(1.0)
+            .min(((p.w - 8.0).max(24.0)) / super::components::mini_bar_w(2))
+            .max(0.5);
+        let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
+        let toggle_ic = if done { &super::icons::RESET } else { &super::icons::CHECK };
+        let toggle_tip = if done { "Mark not done" } else { "Mark done" };
+        let bar = super::components::mini_bar_at(cx.v.p, &format!("map-task-actions:{tail}"), k)
+            .child(
+                super::components::mini_button_at(cx.v.p, &format!("map-task-toggle:{tail}"), toggle_ic, toggle_tip, None, k)
+                    .on_press_tx(move |s: &mut App, tx| s.map_task_click(i, tx)),
+            )
+            .child(
+                super::components::mini_button_at(cx.v.p, &format!("map-task-edit:{tail}"), &super::icons::PENCIL, "Edit node", None, k)
+                    .on_press_tx(move |s: &mut App, tx| s.map_click(i, true, tx)),
+            );
+        let left_side = box_x > p.w * 0.5;
+        let pin_el = if left_side {
+            el().pin(Some(2.0), Some(top.max(0.0)), None, None)
+        } else {
+            el().pin(None, Some(top.max(0.0)), Some(2.0), None)
+        };
+        e = e.child(
+            pin_el
+                .group_opacity(0.0, 1.0)
+                .paint_order(12)
+                .child(bar),
+        );
+    }
+    e
 }
 
 /// A task's box beside its label, its left edge at `bx_x`, centred on the first line, in a

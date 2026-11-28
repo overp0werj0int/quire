@@ -1,0 +1,17 @@
+Hovering a Map task node reveals its quick-action mini-bar, and clicking its check button toggles the task on disk.
+state: {"mode": "map", "left_open": false, "right_open": false}
+events: hover:map-node:5@0.2 tap:map-task-toggle:5@0.45 key:s+cmd@0.8
+--- before
+# Plan
+
+## Alpha
+
+- [ ] First task
+- [ ] Second task
+--- after
+# Plan
+
+## Alpha
+
+- [x] First task
+- [ ] Second task

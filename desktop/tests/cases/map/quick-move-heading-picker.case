@@ -1,0 +1,26 @@
+Pressing M on a selected Map node opens the quick-move heading picker popup, and pressing a heading's digit shortcut moves the node under that heading on disk.
+state: {"mode": "map", "left_open": false, "right_open": false}
+events: key:Right@0.2 key:Right@0.35 key:M+shift@0.55 key:2@0.85 key:s+cmd@1.2
+expect: rect:map-move-menu: None
+--- before
+# Plan
+
+## Alpha
+
+- [ ] First task
+- [ ] Second task
+
+## Beta
+
+- [ ] Existing task
+--- after
+# Plan
+
+## Alpha
+
+- [ ] Second task
+
+## Beta
+
+- [ ] Existing task
+- [ ] First task

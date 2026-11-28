@@ -34,6 +34,9 @@ pub fn status_dot(color: Color) -> El {
     el().size(space::PX_6, space::PX_6).radius(radius::PILL).fill(color)
 }
 
+/// Maximum individual subtask dots before collapsing to a single status dot + `done/total`.
+pub const MAX_SUBTASK_DOTS: usize = 5;
+
 /// Subtask progress indicator dot (6 pt circle): solid fill when `done`, 1.5 pt outlined circle
 /// when incomplete.
 pub fn progress_dot(color: Color, done: bool) -> El {
@@ -43,6 +46,30 @@ pub fn progress_dot(color: Color, done: bool) -> El {
     } else {
         dot.border(1.5, color).border_layout()
     }
+}
+
+/// Shared subtask progress summary (Board cards and Card Mini Window header): renders individual
+/// [`progress_dot`] circles up to [`MAX_SUBTASK_DOTS`] (5), then collapses to one dot plus a
+/// compact `done/total` readout in `styles::small()`.
+pub fn subtask_progress(dots: &[bool], color: Color, faint: Color, key: impl Into<String>) -> El {
+    let done_n = dots.iter().filter(|&&d| d).count();
+    let total_n = dots.len();
+    let mut wrap = row()
+        .key(key.into())
+        .flex_wrap()
+        .gap(space::GAP_TIGHT)
+        .center_y()
+        .label(format!("{done_n} of {total_n} subtasks done"));
+    if total_n <= MAX_SUBTASK_DOTS {
+        for &done in dots {
+            wrap = wrap.child(progress_dot(color, done));
+        }
+    } else {
+        wrap = wrap
+            .child(progress_dot(color, done_n == total_n))
+            .child(text(format!("{done_n}/{total_n}")).font(styles::small()).color(faint));
+    }
+    wrap
 }
 
 /// Unified readable error line (`LK-09`): `styles::control()` (12.5 pt) in `error_ink(p)`

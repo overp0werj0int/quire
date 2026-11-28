@@ -2760,6 +2760,15 @@ impl App {
         tx.focus("pal-input", false);
     }
 
+    /// Opens the lightweight `1`..`9` folder quick-move popup menu at `at` for `note_path`.
+    pub fn open_move_note_menu(&mut self, note_path: &str, at: (f32, f32), tx: &mut Tx) {
+        if self.refuse_in_note_mode() || !self.files().contains_key(note_path) {
+            return;
+        }
+        self.open_menu(crate::layer::MenuOf::MoveNote(note_path.to_string()), at, tx);
+        tx.focus("move-note-menu", true);
+    }
+
     /// Esc with the keyboard on a stop or in a field of the page, or anywhere in a drawer: a
     /// showing notice goes first, as it does from the note, and the keyboard stays where it was;
     /// the next Esc closes the drawer. Any other open layer (the palette, Settings, help, the

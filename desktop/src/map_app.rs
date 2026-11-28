@@ -1541,6 +1541,54 @@ impl App {
         }
     }
 
+    /// `M` (`map.move-to-heading`): opens a quick-move heading picker popup (`1`..`9`) anchored
+    /// under the selected Map node, reusing the shared Board/Map column-picker grammar.
+    pub fn map_move_menu(&mut self, tx: &mut Tx) {
+        if !self.map_editable() {
+            return;
+        }
+        let i = self.map_selected();
+        let t = self.map_tree();
+        if i == map::ROOT || matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+            self.toast("Select a node to move under a heading", tx);
+            return;
+        }
+        let has_dest = (0..t.nodes.len()).any(|h| {
+            h != i
+                && matches!(t.nodes[h].kind, NodeKind::Heading { .. })
+                && t.nodes[i].parent != Some(h)
+                && map::zone(&t, i, map::Add::Child(h)).is_ok()
+        });
+        if !has_dest {
+            self.toast("No other heading to move under", tx);
+            return;
+        }
+        let Some(p) = self.map_laid().at[i] else { return };
+        let ([px, py], z) = self.map_camera();
+        let [ox, oy] = self.map.origin.get();
+        let [mx, my] = p.menu_at();
+        let under = (ox + px + mx * z, oy + py + my * z);
+        self.open_menu(crate::layer::MenuOf::MapMove(t.nodes[i].id), under, tx);
+        tx.focus("map-move-menu", true);
+    }
+
+    /// Moves Map node `id` to become a child of heading `target_heading`, through `App::map_apply`.
+    pub fn map_move_node_to_heading(&mut self, id: NodeId, target_heading: NodeId, tx: &mut Tx) {
+        if !self.map_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let (Some(cur), Some(target)) = (t.find(id), t.find(target_heading)) else { return };
+        match map::move_to(self.active_text(), &t, cur, map::Add::Child(target)) {
+            Ok(s) => {
+                self.map_apply(&t, &s, tx);
+                self.map_center(tx);
+            }
+            Err(Some(why)) => self.toast(why, tx),
+            Err(None) => {}
+        }
+    }
+
     /// A node menu's item picked: the node it was opened on is selected again, if it is still
     /// there, for the item to act on.
     pub fn map_pick(&mut self, id: NodeId, tx: &mut Tx) -> Option<usize> {

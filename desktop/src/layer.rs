@@ -91,8 +91,14 @@ pub enum MenuOf {
     Block(usize),
     /// A map node (MAP-062).
     Node(crate::map::NodeId),
+    /// Quick-move heading picker for a map node (`M`).
+    MapMove(crate::map::NodeId),
     /// A board card (BRD-028).
     BoardCard(crate::map::NodeId),
+    /// Quick-move column picker for a board card (`M`).
+    BoardMove(crate::map::NodeId),
+    /// Quick-move folder picker for a sidebar/tab note.
+    MoveNote(String),
     /// A recent folder row on the welcome screen.
     RecentVault(std::path::PathBuf),
     /// An Open shelf tab in the sidebar: rename, copy path, close, close others.

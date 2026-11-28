@@ -146,7 +146,7 @@ pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize
     // Over the block the badge gives way to the floating action bar, which stays while Copied.
     let copied = copied(cx, at);
     let bar = action_bar(cx, "code-actions", "copy", copy, at).pin(None, Some(top), Some(pad_r - 6.0), None);
-    let mut out = el().w_full().hover_group().hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12)).radius(4.0).fill(c.panel).border(1.0, c.on_page(c.hairline_soft)).child(body);
+    let mut out = el().w_full().hover_group().hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12)).radius(4.0).fill(c.panel).child(body);
     if !lang.is_empty() {
         out = out.child(badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
     }
@@ -209,7 +209,7 @@ pub(super) fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], added: us
     let bar_top = ((head_h - crate::ui::components::MINI_BAR_H) / 2.0).max(2.0);
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
     let bar = action_bar(cx, "diff-actions", &copy_key, expand_tabs(src), at).pin(None, Some(bar_top), Some(pad_r - 6.0), None);
-    let inner = col().w_full().radius(4.0).clip_rounded(4.0).fill(c.panel).border(1.0, c.on_page(c.hairline_soft)).child(head).child(el().key("scroll").w_full().scroll_x().child(body));
+    let inner = col().w_full().radius(4.0).clip_rounded(4.0).fill(c.panel).child(head).child(el().key("scroll").w_full().scroll_x().child(body));
     el().w_full().hover_group().hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12)).child(inner).child(bar)
 }
 

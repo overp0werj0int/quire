@@ -84,20 +84,32 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 
 ## Components
 
-One module per component in `desktop/src/ui/components/`: `button.rs` (`Primary`, `Outline`,
-`AccentOutline`, `Destructive`, `ArmedDestructive`; sizes `Dialog` 32, `Sm` 28, `Bar` 24),
-`icon_button.rs` (`Mini`, `Bar`, `Panel`, `Toolbar` with `ToggleKind`), `input.rs` (`Dialog` 32 /
-r=8, `Panel` 28 / r=6, password, literal, secret and area helpers), `choice.rs` (`choice_card`,
-`choice_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
-`pill_group` 24 / r=6 inside hairline track), `selection_glass.rs` (`SelectionGlass`, `GlassBackdrop`,
-`GLASS_R` — single sliding glass selection outline + zoom shared exclusively by spatial views:
-Map, Board, and Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
-(`count_pill`, `tag_badge`, `status_dot`, `progress_dot`, `error_line`), `mini_bar.rs`, `mini_card.rs`
-(`MiniCard` — modal mini-cards with whole-header & whole-footer hover zones, top-right hover-revealed
-icon-only `mini_bar`, and `×` always rightmost), `dialog.rs`
-(`dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`), `tooltip.rs`
-(`tooltip_look`), and `chrome.rs`
-(`Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`).
+- One module per component in `desktop/src/ui/components/`: `button.rs` (`Primary`, `Outline`,
+  `AccentOutline`, `Destructive`, `ArmedDestructive`; sizes `Dialog` 32, `Sm` 28, `Bar` 24),
+  `icon_button.rs` (`Mini`, `Bar`, `Panel`, `Toolbar` with `ToggleKind`), `input.rs` (`Dialog` 32 /
+  r=8, `Panel` 28 / r=6, password, literal, secret and area helpers), `choice.rs` (`choice_card`,
+  `choice_pill`, `filter_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
+  `pill_group` 24 / r=6 inside hairline track), `selection_glass.rs` (`SelectionGlass`, `GlassBackdrop`,
+  `GLASS_R` — single sliding glass selection outline + zoom shared exclusively by spatial views:
+  Map, Board, and Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
+  (`count_pill`, `tag_badge`, `status_dot`, `progress_dot`, `subtask_progress`, `error_line`), `mini_bar.rs`, `mini_card.rs`
+  (`MiniCard` — modal mini-cards with whole-header & whole-footer hover zones, top-right hover-revealed
+  icon-only `mini_bar`, and `×` always rightmost), `dialog.rs`
+  (`dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`), `tooltip.rs`
+  (`tooltip_look`), and `chrome.rs`
+  (`Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`).
+- **Tonal regions vs. hairlines**: read-only tonal containers (`c.panel` Board columns, Preview/Map
+  code and diff blocks, Map gallery blocks, Preview front-matter panels) separate from the page by
+  surface tone without an outer box border; `1 pt` hairlines frame interactive cards, inputs,
+  tables, and floating popups/dialogs.
+- **Filter chips & subtask progress**: `filter_pill` (`24 pt` `CONTROL_BAR`, `p.soft` fill +
+  `p.acc` border/ink when active) powers ephemeral toggle/filter strips; `subtask_progress` shows
+  up to 5 individual `progress_dot` circles and collapses past 5 to one dot plus `done/total` across
+  both Board cards and the Card Mini Window.
+- **Quick-move pickers & branch bars**: lightweight `popup_frame` pickers (`Move to column`,
+  `Move to heading`, `Move to folder`) reuse `ui/menu.rs` with an uppercase caption header,
+  `1`..`9` single-key digit shortcuts, and `3 × 12` branch-colour bars matching Board column headers
+  and Map/Board Outline headings.
 
 ## Mini-card
 

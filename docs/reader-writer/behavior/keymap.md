@@ -213,6 +213,7 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-125** [adapted: 0014] [verify: unit, script] map.move-down (map): `Alt+Down`. Moves the selected node one sibling later (MAP-031).
 - **KEY-126** [adapted: 0014] [verify: unit, script] map.outdent (map): `Shift+Tab`. Promotes or outdents the selected node to After its parent (MAP-031).
 - **KEY-127** [adapted: 0014] [verify: unit, script] map.move-right (map): `Alt+Right`. Moves the selected node right (indent or outdent according to side) (MAP-031).
+- **KEY-237** [adapted: 0014] [verify: unit, script] map.move-to-heading (map): `M`. Opens a quick-move heading picker popup (`1`..`9`) to move the selected node under another heading.
 - **KEY-159** [quire] [verify: -] map.layout (map): `L`. Opens the map layout picker (MAP-089).
 - **KEY-158** [adapted: 0014] [verify: unit, script] map.move-left (map): `Alt+Left`. Moves the selected node left (outdent or indent according to side) (MAP-031).
 - **KEY-128** [adapted: 0014] [verify: unit, script] map.heading-1 to map.heading-6 (map): `Ctrl+Alt+1` to `Ctrl+Alt+6`. Sets a selected heading to level 1 to 6 and shifts its subheadings by the delta, or converts a text node to that heading (MAP-031).
@@ -277,6 +278,8 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-205** [adapted: 0015] [verify: unit, script] board.toggle-task (board): `x`. Toggles the task checkbox on the selected task card (BRD-027).
 - **KEY-206** [adapted: 0015] [verify: unit, script] board.edit (board): `e` or `F2`. Opens the card mini window directly in Edit mode on the card's subtree, or edits the column header's own line in the Edit Sheet (BRD-027).
 - **KEY-218** [adapted: 0015] [verify: unit, script] board.open (board): `Enter`. Opens the card mini window in Preview mode on the selected task card, or edits the selected column header (BRD-027).
+- **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the card mini editor for a new task in the active column, seeded with `- [ ] ` (BRD-009).
+- **KEY-236** [adapted: 0015] [verify: unit, script] board.move-to-column (board): `M`. Opens a quick-move column picker popup for the selected card with `1`..`9` shortcuts (BRD-028).
 - **KEY-219** [adapted: 0015] [verify: unit, script] board.toggle-fold (board): `Space`. Folds or unfolds the selected task card's subtasks as sub-cards (BRD-004, BRD-027).
 - **KEY-207** [adapted: 0015] [verify: unit, script] board.delete (board): `Delete` or `Backspace`. Deletes the selected card as the map does, and refuses on a column header (BRD-027).
 - **KEY-208** [adapted: 0015] [verify: unit, script] board.copy (board): `Ctrl+C`. Copies the selected card's Markdown (BRD-027).
