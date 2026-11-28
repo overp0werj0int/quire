@@ -492,6 +492,12 @@ impl App {
         }
     }
 
+    /// Opens the card mini editor for a brand-new task in column `col_heading`, seeded with
+    /// `"- [ ] "` and the caret positioned after `"- [ ] "` for immediate name input.
+    pub fn board_new_card(&mut self, col_heading: NodeId, tx: &mut Tx) {
+        self.open_new_card_sheet(col_heading, tx);
+    }
+
     /// `Enter` (`board.open`): opens the selected card's mini window in Preview mode, or edits
     /// the selected column header in the Edit Sheet.
     pub fn board_open_selected(&mut self, tx: &mut Tx) {

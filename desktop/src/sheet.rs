@@ -110,6 +110,9 @@ pub struct CardView {
     /// `Save` return to Preview; false when opened directly in Edit mode (`e`/`F2`/menu), so
     /// `Esc` and `Save` return straight to the board.
     pub return_to_preview: bool,
+    /// When `Some(col_heading_id)`, this mini-editor creates a brand-new task card under that
+    /// column heading on save (leaving disk untouched if cancelled).
+    pub new_in_column: Option<crate::map::NodeId>,
 }
 
 /// An open sheet.
@@ -201,7 +204,7 @@ impl App {
                 edit,
                 problem: None,
                 armed: None,
-                card: Some(CardView { node, editing, return_to_preview: false }),
+                card: Some(CardView { node, editing, return_to_preview: false, new_in_column: None }),
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
             })),
             tx,
@@ -212,6 +215,52 @@ impl App {
         } else {
             tx.focus("card-sheet-focus", false);
         }
+    }
+
+    /// Opens the Board card mini editor seeded with `"- [ ] "` and the caret positioned right
+    /// after `"- [ ] "` so typing immediately names a new task in column `col_heading`.
+    pub fn open_new_card_sheet(&mut self, col_heading: crate::map::NodeId, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        let t = self.map_tree();
+        let Some(hi) = t.find(col_heading) else { return };
+        if !crate::board::is_heading(&t, hi) {
+            return;
+        }
+        const SEED: &str = "- [ ] ";
+        let doc = self.doc();
+        let base = self.active_text().to_string();
+        let at = t.nodes[hi].own.end;
+        let pick = Pick { lines: at..at, before: None, after: None };
+        let orig = SEED.to_string();
+        let mut edit = TextEdit::new(orig.clone());
+        edit.set_selection(SEED.len(), SEED.len());
+        self.reader.pending = None;
+        self.open_layer(
+            Layer::Sheet(Box::new(Sheet {
+                rel,
+                scope: Scope::Block,
+                pick,
+                doc,
+                base,
+                orig,
+                edit,
+                problem: None,
+                armed: None,
+                card: Some(CardView {
+                    node: col_heading,
+                    editing: true,
+                    return_to_preview: false,
+                    new_in_column: Some(col_heading),
+                }),
+                scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
+            })),
+            tx,
+        );
+        tx.clear_text_selection();
+        tx.focus(EDITOR, false);
     }
 
     /// Switches an open Board card mini window from Preview mode into Edit mode, snapshotting the
@@ -314,6 +363,39 @@ impl App {
         let (lines, r) = (sh.pick.lines.clone(), line_bytes(&sh.base, &sh.pick.lines));
         let with = sh.edit.text.clone();
         if let Some(card) = card {
+            if let Some(col_id) = card.new_in_column {
+                if with.trim().is_empty() {
+                    self.close_layer(tx);
+                    self.keys_to_note(tx);
+                    return;
+                }
+                let old_tree = self.map_tree();
+                let old_text = self.active_text().to_string();
+                let Some(col_idx) = old_tree.find(col_id) else {
+                    self.close_layer(tx);
+                    return;
+                };
+                let Some(splice) = crate::board::new_task_splice(&old_text, &old_tree, col_idx, &with) else {
+                    self.close_layer(tx);
+                    return;
+                };
+                let focus_line = splice.focus.unwrap_or(splice.lines.start);
+                self.map_apply(&old_tree, &splice, tx);
+                self.flush_notes();
+                let new_text = self.active_text().to_string();
+                let new_tree = self.map_tree();
+                let diff = crate::map::diff(&old_text, &new_text);
+                self.board_follow_expanded(&rel, &old_tree, &new_tree, &diff);
+                self.board_enforce_kanban(Some(tx));
+                self.toast("Saved", tx);
+                let at = new_tree.at_line(focus_line);
+                if crate::board::is_task(&new_tree, at) {
+                    self.board_select(new_tree.nodes[at].id);
+                }
+                self.close_layer(tx);
+                self.keys_to_note(tx);
+                return;
+            }
             let old_tree = self.map_tree();
             let old_text = self.active_text().to_string();
             self.map_replace(lines.clone(), &with, tx);
@@ -351,7 +433,7 @@ impl App {
                         sh.edit = TextEdit::new(next_orig);
                         sh.problem = None;
                         sh.armed = None;
-                        sh.card = Some(CardView { node: next_id, editing: false, return_to_preview: false });
+                        sh.card = Some(CardView { node: next_id, editing: false, return_to_preview: false, new_in_column: None });
                     }
                     tx.focus("card-sheet-focus", false);
                 } else {
@@ -496,7 +578,7 @@ impl App {
                     sh.edit = TextEdit::new(sh.orig.clone());
                     sh.armed = None;
                     sh.problem = None;
-                    sh.card = Some(CardView { node: card.node, editing: false, return_to_preview: false });
+                    sh.card = Some(CardView { node: card.node, editing: false, return_to_preview: false, new_in_column: None });
                     tx.focus("card-sheet-focus", false);
                 } else {
                     self.close_layer(tx);
@@ -674,7 +756,7 @@ mod tests {
         };
         rt.update(|s, tx| s.board_open_card(card_id, false, tx));
         let card = rt.state.sheet().and_then(|sh| sh.card).expect("card mini window open");
-        assert_eq!(card, CardView { node: card_id, editing: false, return_to_preview: false });
+        assert_eq!(card, CardView { node: card_id, editing: false, return_to_preview: false, new_in_column: None });
 
         rt.update(|s, tx| s.sheet_enter_edit(tx));
         assert!(rt.state.sheet().unwrap().card.unwrap().editing, "Edit button enters editing mode");

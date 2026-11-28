@@ -118,7 +118,7 @@ fn trim_entries(mut entries: Vec<Entry>) -> Vec<Entry> {
 fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f32, entries: Vec<Entry>) -> El {
     let p = v.p;
     let entries = trim_entries(entries);
-    let lbl_style = nav(panel::BODY, false);
+    let lbl_style = nav(styles::scale::CONTROL, false);
     let cap_style = keys(CAPTION).lh(12.0);
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);

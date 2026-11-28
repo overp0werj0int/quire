@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use rune::{Anim, Drag, El, ScrollSpec, Spring, SpringPair, TextHighlight, Transition, Tx, col, el, icon, row, text};
 
-use super::components::{GLASS_R, SelectionGlass, count_pill, faded_h, progress_dot};
+use super::components::{GLASS_R, IconButton, IconButtonSize, SelectionGlass, faded_h, progress_dot};
 use super::icons;
 use super::map as ui_map;
 use super::preview::{Cx, Look, look_at};
@@ -915,10 +915,18 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
     let id = n.id;
     let col_branch = n.branch;
     let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
-    let bar_col = ui_map::branch_color(c, col_branch);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.panel), 4.5);
+    let count_el = text(col_data.cards.len().to_string())
+        .key(format!("board-lifted-count:{id}"))
+        .font(st)
+        .color(bar_col);
     let bar = el().size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let rich = ui_map::label(rc.cx, n, st, c.strong);
     let title = rich.el(st, c.strong, None).truncate().grow(1.0).shrink().min_w(0.0);
+    let add_ghost = row()
+        .size(size::CONTROL_BAR, size::CONTROL_BAR)
+        .center()
+        .child(icon(&icons::PLUS, 12.0).color(super::tokens::Zone::Page.icon_rest(rc.v.p)));
     let header = row()
         .w_full()
         .px(space::PX_4)
@@ -926,9 +934,10 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
         .gap(space::PX_8)
         .center_y()
         .radius(radius::CONTROL)
+        .child(count_el)
         .child(bar)
         .child(title)
-        .child(count_pill(rc.v.p, format!("board-lifted-count:{id}"), col_data.cards.len()));
+        .child(add_ghost);
 
     let mut stack = col().w_full().gap(CARD_GAP).pt(space::PX_6);
     for card_data in &col_data.cards {
@@ -968,8 +977,8 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
     frame
 }
 
-/// Column header row (BRD-009, BRD-021): 3 × 14 px branch colour bar, bold `B` title truncated
-/// with ellipsis, and right-aligned `count_pill`.
+/// Column header row (BRD-009, BRD-021): bold card count in the column bar's colour, 3 × 14 px
+/// branch colour bar, bold `B` title truncated with ellipsis, and right-corner `+` add button.
 fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool, key_id: u64) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
@@ -977,7 +986,11 @@ fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool,
     let n = &t.nodes[col_data.heading];
     let id = n.id;
     let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
-    let bar_col = ui_map::branch_color(c, n.branch);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), c.on_page(c.panel), 4.5);
+    let count_el = text(col_data.cards.len().to_string())
+        .key(format!("board-count:{id}"))
+        .font(st)
+        .color(bar_col);
     let bar = el().key(format!("board-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
     if let Some(f) = rc.find {
@@ -985,6 +998,12 @@ fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool,
     }
     let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
     let hover_anim = rc.hover_anim();
+    let can_add = rc.v.s.board_editable() && !rc.holding;
+    let add_btn = IconButton::new(rc.v.p, format!("board-add:{id}"), &icons::PLUS, "New task")
+        .size(IconButtonSize::Mini)
+        .zone(super::tokens::Zone::Page)
+        .disabled(!can_add)
+        .on_press(move |s: &mut App, tx| s.board_new_card(id, tx));
 
     let mut head_row = row()
         .key(h_key)
@@ -998,9 +1017,10 @@ fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool,
         .role("button")
         .label(n.label.clone())
         .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(key_id, r, tx))
+        .child(count_el)
         .child(bar)
         .child(title)
-        .child(count_pill(rc.v.p, format!("board-count:{id}"), col_data.cards.len()));
+        .child(add_btn);
 
     if !rc.holding && !selected {
         head_row = head_row.hover(c.hover).hover_motion(hover_anim, hover_anim);

@@ -12,7 +12,7 @@ use rune::{El, Shadow, el};
 
 use crate::roles::Roles;
 use crate::theme::Pal;
-use crate::ui::tokens::{Elevation, radius};
+use crate::ui::tokens::Elevation;
 
 /// Default corner radius of the selection glass (`MAP-055`).
 pub const GLASS_R: f32 = 10.0;
@@ -78,23 +78,6 @@ impl<'a> SelectionGlass<'a> {
             c,
             rect,
             radius: GLASS_R.min(rect[3] * 0.5),
-            rim: 1.0,
-            lit: 1.0,
-            backdrop: GlassBackdrop::RimOnly,
-            base_order: None,
-            rim_order: Some(25),
-        }
-    }
-
-    /// Flat list-row glass selection (`RimOnly`, `radius::CONTROL`, no drop-shadow bleed).
-    pub fn list_row(prefix: &str, p: &'a Pal, c: &'a Roles, rect: [f32; 4]) -> Self {
-        Self {
-            base_key: format!("{prefix}-glass"),
-            rim_key: format!("{prefix}-selection"),
-            p,
-            c,
-            rect,
-            radius: radius::CONTROL.min(rect[3] * 0.5),
             rim: 1.0,
             lit: 1.0,
             backdrop: GlassBackdrop::RimOnly,

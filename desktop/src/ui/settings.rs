@@ -17,7 +17,7 @@ pub(super) fn settings(v: V) -> Card {
     let p = v.p;
     let s = v.s;
     // The sections are tabs: Tab stops on the open one, and the arrow keys open the others.
-    let mut tabs = col().key("set-tabs").gap(2.0).role("tablist").focus_group();
+    let mut tabs = col().key("set-tabs").gap(space::PX_2).role("tablist").focus_group();
     for (id, lbl) in SECS {
         let on = s.set_sec == id;
         let mut tab = row().key(format!("nav-{lbl}"));
@@ -27,19 +27,29 @@ pub(super) fn settings(v: V) -> Card {
         }
         tabs = tabs.child(
             tab
-                .h(30.0)
-                .px(10.0)
+                .h(size::MENU_ROW)
+                .px(space::PX_8)
                 .center_y()
-                .radius(6.0)
+                .radius(radius::CONTROL)
                 .fill(if on { p.act } else { Color::TRANSPARENT })
+                .hover(if on { p.act } else { p.hover })
+                .no_focus_ring()
+                .focus_fill(if on { p.act } else { p.hover })
                 .hover_group()
                 .role("tab")
                 .control(move |s: &mut App, _: &mut Tx| s.set_settings_sec(id))
                 .focus_selected(on)
-                .child(label(lbl, sans(13.5, if on { 500.0 } else { 400.0 }), if on { p.ink } else { p.ink2 }).group_color(p.ink)),
+                .child(
+                    label(
+                        lbl,
+                        if on { styles::control_medium() } else { styles::control() },
+                        if on { p.ink } else { p.ink2 },
+                    )
+                    .group_color(p.ink),
+                ),
         );
     }
-    let nav = col().key("set-nav").w(nav_w(v)).h_full().py(18.0).px(10.0).fill(p.side).child(styles::caption("settings", false, p).px(10.0).pb(10.0)).child(tabs);
+    let nav = col().key("set-nav").w(nav_w(v)).h_full().py(18.0).px(space::PX_10).fill(p.side).child(styles::caption("settings", false, p).px(space::PX_8).pb(space::PX_10)).child(tabs);
     let title = SECS.iter().find(|x| x.0 == s.set_sec).map_or("", |x| x.1);
     let head = row()
         .key("set-head")
@@ -213,19 +223,13 @@ fn theme_grid(v: V, dark: bool) -> El {
     let cols = if body_width(v) >= 380.0 { 3 } else { 2 };
     let cw = ((body_width(v) - 10.0 * (cols as f32 - 1.0)) / cols as f32).floor();
     let slot = if dark { "dark" } else { "light" };
-    let roles = crate::roles::Roles::new(p);
-    let reduced = crate::motion::reduced();
     let mut grid = col().key(format!("{slot}-themes")).w_full().gap(10.0).mt(14.0).role("radiogroup").focus_group();
     let card_border = crate::roles::mix(p.bg, p.ink, if p.dark { 0.16 } else { 0.18 });
-    let mut sel_idx = None;
-    for (row_idx, chunk) in items.chunks(cols).enumerate() {
+    for chunk in items.chunks(cols) {
         let mut r = row().w_full().gap(10.0);
-        for (col_idx, &(id, name)) in chunk.iter().enumerate() {
+        for &(id, name) in chunk {
             let tp = theme::themed(id, dark, &accent);
             let on = picked == id;
-            if on {
-                sel_idx = Some(row_idx * cols + col_idx);
-            }
             let pic_border = crate::roles::mix(tp.bg, tp.ink, if tp.dark { 0.18 } else { 0.16 });
             let picture = row()
                 .key("picture")
@@ -248,14 +252,12 @@ fn theme_grid(v: V, dark: bool) -> El {
                         .child(el().w(62.0).h(4.0).radius(2.0).fill(tp.mute))
                         .child(row().gap(4.0).child(el().w(20.0).h(4.0).radius(2.0).fill(tp.acc)).child(el().w(28.0).h(4.0).radius(2.0).fill(tp.mark))),
                 );
-            let grow = super::components::SelectionGlass::scale_for(cw, THEME_CARD_H, !on || reduced);
             let inner = col()
                 .w_full()
                 .gap(space::GAP_CONTROL)
-                .scale(grow)
                 .child(picture)
-                .child(label(name, sans(12.5, if on { 500.0 } else { 400.0 }), if on { p.ink } else { p.ink2 }).truncate());
-            let mut card = super::components::choice_card(p, format!("theme-{slot}-{id}"), name, on, Some(card_border), move |s: &mut App, _: &mut Tx| {
+                .child(label(name, if on { styles::control_medium() } else { styles::control() }, if on { p.ink } else { p.ink2 }).truncate());
+            let card = super::components::choice_card(p, format!("theme-{slot}-{id}"), name, on, Some(card_border), move |s: &mut App, _: &mut Tx| {
                 let set = s.settings_mut();
                 if dark {
                     set.dark_theme = Some(id.into());
@@ -270,22 +272,10 @@ fn theme_grid(v: V, dark: bool) -> El {
             .size(cw, THEME_CARD_H)
             .padding(space::PX_6)
             .pb(space::PX_8)
-            .fill(p.bg)
             .child(inner);
-            if !on {
-                card = card.hover(p.hover);
-            } else {
-                card = super::components::SelectionGlass::lift(card.paint_order(10), p, true);
-            }
             r = r.child(card);
         }
         grid = grid.child(r);
-    }
-    if let Some(idx) = sel_idx {
-        let rect = super::components::SelectionGlass::expanded_rect(
-            super::components::SelectionGlass::grid_item_rect(idx, cols, cw, THEME_CARD_H, 10.0, 10.0),
-        );
-        grid = super::components::SelectionGlass::spatial(&format!("{slot}-themes"), p, &roles, rect).mount(grid);
     }
     let (title, desc) = if dark { ("Dark theme", "Used in dark mode.") } else { ("Light theme", "Used in light mode.") };
     block(v, &format!("{slot}-theme"), title, Some(desc)).child(grid)
@@ -361,52 +351,32 @@ fn editor(v: V) -> El {
     let set = v.s.settings();
     let editor_id = theme::editor_font(&set.font).id;
     const FONT_CARD_H: f32 = 98.0;
-    let roles = crate::roles::Roles::new(p);
-    let reduced = crate::motion::reduced();
     let mut cards = col().key("font-cards").w_full().gap(10.0).mt(14.0).role("radiogroup").focus_group();
     // As many columns as fit cards wide enough for their sample line, up to three.
     let cols = ((body_width(v) + 10.0) / 178.0).floor().clamp(1.0, 3.0) as usize;
     let card_w = (body_width(v) - 10.0 * (cols as f32 - 1.0)) / cols as f32;
     let mut card_row = row().w_full().gap(10.0);
-    let mut sel_idx = None;
     for (i, f) in EDITOR_FONTS.iter().enumerate() {
         let on = editor_id == f.id;
-        if on {
-            sel_idx = Some(i);
-        }
         let id = f.id;
-        let grow = super::components::SelectionGlass::scale_for(card_w, FONT_CARD_H, !on || reduced);
         let inner = col()
             .w_full()
             .gap(space::GAP_CONTROL)
-            .scale(grow)
             .child(label(f.label, super::styles::small(), if on { p.acc } else { p.mute }))
             .child(label("## Field notes", note(f.family, 15.0, 22.5), p.ink))
             .child(label("Rain until 14:00.", note(f.family, 13.0, 19.5), p.ink2));
-        let mut b = super::components::choice_card(p, format!("font-{id}"), f.label, on, None, move |s: &mut App, _: &mut Tx| {
+        let b = super::components::choice_card(p, format!("font-{id}"), f.label, on, None, move |s: &mut App, _: &mut Tx| {
             s.settings_mut().font = id.into();
         })
         .size(card_w, FONT_CARD_H)
         .pt(space::PX_12)
         .px(14.0)
         .pb(14.0)
-        .fill(p.bg)
         .child(inner);
-        if !on {
-            b = b.hover(p.hover);
-        } else {
-            b = super::components::SelectionGlass::lift(b.paint_order(10), p, true);
-        }
         card_row = card_row.child(b);
         if i % cols == cols - 1 || i + 1 == EDITOR_FONTS.len() {
             cards = cards.child(std::mem::replace(&mut card_row, row().w_full().gap(10.0)));
         }
-    }
-    if let Some(idx) = sel_idx {
-        let rect = super::components::SelectionGlass::expanded_rect(
-            super::components::SelectionGlass::grid_item_rect(idx, cols, card_w, FONT_CARD_H, 10.0, 10.0),
-        );
-        cards = super::components::SelectionGlass::spatial("font-cards", p, &roles, rect).mount(cards);
     }
     let code_id = theme::pick(&theme::CODE_FONTS, &set.code_font).id;
     let code = |f: &theme::FontChoice| {
@@ -603,7 +573,7 @@ fn keys(v: V) -> El {
             let err = editing.filter(|e| e.action_id == id).and_then(|e| e.error.as_deref());
             let custom = km.is_custom(id);
             let mut left = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
-            let mut title_row = row().gap(6.0).center_y().child(label(a.name, sans(13.5, 400.0), p.ink).wrap().shrink().min_w(0.0));
+            let mut title_row = row().gap(space::PX_6).center_y().child(label(a.name, styles::control(), p.ink).wrap().shrink().min_w(0.0));
             if custom {
                 title_row = title_row.child(label("custom", sans(11.0, 500.0), p.acc));
             }
@@ -648,10 +618,12 @@ fn keys(v: V) -> El {
                 } else {
                     chips
                         .key(format!("key-edit-{id}"))
-                        .px(6.0)
+                        .px(space::PX_6)
                         .py(3.0)
-                        .radius(6.0)
+                        .radius(radius::CONTROL)
                         .hover(p.hover)
+                        .no_focus_ring()
+                        .focus_fill(p.hover)
                         .role("button")
                         .label(format!("Change shortcut for {}", a.name))
                         .help("Click to rebind")
@@ -721,7 +693,7 @@ fn keys(v: V) -> El {
                     .justify_between()
                     .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
                     .border_layout()
-                    .child(label(name, sans(13.5, 400.0), p.ink).wrap().shrink().min_w(0.0))
+                    .child(label(name, styles::control(), p.ink).wrap().shrink().min_w(0.0))
                     .child(chips),
             );
         }

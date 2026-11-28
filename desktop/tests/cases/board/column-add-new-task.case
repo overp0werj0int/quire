@@ -1,0 +1,30 @@
+Clicking the + button in a Board column header opens the mini editor seeded with `- [ ] ` and the caret right after `- [ ] `, so typing names a new task and Ctrl+Enter saves it into that column; Esc cancels without changing disk.
+state: {"mode": "board", "right_open": false}
+events: tap:board-add:10736194977767075865@0.3 type:Write_tests@0.6 key:Enter+cmd@1.2 tap:board-add:10856064137881781609@1.6 key:Escape@1.9
+expect: text:board-count:10736194977767075865: '2'
+expect: text:board-count:10856064137881781609: '0'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+- [ ] Write tests
+
+## Doing

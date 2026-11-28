@@ -8,7 +8,7 @@ use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::V;
 use crate::ui::styles::{self, literal, sans};
-use crate::ui::tokens::{Elevation, FocusRing, radius, size, space};
+use crate::ui::tokens::{Elevation, radius, size, space};
 
 /// One button of a segmented control or pill group.
 pub struct Seg {
@@ -42,6 +42,8 @@ pub fn segmented(p: &Pal, key: &str, segs: Vec<Seg>, h: f32, pad_x: f32, style: 
             .shrink()
             .radius(radius::CONTROL)
             .fill(if on { p.bg } else { Color::TRANSPARENT })
+            .no_focus_ring()
+            .focus_fill(if on { p.bg } else { p.hover })
             .label(sg.label.clone())
             .child(label(sg.label, style, if on { p.ink } else { p.mute }).truncate());
         if on {
@@ -98,22 +100,20 @@ pub fn pill_group(p: &Pal, key: &str, aria_label: &str, items: Vec<PillItem>) ->
         let on_enter = it.on_enter;
         let lbl = text(it.label).font(sans(styles::scale::SMALL, if on { 500.0 } else { 400.0 }));
         let lbl = if on { lbl.color(p.ink) } else { lbl.color(muted).group_color(p.ink) };
-        let pill = FocusRing::Standard
-            .apply(
-                row()
-                    .key(it.key)
-                    .h(size::CONTROL_BAR)
-                    .px(space::PX_8)
-                    .center()
-                    .radius(radius::CONTROL)
-                    .fill(if on { p.hover } else { Color::TRANSPARENT })
-                    .hover(p.hover)
-                    .hover_group()
-                    .border(1.0, if on { p.line } else { Color::TRANSPARENT })
-                    .border_layout()
-                    .label(it.aria_label),
-                p,
-            )
+        let pill = row()
+            .key(it.key)
+            .h(size::CONTROL_BAR)
+            .px(space::PX_8)
+            .center()
+            .radius(radius::CONTROL)
+            .fill(if on { p.act } else { Color::TRANSPARENT })
+            .hover(if on { p.act } else { p.hover })
+            .hover_group()
+            .border(1.0, if on { p.line } else { Color::TRANSPARENT })
+            .border_layout()
+            .no_focus_ring()
+            .focus_border(p.ink)
+            .label(it.aria_label)
             .role("radio")
             .checked(on)
             .focusable(true)

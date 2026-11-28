@@ -9,11 +9,11 @@ use super::Control;
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::icons::CHECK;
-use crate::ui::tokens::{FocusRing, radius, size, space};
+use crate::ui::tokens::{radius, size, space};
 
 /// Selectable bordered card (`radius::FIELD`, `role("radio")` inside a `radiogroup`
-/// `focus_group`). Active selection highlighting is painted by a shared sliding
-/// `components::SelectionGlass` on the containing grid so all spatial pickers share Map's look.
+/// `focus_group`). Uses regular flat highlight (`p.soft` fill + `1.5 pt` `p.acc` border when
+/// selected; `p.hover` on hover; `p.ink` border on keyboard focus — never `SelectionGlass`).
 pub fn choice_card(
     p: &Pal,
     key: impl Into<String>,
@@ -22,20 +22,24 @@ pub fn choice_card(
     border_idle: Option<Color>,
     run: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
-    FocusRing::Standard.apply(
-        col()
-            .key(key.into())
-            .radius(radius::FIELD)
-            .border(1.0, border_idle.unwrap_or(p.line))
-            .border_layout()
-            .label(aria_label.into())
-            .choice(selected, run),
-        p,
-    )
+    let mut card = col()
+        .key(key.into())
+        .radius(radius::FIELD)
+        .fill(if selected { p.soft } else { p.bg })
+        .border(if selected { 1.5 } else { 1.0 }, if selected { p.acc } else { border_idle.unwrap_or(p.line) })
+        .border_layout()
+        .no_focus_ring()
+        .focus_border(p.ink)
+        .label(aria_label.into())
+        .choice(selected, run);
+    if !selected {
+        card = card.hover(p.hover);
+    }
+    card
 }
 
-/// Compact `28 pt` selectable pill (`radius::CONTROL`, `space::PAD_INPUT_X`, `FocusRing::Standard`),
-/// used for radio option chips (`is_radio = true`) and multi-select toggle chips (`is_radio = false`).
+/// Compact `28 pt` selectable pill (`radius::CONTROL`, `space::PAD_INPUT_X`), used for radio
+/// option chips (`is_radio = true`) and multi-select toggle chips (`is_radio = false`).
 pub fn choice_pill(
     p: &Pal,
     key: impl Into<String>,
@@ -53,13 +57,14 @@ pub fn choice_pill(
         .border(1.0, if selected { p.acc } else { p.line })
         .border_layout()
         .hover(p.hover)
+        .no_focus_ring()
+        .focus_border(p.ink)
         .label(aria_label.into());
-    let el = if is_radio {
+    if is_radio {
         base.choice(selected, run)
     } else {
         base.role("checkbox").checked(selected).control(run)
-    };
-    FocusRing::Standard.apply(el, p)
+    }
 }
 
 /// `16 × 16` checkbox box (`radius::INNER`, accent fill + `CHECK` glyph when checked).

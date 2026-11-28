@@ -2,8 +2,8 @@ Moving a card with Alt+Right into a tall column scrolls that column so the moved
 state: {"mode": "board", "left_open": false, "right_open": false}
 events: key:Down@0.2 key:Right+alt@0.5
 at: 1.0
-expect: rect:board-col-scroll:3966141527021370517: [313.0, 131.0, 270.0, 644.0]
-expect: rect:board-card:9297011997816534924: [313.0, 732.64, 270.0, 39.16]
+expect: rect:board-col-scroll:3966141527021370517: [313.0, 136.0, 270.0, 639.0]
+expect: rect:board-card:9297011997816534924: [313.0, 732.66, 270.0, 39.16]
 --- before
 ---
 kanban-plugin: board

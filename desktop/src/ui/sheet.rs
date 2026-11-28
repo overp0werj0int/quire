@@ -185,15 +185,23 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let doc = s.doc();
     let tree = s.map_tree();
     let model = board::build(&tree);
-    let node_idx = tree.find(card.node);
+    let is_new = card.new_in_column.is_some();
+    let node_idx = (!is_new).then(|| tree.find(card.node)).flatten();
     let done = node_idx.and_then(|i| board::task_state(&tree, i)) == Some(Task::Done);
-    let col_info = node_idx
-        .and_then(|i| model.find_card_column(i))
-        .and_then(|ci| model.columns.get(ci))
-        .map(|col| {
-            let hn = &tree.nodes[col.heading];
+    let col_info = if let Some(col_id) = card.new_in_column {
+        tree.find(col_id).map(|hi| {
+            let hn = &tree.nodes[hi];
             (hn.label.clone(), ui_map::branch_color(&c, hn.branch))
-        });
+        })
+    } else {
+        node_idx
+            .and_then(|i| model.find_card_column(i))
+            .and_then(|ci| model.columns.get(ci))
+            .map(|col| {
+                let hn = &tree.nodes[col.heading];
+                (hn.label.clone(), ui_map::branch_color(&c, hn.branch))
+            })
+    };
     let subtask_dots = node_idx
         .and_then(|i| model.card(i))
         .map(|bc| bc.subtask_dots(&tree))
@@ -231,7 +239,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     } else {
         c.readable_dim()
     };
-    let status_lbl = if done { "Done" } else { "Open" };
+    let status_lbl = if is_new { "New task" } else if done { "Done" } else { "Open" };
     let mut status_pill = row()
         .key("card-sheet-task")
         .h(size::CONTROL_BAR)
@@ -406,7 +414,11 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .center_y()
         .child(foot);
 
-    let aria = node_idx.map_or_else(|| "Card details".to_string(), |i| tree.nodes[i].label.clone());
+    let aria = if is_new {
+        "New task".to_string()
+    } else {
+        node_idx.map_or_else(|| "Card details".to_string(), |i| tree.nodes[i].label.clone())
+    };
     let frame = MiniCard::new(v.p, "sheet-pop", "sheet-chrome", aria)
         .card_key("card-sheet")
         .width(w)

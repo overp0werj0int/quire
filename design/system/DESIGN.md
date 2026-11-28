@@ -55,8 +55,9 @@ All tokens live in `desktop/src/ui/tokens.rs`:
   modal dialog, `PILL` (999) for toasts, notices, counts and switches.
 - Control heights (4 pt steps): `CONTROL_BAR` (24) in bars and pills, `CONTROL_PANEL` (28) in
   panels, segments, switches and row buttons, `CONTROL_DIALOG` (32) in dialog buttons and
-  inputs. Menu rows are 30; title bar is 40; side-panel rows share 28 with 8 inset and text at
-  16; both panel footers share `FOOTER_H` (41).
+  inputs. Interactive menu and Settings navigation rows are `MENU_ROW` (30); Command Palette rows
+  are `PALETTE_ROW` (36); title bar is 40; side-panel rows share 28 with 8 inset and text at 16;
+  both panel footers share `FOOTER_H` (41).
 - Icon sizes couple to button size: 12 in 24 pt mini-bars and find bar, 14 in 24 pt title bar
   and 28 pt panel or dialog close buttons, 16 in the 28 pt formatting toolbar, 10 for fold
   chevrons.
@@ -69,8 +70,9 @@ All tokens live in `desktop/src/ui/tokens.rs`:
 `tokens::Elevation` defines six theme-aware elevations (warm brown on light themes, neutral
 black on dark themes): `Toolbar` (mini-bars, formatting toolbar, toasts, tooltips), `Popup` (menus, find
 bar, layout picker), `Dialog` (Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox),
-`Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (Map/Board/picker
-sliding glass selection lift). Panels have no shadow, only a hairline.
+`Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (spatial canvas/picker
+sliding glass selection lift for Map, Board, and Map Layout Picker only). Panels have no shadow,
+only a hairline.
 
 ## Motion
 
@@ -88,8 +90,8 @@ One module per component in `desktop/src/ui/components/`: `button.rs` (`Primary`
 r=8, `Panel` 28 / r=6, password, literal, secret and area helpers), `choice.rs` (`choice_card`,
 `choice_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
 `pill_group` 24 / r=6 inside hairline track), `selection_glass.rs` (`SelectionGlass`, `GlassBackdrop`,
-`GLASS_R` — single sliding glass selection outline + zoom shared by Map, Board, Layout Picker,
-Settings theme/font/provider grids, and Command Palette), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
+`GLASS_R` — single sliding glass selection outline + zoom shared exclusively by spatial views:
+Map, Board, and Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
 (`count_pill`, `tag_badge`, `status_dot`, `progress_dot`, `error_line`), `mini_bar.rs`, `mini_card.rs`
 (`MiniCard` — modal mini-cards with whole-header & whole-footer hover zones, top-right hover-revealed
 icon-only `mini_bar`, and `×` always rightmost), `dialog.rs`
@@ -151,33 +153,49 @@ and format chords through `keymap::label_of`:
 - **Search**: Keyboard Help and Settings → Shortcuts search match both the displayed symbol chord
   and canonical English key names (`ctrl`, `shift`, `enter`, `esc`, `delete`, `space`, `page`).
 
-## Menus
+## Menus, Settings, Palette, and Keyboard Help
 
-Context menus (`ui/menu.rs`) are lightweight popups composed from `popup_frame` (`Elevation::Popup`)
-for tree rows, Open shelf tabs, the vault header, editor selections, Preview blocks, Map nodes, and
-Kanban cards:
+Interactive lists and menus (context menus `ui/menu.rs`, Command Palette `ui/palette.rs`,
+Keyboard Help `ui/reader.rs`, and Settings `ui/settings.rs` / `ui/settings_sync.rs`) share one
+flat-highlight interaction and sizing model:
 
-- **Frame**: `radius::FIELD` (`8 pt`), `space::PX_4` (`4 pt`) outer padding, `space::GAP_MICRO`
-  (`1 pt`) row gap, clamped `space::PX_8` (`8 pt`) inside the window edges. Width grows from its
-  minimum (`196–228 pt`) to the measured width of its longest row (icon + label + keycap badge).
-- **Row**: `size::MENU_ROW` (`30 pt`) height, `space::PX_8` (`8 pt`) horizontal padding,
-  `radius::CONTROL` (`6 pt`).
-- **Leading icon**: `14 pt` Phosphor Regular icon (`ui/icons.rs`), `space::GAP_CONTROL` (`8 pt`)
-  before the label, tinted with `Zone::Chrome.icon_rest(p)` at rest (or `styles::error_ink(p)` for
-  destructive items).
-- **Typography**: `styles::nav(panel::BODY, false)` (`12 pt` panel family) in `p.ink`, or
-  `styles::error_ink(p)` for destructive actions (`Delete`, `Delete note`, `Delete folder`,
-  `Remove from recent`).
-- **Shortcuts**: right-aligned compact `<kbd>` badges (`components::kbd(p, k, true)`) with at least
-  `space::GAP_SECTION` (`16 pt`) clearance from the label.
-- **Grouping**: related actions are grouped by `1 pt` `p.line` horizontal dividers (`4 pt` vertical
-  padding, `6 pt` horizontal inset, `9 pt` total height): create, view/edit, convert, lock,
-  clipboard, move, and destructive actions at the bottom. Leading, trailing, and duplicate dividers
-  are suppressed automatically.
-- **States and keys**: disabled rows render at `state::DISABLED_CONTENT` (`38%` opacity) and skip
-  focus; pointer hover and keyboard focus share one `p.hover` highlight via Rune's `focus_group`.
-  `↑`/`↓` wrap across enabled items (skipping dividers), typing a letter jumps to that item, `⏎` or
-  `␣` activates, and `⎋` closes and returns focus.
+- **Regular highlight only (no glass)**: menus, Command Palette, Keyboard Help, and Settings NEVER
+  use `SelectionGlass` or glass focus rings (enforced by
+  `no_selection_glass_in_menus_settings_palette_or_help` in `ui/tokens.rs`). `SelectionGlass` is
+  reserved exclusively for spatial canvas/grid views (Map, Board, and Map Layout Picker).
+  - Hover / pointer highlight: `p.hover`.
+  - Selected / active row highlight: `p.act`.
+  - Keyboard focus on tabs, pills, and cards: flat fill (`p.hover` / `p.act`) or flat border
+    (`p.ink` via `no_focus_ring().focus_border(p.ink)`), never a glass focus card.
+  - Selected choice cards in Settings (themes, fonts, sync providers): `p.soft` fill with `1.5 pt`
+    `p.acc` border (`p.hover` on unselected hover).
+- **Shared sizing, spacing, and typography**:
+  - **Row geometry**: `radius::CONTROL` (`6 pt`) corner radius and `space::GAP_CONTROL` (`8 pt`)
+    inner icon-to-label gap across every list and menu.
+  - **Standard rows** (Context menus, Settings navigation tabs, Keyboard Help rows, Settings →
+    Shortcuts rows): `12.5 pt` (`styles::scale::CONTROL`: `nav(12.5)` in menus, `styles::control()`
+    in Settings and Keyboard Help — no off-scale `13.5 pt`), `space::PX_8` (`8 pt`) horizontal row
+    padding, `size::MENU_ROW` (`30 pt`) height for context menus and Settings navigation tabs
+    (`24 pt` min + `2 pt` vertical pad for dense multi-column Keyboard Help rows).
+  - **Launcher rows** (Command Palette / Quick Switcher): `size::PALETTE_ROW` (`36 pt`) height,
+    `space::PX_12` (`12 pt`) horizontal padding, `14 pt` (`styles::scale::ROW_TITLE`) primary text,
+    `11.5 pt` secondary path, compact `<kbd>` badge for command shortcuts.
+- **Context menu frame (`ui/menu.rs`)**: `popup_frame` (`Elevation::Popup`), `radius::FIELD`
+  (`8 pt`), `space::PX_4` (`4 pt`) outer padding, `space::GAP_MICRO` (`1 pt`) row gap, clamped
+  `space::PX_8` (`8 pt`) inside window edges. Width grows from its minimum (`196–228 pt`) to the
+  measured width of its longest row (icon + label + keycap badge).
+  - **Leading icon**: `14 pt` Phosphor Regular (`ui/icons.rs`), `Zone::Chrome.icon_rest(p)` at rest
+    (`styles::error_ink(p)` for destructive items).
+  - **Shortcuts**: right-aligned compact `<kbd>` badges (`components::kbd(p, k, true)`) with at
+    least `space::GAP_SECTION` (`16 pt`) clearance from the label.
+  - **Grouping**: related actions are grouped by `1 pt` `p.line` horizontal dividers (`4 pt`
+    vertical padding, `6 pt` horizontal inset, `9 pt` total height): create, view/edit, convert,
+    lock, clipboard, move, and destructive actions at the bottom. Leading, trailing, and duplicate
+    dividers are suppressed automatically.
+  - **States and keys**: disabled rows render at `state::DISABLED_CONTENT` (`38%` opacity) and skip
+    focus; pointer hover and keyboard focus share one `p.hover` highlight via `focus_highlight`.
+    `↑`/`↓` wrap across enabled items (skipping dividers), typing a letter jumps to that item, `⏎`
+    or `␣` activates, and `⎋` closes and returns focus.
 
 ## Interaction
 

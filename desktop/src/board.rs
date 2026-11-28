@@ -447,6 +447,39 @@ pub fn default_selection(board: &Board) -> Option<usize> {
     None
 }
 
+/// Computes the `map::Splice` that inserts a brand-new task block `raw` (single or multi-line)
+/// into the column headed by `col_heading`: immediately after the column's last task card when
+/// it has cards, or under the column heading (preserving clean blank-line separation) when empty.
+pub fn new_task_splice(src: &str, t: &Tree, col_heading: usize, raw: &str) -> Option<map::Splice> {
+    let board = build(t);
+    let col = board.columns.iter().find(|c| c.heading == col_heading)?;
+    let raw_lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
+    if let Some(last) = col.cards.last() {
+        let at = t.nodes[last.node].span.end;
+        return Some(map::Splice { lines: at..at, with: raw_lines, focus: Some(at), moved: None });
+    }
+    let src_lines: Vec<&str> = src.lines().collect();
+    let mut at = t.nodes[col.heading].own.end;
+    let mut with = Vec::with_capacity(raw_lines.len() + 2);
+    let focus;
+    if at < src_lines.len() && src_lines[at].trim().is_empty() {
+        at += 1;
+        focus = at;
+        with.extend(raw_lines);
+        if at < src_lines.len() && !src_lines[at].trim().is_empty() {
+            with.push(String::new());
+        }
+    } else {
+        with.push(String::new());
+        focus = at + 1;
+        with.extend(raw_lines);
+        if at < src_lines.len() {
+            with.push(String::new());
+        }
+    }
+    Some(map::Splice { lines: at..at, with, focus: Some(focus), moved: None })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,5 +556,29 @@ mod tests {
         // Drop Other into Done (which has no direct tasks, only a subheading).
         let into_done = slot_add(&b, &t, other, Slot { parent: SlotParent::Column(1), index: 0 });
         assert!(into_done.is_ok(), "drop task into heading column with subheading: {into_done:?}");
+    }
+
+    #[test]
+    fn new_task_splice_appends_to_populated_and_empty_columns() {
+        let apply = |src: &str, s: &map::Splice| -> String {
+            let mut lines: Vec<String> = src.lines().map(str::to_string).collect();
+            lines.splice(s.lines.clone(), s.with.iter().cloned());
+            lines.join("\n") + "\n"
+        };
+        let src = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] First\n\n## Doing\n\n## Done\n";
+        let (_, t) = doc_and_tree(src);
+        let b = build(&t);
+
+        let s0 = new_task_splice(src, &t, b.columns[0].heading, "- [ ] Second\n  Notes").unwrap();
+        let out0 = apply(src, &s0);
+        assert!(out0.contains("- [ ] First\n- [ ] Second\n  Notes\n\n## Doing"), "populated col:\n{out0}");
+
+        let s1 = new_task_splice(src, &t, b.columns[1].heading, "- [ ] Active").unwrap();
+        let out1 = apply(src, &s1);
+        assert!(out1.contains("## Doing\n\n- [ ] Active\n\n## Done"), "empty middle col:\n{out1}");
+
+        let s2 = new_task_splice(src, &t, b.columns[2].heading, "- [ ] Shipped").unwrap();
+        let out2 = apply(src, &s2);
+        assert!(out2.ends_with("## Done\n\n- [ ] Shipped\n"), "empty tail col:\n{out2}");
     }
 }

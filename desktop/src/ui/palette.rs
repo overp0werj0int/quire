@@ -4,7 +4,7 @@ use crate::roles::Roles;
 use rune::{Color, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::components::{SelectionGlass, dialog_frame, faded_h, kbd, key_hint, label, tag_badge};
+use super::components::{dialog_frame, faded_h, kbd, key_hint, label, tag_badge};
 use super::icons::{LOCK, WARNING};
 use super::layer::Card;
 use super::tokens::{radius, size, space};
@@ -16,8 +16,8 @@ use super::styles::{keys, sans};
 const HEAD_H: f32 = 53.0;
 const FOOT_H: f32 = 35.0;
 const LAYER_BOTTOM: f32 = 20.0;
-const ROW_H: f32 = 36.0;
-const LIST_PAD: f32 = 6.0;
+const ROW_H: f32 = size::PALETTE_ROW;
+const LIST_PAD: f32 = space::PX_6;
 /// Slim edge fade that stays below the 14 pt text inside a 36 pt palette row (9.5 pt bottom room),
 /// so the last whole visible command row keeps full contrast instead of being washed out.
 const PAL_FADE: f32 = 8.0;
@@ -122,11 +122,11 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
                 .key(format!("pal-{i}"))
                 .h(ROW_H)
                 .w_full()
-                .gap(8.0)
-                .px(12.0)
+                .gap(space::GAP_CONTROL)
+                .px(space::PX_12)
                 .center_y()
                 .radius(radius::CONTROL)
-                .fill(Color::TRANSPARENT)
+                .fill(if on { p.act } else { Color::TRANSPARENT })
                 .role("option")
                 .checked(on)
                 .label(row_label)
@@ -140,7 +140,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
                 .on_press_tx(move |s: &mut App, tx| commands::run(s, action.clone(), tx))
                 .children(lock_badge)
                 .children(conflict_badge)
-                .child(rich(t.clone(), spans).font(sans(14.0, 400.0)).color(p.ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
+                .child(rich(t.clone(), spans).font(sans(super::styles::scale::ROW_TITLE, 400.0)).color(p.ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
                 // The note's folder, or the command's key cap (`components::kbd`, `SCROLLFADE`).
                 .children((!it.sub.is_empty()).then(|| {
                     if cmds {
@@ -152,12 +152,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
         );
     }
     if d.items.is_empty() {
-        list = list.child(label("Nothing matches.", sans(13.0, 400.0), p.mute).py(14.0).px(12.0));
-    } else if d.idx < d.items.len() {
-        let pal_w = (v.vw - space::DIALOG_MARGIN_BOTH).min(size::DIALOG_W_PALETTE);
-        let row_w = (pal_w - 2.0 * LIST_PAD).max(60.0);
-        let row_rect = [LIST_PAD, LIST_PAD + d.idx as f32 * ROW_H, row_w, ROW_H];
-        list = SelectionGlass::list_row("pal", p, &roles, row_rect).mount(list);
+        list = list.child(label("Nothing matches.", sans(13.0, 400.0), p.mute).py(14.0).px(space::PX_12));
     }
     // The list is at most 392 tall, and less in a short window, snapped to whole rows so no
     // command row is sliced in half across the bottom scrollport edge on open.

@@ -241,7 +241,8 @@ def components():
         [("Panel", "padding 4 (PX_4), gap 1 (GAP_MICRO), radius 8 (FIELD), popup_frame (Elevation::Popup)"), ("Width", "at least 196 to 228 by menu, measured to fit icon + label + keycap badge"),
          ("Row", "30 tall (MENU_ROW), padding 8 (PX_8), gap 8 (GAP_CONTROL), radius 6 (CONTROL)"),
          ("Icon", "14 pt Phosphor Regular, Zone::Chrome.icon_rest (error_ink on destructive)"),
-         ("Text & keycap", "panel family 12 (nav), ink (error_ink on destructive); shortcuts use compact <kbd> badges (16 pt min gap)"),
+         ("Text & keycap", "panel family 12.5 (nav(scale::CONTROL)), ink (error_ink on destructive); shortcuts use compact <kbd> badges (16 pt min gap)"),
+         ("Highlight", "regular flat p.hover highlight shared by pointer and keyboard focus_highlight (never SelectionGlass)"),
          ("Grouping", "1 pt hairline dividers (4 pt vertical padding, 6 pt horizontal inset) group create, edit, convert, lock, clipboard, move, and destructive actions"),
          ("Disabled", "38% opacity (state::DISABLED_CONTENT), non-focusable"),
          ("Keys", "↑/↓ move and wrap (skipping dividers); letter jumps; ⏎ or ␣ picks; ⎋ closes and returns focus"), ("Place", "at the pointer, kept 8 inside the window")]))
@@ -282,7 +283,7 @@ def components():
     c.append(comp("palette", "Command palette and quick switcher", "ui/palette.rs",
         '<span class="q-dialog q-palette"><span class="q-pin">Search notes…</span><span class="q-prow is-current">Field notes<em>Journal</em></span>'
         '<span class="q-prow">Reading list</span><span class="q-pfoot"><span class="q-kbd q-kbd-c">↑ ↓</span> move <span class="q-kbd q-kbd-c">⏎</span> open <span class="q-kbd q-kbd-c">⎋</span> close</span></span>',
-        [("Frame", "600 wide at most, radius 12 (DIALOG), dialog_frame (Elevation::Dialog)"), ("Field", "Instrument Sans 15, padding 18"), ("Row", "Instrument Sans 14, list padding 6, row padding 12, radius 6 (CONTROL)"),
+        [("Frame", "600 wide at most, radius 12 (DIALOG), dialog_frame (Elevation::Dialog)"), ("Field", "Instrument Sans 15, padding 18"), ("Row", "36 tall (PALETTE_ROW), Instrument Sans 14 (ROW_TITLE), list padding 6 (PX_6), row padding 12 (PX_12), radius 6 (CONTROL), flat p.act highlight (never SelectionGlass)"),
          ("Footer", "compact key caps with their words"), ("Keys", "Up and Down move; Enter opens or runs; Backspace on an empty command search goes back to notes; Esc clears non-empty query then closes"),
          ("Key column", "the command's first chord")]))
     c.append(comp("titlebar", "Title bar", "ui/titlebar.rs",
@@ -337,6 +338,7 @@ RULES = [
     ("Contrast is computed", "An accent is moved toward white or black until it reaches 3:1 on the page. Text on the accent is whichever of white or black reads better."),
     ("Pixel grid", "Chrome sizes round to device pixels (theme::px); page line boxes round to whole points (page::r)."),
     ("Layers", "Light layers (menus, drawers, layout picker) sit without a full-window modal scrim (drawers dim the page under the title bar). Heavy layers (palette, Settings, lock, trash, help, edit sheet, lightbox) sit on a full-window scrim. Every open layer traps Tab, closes on Esc or a click outside, and returns focus on close."),
+    ("Regular highlight in menus & settings", "Context menus, Command Palette, Keyboard Help, and Settings always use regular flat highlights (p.hover, p.act, or p.soft + 1.5 pt p.acc border on choice cards) — never SelectionGlass or glass focus rings. SelectionGlass is reserved for spatial views (Map, Board, Layout Picker). Standard list/menu rows share 12.5 pt type (scale::CONTROL), 8 pt horizontal padding, 8 pt inner gap, and 6 pt radius (30 pt height in menus & Settings nav; 36 pt PALETTE_ROW in Command Palette)."),
     ("Focus ring", "Named rings in ui/tokens.rs (FocusRing): Standard (2 wide, 3 out, ink) on controls Tab reaches, Tight (2 wide, 1 out, ink) in find bars, Input (1.5 wide, 1 inside, readable faint) on text inputs, and Inset (2 wide, 2 inside, ink) inside bordered inputs. Selected items wear the accent, so focus and selection never look alike."),
     ("One Tab stop per list", "Tab enters a list at its current row and leaves on the next Tab. Arrows move inside. F6 and Shift+F6 move between panes."),
     ("Esc", "Closes the nearest thing: a notice, then find, then an inline field, then the layer (clearing a non-empty query first in the palette and help search). In Source it then returns to Preview."),

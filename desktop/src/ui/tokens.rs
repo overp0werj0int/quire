@@ -84,8 +84,10 @@ pub mod size {
     /// Dialog buttons and single-line dialog inputs.
     pub const CONTROL_DIALOG: f32 = 32.0;
 
-    /// Menu row height.
+    /// Menu and settings navigation row height.
     pub const MENU_ROW: f32 = 30.0;
+    /// Command palette / quick switcher row height.
+    pub const PALETTE_ROW: f32 = 36.0;
     /// Window title bar height.
     pub const TITLEBAR_H: f32 = 40.0;
     /// Shared left/right panel footer height (`CONTROL_PANEL` + 6 pt top/bottom pad + 1 pt border).
@@ -535,5 +537,16 @@ mod tests {
         assert!(!lock.contains("text_input("), "lock.rs must not hand-roll raw text_input");
         let welcome = std::fs::read_to_string(ui_dir.join("welcome.rs")).unwrap();
         assert!(welcome.contains("input_frame("), "welcome.rs must use components::input_frame");
+    }
+
+    /// Guardrail: menus, Settings, Command Palette, and Keyboard Help use regular flat highlight
+    /// (`p.hover` / `p.act` / `p.soft` + `p.acc` border), never `SelectionGlass`.
+    #[test]
+    fn no_selection_glass_in_menus_settings_palette_or_help() {
+        let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        for rel in ["settings.rs", "settings_sync.rs", "palette.rs", "reader.rs", "menu.rs"] {
+            let src = std::fs::read_to_string(ui_dir.join(rel)).unwrap();
+            assert!(!src.contains("SelectionGlass"), "{rel} must use regular flat highlight, not SelectionGlass");
+        }
     }
 }

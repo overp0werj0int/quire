@@ -444,7 +444,17 @@ pub(super) fn help_sheet(v: V) -> Card {
                     shown.push(lbl);
                 }
             }
-            let mut line = row().key(format!("r-{i}")).min_h(ROW_H).py(2.0).w_full().center_y().mx(-6.0).px(6.0).radius(6.0).child(keys).child(text(r.what.to_string()).font(sans(12.5, 400.0)).color(c.text));
+            let mut line = row()
+                .key(format!("r-{i}"))
+                .min_h(ROW_H)
+                .py(space::PX_2)
+                .w_full()
+                .center_y()
+                .mx(-space::PX_8)
+                .px(space::PX_8)
+                .radius(radius::CONTROL)
+                .child(keys)
+                .child(text(r.what.to_string()).font(styles::control()).color(c.text));
             if v.s.help_row_runnable(help_mode, r) {
                 let at = n;
                 n += 1;
