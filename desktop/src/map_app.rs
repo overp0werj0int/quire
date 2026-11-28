@@ -1039,6 +1039,19 @@ impl App {
         self.map_select(ROOT, tx);
     }
 
+    /// `PageDown` / `PageUp` on the map canvas: smoothly glides the camera vertically by one page.
+    pub fn map_page(&mut self, down: bool, tx: &mut Tx) {
+        if self.mode != Mode::Map || self.active.is_none() || self.active_locked() {
+            return;
+        }
+        let h = self.map.size.get()[1];
+        let step = if h > 0.0 { crate::reader::page_step(self.b(), h) } else { 400.0 };
+        let base = self.map.glide.as_ref().map_or_else(|| self.map_camera(), |g| g.to);
+        let dy = if down { -step } else { step };
+        self.map_glide(([base.0[0], base.0[1] + dy], base.1), tx);
+        tx.live_only();
+    }
+
     /// Shifts the camera pan so node `anchor` stays at its pre-change screen position `(old_p)`,
     /// runs a shifted relayout glide around it, and when `reveal_clipped` is true (keyboard
     /// expand/collapse-all), reveals the anchor if it sits clipped outside the free viewport (MAP-043).

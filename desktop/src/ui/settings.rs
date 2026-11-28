@@ -587,6 +587,7 @@ fn keys(v: V) -> El {
                     || title_hit
                     || a.name.to_lowercase().contains(&q)
                     || a.id.to_lowercase().contains(&q)
+                    || km.chords(a.id).iter().any(|c| c.to_lowercase().contains(&q))
                     || km.display_labels(a.id).iter().any(|l| l.to_lowercase().contains(&q))
             })
             .collect();
@@ -698,7 +699,7 @@ fn keys(v: V) -> El {
             q.is_empty()
                 || sb_title_hit
                 || name.to_lowercase().contains(&q)
-                || chords.iter().any(|ch| keymap::label_of(ch).to_lowercase().contains(&q))
+                || chords.iter().any(|ch| ch.to_lowercase().contains(&q) || keymap::label_of(ch).to_lowercase().contains(&q))
         })
         .map(|(i, &(name, chords))| (i, name, chords))
         .collect();

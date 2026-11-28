@@ -342,7 +342,7 @@ pub fn preview(v: V) -> El {
         .virtual_rows(
             doc.blocks.len(),
             estimate,
-            move |_: &App, i| Cow::Owned(doc.blocks.get(i).map_or_else(String::new, crate::reader::block_key)),
+            move |s: &App, i| Cow::Owned(doc.blocks.get(i).map_or_else(String::new, |bl| s.block_key(bl))),
             move |s: &App, i| {
                 let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None };
                 let doc = rows.clone();
@@ -352,7 +352,7 @@ pub fn preview(v: V) -> El {
                 }
                 let fold = folds.heads.get(&i).copied();
                 let gap = gaps.get(i).copied().unwrap_or(0.0);
-                let key = crate::reader::block_key(bl);
+                let key = s.block_key(bl);
                 rune::memo(key.clone(), version, || {
                     let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true };
                     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
@@ -373,6 +373,7 @@ pub fn preview(v: V) -> El {
                         .children((!v.s.active_locked()).then(|| cx.edit_mark(bl, in_margin)));
                     el().w_full()
                         .pt(gap)
+                        .fold_glide(super::tokens::motion::layout_glide_spring())
                         .child(band)
                         .on_layout_tx(move |s: &mut App, rect, tx| {
                             s.row_laid_out(&key, [rect[0] + col_geom.gutter, rect[1], col_geom.width, rect[3]], tx)

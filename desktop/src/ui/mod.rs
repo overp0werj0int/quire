@@ -205,10 +205,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let (w, gap, c) = focus_ring(p);
     cx.focus_ring(w, gap, c);
     cx.focus_glass();
-    // Tooltips in the panel family, so a name and its key read as one line (KT). The system
-    // look otherwise, which on macOS replaces AppKit's own tooltips with Rune's.
-    // Wide enough that a long note name shows whole in two or three lines (C7).
-    cx.help_look(rune::HelpLook::system(dark).font(styles::tooltip()).max_width(Some(components::TIP_WRAP)));
+    // Tooltips share the floating pill surface (`components::tooltip_look`), in the panel family,
+    // wide enough that a long note name shows whole in two or three lines (C7).
+    cx.help_look(components::tooltip_look(p));
 
     let focus = v.focus();
     let win_bg = if v.is_vault() && !focus { p.side } else { p.bg };
@@ -346,7 +345,7 @@ fn map_page(s: &App, outline_shown: bool) {
     map.lines = doc.line_count;
     map.set_starts(note, &doc.blocks);
     let b = s.settings().size as f32;
-    let keys = || doc.blocks.iter().map(crate::reader::block_key).collect();
+    let keys = || doc.blocks.iter().map(|bl| s.block_key(bl)).collect();
     let gaps = || crate::page::gaps(b, &doc.blocks);
     map.set_rows(note, b, keys, gaps, crate::page::row_estimate(b));
 }

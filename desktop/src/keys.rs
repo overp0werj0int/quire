@@ -7,12 +7,8 @@ use crate::focus::Pane;
 use crate::keymap::Ctx;
 use crate::layer::{Kind, Layer};
 
-pub fn is_mac() -> bool {
-    cfg!(target_os = "macos")
-}
-
 pub fn mod_click() -> String {
-    format!("{}-click", if is_mac() { "⌘" } else { "Ctrl" })
+    crate::keymap::label_of("Ctrl+click")
 }
 
 /// The window's shortcuts (`AppSpec::on_key`). Keys reach this when the focused control
@@ -121,7 +117,13 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
             {
                 continue;
             }
-            if *ctx == Ctx::Board && s.active_locked() && a.id != "board.help" {
+            if *ctx == Ctx::Board
+                && s.active_locked()
+                && !matches!(
+                    a.id,
+                    "board.toggle-sidebar" | "board.toggle-outline" | "board.help" | "board.read-from-disk" | "board.mode-preview" | "board.mode-map" | "board.settings"
+                )
+            {
                 continue;
             }
             // From Find or another text field, Reader/Map/Board single-key shortcuts stay quiet so typing
@@ -209,7 +211,9 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.close_layer(tx);
             return true;
         }
-        if ev.mods == rune::Mods::default() {
+        let plain = ev.mods == rune::Mods::default();
+        let shift_only = ev.mods == rune::Mods { shift: true, ..Default::default() };
+        if plain {
             match &ev.key {
                 rune::Key::Function(2) => {
                     s.sheet_enter_edit(tx);
@@ -223,8 +227,22 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     s.board_toggle_task(card.node, tx);
                     return true;
                 }
+                rune::Key::Text(t) if t == "j" => {
+                    return s.scroll_sheet(rune::Key::Down, true, tx);
+                }
+                rune::Key::Text(t) if t == "k" => {
+                    return s.scroll_sheet(rune::Key::Up, true, tx);
+                }
+                rune::Key::Text(t) if t == " " => {
+                    return s.scroll_sheet(rune::Key::PageDown, true, tx);
+                }
+                rune::Key::Up | rune::Key::Down | rune::Key::PageUp | rune::Key::PageDown | rune::Key::Home | rune::Key::End => {
+                    return s.scroll_sheet(ev.key.clone(), true, tx);
+                }
                 _ => {}
             }
+        } else if shift_only && matches!(&ev.key, rune::Key::Text(t) if t == " ") {
+            return s.scroll_sheet(rune::Key::PageUp, true, tx);
         }
         return false;
     }
@@ -291,14 +309,20 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
         run(s, tx);
         return true;
     }
-    // The edit sheet swallows every other key (SHEET-014), except plain paging/jump keys so
-    // Rune's `page_scroll` scrolls `sheet-scroll` / `card-sheet-preview` cleanly.
+    // The edit sheet swallows every other key (SHEET-014), except plain paging/jump keys which
+    // glide `sheet-scroll` / `card-sheet-preview` smoothly.
     let page_key = matches!(ev.key, rune::Key::PageUp | rune::Key::PageDown | rune::Key::Home | rune::Key::End)
         && !ev.mods.ctrl
         && !ev.mods.cmd
         && !ev.mods.alt
         && !ev.mods.logo;
-    kind == Kind::Sheet && !page_key
+    if kind == Kind::Sheet && page_key {
+        if s.scroll_sheet(ev.key.clone(), true, tx) {
+            return true;
+        }
+        return false;
+    }
+    kind == Kind::Sheet
 }
 
 /// A heavy layer's own contexts, and the window's it takes: help and the edit sheet take
@@ -346,22 +370,22 @@ pub fn handler(id: &str) -> Option<Run> {
         "app.command-palette" => |s, tx| s.open_palette(PalMode::Commands, tx),
         "app.quick-switcher" => |s, tx| s.quick_open(tx),
         "app.search-notes" => |s, tx| s.open_search(tx),
-        "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" => |s, tx| s.toggle_left(tx),
-        "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" => |s, tx| s.toggle_right(tx),
+        "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" | "board.toggle-sidebar" => |s, tx| s.toggle_left(tx),
+        "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" | "board.toggle-outline" => |s, tx| s.toggle_right(tx),
         "app.mode-source" => |s, tx| s.show_mode(Mode::Source, tx),
-        "app.mode-preview" | "reader.mode-preview" | "map.mode-preview" => |s, tx| s.show_mode(Mode::Preview, tx),
-        "app.mode-map" | "reader.mode-map" | "map.mode-map" => |s, tx| s.show_mode(Mode::Map, tx),
+        "app.mode-preview" | "reader.mode-preview" | "map.mode-preview" | "board.mode-preview" => |s, tx| s.show_mode(Mode::Preview, tx),
+        "app.mode-map" | "reader.mode-map" | "map.mode-map" | "board.mode-map" => |s, tx| s.show_mode(Mode::Map, tx),
         "app.mode-board" => |s, tx| s.toggle_board(tx),
-        "app.settings" | "reader.settings" | "map.settings" => |s, tx| s.toggle_settings(tx),
-        "app.focus-mode" | "reader.focus-mode" | "map.focus-mode" => |s, tx| s.toggle_focus(tx),
+        "app.settings" | "reader.settings" | "map.settings" | "board.settings" => |s, tx| s.toggle_settings(tx),
+        "app.focus-mode" | "reader.focus-mode" | "map.focus-mode" | "board.focus-mode" => |s, tx| s.toggle_focus(tx),
         "app.new-note" => |s, tx| s.new_note(None, tx),
         // macOS quits from its app menu.
         "app.quit" if !cfg!(target_os = "macos") => |s, tx| s.quit(tx),
-        "app.insert-image" | "reader.insert-image" | "map.insert-image" => |s, tx| s.pick_image(tx),
-        "app.save" | "reader.save" | "map.save" => |s, tx| s.save_now(tx),
+        "app.insert-image" | "reader.insert-image" | "map.insert-image" | "board.insert-image" => |s, tx| s.pick_image(tx),
+        "app.save" | "reader.save" | "map.save" | "board.save" => |s, tx| s.save_now(tx),
         "app.close-tab" => close_tab,
         "app.reopen-tab" => |s, tx| s.reopen_tab(tx),
-        "app.read-from-disk" | "reader.read-from-disk" | "map.read-from-disk" => |s, _| s.read_from_disk(),
+        "app.read-from-disk" | "reader.read-from-disk" | "map.read-from-disk" | "board.read-from-disk" => |s, _| s.read_from_disk(),
         "app.zoom-in" => |s, tx| {
             if s.mode == Mode::Map {
                 s.map_zoom_step(1.25, tx);
@@ -426,7 +450,7 @@ pub fn handler(id: &str) -> Option<Run> {
         "find.select-all" => |s, tx| s.open_find(tx),
         "reader.copy-selection" => |s, tx| s.copy_selection(tx),
         "reader.copy-block-under-pointer" => |s, tx| s.copy_block_here(tx),
-        "reader.copy-all" | "map.copy-all" => |s, tx| s.copy_all(tx),
+        "reader.copy-all" | "map.copy-all" | "board.copy-all" => |s, tx| s.copy_all(tx),
         "reader.edit-block" => |s, tx| s.open_sheet(crate::sheet::Scope::Block, tx),
         "reader.edit-section" => |s, tx| s.open_sheet(crate::sheet::Scope::Section, tx),
         "reader.undo" => |s, tx| s.reader_undo(false, tx),
@@ -474,6 +498,8 @@ pub fn handler(id: &str) -> Option<Run> {
         "map.up" => |s, tx| s.map_arrow(Arrow::Up, tx),
         "map.down" => |s, tx| s.map_arrow(Arrow::Down, tx),
         "map.root" => |s, tx| s.map_root(tx),
+        "map.page-down" => |s, tx| s.map_page(true, tx),
+        "map.page-up" => |s, tx| s.map_page(false, tx),
         "map.toggle-fold" => |s, tx| s.map_toggle_selected(false, tx),
         "map.toggle-fold-recursive" => |s, tx| s.map_toggle_selected(true, tx),
         "map.expand-all" => |s, tx| s.map_expand_all(tx),
@@ -523,6 +549,9 @@ pub fn handler(id: &str) -> Option<Run> {
         "board.up" => |s, tx| s.board_move_sel_v(-1, tx),
         "board.down" => |s, tx| s.board_move_sel_v(1, tx),
         "board.home" => |s, tx| s.board_home(tx),
+        "board.end" => |s, tx| s.board_end(tx),
+        "board.page-down" => |s, tx| s.board_page(true, tx),
+        "board.page-up" => |s, tx| s.board_page(false, tx),
         "board.move-up" => |s, tx| s.board_move_card_v(-1, tx),
         "board.move-down" => |s, tx| s.board_move_card_v(1, tx),
         "board.move-left" => |s, tx| s.board_move_h(-1, tx),

@@ -187,7 +187,7 @@ def components():
         [("Size", "Panel 28 × 28 (icon 14), Bar 24 × 24 (icon 14), Mini 24 × 24 (icon 12), Toolbar 28 × 28 (icon 16)"), ("Radius", "6 (CONTROL); Mini 4 (INNER)"),
          ("Icon ink", "Zone::icon_rest (>= 3.2:1 contrast), ink under the pointer"),
          ("Hover", "zone hover fill"), ("On (toggle)", "hover fill, 1 line border, ink icon; role switch or radio"), ("Disabled", "icon at 38% (state::DISABLED_CONTENT), no hover, no button role"),
-         ("Tooltip", "'Name (Key)', the action's first chord"), ("Keys", "role button by default; Tab stop with .focus_stop()")]))
+         ("Tooltip", "Plain action name on the pill surface (no keycaps)"), ("Keys", "role button by default; Tab stop with .focus_stop()")]))
     c.append(comp("bar.mini", "Mini-bar and mini button", "ui/components/mini_bar.rs",
         f'<span class="q-minibar"><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini is-hover">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>',
         [("Bar", "28 tall, padding 2 (PAD_TRACK), gap 1 (GAP_MICRO), radius 6 (CONTROL)"), ("Button", "24 × 24, radius 4 (INNER), icon 12"), ("Surface", "page colour at 94%, 1 line border, Elevation::Toolbar"),
@@ -196,11 +196,11 @@ def components():
     c.append(comp("card.mini", "Mini-card", "ui/components/mini_card.rs MiniCard",
         f'<span class="q-dialog" style="position:relative;gap:8px"><span class="q-dtitle" style="font-size:13px">Card header<span class="q-minibar" style="float:right"><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span></span>'
         '<span class="q-dtext">Borderless body (hovering content keeps mini-bar hidden).</span>'
-        '<span class="q-pfoot"><span class="q-kbd q-kbd-c">Esc</span> closes</span></span>',
+        '<span class="q-pfoot"><span class="q-kbd q-kbd-c">⎋</span> closes</span></span>',
         [("Frame", "dialog_frame (radius 12 DIALOG, Elevation::Dialog); borderless header, body, footer"),
          ("Hover areas", "Whole header AND whole footer share one hover_group_shared; body is excluded so reading/typing stays quiet"),
          ("Actions", "Single top-right mini_bar revealed on motion::zen_spring() (pinned visible while discard is armed or on error/conflict)"),
-         ("Buttons", "All actions are icon-only mini_buttons (24 × 24, 12 pt icon, 'Action · Key' tooltip); no text Buttons, no standalone close ×"),
+         ("Buttons", "All actions are icon-only mini_buttons (24 × 24, 12 pt icon, plain action tooltip); no text Buttons, no standalone close ×"),
          ("Order", "× (Close / Cancel / Discard) is always the rightmost icon (e.g. [✓] [×], [✎] [×], [←] [→] [↗] [✎] [×])"),
          ("Used by", "Edit sheet, Kanban card preview/edit mini-window, Map image lightbox")]))
     c.append(comp("switch", "Switch", "ui/components/switch.rs switch",
@@ -212,10 +212,19 @@ def components():
         [("Track", "side colour, padding 2 (PAD_TRACK), gap 2, radius 8 (FIELD)"), ("Segment", "28 tall (CONTROL_PANEL) inside 32 track, padding 12 (8 when Settings stacks), radius 6 (CONTROL); pill_group uses 24 (CONTROL_BAR)"),
          ("Chosen", "page colour, ink, Elevation::Segment"), ("Others", "no fill, mute"), ("Text", "Instrument Sans 12.5; panel family 12 for literal names"),
          ("Keys", "one Tab stop on the chosen one; arrows move and choose; role radiogroup")]))
-    c.append(comp("kbd", "Key cap", "ui/components/kbd.rs kbd",
-        '<span class="q-kbd">Ctrl+K</span><span class="q-kbd q-kbd-c">Esc</span>',
-        [("Full", "panel family 11, line 14, padding 6 by 2"), ("Compact", "panel family 10, line 12, padding 4 by 2"), ("Radius", "4 (INNER)"),
-         ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"), ("Used in", "help, Settings, palette, sidebar rows; menus print the key unboxed at 11")]))
+    c.append(comp("kbd", "Key cap", "ui/components/kbd.rs kbd; ui/icons.rs keycap_icon; keymap.rs label_of",
+        '<span class="q-kbd">⌃ ⇧ K</span><span class="q-kbd">⌥ ↑</span><span class="q-kbd">⌃ ⏎</span><span class="q-kbd q-kbd-c">⎋</span><span class="q-kbd q-kbd-c">⌦</span>',
+        [("Full", "panel family 11, line 14, 12 pt Phosphor icons, 4 pt inner gap, padding 6 by 2"),
+         ("Compact", "panel family 10, line 12, 11 pt Phosphor icons, 3 pt inner gap, padding 4 by 2"), ("Radius", "4 (INNER)"),
+         ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
+         ("Phosphor icons", "Modifiers and special keys render as Phosphor Regular SVG icons sized to match the badge font cap-height (no '+'): ⌃ control (⌘ command on macOS), ⌥ option, ⇧ arrow-fat-up, ⏎ arrow-elbow-down-left, ⇥ arrow-line-right, ⎋ esc, ␣ space, ⌫ backspace, ⌦ delete, ↑↓←→ arrows, ↖↘ home/end, ⇞⇟ PgUp/PgDn"),
+         ("Used in", "Menus (compact), Help, Settings → Shortcuts, command palette, sidebar search results, edit/card footers")]))
+    c.append(comp("tooltip", "Tooltip", "ui/components/tooltip.rs tooltip_look",
+        '<span class="q-tooltip">Find in note</span><span class="q-tooltip">Show preview</span><span class="q-tooltip">Reveal folder in sidebar</span>',
+        [("Surface", "floating pill surface: page colour at 94%, 1 pt p.line border, Elevation::Toolbar"),
+         ("Shape and padding", "radius 6 (CONTROL), padding 8 by 4, max width 360 (TIP_WRAP)"),
+         ("Text", "panel family 11.5 (styles::tooltip), p.ink"),
+         ("Content", "plain action name or full truncated label text with no keycaps; shortcuts live in menus, Help, Settings → Shortcuts, and Palette")]))
     c.append(comp("input", "Text input", "ui/components/input.rs",
         '<span class="q-input" style="width:160px">Password</span><span class="q-input is-focus" style="width:160px">Focused</span>'
         '<span class="q-input q-search" style="width:140px">Search notes</span>',
@@ -223,11 +232,19 @@ def components():
          ("Focus", "FocusRing::Input (1.5 wide, 1 inside, readable faint)"), ("Placeholder", "panel faint, at least 4.5:1"), ("Selection", "sel"),
          ("Keys", "Enter submits; Esc clears a non-empty field before closing the layer (IX-03)")]))
     c.append(comp("menu", "Menu", "ui/menu.rs list",
-        '<span class="q-menu"><span class="q-mrow">Rename<em>F2</em></span><span class="q-mrow is-hover">Move to folder…</span>'
-        '<span class="q-mrow is-off">Paste</span><span class="q-mrow">Delete<em>Del</em></span></span>',
-        [("Panel", "padding 5, radius 8 (FIELD), popup_frame (Elevation::Popup)"), ("Width", "at least 180 to 228 by menu, grows to its longest row"),
-         ("Row", "30 tall (MENU_ROW), padding 10, gap 14, radius 6 (CONTROL)"), ("Text", "panel family 12, ink; the key 11, mute, unboxed"), ("Disabled", "mute ink, no highlight"),
-         ("Keys", "Up and Down move and wrap; a letter jumps; Enter or Space picks; Esc closes and gives focus back"), ("Place", "at the pointer, kept 8 inside the window")]))
+        f'<span class="q-menu"><span class="q-mrow"><i class="q-mic">{G14}</i>Rename<span class="q-kbd q-kbd-c q-mkbd">F2</span></span>'
+        f'<span class="q-mrow is-hover"><i class="q-mic">{G14}</i>Move to folder…</span>'
+        f'<span class="q-msep"></span>'
+        f'<span class="q-mrow is-off"><i class="q-mic">{G14}</i>Cut<span class="q-kbd q-kbd-c q-mkbd">⌃ X</span></span>'
+        f'<span class="q-msep"></span>'
+        f'<span class="q-mrow is-err"><i class="q-mic">{G14}</i>Delete<span class="q-kbd q-kbd-c q-mkbd">⌦</span></span></span>',
+        [("Panel", "padding 4 (PX_4), gap 1 (GAP_MICRO), radius 8 (FIELD), popup_frame (Elevation::Popup)"), ("Width", "at least 196 to 228 by menu, measured to fit icon + label + keycap badge"),
+         ("Row", "30 tall (MENU_ROW), padding 8 (PX_8), gap 8 (GAP_CONTROL), radius 6 (CONTROL)"),
+         ("Icon", "14 pt Phosphor Regular, Zone::Chrome.icon_rest (error_ink on destructive)"),
+         ("Text & keycap", "panel family 12 (nav), ink (error_ink on destructive); shortcuts use compact <kbd> badges (16 pt min gap)"),
+         ("Grouping", "1 pt hairline dividers (4 pt vertical padding, 6 pt horizontal inset) group create, edit, convert, lock, clipboard, move, and destructive actions"),
+         ("Disabled", "38% opacity (state::DISABLED_CONTENT), non-focusable"),
+         ("Keys", "↑/↓ move and wrap (skipping dividers); letter jumps; ⏎ or ␣ picks; ⎋ closes and returns focus"), ("Place", "at the pointer, kept 8 inside the window")]))
     c.append(comp("side.rows", "Sidebar rows", "ui/sidebar/parts.rs; ui/sidebar/tree.rs",
         '<span class="q-panel" style="width:220px"><span class="q-slabel">Open<b>2</b></span>'
         '<span class="q-row q-tab is-current"><span>Field notes<small>Journal</small></span></span>'
@@ -264,7 +281,7 @@ def components():
          ("Keys", "Tab stays inside; the window's shortcuts work only over Settings and the lock dialog")]))
     c.append(comp("palette", "Command palette and quick switcher", "ui/palette.rs",
         '<span class="q-dialog q-palette"><span class="q-pin">Search notes…</span><span class="q-prow is-current">Field notes<em>Journal</em></span>'
-        '<span class="q-prow">Reading list</span><span class="q-pfoot"><span class="q-kbd q-kbd-c">↑↓</span> move <span class="q-kbd q-kbd-c">↵</span> open <span class="q-kbd q-kbd-c">Esc</span> close</span></span>',
+        '<span class="q-prow">Reading list</span><span class="q-pfoot"><span class="q-kbd q-kbd-c">↑ ↓</span> move <span class="q-kbd q-kbd-c">⏎</span> open <span class="q-kbd q-kbd-c">⎋</span> close</span></span>',
         [("Frame", "600 wide at most, radius 12 (DIALOG), dialog_frame (Elevation::Dialog)"), ("Field", "Instrument Sans 15, padding 18"), ("Row", "Instrument Sans 14, list padding 6, row padding 12, radius 6 (CONTROL)"),
          ("Footer", "compact key caps with their words"), ("Keys", "Up and Down move; Enter opens or runs; Backspace on an empty command search goes back to notes; Esc clears non-empty query then closes"),
          ("Key column", "the command's first chord")]))
@@ -323,7 +340,7 @@ RULES = [
     ("Focus ring", "Named rings in ui/tokens.rs (FocusRing): Standard (2 wide, 3 out, ink) on controls Tab reaches, Tight (2 wide, 1 out, ink) in find bars, Input (1.5 wide, 1 inside, readable faint) on text inputs, and Inset (2 wide, 2 inside, ink) inside bordered inputs. Selected items wear the accent, so focus and selection never look alike."),
     ("One Tab stop per list", "Tab enters a list at its current row and leaves on the next Tab. Arrows move inside. F6 and Shift+F6 move between panes."),
     ("Esc", "Closes the nearest thing: a notice, then find, then an inline field, then the layer (clearing a non-empty query first in the palette and help search). In Source it then returns to Preview."),
-    ("Keys shown to the user", "Written 'Ctrl+Shift+K', modifiers in the order Ctrl, Alt, Shift. A tooltip reads 'Name (Key)'. Help lists every chord; tooltips and the palette show the first."),
+    ("Keys shown to the user", "Keycaps render modifiers and special keys as Phosphor Regular SVG icons inside outline <kbd> badges (11 pt compact, 12 pt full, no '+'): ⌃ ⇧ K (⌘ ⇧ K on macOS), ⌥ ↑, ⎋, ⏎, ⌦. Modifiers order ⌃ ⌥ ⇧. Tooltips use the floating pill surface and show plain action names with no keycaps. Help and Settings search match both symbols and English key names."),
     ("Pointer targets", "At least 24 × 24 (TARGETS24)."),
     ("Reduced motion", "Every transition becomes a jump (PAGE-84)."),
     ("Words", "Quire says 'note', never 'document'. Sentence case."),
@@ -365,13 +382,15 @@ table{border-collapse:collapse;font-size:12.5px}th,td{text-align:left;vertical-a
 .q-seg{display:inline-flex;gap:var(--q-sp-track);padding:var(--q-sp-track);border-radius:var(--q-r-field);background:var(--q-side)}
 .q-seg span{display:inline-flex;align-items:center;height:var(--q-h-seg);padding:0 var(--q-sp-button-x);border-radius:var(--q-r-control);font-size:var(--q-fs-control);color:var(--q-mute)}
 .q-seg .is-on{background:var(--q-bg);color:var(--q-ink);box-shadow:var(--q-sh-seg)}.q-modes span{height:22px;padding:0 9px;font-size:11.5px}
-.q-kbd{display:inline-flex;align-items:center;padding:2px 6px;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:11px/14px var(--q-font-panel);color:var(--q-ink2)}
-.q-kbd-c{font-size:10px;line-height:12px;padding:2px 4px}
+.q-kbd{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:11px/14px var(--q-font-panel);color:var(--q-ink2)}
+.q-kbd-c{font-size:10px;line-height:12px;gap:3px;padding:2px 4px}
+.q-tooltip{display:inline-flex;align-items:center;padding:4px 8px;border-radius:var(--q-r-control);border:1px solid var(--q-line);background:color-mix(in srgb,var(--q-bg) 94%,transparent);box-shadow:var(--q-sh-toolbar);font:11.5px/15px var(--q-font-panel);color:var(--q-ink)}
 .q-input{display:inline-flex;align-items:center;height:var(--q-h-control-dialog);padding:0 var(--q-sp-input-x);border-radius:var(--q-r-field);border:1px solid var(--q-line);background:var(--q-bg);color:var(--q-mute);font:var(--q-fs-body) var(--q-font-ui)}
 .q-input.is-focus{outline:1.5px solid var(--q-mute);outline-offset:-2.5px}.q-search{height:var(--q-h-control-panel);border-radius:var(--q-r-control);background:var(--q-side);border-color:transparent;font-size:12.5px}.q-bare{border:0;height:24px;padding:0 6px}
-.q-menu{display:inline-flex;flex-direction:column;min-width:200px;padding:5px;border-radius:var(--q-r-field);background:var(--q-bg);border:1px solid var(--q-line);box-shadow:var(--q-sh-popup)}
-.q-mrow{display:flex;align-items:center;gap:14px;height:var(--q-h-menu-row);padding:0 var(--q-sp-input-x);border-radius:var(--q-r-control);font:var(--q-fs-nav) var(--q-font-panel);color:var(--q-ink)}
-.q-mrow em{margin-left:auto;font-style:normal;font-size:11px;color:var(--q-mute)}.q-mrow.is-hover{background:var(--q-hover)}.q-mrow.is-off{color:var(--q-mute)}
+.q-menu{display:inline-flex;flex-direction:column;gap:1px;min-width:208px;padding:4px;border-radius:var(--q-r-field);background:var(--q-bg);border:1px solid var(--q-line);box-shadow:var(--q-sh-popup)}
+.q-mrow{display:flex;align-items:center;gap:8px;height:var(--q-h-menu-row);padding:0 8px;border-radius:var(--q-r-control);font:var(--q-fs-nav) var(--q-font-panel);color:var(--q-ink)}
+.q-mic{display:inline-flex;align-items:center;color:var(--q-mute)}.q-mkbd{margin-left:auto}.q-msep{height:1px;background:var(--q-line);margin:4px 6px}
+.q-mrow.is-hover{background:var(--q-hover)}.q-mrow.is-off{opacity:.38}.q-mrow.is-err,.q-mrow.is-err .q-mic{color:var(--q-err)}
 .q-panel{display:inline-flex;flex-direction:column;gap:var(--q-sp-micro);padding:8px 0;background:var(--q-side);border-radius:6px}
 .q-row{display:flex;align-items:center;height:var(--q-h-panel-row);margin:0 var(--q-sp-control);padding:0 var(--q-sp-control);border-radius:var(--q-r-control);font:var(--q-fs-control) var(--q-font-panel);color:var(--q-ink2)}
 .q-row.is-hover{background:var(--q-hover)}.q-row.is-current{background:var(--q-act);color:var(--q-ink)}.q-folder{font-weight:600}.q-count,.q-row b{margin-left:auto;font-weight:400;font-size:11px;color:var(--q-mute)}

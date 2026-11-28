@@ -180,6 +180,7 @@ const MAP: &[Group] = &[
             h("Select left / right", &["map.left", "map.right"]),
             h("Select up / down", &["map.up", "map.down"]),
             h("Root", &["map.root"]),
+            h("Page down / up", &["map.page-down", "map.page-up"]),
             h("Fold or unfold", &["map.toggle-fold"]),
             h("Fold or unfold the branch", &["map.toggle-fold-recursive"]),
             h("Unfold everything / fold to a level", &["map.expand-all", "map.collapse-to-level"]),
@@ -263,7 +264,8 @@ const BOARD: &[Group] = &[
         &[
             h("Select left / right", &["board.left", "board.right"]),
             h("Select up / down", &["board.up", "board.down"]),
-            h("First column", &["board.home"]),
+            h("First / last column", &["board.home", "board.end"]),
+            h("Page down / up", &["board.page-down", "board.page-up"]),
             h("Follow the card's link", &["board.follow-link"]),
         ],
     ),
@@ -278,6 +280,7 @@ const BOARD: &[Group] = &[
             h("Fold or unfold subtasks", &["board.toggle-fold"]),
             k("Card menu", &["board.card-menu"]),
             h("Copy Markdown", &["board.copy"]),
+            h("Copy the whole note", &["board.copy-all"]),
             h("Delete the card", &["board.delete"]),
             h("Undo / redo", &["board.undo", "board.redo"]),
         ],
@@ -288,8 +291,10 @@ const BOARD: &[Group] = &[
             h("Find", &["board.find"]),
             h("Next / previous match", &["board.find-next", "board.find-previous"]),
             h("Close find or cancel drag", &["board.escape", "app.escape"]),
-            h("Source / preview / map / board", &["app.mode-source", "app.mode-preview", "app.mode-map", "app.mode-board"]),
-            h("Outline", &["app.toggle-outline"]),
+            h("Sidebar", &["board.toggle-sidebar"]),
+            h("Outline", &["board.toggle-outline", "app.toggle-outline"]),
+            h("Source / preview / map / board", &["app.mode-source", "board.mode-preview", "app.mode-preview", "board.mode-map", "app.mode-map", "app.mode-board"]),
+            h("Zen / settings / image", &["board.focus-mode", "board.settings", "board.insert-image"]),
             h("Zoom text", &["app.zoom-in", "app.zoom-out", "app.zoom-reset"]),
             h("This sheet", &["board.help", "app.help"]),
         ],
@@ -299,8 +304,8 @@ const BOARD: &[Group] = &[
         &[
             h("Open a note", &["app.quick-switcher"]),
             h("New note", &["app.new-note"]),
-            h("Save now", &["app.save"]),
-            h("Read from disk", &["app.read-from-disk"]),
+            h("Save now", &["board.save", "app.save"]),
+            h("Read from disk", &["board.read-from-disk", "app.read-from-disk"]),
             h("Next / previous tab", &["app.next-tab", "app.previous-tab"]),
             k("Switch tab 1 to 9", &["app.tab-1", "app.tab-9"]),
             h("Close / reopen tab", &["app.close-tab", "app.reopen-tab"]),
@@ -348,8 +353,14 @@ pub fn filter(km: &Overrides, mode: Mode, q: &str) -> Vec<(&'static str, Vec<&'s
                 .filter(|r| {
                     let hay = std::iter::once(r.what.to_string())
                         .chain(std::iter::once(title.to_string()))
-                        .chain(r.ids.iter().flat_map(|id| keymap::action(id).map(|a| a.name.to_string()).into_iter().chain(chords(km, id))))
-                        .chain(r.keys.iter().map(|k| keymap::label_of(k)))
+                        .chain(r.ids.iter().flat_map(|id| {
+                            keymap::action(id)
+                                .map(|a| a.name.to_string())
+                                .into_iter()
+                                .chain(km.chords(id).into_iter().map(str::to_string))
+                                .chain(chords(km, id))
+                        }))
+                        .chain(r.keys.iter().flat_map(|k| [(*k).to_string(), keymap::label_of(k)]))
                         .collect::<Vec<_>>()
                         .join(" ")
                         .to_lowercase();

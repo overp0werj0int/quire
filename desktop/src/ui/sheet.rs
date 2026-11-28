@@ -68,6 +68,7 @@ fn sheet_editor(v: V, sh: &Sheet, measure: f32, gutter: f32, limit: f32) -> El {
         .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
         .on_input_key(on_sheet_key);
     let input = super::editor::with_edit_menu(input, EDITOR).paragraph_styles(super::editor::paragraph_styles(&hangs, gutter));
+    let scroll_state = sh.scroll.clone();
     col()
         .key("sheet-scroll")
         .w_full()
@@ -76,6 +77,12 @@ fn sheet_editor(v: V, sh: &Sheet, measure: f32, gutter: f32, limit: f32) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_fade(ScrollFade::strength(FADE).full_at(0.5).linear())
         .scroll_margin(FADE)
+        .on_scroll_offset(move |at| {
+            let (by_hand, _, t) = rune::scroll_watch_state();
+            let mut st = scroll_state.get();
+            st.on_offset([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]], by_hand, t);
+            scroll_state.set(st);
+        })
         .child(el().key("sheet-pad").w_full().py(space::PX_6).child(input))
 }
 
@@ -131,7 +138,6 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
 /// (`[✓ Save] [× Cancel/Discard]` normally, `[Copy] [× Close]` on conflict).
 fn edit_actions(v: V, sh: &Sheet, dirty: bool, armed: bool) -> (El, El) {
     let c = Roles::new(v.p);
-    let key_of = |id: &str| v.s.keymap.label(id);
     let (rw, rg, rc) = super::focus_ring(v.p);
     let cancel_lbl = if armed {
         "Discard"
@@ -140,9 +146,8 @@ fn edit_actions(v: V, sh: &Sheet, dirty: bool, armed: bool) -> (El, El) {
     } else {
         "Cancel"
     };
-    let cancel_tip = format!("{cancel_lbl} · {}", key_of("sheet.cancel"));
     let cancel_tint = armed.then_some((c.readable_err(), c.readable_err()));
-    let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, &cancel_tip, cancel_tint)
+    let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, cancel_lbl, cancel_tint)
         .focus_ring(rw, rg, rc)
         .control(|s, tx| s.sheet_escape(tx));
     let leading_btn = match sh.problem {
@@ -150,9 +155,8 @@ fn edit_actions(v: V, sh: &Sheet, dirty: bool, armed: bool) -> (El, El) {
             .focus_ring(rw, rg, rc)
             .control(|s, tx| s.sheet_copy(tx)),
         None => {
-            let save_tip = format!("Save · {}", key_of("sheet.save"));
             let save_tint = dirty.then_some((c.accent, c.accent));
-            let mut save_btn = mini_button(v.p, "sheet-btn-save", &icons::CHECK, &save_tip, save_tint)
+            let mut save_btn = mini_button(v.p, "sheet-btn-save", &icons::CHECK, "Save", save_tint)
                 .focus_ring(rw, rg, rc)
                 .control(|s, tx| s.sheet_save(tx));
             if !dirty {
@@ -246,7 +250,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
                 .cursor(rune::Cursor::Pointer)
                 .hover(c.hover)
                 .hover_motion(hover_anim, hover_anim)
-                .help("Toggle task · x")
+                .help("Toggle task")
                 .control(move |s: &mut App, tx| s.board_toggle_task(nid, tx)),
             v.p,
         );
@@ -257,11 +261,10 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     // Hover-revealed top-right icon mini-bar (never text buttons or always-visible close `×`).
     let (rw, rg, rc) = super::focus_ring(v.p);
     let (leading_btn, close_btn) = if !card.editing {
-        let edit_btn = mini_button(v.p, "card-sheet-edit", &icons::PENCIL, "Edit card · e", None)
+        let edit_btn = mini_button(v.p, "card-sheet-edit", &icons::PENCIL, "Edit card", None)
             .focus_ring(rw, rg, rc)
             .control(|s: &mut App, tx| s.sheet_enter_edit(tx));
-        let close_tip = format!("Close · {}", s.keymap.label("sheet.cancel"));
-        let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, &close_tip, None)
+        let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, "Close", None)
             .focus_ring(rw, rg, rc)
             .control(|s: &mut App, tx| s.close_layer(tx));
         (edit_btn, close_btn)
@@ -345,6 +348,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         } else {
             super::preview::render_blocks(v, &doc, blocks, inner)
         };
+        let scroll_state = sh.scroll.clone();
         col()
             .key("card-sheet-preview")
             .w_full()
@@ -356,6 +360,12 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             .scroll(ScrollSpec { stick_bottom: false })
             .scroll_fade(ScrollFade::strength(FADE).full_at(0.5).linear())
             .scroll_margin(FADE)
+            .on_scroll_offset(move |at| {
+                let (by_hand, _, t) = rune::scroll_watch_state();
+                let mut st = scroll_state.get();
+                st.on_offset([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]], by_hand, t);
+                scroll_state.set(st);
+            })
             .transition(super::swap())
             .child(content)
     } else {
@@ -524,6 +534,20 @@ fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(ev.key, Key::Escape) {
         s.sheet_escape(tx);
+        return true;
+    }
+    let m = ev.mods;
+    if !m.ctrl && !m.cmd && !m.alt && !m.shift && !m.logo && matches!(ev.key, Key::PageUp | Key::PageDown) {
+        if s.scroll_sheet(ev.key.clone(), true, tx) {
+            return true;
+        }
+    }
+    if (m.cmd || m.ctrl) && !m.alt && !m.shift && !m.logo && matches!(ev.key, Key::Home | Key::End) {
+        if let Some(sh) = s.sheet_mut() {
+            let pos = if matches!(ev.key, Key::End) { sh.edit.text.len() } else { 0 };
+            sh.edit.set_selection(pos, pos);
+        }
+        s.scroll_sheet(ev.key.clone(), false, tx);
         return true;
     }
     match s.keymap.lookup(Ctx::Sheet, ev).iter().find_map(|a| crate::keys::handler(a.id)) {

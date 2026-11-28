@@ -380,9 +380,9 @@ pub(crate) mod scroll_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// KT: a title bar tooltip names its button and its key on one line in the panel family, as
-    /// the key is in the palette. With `panel_font` set to `mono` its characters share one
-    /// width (SB-07).
+    /// KT: a title bar tooltip shows its plain action name on one line in the panel family, with
+    /// no keycaps (shortcuts live in menus, Help, Settings, and Palette). With `panel_font` set
+    /// to `mono` its characters share one width (SB-07).
     #[test]
     fn tooltips_name_the_key_in_the_panel_family() {
         use crate::bench::DT;
@@ -402,9 +402,9 @@ pub(crate) mod scroll_tests {
                 rt.frame(DT);
             }
             let (text, r) = rt.help_tooltip().map(|(t, r)| (t.to_string(), r)).unwrap_or_else(|| panic!("{button} shows a tooltip"));
-            assert!(text.contains(" (") && text.ends_with(')'), "{button}: '{text}' names its key");
+            assert!(!text.is_empty() && !text.contains(" ("), "{button}: '{text}' shows plain action name without keycaps");
             assert!((r[3] - (line + 8.0)).abs() < 0.6, "{button}: '{text}' is one line of the panel family, {} high", r[3]);
-            per_char.push((text.clone(), (r[2] - 14.0) / text.chars().count() as f32));
+            per_char.push((text.clone(), (r[2] - 16.0) / text.chars().count() as f32));
         }
         let (lo, hi) = per_char.iter().fold((f32::MAX, 0.0f32), |(lo, hi), (_, w)| (lo.min(*w), hi.max(*w)));
         if crate::ui::styles::panel_family() == crate::ui::styles::panel_family_of("mono") {
@@ -826,8 +826,8 @@ pub(crate) mod scroll_tests {
         assert!(open, "the Find button opens the bar");
         let find = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("find")).expect("the Find button");
         assert!(find.fill.a > 0.0, "and shows as on, with the hover fill");
-        assert_eq!(find.help.as_deref(), Some("Find in note (Ctrl+F)"), "its tooltip names the preset's key");
-        // Every title bar button with a key names it the same way: "Name (Keys)".
+        assert_eq!(find.help.as_deref(), Some("Find in note"), "its tooltip shows the plain action name without keycaps");
+        // Every title bar button shows its plain action name without keycaps.
         let tips = |rt: &Runtime<crate::app::App>| -> Vec<(String, String)> {
             rt.elements()
                 .into_iter()
@@ -836,12 +836,12 @@ pub(crate) mod scroll_tests {
                 .collect()
         };
         let keyed = ["toggle-left", "mode-source", "mode-preview", "mode-map", "focus", "find", "copy-all", "wide", "toggle-right", "help", "paragraph-focus", "typewriter", "next-font"];
-        // The shown mode's button names that mode and has no key.
+        // The shown mode's button names that mode and has no action.
         let check = |tips: Vec<(String, String)>, want: usize, shown: &str| {
             let named: Vec<_> = tips.iter().filter(|(k, _)| keyed.contains(&k.as_str()) && k != shown).collect();
             assert_eq!(named.len(), want, "{tips:?}");
             for (key, tip) in named {
-                assert!(tip.ends_with(')') && tip.contains(" (") && !tip.contains("  "), "{key}: {tip:?}");
+                assert!(!tip.is_empty() && !tip.contains(" (") && !tip.contains("  "), "{key}: {tip:?}");
             }
         };
         check(tips(&rt), 9, "mode-preview");
@@ -977,7 +977,12 @@ pub(crate) mod scroll_tests {
         let y0 = rect(&rt, "help-body").expect("help-body")[1];
         let close = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("help-close") && !e.exiting).expect("help-close");
         assert!(close.focusable, "help-close is keyboard-focusable");
-        let all_text: String = rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join(" ");
+        let all_text: String = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| if e.role == "kbd" { e.label } else { e.text })
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(all_text.contains(&crate::keymap::label_of("Ctrl+P")), "lists Ctrl+P: {all_text}");
         assert!(all_text.contains("F1"), "lists F1: {all_text}");
         for _ in 0..3 {
@@ -4376,6 +4381,29 @@ mod escape_tests {
         }
         assert!(rt.elements().into_iter().find(|e| e.key.as_deref() == Some("sheet-actions")).unwrap().opacity > 0.99);
 
+        // Up/Down arrow keys smoothly scroll the card Preview miniwindow.
+        let prev_scroll = |rt: &mut Runtime<crate::app::App>| {
+            let mut y = 0.0;
+            rt.update_if(|s, _| {
+                y = s.sheet().map_or(0.0, |sh| sh.scroll.get().pos[0]);
+                false
+            });
+            y
+        };
+        let py0 = prev_scroll(&mut rt);
+        rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+        for _ in 0..25 {
+            rt.frame(DT);
+        }
+        let py_dn = prev_scroll(&mut rt);
+        assert!(py_dn > py0 + 20.0, "Down arrow scrolls card preview miniwindow: {py0} -> {py_dn}");
+        rt.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
+        for _ in 0..25 {
+            rt.frame(DT);
+        }
+        let py_up = prev_scroll(&mut rt);
+        assert!(py_up < py_dn - 20.0, "Up arrow scrolls card preview miniwindow back up: {py_dn} -> {py_up}");
+
         // From Preview: pressing `e` enters Edit; pressing Esc returns to Preview; second Esc exits to Board.
         rt.key(rune::KeyEvent { key: rune::Key::Text("e".into()), mods: rune::Mods::default() });
         for _ in 0..15 {
@@ -4383,7 +4411,7 @@ mod escape_tests {
         }
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("card-sheet-editor")), "e switches Preview -> Edit");
 
-        // Home, End, PageDown, PageUp work inside mini-edit mode.
+        // Initial caret lands at the end of the card; Home, End, Ctrl+Home, PageDown, PageUp work.
         let caret = |rt: &mut Runtime<crate::app::App>| {
             let mut f = 0;
             rt.update_if(|s, _| {
@@ -4392,13 +4420,27 @@ mod escape_tests {
             });
             f
         };
+        let text_len = {
+            let mut n = 0;
+            rt.update_if(|s, _| {
+                n = s.sheet().map_or(0, |sh| sh.edit.text.len());
+                false
+            });
+            n
+        };
         let pad_y = |rt: &Runtime<crate::app::App>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("sheet-pad")).unwrap().rect[1];
-        rt.key(rune::KeyEvent { key: rune::Key::End, mods: rune::Mods::default() });
-        rt.frame(DT);
-        assert!(caret(&mut rt) > 0, "End moves caret to line end in mini-edit");
+        assert_eq!(caret(&mut rt), text_len, "entering mini-edit puts caret at end of card");
         rt.key(rune::KeyEvent { key: rune::Key::Home, mods: rune::Mods::default() });
         rt.frame(DT);
-        assert_eq!(caret(&mut rt), 0, "Home moves caret back to line start in mini-edit");
+        assert!(caret(&mut rt) < text_len, "Home moves caret to line start in mini-edit");
+        rt.key(rune::KeyEvent { key: rune::Key::End, mods: rune::Mods::default() });
+        rt.frame(DT);
+        assert_eq!(caret(&mut rt), text_len, "End moves caret back to line end in mini-edit");
+        rt.key(rune::KeyEvent { key: rune::Key::Home, mods: rune::Mods { ctrl: true, ..Default::default() } });
+        for _ in 0..25 {
+            rt.frame(DT);
+        }
+        assert_eq!(caret(&mut rt), 0, "Ctrl+Home moves caret to start of card in mini-edit");
         let y0 = pad_y(&rt);
         rt.key(rune::KeyEvent { key: rune::Key::PageDown, mods: rune::Mods::default() });
         for _ in 0..25 {
@@ -8354,8 +8396,8 @@ mod layer_matrix_tests {
         settle(&mut rt);
         for e in rt.elements() {
             if let Some(t) = &e.text {
-                assert!(!t.contains("Ctrl+?"), "internal alias Ctrl+? leaked into Settings Shortcuts: {t:?}");
-                if t.len() < 45 && (t.contains("Ctrl+") || t.contains("Cmd+") || t.contains("Alt+") || t.contains("Shift+") || t.contains("F1")) {
+                assert!(!t.contains("Ctrl+?") && !t.contains("⌃ ?") && !t.contains("⌘ ?"), "internal alias Ctrl+? leaked into Settings Shortcuts: {t:?}");
+                if t.len() < 45 && (t.contains("⌃ ") || t.contains("⌘ ") || t.contains("⌥ ") || t.contains("⇧ ") || t.contains("F1")) {
                     assert!(!t.contains(" or "), "multi-chord shortcut jammed into one chip: {t:?}");
                 }
             }

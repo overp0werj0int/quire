@@ -17,8 +17,10 @@ use crate::map::{self, NodeId};
 /// Layout rectangles reported by Rune (`El::on_layout`) during the last frame, in window points.
 #[derive(Default)]
 pub struct BoardLayout {
-    /// Board viewport `[x, y, w, h]` in window points.
+    /// Board canvas viewport `[x, y, w, h]` in window points.
     pub view: [f32; 4],
+    /// Columns scroll viewport `[x, y, w, h]` in window points (below any H1 board header).
+    pub scroll_view: [f32; 4],
     /// Origin `[x, y]` of `board-row` in window points when laid out.
     pub row_origin: [f32; 2],
     /// Total laid-out width of `board-row` for clamping horizontal scroll.
@@ -42,6 +44,14 @@ pub struct BoardLayout {
     pub card_scroll: HashMap<NodeId, (u64, f32)>,
     /// Expanded subtask-list container rects by parent card `NodeId`.
     pub sub_lists: HashMap<NodeId, [f32; 4]>,
+    /// Laid-out window rect of the active card drop slot spacer, for exact settle targeting.
+    pub card_slot: Option<[f32; 4]>,
+    /// `board-row`-local rect of the active card drop slot, for smooth cross-column dropzone glide.
+    pub card_slot_rel: Option<[f32; 4]>,
+    /// Laid-out window rect of the active column drop slot spacer, for exact settle targeting.
+    pub col_slot: Option<[f32; 4]>,
+    /// `board-row`-local rect of the active column drop slot, for smooth column dropzone glide.
+    pub col_slot_rel: Option<[f32; 4]>,
 }
 
 /// Anchor linking the mounted `board-selection` glass rim to the selected card's column scroll so
@@ -73,13 +83,25 @@ pub struct BoardState {
     pub sel_scroll_offset: Live<[f32; 2]>,
     /// Live opacity of `board-selection` (0 when scrolled outside its column viewport).
     pub sel_scroll_opacity: Live<f32>,
+    /// Live `board-row`-local rect of the active card drop slot (`board-slot`), smoothed on `layout_glide_spring`.
+    pub card_slot_live: Live<[f32; 4]>,
+    /// Live `board-row`-local rect of the active column drop slot (`board-col-slot`), smoothed on `layout_glide_spring`.
+    pub col_slot_live: Live<[f32; 4]>,
     /// Column scroll anchor for the currently mounted `board-selection` card rim.
     pub sel_col_anchor: Rc<Cell<Option<SelColAnchor>>>,
     /// Expanded parent task cards per note path (default folded).
     pub expanded: HashMap<String, HashSet<NodeId>>,
+    /// Notes whose H1 board header preamble is currently unfolded (default folded).
+    pub header_expanded: HashSet<String>,
     /// Explicit per-note mode chosen by the user in this session/vault. A kanban note without
     /// an entry here automatically enters Board mode when opened.
     pub note_modes: HashMap<String, Mode>,
+    /// Board item awaiting a smooth post-layout reveal (e.g. after Alt+arrow move or drop settle).
+    pub pending_reveal: Option<NodeId>,
+    /// Active PageUp/PageDown vertical scroll glide targets per column, for chained glides.
+    pub col_glide: HashMap<u64, (f32, f64)>,
+    /// Active PageUp/PageDown horizontal scroll glide target on `board-scroll`.
+    pub row_glide: Option<(f32, f64)>,
 }
 
 impl Default for BoardState {
@@ -93,9 +115,15 @@ impl Default for BoardState {
             col_scroll: Rc::new(RefCell::new(HashMap::new())),
             sel_scroll_offset: Live::new([0.0, 0.0]),
             sel_scroll_opacity: Live::new(1.0),
+            card_slot_live: Live::new([0.0; 4]),
+            col_slot_live: Live::new([0.0; 4]),
             sel_col_anchor: Rc::new(Cell::new(None)),
             expanded: HashMap::new(),
+            header_expanded: HashSet::new(),
             note_modes: HashMap::new(),
+            pending_reveal: None,
+            col_glide: HashMap::new(),
+            row_glide: None,
         }
     }
 }
@@ -129,6 +157,25 @@ impl App {
             .as_deref()
             .and_then(|rel| self.board.expanded.get(rel))
             .is_some_and(|set| set.contains(&id))
+    }
+
+    /// True when the active board's H1 preamble Markdown is unfolded (default folded).
+    pub fn board_header_expanded(&self) -> bool {
+        self.active
+            .as_deref()
+            .is_some_and(|rel| self.board.header_expanded.contains(rel))
+    }
+
+    /// Toggles the fold on the active board's H1 header preamble Markdown.
+    pub fn board_toggle_header_fold(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        if !self.board.header_expanded.remove(&rel) {
+            self.board.header_expanded.insert(rel);
+        }
+        self.keys_to_note(tx);
     }
 
     /// Builds the current task-only board projection from `map::Tree`.
@@ -348,6 +395,11 @@ impl App {
 
     /// Selects a card or column header by its `NodeId` without stealing focus (BRD-012, BRD-024).
     pub fn board_select(&mut self, id: NodeId) {
+        if let Hold::Settling { from_drag: false, what, .. } = self.board.hold
+            && matches!(what, crate::board_drag::Held::Card(cid) if cid != id)
+        {
+            self.board.hold = Hold::None;
+        }
         if let Some(v) = self.map_view_mut() {
             v.selected = id;
         }
@@ -547,7 +599,7 @@ impl App {
         }
     }
 
-    /// Records the board viewport rect from `El::on_layout_tx`; commits only when height changes
+    /// Records the board canvas rect from `El::on_layout_tx`; commits only when height changes
     /// (`avail_h` depends on it), keeping pure scroll frames commit-free.
     pub fn board_view_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
         let mut l = self.board.layout.borrow_mut();
@@ -556,6 +608,41 @@ impl App {
         if !height_changed {
             tx.live_only();
         }
+    }
+
+    /// Records `board-scroll`'s viewport rect from `El::on_layout_tx`; commits only when height
+    /// changes (e.g. unfolding/folding the H1 board header) so columns cap to the real scroll height.
+    pub fn board_scroll_view_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        let height_changed = (l.scroll_view[3] - r[3]).abs() > 0.5;
+        l.scroll_view = r;
+        if !height_changed {
+            tx.live_only();
+        }
+    }
+
+    /// Records the active card drop slot spacer's window and row-local rect, updating the
+    /// smoothed `Live` rect with zero view commits so `board-slot` glides smoothly everywhere.
+    pub fn board_card_slot_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        l.card_slot = Some(r);
+        let rel = [r[0] - l.row_origin[0], r[1] - l.row_origin[1], r[2], r[3]];
+        l.card_slot_rel = Some(rel);
+        drop(l);
+        self.board.card_slot_live.set(rel);
+        tx.live_only();
+    }
+
+    /// Records the active column drop slot spacer's window and row-local rect, updating the
+    /// smoothed `Live` rect with zero view commits so `board-col-slot` glides smoothly.
+    pub fn board_col_slot_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        l.col_slot = Some(r);
+        let rel = [r[0] - l.row_origin[0], r[1] - l.row_origin[1], r[2], r[3]];
+        l.col_slot_rel = Some(rel);
+        drop(l);
+        self.board.col_slot_live.set(rel);
+        tx.live_only();
     }
 
     /// Records the board row's origin and total width from `El::on_layout_tx`; commits only on
@@ -685,10 +772,14 @@ impl App {
 
         // 2. Vertical column glide on `board-col-scroll:{cid}` for cards.
         if !is_head {
-            if let (Some(&card_r), Some(&cv)) = (layout.cards.get(&n.id), layout.col_views.get(&cid)) {
+            let fresh_card = layout
+                .card_scroll
+                .get(&n.id)
+                .filter(|&&(card_cid, _)| card_cid == cid)
+                .and_then(|&(_, laid_y)| layout.cards.get(&n.id).map(|&r| (r, laid_y)));
+            if let (Some((card_r, laid_y)), Some(&cv)) = (fresh_card, layout.col_views.get(&cid)) {
                 let vpad = crate::ui::tokens::space::SCROLL_FADE_PANEL + crate::ui::tokens::space::PX_6;
                 let cur_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
-                let laid_y = layout.card_scroll.get(&n.id).map_or(cur_y, |&(_, y)| y);
                 let card_top_in_col = (card_r[1] - cv[1]) + laid_y;
                 let vis_top = card_top_in_col - cur_y;
                 let vis_bot = vis_top + card_r[3];
@@ -821,7 +912,7 @@ impl App {
         }
     }
 
-    /// `Home` (BRD-025): selects the first column's header.
+    /// `Home` (BRD-025): selects the first column's header and glides smoothly to it.
     pub fn board_home(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -830,6 +921,78 @@ impl App {
         let model = board::build(&t);
         if let Some(first) = model.columns.first() {
             self.board_select_and_show(first.heading, &t, tx);
+        }
+    }
+
+    /// `End` (BRD-025): selects the last column's header and glides smoothly to it.
+    pub fn board_end(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        if let Some(last) = model.columns.last() {
+            self.board_select_and_show(last.heading, &t, tx);
+        }
+    }
+
+    /// `PageDown` / `PageUp` (BRD-025): smoothly scrolls the selected item's column vertically by
+    /// one page (or scrolls `board-scroll` horizontally when that column fits vertically).
+    pub fn board_page(&mut self, down: bool, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        let reduced = crate::motion::reduced();
+        let now = self.now.get();
+        let dir = if down { 1.0 } else { -1.0 };
+        let sel_col = self.board_selected_index(&t).and_then(|cur| {
+            model
+                .find_column(cur)
+                .or_else(|| model.find_card_column(cur))
+                .map(|ci| model.columns[ci].key_id(&t))
+        });
+
+        let layout = self.board.layout.borrow();
+        if let Some(cid) = sel_col
+            && let (Some(&cv), Some(&content_h)) = (layout.col_views.get(&cid), layout.col_content_h.get(&cid))
+        {
+            let max_y = (content_h - cv[3]).max(0.0);
+            if max_y > 0.5 {
+                let step = crate::reader::page_step(self.b(), cv[3]);
+                let cur_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+                let from = crate::reader::glide_from(cur_y, self.board.col_glide.get(&cid).copied(), now);
+                let to = (from + dir * step).clamp(0.0, max_y);
+                drop(layout);
+                self.board.col_scroll.borrow_mut().insert(cid, to);
+                self.board.col_glide.insert(cid, (to, now));
+                let key = format!("board-col-scroll:{cid}");
+                if reduced {
+                    tx.scroll_to_instant(key, 0.0, to);
+                } else {
+                    tx.scroll_to_with(key, 0.0, to, rune::Spring::new(0.16, 0.0));
+                }
+                tx.live_only();
+                return;
+            }
+        }
+        let vw = if layout.scroll_view[2] > 0.0 { layout.scroll_view[2] } else { layout.view[2] };
+        let max_x = (layout.row_w - vw).max(0.0);
+        drop(layout);
+        if max_x > 0.5 {
+            let step = (vw - 80.0).max(160.0);
+            let cur_x = self.board.scroll_x.get();
+            let from = crate::reader::glide_from(cur_x, self.board.row_glide, now);
+            let to = (from + dir * step).clamp(0.0, max_x);
+            self.board.scroll_x.set(to);
+            self.board.row_glide = Some((to, now));
+            if reduced {
+                tx.scroll_to_instant("board-scroll", to, 0.0);
+            } else {
+                tx.scroll_to_with("board-scroll", to, 0.0, rune::Spring::new(0.16, 0.0));
+            }
+            tx.live_only();
         }
     }
 
@@ -916,12 +1079,64 @@ impl App {
     }
 
     fn board_run_move(&mut self, t: &map::Tree, cur: usize, add: map::Add, tx: &mut Tx) {
+        let old_id = t.nodes[cur].id;
+        let is_head = t.nodes[cur].parent == Some(map::ROOT) && board::is_heading(t, cur);
+        let old_model = board::build(t);
+        let old_col = (!is_head)
+            .then(|| old_model.find_card_column(cur).map(|ci| old_model.columns[ci].key_id(t)))
+            .flatten();
+        let old_rect: Option<([f32; 2], [f32; 2])> = if !is_head {
+            if let Hold::Settling { what: crate::board_drag::Held::Card(cid), from, to, size, start, awaiting_target, .. } = self.board.hold
+                && cid == old_id
+            {
+                let pos = if awaiting_target {
+                    from
+                } else {
+                    let frac = ((self.now.get() - start) / crate::board_drag::SETTLE_SECS).clamp(0.0, 1.0) as f32;
+                    let k = crate::board_drag::ease_out(frac);
+                    [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k]
+                };
+                Some((pos, size))
+            } else {
+                let l = self.board.layout.borrow();
+                l.cards.get(&old_id).map(|r| ([r[0] - l.view[0], r[1] - l.view[1]], [r[2], r[3]]))
+            }
+        } else {
+            None
+        };
         match map::move_to(self.active_text(), t, cur, add) {
             Ok(splice) => {
                 self.board_apply(t, &splice, tx);
-                let t2 = self.map_tree();
-                if let Some(sel) = self.board_selected_index(&t2) {
-                    self.board_scroll_to_item(sel, &t2, tx);
+                let next_id = self.board_selected();
+                // Drop stale layout entries for the moved item so post-layout reveal uses fresh
+                // column geometry and updated `col_content_h`.
+                {
+                    let mut l = self.board.layout.borrow_mut();
+                    l.cards.remove(&old_id);
+                    l.card_scroll.remove(&old_id);
+                    if let Some(id) = next_id {
+                        l.cards.remove(&id);
+                        l.card_scroll.remove(&id);
+                    }
+                }
+                let new_t = self.map_tree();
+                let new_model = board::build(&new_t);
+                let new_col = next_id
+                    .and_then(|id| new_t.find(id))
+                    .and_then(|i| new_model.find_card_column(i))
+                    .map(|ci| new_model.columns[ci].key_id(&new_t));
+                if !is_head
+                    && !crate::motion::reduced()
+                    && old_col.is_some()
+                    && new_col.is_some()
+                    && old_col != new_col
+                    && let (Some(id), Some((from, size))) = (next_id, old_rect)
+                {
+                    self.board.pending_reveal = None;
+                    self.start_key_slide(id, from, size, tx);
+                } else {
+                    self.board.pending_reveal = next_id;
+                    tx.wake_after(std::time::Duration::ZERO);
                 }
             }
             Err(Some(why)) => self.toast(why, tx),

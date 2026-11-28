@@ -144,7 +144,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
                 // The note's folder, or the command's key cap (`components::kbd`, `SCROLLFADE`).
                 .children((!it.sub.is_empty()).then(|| {
                     if cmds {
-                        kbd(p, it.sub.clone(), true)
+                        kbd(p, it.sub.clone(), true).key("kbd")
                     } else {
                         text(it.sub.clone()).font(keys(11.5)).color(p.mute).truncate_head().shrink().min_w(0.0).max_w(SUB_W).help_when_truncated(it.sub.clone())
                     }
@@ -189,7 +189,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
         ("", "") => String::new(),
         (a, "") => a.to_string(),
         ("", b) => b.to_string(),
-        (a, b) if a.chars().count() == 1 && b.chars().count() == 1 => format!("{a}{b}"),
+        (a, b) if a.chars().count() == 1 && b.chars().count() == 1 => format!("{a} {b}"),
         (a, b) => format!("{a}/{b}"),
     };
     let run_k = km.label("palette.run");
@@ -219,7 +219,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
                 .gap(5.0)
                 .center_y()
                 .child(label("type", sans(11.5, 400.0), p.mute))
-                .child(kbd(p, ">", true))
+                .child(kbd(p, ">", true).key("kbd"))
                 .child(label("for commands", sans(11.5, 400.0), p.mute))
         });
 

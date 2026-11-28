@@ -40,6 +40,8 @@ pub fn is_heading(t: &Tree, i: usize) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
+    /// Root `H1` heading node index in `Tree::nodes` when the note has a single `H1` board title.
+    pub header: Option<usize>,
     pub columns: Vec<Column>,
 }
 
@@ -229,13 +231,26 @@ impl Board {
 }
 
 /// Builds the task-only kanban board from `t`:
-/// - Root's heading children become columns in note order.
+/// - When the root is a single `H1` heading, it becomes `Board::header` (displayed above the canvas).
+/// - Root's heading children become columns in note order. When `Board::header` is present and the
+///   root has any `H2` children, headings appearing before the first `H2` belong to the collapsible
+///   header preamble rather than becoming columns.
 /// - Each column's direct task-item children become cards, with direct child tasks nested
 ///   recursively as `Card::subtasks`.
 /// - Non-heading root blocks, non-task children, subheadings, and `Footnotes` are excluded.
 pub fn build(t: &Tree) -> Board {
+    let header = matches!(t.root().kind, NodeKind::Heading { level: 1, .. }).then_some(ROOT);
+    let first_h2 = header.and_then(|_| {
+        t.root()
+            .children
+            .iter()
+            .position(|&c| matches!(t.nodes[c].kind, NodeKind::Heading { level: 2, .. }))
+    });
     let mut columns = Vec::new();
-    for &c in &t.root().children {
+    for (idx, &c) in t.root().children.iter().enumerate() {
+        if first_h2.is_some_and(|start| idx < start) {
+            continue;
+        }
         if matches!(t.nodes[c].kind, NodeKind::Heading { .. }) {
             let cards = t.nodes[c]
                 .children
@@ -247,7 +262,39 @@ pub fn build(t: &Tree) -> Board {
             columns.push(Column { heading: c, cards });
         }
     }
-    Board { columns }
+    Board { header, columns }
+}
+
+/// Returns `(h1_block_index, preamble_blocks)` for a board with a root `H1` header: all Markdown
+/// blocks strictly between the `H1` and the closest `H2` (or first column heading when there is no
+/// `H2`), excluding `FrontMatter` and `Footnotes`.
+pub fn header_preamble<'a>(doc: &'a Doc, t: &Tree, board: &Board) -> Option<(usize, Vec<crate::blocks::Block>)> {
+    let h = board.header?;
+    let h1_line = t.nodes[h].own.start;
+    let h1_idx = doc
+        .blocks
+        .iter()
+        .position(|bl| bl.lines.start == h1_line && matches!(bl.kind, Kind::Heading { level: 1, .. }))?;
+    let stop_line = board
+        .columns
+        .first()
+        .map(|col| t.nodes[col.heading].own.start);
+    let end_idx = doc
+        .blocks
+        .iter()
+        .enumerate()
+        .skip(h1_idx + 1)
+        .find(|(_, bl)| {
+            matches!(bl.kind, Kind::Heading { level: 2, .. })
+                || stop_line.is_some_and(|line| bl.lines.start >= line)
+        })
+        .map_or(doc.blocks.len(), |(i, _)| i);
+    let preamble: Vec<_> = doc.blocks[h1_idx + 1..end_idx]
+        .iter()
+        .filter(|bl| !matches!(bl.kind, Kind::FrontMatter { .. } | Kind::Footnotes { .. }))
+        .cloned()
+        .collect();
+    Some((h1_idx, preamble))
 }
 
 /// Maps `slot` on `board` for held task card `held` to a `map::Add` and checks `map::zone`.

@@ -86,7 +86,7 @@ fn list(v: V, r: &Results) -> El {
                 Row::Text(h) => note_row(v, &k, &h.path, (md::base(&h.path).to_string(), Vec::new()), Some(snip(v, h, h.len)), Some(h.count), on),
                 Row::Tag(t, n) => tag_row(v, &k, t, n, tag_q.as_deref().unwrap_or(&ql), on),
             };
-            let el = if on && !matches!(row, Row::Tag(..)) { el.child(kbd(v, "Enter".into())) } else { el };
+            let el = if on && !matches!(row, Row::Tag(..)) { el.child(kbd(v, crate::keymap::label_of("Enter"))) } else { el };
             choose(v, el, k.clone(), on, idx, keys)
         }));
     }
@@ -184,7 +184,7 @@ fn tag_row(v: V, key: &str, tag: &str, n: usize, q: &str, on: bool) -> El {
         .label(format!("#{tag}"))
         .child(icon(&TAG, 12.0).color(c.faint))
         .child(rich(name, marks).font(nav(ROW_TEXT, false)).color(if on { c.text } else { c.dim }).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(format!("#{tag}")))
-        .children(on.then(|| kbd(v, "Enter".into())))
+        .children(on.then(|| kbd(v, crate::keymap::label_of("Enter"))))
         .child(text(notes).font(nav(COUNT_TEXT, false)).color(c.faint));
     if on { el.fill(c.selected) } else { el.hover(c.hover) }
 }

@@ -132,6 +132,7 @@ pub(super) fn board(v: V) -> El {
     let look = board_look(v, card_inner_w);
     let cx = Cx::map(v, &look, None);
     let c = &look.c;
+    let doc = s.doc();
     let (t, model) = s.board_model();
     let expanded = s.board_expanded();
     let sel = s.board_selected();
@@ -164,11 +165,16 @@ pub(super) fn board(v: V) -> El {
         reduced,
     };
 
+    let header_el = board_header_el(&rc, &doc, &model, col_w, col_gap, outer_pad);
+    let top_pad = if header_el.is_some() { space::PX_8 } else { outer_pad };
+
     let mut cols_row = row()
         .key("board-row")
         .items_start()
         .gap(col_gap)
-        .padding(outer_pad)
+        .pt(top_pad)
+        .pb(outer_pad)
+        .px(outer_pad)
         .h_full()
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
@@ -194,19 +200,33 @@ pub(super) fn board(v: V) -> El {
             continue;
         }
         if col_drag_slot == Some(heading_k) {
-            cols_row = cols_row.child(col_slot_el(&rc, col_w, slot_h));
+            cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
             col_slot_placed = true;
         }
         heading_k += 1;
         let col_settling = settling_col == Some(hid);
-        cols_row = cols_row.child(column_el(&rc, ci, col_data, col_w, col_settling));
+        cols_row = cols_row.child(column_el(&rc, ci, col_data, col_w, top_pad, col_settling));
     }
     if col_drag_slot.is_some() && !col_slot_placed {
-        cols_row = cols_row.child(col_slot_el(&rc, col_w, slot_h));
+        cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
     }
 
     if !model.has_headings() {
         cols_row = cols_row.child(empty_hint(v, outer_pad));
+    }
+
+    // Single persistent dashed dropzone overlays pinned inside `board-row` (which has
+    // `.motion(rc.glide_spring())`), so both card dropzones (within and across columns) and
+    // column dropzones slide smoothly on the exact same spring as cards.
+    if slot.is_some()
+        && let Some(sr) = s.board.layout.borrow().card_slot_rel
+    {
+        cols_row = cols_row.child(slot_el(&rc, sr));
+    }
+    if col_drag_slot.is_some()
+        && let Some(sr) = s.board.layout.borrow().col_slot_rel
+    {
+        cols_row = cols_row.child(col_slot_el(&rc, sr));
     }
 
     // Shared sliding glass selection outline (`components::SelectionGlass`), pinned in `board-row`
@@ -248,6 +268,7 @@ pub(super) fn board(v: V) -> El {
         .h_full()
         .scroll_x()
         .scroll_margin(outer_pad + COL_PAD + 1.0)
+        .on_layout_tx(|s: &mut App, r, tx| s.board_scroll_view_laid_out(r, tx))
         .on_scroll_offset({
             let sx = s.board.scroll_x.clone();
             move |at| sx.set(at.offset[0])
@@ -256,7 +277,8 @@ pub(super) fn board(v: V) -> El {
 
     let overlay = hold_overlay(&rc, &model, hold);
 
-    el().key("board-canvas")
+    col()
+        .key("board-canvas")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
@@ -270,8 +292,139 @@ pub(super) fn board(v: V) -> El {
         .label("Board")
         .on_layout_tx(|s: &mut App, r, tx| s.board_view_laid_out(r, tx))
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_pan_drag(d, tx))
+        .children(header_el)
         .child(scroll)
         .children(overlay)
+}
+
+/// Collapsible H1 board title displayed at the top of the Kanban canvas: shows the board's root
+/// `H1` name with a folding chevron before it whenever Markdown exists between the `H1` and the
+/// closest `H2` (folded by default). When unfolded, renders that Markdown directly on the canvas
+/// up to three kanban columns wide.
+fn board_header_el(
+    rc: &RenderCtx,
+    doc: &crate::blocks::Doc,
+    model: &board::Board,
+    col_w: f32,
+    col_gap: f32,
+    outer_pad: f32,
+) -> Option<El> {
+    let h_node = model.header?;
+    let (_, preamble) = board::header_preamble(doc, rc.t, model)?;
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let n = &rc.t.nodes[h_node];
+    let has_preamble = !preamble.is_empty();
+    let is_expanded = has_preamble && rc.v.s.board_header_expanded();
+    let max_body_w = 3.0 * col_w + 2.0 * col_gap;
+    let view = rc.v.s.board.layout.borrow().view;
+    let avail_w = if view[2] > 0.0 {
+        (view[2] - 2.0 * outer_pad).max(160.0)
+    } else {
+        (rc.v.vw - 2.0 * outer_pad).max(160.0)
+    };
+    let body_w = avail_w.min(max_body_w);
+    let hover_anim = rc.hover_anim();
+
+    let title_st = map_app::style(Tier::Root, b, rc.cx.look.family, rc.cx.look.mono);
+    let mut rich = ui_map::label(rc.cx, n, title_st, c.strong);
+    if let Some(f) = rc.find {
+        rich.marks = find_marks(c, &rich.text, f, h_node);
+    }
+    let title_el = rich
+        .el(title_st, c.strong, None)
+        .key("board-title")
+        .focusable(false)
+        .wrap_anywhere()
+        .shrink()
+        .min_w(0.0);
+
+    let mut title_row = row()
+        .key("board-title-row")
+        .self_start()
+        .max_w(max_body_w)
+        .gap(space::PX_6)
+        .center_y()
+        .radius(radius::CONTROL);
+
+    if has_preamble {
+        let chev = icon(&icons::CHEVRON_RIGHT, 12.0)
+            .color(c.readable_dim())
+            .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+            .rotate_motion(rc.glide_spring());
+        let fold_btn = FocusRing::Tight.apply(
+            row()
+                .key("board-title-fold")
+                .size(size::CONTROL_BAR, size::CONTROL_BAR)
+                .radius(radius::INNER)
+                .center()
+                .cursor(rune::Cursor::Pointer)
+                .hover(c.hover)
+                .hover_motion(hover_anim, hover_anim)
+                .role("button")
+                .label(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
+                .help(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
+                .on_press_tx(|s: &mut App, tx| s.board_toggle_header_fold(tx))
+                .child(chev),
+            rc.v.p,
+        );
+        title_row = title_row
+            .pr(space::PX_8)
+            .cursor(rune::Cursor::Pointer)
+            .hover(c.hover)
+            .hover_motion(hover_anim, hover_anim)
+            .on_press_tx(|s: &mut App, tx| s.board_toggle_header_fold(tx))
+            .child(fold_btn)
+            .child(title_el);
+    } else {
+        title_row = title_row.child(title_el);
+    }
+
+    let sub_t = rc.sub_transition();
+    let indent_x = size::CONTROL_BAR + space::PX_6;
+    let body_inner_w = (body_w - indent_x).max(120.0);
+    let max_body_h = if view[3] > 0.0 {
+        (view[3] * 0.45).max(140.0)
+    } else {
+        (rc.v.vh * 0.40).max(140.0)
+    };
+    let body_wrap = is_expanded.then(|| {
+        let rendered = super::preview::render_blocks(rc.v, doc, &preamble, body_inner_w);
+        col()
+            .key("board-title-body")
+            .w(body_w)
+            .max_w(max_body_w)
+            .pl(indent_x)
+            .pt(space::PX_8)
+            .pb(space::PX_4)
+            .max_h(max_body_h)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_fade(rune::ScrollFade::strength(COL_FADE).full_at(0.5).linear())
+            .scroll_margin(COL_FADE)
+            .transition(sub_t)
+            .child(rendered)
+    });
+
+    let body_clip = el()
+        .key("board-title-clip")
+        .w_full()
+        .clip_soft(0.0)
+        .motion(rc.glide_spring())
+        .child_exit(sub_t)
+        .children(body_wrap);
+
+    Some(
+        col()
+            .key("board-header")
+            .w_full()
+            .pt(outer_pad)
+            .px(outer_pad)
+            .pb(space::PX_4)
+            .motion(rc.glide_spring())
+            .child_exit(Transition::none())
+            .child(title_row)
+            .child(body_clip),
+    )
 }
 
 /// Opacity of a card's selection glass relative to its column's scroll viewport so it fades out
@@ -332,7 +485,7 @@ fn empty_hint(v: V, pad: f32) -> El {
 }
 
 /// One heading column: header row + scrollable task card stack capped to the board height.
-fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, col_settling: bool) -> El {
+fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: f32, col_settling: bool) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
     let t = rc.t;
@@ -364,14 +517,14 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, col_settl
             continue;
         }
         if col_slot == Some(rest_k) {
-            cards_stack = cards_stack.child(el().w_full().px(space::PX_4).child(slot_el(rc, "board-slot")));
+            cards_stack = cards_stack.child(slot_space_el(rc, true));
             slot_placed = true;
         }
         cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch, 0));
         rest_k += 1;
     }
     if col_slot.is_some() && !slot_placed {
-        cards_stack = cards_stack.child(el().w_full().px(space::PX_4).child(slot_el(rc, "board-slot")));
+        cards_stack = cards_stack.child(slot_space_el(rc, true));
     }
 
     let faded_cards = faded_h(&format!("board-col-{key_id}"), c.on_page(c.panel), COL_FADE, cards_stack);
@@ -402,9 +555,13 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, col_settl
         .on_layout_tx(move |s: &mut App, r, tx| s.board_col_view_laid_out(key_id, r, tx))
         .child(faded_cards);
 
-    // Column is as tall as its cards and never taller than the viewport area (BRD-008).
+    // Column is as tall as its cards and never taller than the scroll viewport area (BRD-008).
     let outer_pad = page::r(b * 16.0 / 14.0);
-    let avail_h = (rc.v.s.board.layout.borrow().view[3] - 2.0 * outer_pad).max(160.0);
+    let view_h = {
+        let l = rc.v.s.board.layout.borrow();
+        if l.scroll_view[3] > 0.0 { l.scroll_view[3] } else { l.view[3] }
+    };
+    let avail_h = (view_h - top_pad - outer_pad).max(160.0);
 
     let bounds_marker = el()
         .key(c_key)
@@ -412,8 +569,13 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, col_settl
         .inert()
         .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(key_id, r, tx));
 
+    let host_key = if col_settling {
+        format!("board-col-seat-host:{key_id}")
+    } else {
+        format!("board-col-host:{key_id}")
+    };
     let mut column = col()
-        .key(format!("board-col-host:{key_id}"))
+        .key(host_key)
         .w(col_w)
         .max_h(avail_h)
         .py(COL_PAD)
@@ -477,14 +639,14 @@ fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, dep
                 continue;
             }
             if sub_slot == Some(rest_k) {
-                sub_stack = sub_stack.child(slot_el(rc, "board-slot"));
+                sub_stack = sub_stack.child(slot_space_el(rc, false));
                 slot_placed = true;
             }
             sub_stack = sub_stack.child(card_tree_el(rc, sub, col_id, col_branch, depth + 1));
             rest_k += 1;
         }
         if sub_slot.is_some() && !slot_placed {
-            sub_stack = sub_stack.child(slot_el(rc, "board-slot"));
+            sub_stack = sub_stack.child(slot_space_el(rc, false));
         }
 
         let rail_x = if depth == 0 { space::PX_4 + space::PX_4 } else { space::PX_4 };
@@ -525,30 +687,61 @@ fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, dep
         .child(clip_box)
 }
 
-/// The dashed accent drop slot that opens where a dropped card would land (BRD-016).
-fn slot_el(rc: &RenderCtx, key: &'static str) -> El {
-    let c = &rc.cx.look.c;
-    el().key(key)
+/// Transparent in-flow spacer opening room in the target column/subtask list and reporting its
+/// laid-out rect so the visible `board-slot` overlay slides smoothly into place.
+fn slot_space_el(rc: &RenderCtx, top_level: bool) -> El {
+    let inner = el()
         .w_full()
         .h(rc.slot_h.max(size::CONTROL_BAR))
+        .on_layout_tx(|s: &mut App, r, tx| s.board_card_slot_laid_out(r, tx))
+        .inert();
+    if top_level {
+        el().key("board-slot-space").w_full().px(space::PX_4).inert().child(inner)
+    } else {
+        inner.key("board-slot-space")
+    }
+}
+
+/// Transparent in-flow spacer opening room between columns during a column drag and reporting its
+/// laid-out rect so the visible `board-col-slot` overlay slides smoothly into place.
+fn col_slot_space_el(w: f32, h: f32) -> El {
+    el().key("board-col-slot-space")
+        .size(w, h.max(80.0))
+        .on_layout_tx(|s: &mut App, r, tx| s.board_col_slot_laid_out(r, tx))
+        .inert()
+}
+
+/// The dashed accent drop slot pinned inside `board-row` with a smoothed `Live` rect so it
+/// glides smoothly across rows and columns on `layout_glide_spring` (BRD-016).
+fn slot_el(rc: &RenderCtx, sr: [f32; 4]) -> El {
+    let c = &rc.cx.look.c;
+    el().key("board-slot")
+        .pin(Some(sr[0]), Some(sr[1]), None, None)
+        .size(sr[2], sr[3].max(size::CONTROL_BAR))
+        .live_rect(rc.v.s.board.card_slot_live.smooth(rc.glide_spring()))
         .radius(radius::FIELD)
         .fill(c.accent.alpha(0.10))
         .border(1.5, c.accent.alpha(0.55))
         .border_dash(6.0, 4.0)
         .transition(rc.slot_transition())
+        .paint_order(6)
         .inert()
 }
 
-/// The dashed accent column-wide slot that opens between columns during a column drag (BRD-021).
-fn col_slot_el(rc: &RenderCtx, w: f32, h: f32) -> El {
+/// The dashed accent column-wide slot pinned inside `board-row` with a smoothed `Live` rect so it
+/// glides smoothly between column positions on `layout_glide_spring` (BRD-021).
+fn col_slot_el(rc: &RenderCtx, sr: [f32; 4]) -> El {
     let c = &rc.cx.look.c;
     el().key("board-col-slot")
-        .size(w, h.max(80.0))
+        .pin(Some(sr[0]), Some(sr[1]), None, None)
+        .size(sr[2], sr[3].max(80.0))
+        .live_rect(rc.v.s.board.col_slot_live.smooth(rc.glide_spring()))
         .radius(radius::COLUMN)
         .fill(c.accent.alpha(0.10))
         .border(1.5, c.accent.alpha(0.55))
         .border_dash(6.0, 4.0)
         .transition(rc.slot_transition())
+        .paint_order(6)
         .inert()
 }
 
@@ -608,15 +801,19 @@ fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) -> Option<El>
             }
             Some(card.pin(Some(pos[0]), Some(pos[1]), None, None).paint_order(40).inert())
         }
-        &Hold::Settling { what: Held::Card(id), from, to, size: sz, grab, from_lean, start, .. } => {
+        &Hold::Settling { what: Held::Card(id), from, to, size: sz, grab, from_lean, start, awaiting_target, from_drag, .. } => {
             let i = t.find(id)?;
             let card_data = model.card(i)?;
             let col_branch = model.find_card_column(i).map_or(0, |ci| t.nodes[model.columns[ci].heading].branch);
-            let frac = ((v.s.now.get() - start) / SETTLE_SECS).clamp(0.0, 1.0) as f32;
+            let frac = if awaiting_target {
+                0.0
+            } else {
+                ((v.s.now.get() - start) / SETTLE_SECS).clamp(0.0, 1.0) as f32
+            };
             let k = ease_out(frac);
             let pos = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
             let lean = from_lean * (1.0 - k);
-            let scale = if rc.reduced { 1.0 } else { 1.0 + (LIFT_SCALE - 1.0) * (1.0 - k) };
+            let scale = if rc.reduced || !from_drag { 1.0 } else { 1.0 + (LIFT_SCALE - 1.0) * (1.0 - k) };
             let ox = (grab[0] / sz[0].max(1.0)).clamp(0.0, 1.0);
             let oy = (grab[1] / sz[1].max(1.0)).clamp(0.0, 1.0);
             let body = card_body(rc, card_data, col_branch, false, false);
@@ -640,7 +837,11 @@ fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) -> Option<El>
                 .paint_order(40)
                 .inert()
                 .child(body);
-            card = Elevation::Dialog.apply(card, v.p, 1.0 - k);
+            card = if from_drag {
+                Elevation::Dialog.apply(card, v.p, 1.0 - k)
+            } else {
+                Elevation::Toolbar.apply(card, v.p, 1.0 - k)
+            };
             Some(card)
         }
         &Hold::Held { what: Held::Column(id), grab, at, size: sz, refused, lean, .. } => {
@@ -863,8 +1064,13 @@ fn card_el(rc: &RenderCtx, card_data: &Card, col_id: u64, col_branch: usize, sel
         }
     }
 
+    let host_key = if settling {
+        format!("board-card-seat-host:{id}")
+    } else {
+        format!("board-card-host:{id}")
+    };
     let mut host = el()
-        .key(format!("board-card-host:{id}"))
+        .key(host_key)
         .w_full()
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
@@ -909,7 +1115,7 @@ fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: b
     let mut meta_row = row().key(format!("board-meta:{id}")).w_full().gap(space::PX_6).center_y();
 
     if has_subs {
-        let fold_tip = if is_expanded { "Fold subtasks · Space" } else { "Unfold subtasks · Space" };
+        let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
         let chev = icon(&icons::CHEVRON_RIGHT, 10.0)
             .color(dot_col)
             .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })

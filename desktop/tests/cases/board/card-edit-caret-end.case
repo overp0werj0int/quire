@@ -1,0 +1,23 @@
+Opening a kanban card's mini-editor places the caret at the end of the card so typing appends there.
+state: {"mode": "board", "right_open": false}
+events: key:Down@0.2 key:e@0.4 type:_done@0.7 key:Enter+cmd@1.0 key:s+cmd@1.3
+--- before
+---
+kanban-plugin: board
+---
+
+# Board
+
+## Todo
+
+- [ ] Ship fix
+--- after
+---
+kanban-plugin: board
+---
+
+# Board
+
+## Todo
+
+- [ ] Ship fix done

@@ -213,6 +213,8 @@ pub const TABLE: &[Action] = &[
     a(105, "map.up", "Select up", M, Adapted, &["Up", "k"]),
     a(106, "map.down", "Select down", M, Adapted, &["Down", "j"]),
     a(107, "map.root", "Root node", M, Adapted, &["Home", "g g"]),
+    a(233, "map.page-down", "Page down", M, Adapted, &["PageDown"]),
+    a(234, "map.page-up", "Page up", M, Adapted, &["PageUp"]),
     a(108, "map.edit", "Edit the node", M, Adapted, &["F2", "e"]),
     a(109, "map.edit-subtree", "Edit the branch", M, Adapted, &["E"]),
     a(110, "map.add-child", "Add a child", M, Adapted, &["Tab"]),
@@ -290,6 +292,9 @@ pub const TABLE: &[Action] = &[
     a(198, "board.up", "Select up", B, Adapted, &["Up", "k"]),
     a(199, "board.down", "Select down", B, Adapted, &["Down", "j"]),
     a(200, "board.home", "First column", B, Adapted, &["Home"]),
+    a(230, "board.end", "Last column", B, Adapted, &["End"]),
+    a(231, "board.page-down", "Page down", B, Adapted, &["PageDown"]),
+    a(232, "board.page-up", "Page up", B, Adapted, &["PageUp"]),
     a(201, "board.move-up", "Move card up", B, Adapted, &["Alt+Up"]),
     a(202, "board.move-down", "Move card down", B, Adapted, &["Alt+Down"]),
     a(203, "board.move-left", "Move left", B, Adapted, &["Alt+Left"]),
@@ -309,6 +314,16 @@ pub const TABLE: &[Action] = &[
     a(215, "board.find-previous", "Previous match", B, Adapted, &["N", "Shift+F3", "Ctrl+Shift+G"]),
     a(216, "board.help", "Keyboard help", B, Adapted, &["?"]),
     a(217, "board.escape", "Close find or cancel drag", B, Adapted, &["Esc"]),
+    a(220, "board.toggle-sidebar", "Toggle sidebar", B, Adapted, &["b", "B", "Ctrl+B"]),
+    a(221, "board.toggle-outline", "Toggle outline", B, Adapted, &["o", "O"]),
+    a(222, "board.mode-preview", "Preview mode", B, Adapted, &["p"]),
+    a(223, "board.mode-map", "Map mode", B, Adapted, &["m"]),
+    a(224, "board.read-from-disk", "Read from disk", B, Adapted, &["r"]),
+    a(225, "board.focus-mode", "Zen mode", B, Adapted, &["z", "."]),
+    a(226, "board.settings", "Settings", B, Adapted, &[","]),
+    a(227, "board.save", "Save now", B, Adapted, &["s"]),
+    a(228, "board.insert-image", "Insert an image", B, Adapted, &["i"]),
+    a(229, "board.copy-all", "Copy the whole note", B, Adapted, &["Ctrl+Shift+A"]),
 ];
 
 pub fn action(id: &str) -> Option<&'static Action> {
@@ -450,12 +465,10 @@ impl Overrides {
         self.chords(id).into_iter().find(|s| !is_display_alias(s)).map(label_of).unwrap_or_default()
     }
 
-    /// A button's tooltip: its name, then its first key in brackets when it has one.
-    pub fn tip(&self, name: &str, id: &str) -> String {
-        match self.label(id) {
-            k if k.is_empty() => name.to_string(),
-            k => format!("{name} ({k})"),
-        }
+    /// A control's tooltip: its plain action name with no keycaps (shortcuts live in menus,
+    /// Keyboard Help, Settings → Shortcuts, and the Command Palette).
+    pub fn tip(&self, name: &str, _id: &str) -> String {
+        name.to_string()
     }
 
     /// Every user-facing chord of `id`, labelled individually (hiding internal shifted-key
@@ -727,15 +740,53 @@ pub fn default_label(id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A chord's label on this platform: as the spec writes it, or with ⌘⇧⌥ run together on macOS.
+/// Formats a single chord token (modifier or special key) into its key-font symbol.
+fn key_symbol(part: &str) -> &str {
+    match part {
+        "Ctrl" => if cfg!(target_os = "macos") { "\u{2318}" } else { "\u{2303}" },
+        "Alt" => "\u{2325}",
+        "Shift" => "\u{21E7}",
+        "Enter" => "\u{23CE}",
+        "Tab" => "\u{21E5}",
+        "Esc" => "\u{238B}",
+        "Space" => "\u{2423}",
+        "Backspace" => "\u{232B}",
+        "Delete" => "\u{2326}",
+        "Up" => "\u{2191}",
+        "Down" => "\u{2193}",
+        "Left" => "\u{2190}",
+        "Right" => "\u{2192}",
+        "Home" => "\u{2196}",
+        "End" => "\u{2198}",
+        "PageUp" => "\u{21DE}",
+        "PageDown" => "\u{21DF}",
+        other => other,
+    }
+}
+
+/// Formats one chord (`"Ctrl+Shift+K"`, `"Ctrl++"`, `"Alt+Up"`, `"Enter"`, `"Ctrl+click"`)
+/// using key-font symbols separated by spaces with no `+` joiner.
+fn label_one(step: &str) -> String {
+    if step == "Right-click" {
+        return step.to_string();
+    }
+    let (mods, key) = match step.strip_suffix("++") {
+        Some(m) => (m, "+"),
+        None if step.len() > 1 && step.contains('+') => step.rsplit_once('+').unwrap_or(("", step)),
+        None => ("", step),
+    };
+    let mut parts: Vec<&str> = mods.split('+').filter(|m| !m.is_empty()).map(key_symbol).collect();
+    parts.push(key_symbol(key));
+    parts.join(" ")
+}
+
+/// A chord's user-facing keycap label: replaces modifiers and special keys with their key-font
+/// symbols and separates tokens with spaces instead of `+` (e.g. `"⌃ ⇧ K"`, `"⌥ ↑"`, `"⎋"`, `"⏎"`).
 pub fn label_of(spec: &str) -> String {
-    if !cfg!(target_os = "macos") {
-        return spec.to_string();
+    if spec.is_empty() {
+        return String::new();
     }
-    if spec == "Ctrl+click" {
-        return "⌘-click".into();
-    }
-    spec.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
+    spec.split(' ').filter(|s| !s.is_empty()).map(label_one).collect::<Vec<_>>().join(" ")
 }
 
 /// A platform-formatted primary-modifier chord label for a built-in editing key (e.g. `'x'` ->
@@ -960,5 +1011,28 @@ mod tests {
         assert_eq!(format_event(&ev(Key::Text("b".into()), false, false)).as_deref(), Some("b"));
         assert_eq!(format_event(&ev(Key::Text("G".into()), false, true)).as_deref(), Some("G"));
         assert_eq!(format_event(&ev(Key::Text("!".into()), false, true)).as_deref(), Some("Shift+1"));
+    }
+
+    #[test]
+    fn label_of_uses_key_symbols_and_spaces() {
+        let primary = if cfg!(target_os = "macos") { "⌘" } else { "⌃" };
+        assert_eq!(label_of("Ctrl+Shift+K"), format!("{primary} ⇧ K"));
+        assert_eq!(label_of("Ctrl+Alt+Shift+L"), format!("{primary} ⌥ ⇧ L"));
+        assert_eq!(label_of("Ctrl++"), format!("{primary} +"));
+        assert_eq!(label_of("Ctrl+Enter"), format!("{primary} ⏎"));
+        assert_eq!(label_of("Alt+Up"), "⌥ ↑");
+        assert_eq!(label_of("Shift+Tab"), "⇧ ⇥");
+        assert_eq!(label_of("Shift+Space"), "⇧ ␣");
+        assert_eq!(label_of("Shift+F10"), "⇧ F10");
+        assert_eq!(label_of("Esc"), "⎋");
+        assert_eq!(label_of("Backspace"), "⌫");
+        assert_eq!(label_of("Delete"), "⌦");
+        assert_eq!(label_of("Home"), "↖");
+        assert_eq!(label_of("End"), "↘");
+        assert_eq!(label_of("PageUp"), "⇞");
+        assert_eq!(label_of("PageDown"), "⇟");
+        assert_eq!(label_of("g g"), "g g");
+        assert_eq!(label_of("Ctrl+click"), format!("{primary} click"));
+        assert_eq!(label_of("Right-click"), "Right-click");
     }
 }

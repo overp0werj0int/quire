@@ -16,6 +16,7 @@ pub mod mini_card;
 pub mod segmented;
 pub mod selection_glass;
 pub mod switch;
+pub mod tooltip;
 
 pub use badge::{count_pill, error_line, progress_dot, status_dot, tag_badge};
 pub use button::{Button, ButtonVariant};
@@ -33,6 +34,7 @@ pub use mini_card::MiniCard;
 pub use segmented::{PillItem, pill_group, seg, settings_seg, settings_seg_literal};
 pub use selection_glass::{GLASS_R, GlassBackdrop, SelectionGlass};
 pub use switch::switch;
+pub use tooltip::tooltip_look;
 
 /// Consistent focus-within ring for single-line text inputs (`SB-95`, `KBDA11Y`).
 pub fn input_focus_ring(e: rune::El, p: &crate::theme::Pal) -> rune::El {

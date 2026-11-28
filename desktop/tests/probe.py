@@ -388,7 +388,22 @@ def answer(what, els, home):
     if what.startswith("text:"):
         e = next((e for e in els if e.get("key") == what[5:]), None)
         if e and e.get("text") is None:
-            inner = [d["text"] for d in els if d.get("text") is not None and d.get("path", "").startswith(e.get("path", "") + "/")]
+            if e.get("role") == "kbd" and e.get("label") is not None:
+                return "%s: %r" % (what, e["label"])
+            prefix = e.get("path", "") + "/"
+            inner = []
+            kbd_prefixes = []
+            for d in els:
+                p = d.get("path", "")
+                if not p.startswith(prefix):
+                    continue
+                if any(p.startswith(kp) for kp in kbd_prefixes):
+                    continue
+                if d.get("role") == "kbd" and d.get("label") is not None:
+                    inner.append(d["label"])
+                    kbd_prefixes.append(p + "/")
+                elif d.get("text") is not None:
+                    inner.append(d["text"])
             return "%s: %r" % (what, " ".join(inner) if inner else None)
         return "%s: %r" % (what, e.get("text") if e else None)
     if what.startswith("label:"):

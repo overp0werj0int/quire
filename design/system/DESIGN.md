@@ -67,7 +67,7 @@ All tokens live in `desktop/src/ui/tokens.rs`:
 ## Elevation
 
 `tokens::Elevation` defines six theme-aware elevations (warm brown on light themes, neutral
-black on dark themes): `Toolbar` (mini-bars, formatting toolbar, toasts), `Popup` (menus, find
+black on dark themes): `Toolbar` (mini-bars, formatting toolbar, toasts, tooltips), `Popup` (menus, find
 bar, layout picker), `Dialog` (Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox),
 `Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (Map/Board/picker
 sliding glass selection lift). Panels have no shadow, only a hairline.
@@ -93,7 +93,8 @@ Settings theme/font/provider grids, and Command Palette), `kbd.rs` (`kbd`, `key_
 (`count_pill`, `tag_badge`, `status_dot`, `progress_dot`, `error_line`), `mini_bar.rs`, `mini_card.rs`
 (`MiniCard` — modal mini-cards with whole-header & whole-footer hover zones, top-right hover-revealed
 icon-only `mini_bar`, and `×` always rightmost), `dialog.rs`
-(`dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`), and `chrome.rs`
+(`dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`), `tooltip.rs`
+(`tooltip_look`), and `chrome.rs`
 (`Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`).
 
 ## Mini-card
@@ -106,12 +107,77 @@ through `ui/components/mini_card.rs` (`MiniCard`):
 - Header and footer share one `hover_group_shared` group; hovering anywhere in either band (or the
   bar itself) reveals a single top-right `mini_bar` on `motion::zen_spring()`. The bar stays pinned
   visible when discard is armed or an error/conflict line is shown.
-- All actions in the mini-bar are icon-only `mini_button`s (`24 × 24`, `12 pt` icons, `"Action · Key"`
+- All actions in the mini-bar are icon-only `mini_button`s (`24 × 24`, `12 pt` icons, plain action
   tooltips) — never text `Button`s and never a permanently visible standalone close `×`.
 - **`×` (Close / Cancel / Discard) is always the rightmost button** (`MiniCard::close` appends it
   last: `[✓ Save] [× Cancel/Discard]`, `[✎ Edit] [× Close]`, `[⚙ Customize] [× Close]`,
   `[←] [→] [↗] [✎] [×]`).
 - Settings uses a fixed height (`min(vh - 48, 720)`) so switching sections never resizes the dialog.
+
+## Tooltips
+
+Tooltips (`ui/components/tooltip.rs`, `tooltip_look`) share the floating pill surface with toasts,
+notices, the zen pill, and floating mini-bars:
+
+- **Surface**: `p.bg` at `94%` opacity, `1 pt` `p.line` border, `Elevation::Toolbar` shadow.
+- **Shape and padding**: `radius::CONTROL` (`6 pt`), `space::PX_8 × space::PX_4` (`8 × 4`) padding,
+  max width `TIP_WRAP` (`360 pt`).
+- **Typography**: `styles::tooltip()` (`11.5 pt` panel family) in `p.ink`.
+- **Content**: plain action name or full truncated label text, with no keycaps. Keyboard shortcuts
+  are shown in menus, Keyboard Help, Settings → Shortcuts, and the Command Palette.
+
+## Keycaps
+
+All keyboard shortcuts shown in UI chrome render through `ui/components/kbd.rs` (`kbd`, `key_hint`)
+and format chords through `keymap::label_of`:
+
+- **Sizes**: compact (`10 pt` / `12 pt` line, `11 pt` Phosphor icons, `3 pt` inner gap, padding
+  `4 × 2`) for menus, palette rows, footers, and sidebar search results; full (`11 pt` / `14 pt`
+  line, `12 pt` Phosphor icons, `4 pt` inner gap, padding `6 × 2`) for Keyboard Help, Settings →
+  Shortcuts, and modal footers.
+- **Surface**: `radius::INNER` (`4 pt`), `panel.raised` fill, `1 pt` `panel.hairline` border,
+  `panel.dim` ink (`>= 4.5:1`), `styles::keys` (panel family).
+- **Phosphor icons and spacing**: every modifier and special key inside `<kbd>` renders as its
+  Phosphor Regular SVG icon (`ui/icons.rs`, `keycap_icon`) sized to match the badge font cap-height
+  (`11 pt` compact, `12 pt` full), dropping `+` and keeping letters/digits/function keys in
+  `styles::keys`:
+  - Modifiers (in order `⌃ ⌥ ⇧`): `⌃` Ctrl (`control`, optically centered; `⌘` `command` on macOS),
+    `⌥` Alt (`option`), `⇧` Shift (`arrow-fat-up`).
+  - Special keys: `⏎` Enter (`arrow-elbow-down-left`), `⇥` Tab (`arrow-line-right`), `⎋` Esc,
+    `␣` Space, `⌫` Backspace (`backspace`), `⌦` Delete (mirrored `backspace`), `↑ ↓ ← →` Arrows
+    (`arrow-up/down/left/right`), `↖ ↘` Home / End (`arrow-up-left` / `arrow-down-right`), `⇞ ⇟`
+    Page Up / Page Down (`caret-double-up` / `caret-double-down`).
+  - Examples: `⌃ K`, `⌃ ⇧ K`, `⌥ ↑`, `⌃ ⏎`, `⇧ F10`, `⌃ +`, `⎋`, `⏎`, `⌦`.
+- **Search**: Keyboard Help and Settings → Shortcuts search match both the displayed symbol chord
+  and canonical English key names (`ctrl`, `shift`, `enter`, `esc`, `delete`, `space`, `page`).
+
+## Menus
+
+Context menus (`ui/menu.rs`) are lightweight popups composed from `popup_frame` (`Elevation::Popup`)
+for tree rows, Open shelf tabs, the vault header, editor selections, Preview blocks, Map nodes, and
+Kanban cards:
+
+- **Frame**: `radius::FIELD` (`8 pt`), `space::PX_4` (`4 pt`) outer padding, `space::GAP_MICRO`
+  (`1 pt`) row gap, clamped `space::PX_8` (`8 pt`) inside the window edges. Width grows from its
+  minimum (`196–228 pt`) to the measured width of its longest row (icon + label + keycap badge).
+- **Row**: `size::MENU_ROW` (`30 pt`) height, `space::PX_8` (`8 pt`) horizontal padding,
+  `radius::CONTROL` (`6 pt`).
+- **Leading icon**: `14 pt` Phosphor Regular icon (`ui/icons.rs`), `space::GAP_CONTROL` (`8 pt`)
+  before the label, tinted with `Zone::Chrome.icon_rest(p)` at rest (or `styles::error_ink(p)` for
+  destructive items).
+- **Typography**: `styles::nav(panel::BODY, false)` (`12 pt` panel family) in `p.ink`, or
+  `styles::error_ink(p)` for destructive actions (`Delete`, `Delete note`, `Delete folder`,
+  `Remove from recent`).
+- **Shortcuts**: right-aligned compact `<kbd>` badges (`components::kbd(p, k, true)`) with at least
+  `space::GAP_SECTION` (`16 pt`) clearance from the label.
+- **Grouping**: related actions are grouped by `1 pt` `p.line` horizontal dividers (`4 pt` vertical
+  padding, `6 pt` horizontal inset, `9 pt` total height): create, view/edit, convert, lock,
+  clipboard, move, and destructive actions at the bottom. Leading, trailing, and duplicate dividers
+  are suppressed automatically.
+- **States and keys**: disabled rows render at `state::DISABLED_CONTENT` (`38%` opacity) and skip
+  focus; pointer hover and keyboard focus share one `p.hover` highlight via Rune's `focus_group`.
+  `↑`/`↓` wrap across enabled items (skipping dividers), typing a letter jumps to that item, `⏎` or
+  `␣` activates, and `⎋` closes and returns focus.
 
 ## Interaction
 
@@ -123,6 +189,7 @@ through `ui/components/mini_card.rs` (`MiniCard`):
   F6 moves between panes.
 - Esc closes the nearest thing: a notice, then find, then an inline field, then the layer. In
   the palette and help search, Esc clears a non-empty query before closing the layer.
-- Keys are written `Ctrl+Shift+K`. A tooltip reads "Name (Key)".
+- Keys use the symbolic Phosphor-icon keycap format (`⌃ ⇧ K`, `⌥ ↑`, `⎋`; see `## Keycaps`) inside
+  menus, Help, Settings, and Palette. Tooltips show plain action names with no keycaps.
 - Destructive actions take two steps: the button arms (`ArmedDestructive`) and lapses after 2 s.
 - Words: "note", never "document". Sentence case.

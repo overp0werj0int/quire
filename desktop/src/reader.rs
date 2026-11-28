@@ -72,6 +72,9 @@ pub struct Reader {
     /// The active note's blocks, kept until its `TextKey` changes, with a monotonic version id.
     doc: RefCell<Option<(crate::app::TextKey, u64, Rc<Doc>)>>,
     doc_ver: std::cell::Cell<u64>,
+    /// Key aliases preserving row identity across in-place Edit Sheet saves so Preview expands
+    /// or collapses the edited block smoothly instead of unmounting and sliding from below.
+    pub block_aliases: HashMap<(u64, u32), String>,
 }
 
 impl Default for Reader {
@@ -95,6 +98,7 @@ impl Default for Reader {
             positions: HashMap::new(),
             doc: RefCell::new(None),
             doc_ver: std::cell::Cell::new(0),
+            block_aliases: HashMap::new(),
         }
     }
 }
@@ -754,13 +758,24 @@ impl App {
         self.settings().size as f32
     }
 
+    /// Element key for Preview block `b`, preserving aliases recorded across in-place Edit Sheet
+    /// saves so Rune animates the edited block's height delta in place.
+    pub fn block_key(&self, b: &blocks::Block) -> String {
+        self.reader.block_aliases.get(&b.key).cloned().unwrap_or_else(|| block_key(b))
+    }
+
     /// A key scroll by `dy`, gliding from where the last one is heading (RD-20 to RD-22).
     pub fn scroll_by(&mut self, dy: f32, tx: &mut Tx) {
         let [offset, max, ..] = self.reader.scroll.get();
         let now = self.now.get();
         let to = (glide_from(offset, self.reader.glide, now) + dy).clamp(0.0, max.max(0.0));
         self.reader.glide = Some((to, now));
-        tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.16, 0.0));
+        if crate::motion::reduced() {
+            tx.scroll_to_instant(SCROLL, 0.0, to);
+        } else {
+            tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.16, 0.0));
+        }
+        tx.live_only();
     }
 
     pub fn scroll_lines(&mut self, down: bool, tx: &mut Tx) {
@@ -775,13 +790,28 @@ impl App {
 
     /// A long trip (RD-24): past 1.5 views it cuts to 0.8 of a view short, then glides.
     pub fn travel(&mut self, to: f32, tx: &mut Tx) {
+        self.travel_inner(to, true, tx);
+    }
+
+    pub(crate) fn travel_commit(&mut self, to: f32, tx: &mut Tx) {
+        self.travel_inner(to, false, tx);
+    }
+
+    fn travel_inner(&mut self, to: f32, live_only: bool, tx: &mut Tx) {
         let [offset, max, vh, _] = self.reader.scroll.get();
         let to = to.clamp(0.0, max.max(0.0));
         self.reader.glide = None;
-        if (to - offset).abs() > 1.5 * vh {
-            tx.scroll_to_instant(SCROLL, 0.0, if to > offset { to - 0.8 * vh } else { to + 0.8 * vh });
+        if crate::motion::reduced() {
+            tx.scroll_to_instant(SCROLL, 0.0, to);
+        } else {
+            if (to - offset).abs() > 1.5 * vh {
+                tx.scroll_to_instant(SCROLL, 0.0, if to > offset { to - 0.8 * vh } else { to + 0.8 * vh });
+            }
+            tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.24, 0.0));
         }
-        tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.24, 0.0));
+        if live_only {
+            tx.live_only();
+        }
     }
 
     pub fn scroll_top(&mut self, tx: &mut Tx) {
@@ -815,7 +845,7 @@ impl App {
         let doc = self.doc();
         let Some(b) = doc.blocks.get(i) else { return };
         let gap = crate::page::gap(self.b(), i.checked_sub(1).map(|p| crate::page::rk(&doc.blocks[p].kind)), crate::page::rk(&b.kind));
-        let key = block_key(b);
+        let key = self.block_key(b);
         self.reader.glide = None;
         let [offset, max, vh, _] = self.reader.scroll.get();
         let now = self.now.get();
@@ -884,7 +914,7 @@ impl App {
         let line_h = crate::page::match_line(self.b(), b, hit.pid);
         let to = crate::reveal::match_to(vh, line_h, roof, band);
         let n = self.reader.reveal.begin_match(self.now.get(), false, true, line_h);
-        tx.scroll_key_to(format!("{}/{}", block_key(b), place_key(n)), to);
+        tx.scroll_key_to(format!("{}/{}", self.block_key(b), place_key(n)), to);
     }
 
     /// Brings the current match into view once it has laid out (`App::place_match`). Nothing
@@ -1020,7 +1050,7 @@ impl App {
         let mut last: Option<usize> = None;
         for t in sel.texts().iter().filter(|t| t.is_selected()) {
             let Some(k) = t.path().split('/').find(|seg| seg.starts_with("pb-")) else { continue };
-            let Some(i) = doc.blocks.iter().position(|b| block_key(b) == k) else { continue };
+            let Some(i) = doc.blocks.iter().position(|b| self.block_key(b) == k) else { continue };
             first = Some(first.map_or(i, |f| f.min(i)));
             last = Some(last.map_or(i, |l| l.max(i)));
         }
@@ -1157,17 +1187,25 @@ impl App {
         }
     }
 
-    /// Ctrl+R: read the note from disk now, through the watcher's path (RD-18).
+    /// Ctrl+R: read the note from disk off the main thread, through the watcher's inbox (RD-18).
     pub fn read_from_disk(&mut self) {
         let (Some(a), Some(v), Some(w)) = (self.active.clone(), &self.vault, &self.watcher) else { return };
         if self.dirty.contains(&a) {
             return;
         }
-        if let Ok(text) = std::fs::read_to_string(v.path.join(&a))
-            && let Ok(mut inbox) = w.inbox.lock()
-        {
-            inbox.changed.push((a, text));
-        }
+        let path = v.path.join(&a);
+        let inbox = w.inbox.clone();
+        let waker = self.waker.clone();
+        let _ = std::thread::Builder::new().name("quire-read".into()).spawn(move || {
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(mut box_) = inbox.lock()
+            {
+                box_.changed.push((a, text));
+                if let Some(wake) = waker {
+                    wake();
+                }
+            }
+        });
     }
 
     // ---------- Find ----------
@@ -1448,7 +1486,13 @@ impl App {
         let to = if max > 0.0 { raw.clamp(0.0, max) } else { raw.max(0.0) };
         st.glide = Some((to, now));
         self.reader.help_scroll.set(st);
-        tx.scroll_to_with(HELP_SCROLL, 0.0, to, Spring::new(0.16, 0.0));
+        if crate::motion::reduced() {
+            tx.scroll_to_instant(HELP_SCROLL, 0.0, to);
+        } else {
+            let spring = if matches!(key, Key::Home | Key::End) { Spring::new(0.24, 0.0) } else { Spring::new(0.16, 0.0) };
+            tx.scroll_to_with(HELP_SCROLL, 0.0, to, spring);
+        }
+        tx.live_only();
         true
     }
 
@@ -1480,6 +1524,7 @@ impl App {
         self.close_find(tx);
         self.reader.hover = None;
         self.reader.glide = None;
+        self.reader.block_aliases.clear();
         let y = if self.mode == Mode::Preview { self.reader.positions.get(to).copied().unwrap_or(0.0) } else { 0.0 };
         tx.scroll_to_instant(SCROLL, 0.0, y);
     }

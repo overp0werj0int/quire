@@ -122,10 +122,10 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .width(w + 2.0 * PAD)
         .bar_inset(PAD, PAD);
     if multi {
-        let prev_btn = mini_button(v.p, "lightbox-prev", &icons::CHEVRON_LEFT, "Previous · ←", None)
+        let prev_btn = mini_button(v.p, "lightbox-prev", &icons::CHEVRON_LEFT, "Previous", None)
             .focus_ring(rw, rg, rc)
             .control(|s: &mut App, _| s.lightbox_step(-1));
-        let next_btn = mini_button(v.p, "lightbox-next", &icons::CHEVRON_RIGHT, "Next · →", None)
+        let next_btn = mini_button(v.p, "lightbox-next", &icons::CHEVRON_RIGHT, "Next", None)
             .focus_ring(rw, rg, rc)
             .control(|s: &mut App, _| s.lightbox_step(1));
         card = card.action(prev_btn).action(next_btn);
@@ -136,7 +136,7 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
     let edit_btn = mini_button(v.p, "lightbox-edit", &icons::PENCIL, "Edit Markdown", None)
         .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx| s.lightbox_edit(tx));
-    let close_btn = mini_button(v.p, "lightbox-close", &icons::CLOSE, &format!("Close · {esc_lbl}"), None)
+    let close_btn = mini_button(v.p, "lightbox-close", &icons::CLOSE, "Close", None)
         .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx| s.close_layer(tx));
 

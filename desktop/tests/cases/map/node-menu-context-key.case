@@ -3,7 +3,7 @@ note: Menu.md
 file: attachments/wide.png fixtures/wide.png
 events: key:m+cmd@0.3 key:l@0.6 key:ContextMenu@0.9
 expect: focus: menu-add-child (ring shown)
-expect: text:node-menu: 'Add child Tab Add sibling Enter Edit F2 Edit branch in sheet E Fold Space Convert to paragraph Ctrl+Alt+0 Convert to task Ctrl+Shift+7 Convert to bulleted list Ctrl+Shift+8 Convert to numbered list Ctrl+Shift+9 Cut Ctrl+X Copy Markdown Ctrl+C Copy branch Ctrl+Shift+C Paste Ctrl+V Delete Delete'
+expect: text:node-menu: 'Add child ⇥ Add sibling ⏎ Edit F2 Edit branch in sheet E Fold ␣ Convert to paragraph ⌃ ⌥ 0 Convert to task ⌃ ⇧ 7 Convert to bulleted list ⌃ ⇧ 8 Convert to numbered list ⌃ ⇧ 9 Cut ⌃ X Copy Markdown ⌃ C Copy branch ⌃ ⇧ C Paste ⌃ V Delete ⌦'
 --- before
 # Plan
 

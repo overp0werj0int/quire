@@ -507,8 +507,6 @@ fn brace(shape: Shape, [x, y]: [f32; 2], [w, h]: [f32; 2], up: bool, lw: f32, co
 /// The inline field over the node being edited, in the label's place and style (MAP-016).
 fn field(v: V, p: Place, room: f32, st: rune::TextStyle, w: f32, m: &crate::map_layout::Metrics) -> El {
     let Some(e) = &v.s.map.inline else { return el() };
-    let c = Roles::new(v.p);
-    let surface = c.on_page(c.raised);
     let x = p.x + p.label_pads(m.pad_x, room)[0] + W;
     let y = p.y + p.content(m.pad_b).0 + W;
     super::editor::with_edit_menu(
@@ -525,8 +523,6 @@ fn field(v: V, p: Place, room: f32, st: rune::TextStyle, w: f32, m: &crate::map_
             .on_input_change(|s: &mut App, _| s.map_inline_changed())
             .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| s.map_field_key(ev, tx))
             .w(w)
-            .radius(3.0)
-            .fill(surface)
             .wrap_anywhere(),
         map_app::FIELD,
     )

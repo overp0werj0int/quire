@@ -1,0 +1,71 @@
+Moving a card with Alt+Right into a tall column scrolls that column so the moved card lands inside its visible viewport.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: key:Down@0.2 key:Right+alt@0.5
+at: 1.0
+expect: rect:board-col-scroll:3966141527021370517: [313.0, 131.0, 270.0, 644.0]
+expect: rect:board-card:9297011997816534924: [313.0, 732.64, 270.0, 39.16]
+--- before
+---
+kanban-plugin: board
+---
+
+# Board
+
+## Source
+
+- [ ] Move me
+
+## Tall
+
+- [ ] Item 01
+- [ ] Item 02
+- [ ] Item 03
+- [ ] Item 04
+- [ ] Item 05
+- [ ] Item 06
+- [ ] Item 07
+- [ ] Item 08
+- [ ] Item 09
+- [ ] Item 10
+- [ ] Item 11
+- [ ] Item 12
+- [ ] Item 13
+- [ ] Item 14
+- [ ] Item 15
+- [ ] Item 16
+- [ ] Item 17
+- [ ] Item 18
+- [ ] Item 19
+- [ ] Item 20
+--- after
+---
+kanban-plugin: board
+---
+
+# Board
+
+## Source
+
+## Tall
+
+- [ ] Item 01
+- [ ] Item 02
+- [ ] Item 03
+- [ ] Item 04
+- [ ] Item 05
+- [ ] Item 06
+- [ ] Item 07
+- [ ] Item 08
+- [ ] Item 09
+- [ ] Item 10
+- [ ] Item 11
+- [ ] Item 12
+- [ ] Item 13
+- [ ] Item 14
+- [ ] Item 15
+- [ ] Item 16
+- [ ] Item 17
+- [ ] Item 18
+- [ ] Item 19
+- [ ] Item 20
+- [ ] Move me

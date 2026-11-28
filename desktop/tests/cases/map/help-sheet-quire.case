@@ -2,9 +2,9 @@ F1 on the map opens its help sheet with unified keys and ignores any legacy pres
 note: Trip.md
 state: {"mode": "map", "settings": {"keymap": "quire"}}
 events: key:F1@0.8
-expect: text:help-Find & views: 'FIND & VIEWS Ctrl+F / Find n F3 Ctrl+G N Shift+F3 Ctrl+Shift+G Next / previous match Esc Close find or cancel drag b B Ctrl+B Sidebar o O Ctrl+O Outline Ctrl+E p Ctrl+P m Ctrl+M Ctrl+Shift+K Source / preview / map / board z . , i Zen / settings / image ? Ctrl+/ F1 This sheet'
-expect: rect:help-Navigate: [110.0, 140.0, 510.0, 215.0]
-expect: rect:help-Edit: [110.0, 373.0, 510.0, 431.0]
-expect: rect:help-Canvas: [660.0, 140.0, 510.0, 183.0]
+expect: text:help-Find & views: 'FIND & VIEWS ⌃ F / Find n F3 ⌃ G N ⇧ F3 ⌃ ⇧ G Next / previous match ⎋ Close find or cancel drag b B ⌃ B Sidebar o O ⌃ O Outline ⌃ E p ⌃ P m ⌃ M ⌃ ⇧ K Source / preview / map / board z . , i Zen / settings / image ? ⌃ / F1 This sheet'
+expect: rect:help-Navigate: [110.0, 140.0, 510.0, 243.0]
+expect: rect:help-Edit: [110.0, 401.0, 510.0, 407.0]
+expect: rect:help-Canvas: [660.0, 140.0, 510.0, 159.0]
 --- before
 # Trip

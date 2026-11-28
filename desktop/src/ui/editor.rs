@@ -786,7 +786,7 @@ fn toolbar(v: V) -> El {
         .child(toggle("fmt-bold", &BOLD, tip("Bold", "writer.bold"), Fmt::Bold, active.bold))
         .child(toggle("fmt-italic", &ITALIC, tip("Italic", "writer.italic"), Fmt::Italic, active.italic))
         .child(toggle("fmt-strike", &STRIKE, tip("Strikethrough", "writer.strikethrough"), Fmt::Strike, active.strike))
-        .child(toggle("fmt-heading", &HEADING, format!("Heading (click H1–H3, {}–{})", v.s.keymap.label("writer.heading-1"), v.s.keymap.label("writer.heading-6")), Fmt::Heading, active.heading))
+        .child(toggle("fmt-heading", &HEADING, "Heading".to_string(), Fmt::Heading, active.heading))
         .child(sep("sep-1"))
         .child(btn("fmt-link", &LINK, tip("Insert link", "writer.link"), Fmt::Link))
         .child(btn("fmt-wiki", &WIKI, tip("Insert note link", "writer.wiki-link"), Fmt::Wiki))
@@ -1386,6 +1386,19 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => {}
         }
+    }
+    if ev.mods == rune::Mods::default() && matches!(ev.key, Key::PageUp | Key::PageDown) {
+        s.scroll_page(matches!(ev.key, Key::PageDown), tx);
+        return true;
+    }
+    if (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo && matches!(ev.key, Key::Home | Key::End) {
+        let end = matches!(ev.key, Key::End);
+        let pos = if end { s.active_text().len() } else { 0 };
+        s.cur_edit().set_selection(pos, pos);
+        s.note_editor_key(tx);
+        let to = if end { s.reader.scroll.get()[1] } else { 0.0 };
+        s.travel_commit(to, tx);
+        return true;
     }
     if is_editor_motion_or_edit_key(ev) {
         s.note_editor_key(tx);

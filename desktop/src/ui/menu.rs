@@ -1,25 +1,29 @@
 //! Quire's in-app menus (WR-193), one layer each (`crate::layer::Menu`): the folder's menu
-//! under its name, the tree's, the editor's (WR-135, SHEET-032) and the page's block menu
-//! (RD-68). Each is a list of items at the point it opened at, kept inside the window. Picking an
-//! item closes the menu, which gives focus back, and then runs it; an item that opens a field
-//! gives it the keyboard (`App::pick`).
+//! under its name, the tree's, the editor's (WR-135, SHEET-032), the page's block menu (RD-68),
+//! the map node menu (MAP-062), and the board card menu (BRD-028).
+//!
+//! Every menu composes from the desktop design system (`design/system/DESIGN.md`): `popup_frame`
+//! (`radius::FIELD`, `Elevation::Popup`, `space::PX_4` outer padding), `size::MENU_ROW` (30 pt)
+//! rows with a 14 pt Phosphor icon, `styles::nav(panel::BODY, false)` label, compact `<kbd>`
+//! keycap badges (`components::kbd`), 1 px hairline group dividers, destructive error ink, and
+//! `tokens::state::DISABLED_CONTENT` opacity when disabled.
 //!
 //! A menu works from the keyboard as a native one does (Rune's `menu` focus group): Up and
 //! Down move through its items and wrap, a letter jumps to the next item it starts, Enter or
 //! Space picks, Esc closes. Opened from the keyboard (Enter on the folder's name, the Menu key
-//! or Shift+F10 in the editor), its first item shows marked; the pointer and the
-//! keys share one highlight.
+//! or Shift+F10), its first item shows marked; the pointer and the keys share one highlight.
 
 use std::borrow::Cow;
 
-use rune::{El, col, el, row, text};
+use rune::{El, Icon, col, el, icon, row, text};
 
 use super::V;
+use super::components::{kbd, label, popup_frame};
+use super::icons;
 use super::layer::Card;
 use super::panel;
-use super::styles::{keys, literal, nav};
-use super::components::{label, popup_frame};
-use super::tokens::{radius, size, space};
+use super::styles::{self, CAPTION, keys, literal, nav};
+use super::tokens::{Zone, radius, size, space, state};
 use crate::app::App;
 use crate::folders::MenuOn;
 use crate::keymap;
@@ -28,80 +32,189 @@ use crate::md;
 
 type Run = Box<dyn Fn(&mut App, &mut rune::Tx)>;
 
-/// A row of a menu: its name, its shortcut, and what it does. `key` names the row where a test
-/// or a check reaches it; the others are `tm-<index>`.
+/// Outer menu panel padding (4 pt grid).
+const MENU_PAD: f32 = space::PX_4;
+/// Leading icon size inside menu rows.
+const MENU_ICON: f32 = 14.0;
+/// Total height of a horizontal group divider (`PX_4` top + `PX_1` rule + `PX_4` bottom).
+const MENU_SEP_H: f32 = space::PX_4 + space::PX_1 + space::PX_4;
+
+/// A menu entry: an interactive row or a horizontal group divider.
+enum Entry {
+    Row(Item),
+    Sep,
+}
+
+/// A row of a menu: its icon, name, optional shortcut badge, and what it does. `key` names the
+/// row where a test or check reaches it; the others are `tm-<index>` (counting rows only, not
+/// dividers).
 struct Item {
     key: Option<&'static str>,
     dyn_key: Option<String>,
+    icon: &'static Icon,
     label: Cow<'static, str>,
     keys: Option<String>,
     enabled: bool,
+    destructive: bool,
     run: Run,
 }
 
-fn item(label: impl Into<Cow<'static, str>>, run: Run) -> Item {
-    Item { key: None, dyn_key: None, label: label.into(), keys: None, enabled: true, run }
+fn item(ic: &'static Icon, label: impl Into<Cow<'static, str>>, run: Run) -> Item {
+    Item {
+        key: None,
+        dyn_key: None,
+        icon: ic,
+        label: label.into(),
+        keys: None,
+        enabled: true,
+        destructive: false,
+        run,
+    }
+}
+
+fn entry(it: Item) -> Entry {
+    Entry::Row(it)
+}
+
+/// Pushes a group divider only when the previous entry is a row (prevents leading or double dividers).
+fn push_sep(entries: &mut Vec<Entry>) {
+    if matches!(entries.last(), Some(Entry::Row(_))) {
+        entries.push(Entry::Sep);
+    }
 }
 
 /// The open menu's card.
 pub(super) fn menu(v: V, m: &Menu) -> Card {
     let el = match &m.of {
         MenuOf::Folder => folder(v, m.at),
-        MenuOf::Tree(on) => list(v, "tree-menu", m.at, 200.0, None, 0.0, tree(v, on, m.at)),
+        MenuOf::Tree(on) => list(v, "tree-menu", m.at, 208.0, None, 0.0, tree(v, on, m.at)),
         MenuOf::DeleteFolder(f) => confirm_delete_folder(v, f, m.at),
-        MenuOf::Edit(_) => list(v, "edit-menu", m.at, 200.0, None, 0.0, edit(v)),
-        MenuOf::Block(line) => list(v, "block-menu", m.at, 200.0, None, 0.0, block(v, *line)),
-        MenuOf::Node(id) => list(v, "node-menu", m.at, 200.0, None, 0.0, node(v, *id)),
-        MenuOf::BoardCard(id) => list(v, "board-card-menu", m.at, 200.0, None, 0.0, board_card(v, *id)),
-        MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 180.0, None, 0.0, recent_vault(path)),
-        MenuOf::Tab(t) => list(v, "tab-menu", m.at, 180.0, None, 0.0, tab_menu(v, t)),
+        MenuOf::Edit(_) => list(v, "edit-menu", m.at, 208.0, None, 0.0, edit(v)),
+        MenuOf::Block(line) => list(v, "block-menu", m.at, 208.0, None, 0.0, block(v, *line)),
+        MenuOf::Node(id) => list(v, "node-menu", m.at, 224.0, None, 0.0, node(v, *id)),
+        MenuOf::BoardCard(id) => list(v, "board-card-menu", m.at, 216.0, None, 0.0, board_card(v, *id)),
+        MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
+        MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t)),
     };
     Card { el, plane: None }
 }
 
 /// Clamps a menu's top-left corner inside the window with an 8 pt edge margin.
 pub(crate) fn menu_pos(vw: f32, vh: f32, at: (f32, f32), w: f32, h: f32) -> (f32, f32) {
-    let x = at.0.min(vw - w - 8.0).max(8.0);
-    let y = at.1.min(vh - h - 8.0).max(8.0);
+    let x = at.0.min(vw - w - space::PX_8).max(space::PX_8);
+    let y = at.1.min(vh - h - space::PX_8).max(space::PX_8);
     (x, y)
 }
 
-/// A menu's panel at `at`, at least `min_w` wide, with `head` (of height `head_h`) over its items.
-fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f32, items: Vec<Item>) -> El {
-    let p = v.p;
-    // Wide enough for the longest row's name and key, at about 7.2 points a character.
-    let need = |it: &Item| 30.0 + 7.2 * (it.label.len() + it.keys.as_ref().map_or(0, |k| k.len() + 2)) as f32;
-    let w = items.iter().map(need).fold(min_w, f32::max).ceil();
-    let h = 10.0 + head_h + size::MENU_ROW * items.len() as f32;
-    let (x, y) = menu_pos(v.vw, v.vh, at, w, h);
-    let mut panel = popup_frame(col(), p).key(key).absolute(x, y).w(w).padding(5.0).radius(radius::FIELD).role("menu").focus_group().children(head);
-    for (i, it) in items.into_iter().enumerate() {
-        let ink = if it.enabled { p.ink } else { p.mute };
-        let key = it.dyn_key.or_else(|| it.key.map(str::to_string)).unwrap_or_else(|| format!("tm-{i}"));
-        let mut r = row().key(key).w_full().h(size::MENU_ROW).px(space::PAD_INPUT_X).gap(14.0).center_y().radius(radius::CONTROL).role("menuitem").label(it.label.as_ref()).child(label(it.label.as_ref(), nav(panel::BODY, false), ink).grow(1.0));
-        if let Some(k) = it.keys {
-            r = r.child(label(k, keys(panel::BODY_SMALL), p.mute));
-        }
-        if it.enabled {
-            let run = std::rc::Rc::new(it.run);
-            let on_enter = run.clone();
-            r = r
-                .focusable(true)
-                .focus_highlight(p.hover)
-                .on_press_tx(move |s: &mut App, tx| s.pick(&*run, tx))
-                .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
-                    if ev.key == rune::Key::Enter && ev.mods == rune::Mods::default() && tx.focus_visible() {
-                        s.pick(&*on_enter, tx);
-                        return true;
-                    }
-                    false
-                });
-        } else {
-            r = r.disabled(true);
-        }
-        panel = panel.child(r);
+/// Strips any trailing separator left behind by an empty optional group.
+fn trim_entries(mut entries: Vec<Entry>) -> Vec<Entry> {
+    while matches!(entries.last(), Some(Entry::Sep)) {
+        entries.pop();
     }
-    panel
+    entries
+}
+
+/// A menu's panel at `at`, at least `min_w` wide, with `head` (of height `head_h`) over its entries.
+fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f32, entries: Vec<Entry>) -> El {
+    let p = v.p;
+    let entries = trim_entries(entries);
+    let lbl_style = nav(panel::BODY, false);
+    let cap_style = keys(CAPTION).lh(12.0);
+    let icon_rest = Zone::Chrome.icon_rest(p);
+    let err_ink = styles::error_ink(p);
+
+    // Measure each row accurately: panel pad (2*4) + row pad (2*8) + icon (14) + icon gap (8)
+    // + measured label + optional (gap 16 + compact kbd badge width).
+    let row_need = |it: &Item| -> f32 {
+        let lbl_w = rune::text::measure(it.label.as_ref(), &[], lbl_style, None).0;
+        let kbd_w = it
+            .keys
+            .as_deref()
+            .map_or(0.0, |k| space::GAP_SECTION + rune::text::measure(k, &[], cap_style, None).0 + 2.0 * space::PX_4 + 2.0);
+        2.0 * MENU_PAD + 2.0 * space::PX_8 + MENU_ICON + space::GAP_CONTROL + lbl_w + kbd_w + 4.0
+    };
+    let w = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Row(it) => Some(row_need(it)),
+            Entry::Sep => None,
+        })
+        .fold(min_w, f32::max)
+        .ceil();
+
+    let n_rows = entries.iter().filter(|e| matches!(e, Entry::Row(_))).count();
+    let n_seps = entries.len() - n_rows;
+    let gaps = entries.len().saturating_sub(1) as f32 * space::GAP_MICRO;
+    let h = (2.0 * MENU_PAD + head_h + size::MENU_ROW * n_rows as f32 + MENU_SEP_H * n_seps as f32 + gaps).ceil();
+    let (x, y) = menu_pos(v.vw, v.vh, at, w, h);
+
+    let mut panel_el = popup_frame(col(), p)
+        .key(key)
+        .absolute(x, y)
+        .w(w)
+        .padding(MENU_PAD)
+        .gap(space::GAP_MICRO)
+        .radius(radius::FIELD)
+        .role("menu")
+        .focus_group()
+        .children(head);
+
+    let mut item_idx = 0usize;
+    for entry in entries {
+        match entry {
+            Entry::Sep => {
+                panel_el = panel_el.child(
+                    el().w_full()
+                        .px(space::PX_6)
+                        .py(space::PX_4)
+                        .inert()
+                        .child(el().w_full().h(space::PX_1).fill(p.line)),
+                );
+            }
+            Entry::Row(it) => {
+                let idx = item_idx;
+                item_idx += 1;
+                let text_ink = if it.destructive { err_ink } else { p.ink };
+                let ic_ink = if it.destructive { err_ink } else { icon_rest };
+                let row_key = it.dyn_key.or_else(|| it.key.map(str::to_string)).unwrap_or_else(|| format!("tm-{idx}"));
+                let mut r = row()
+                    .key(row_key)
+                    .w_full()
+                    .h(size::MENU_ROW)
+                    .px(space::PX_8)
+                    .gap(space::GAP_CONTROL)
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .role("menuitem")
+                    .label(it.label.as_ref())
+                    .child(icon(it.icon, MENU_ICON).color(ic_ink))
+                    .child(label(it.label.as_ref(), lbl_style, text_ink).grow(1.0));
+                if let Some(k) = it.keys {
+                    r = r.child(el().ml(space::GAP_CONTROL).child(kbd(p, k, true)));
+                }
+                if it.enabled {
+                    let run = std::rc::Rc::new(it.run);
+                    let on_enter = run.clone();
+                    r = r
+                        .cursor(rune::Cursor::Pointer)
+                        .focusable(true)
+                        .focus_highlight(p.hover)
+                        .on_press_tx(move |s: &mut App, tx| s.pick(&*run, tx))
+                        .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
+                            if ev.key == rune::Key::Enter && ev.mods == rune::Mods::default() && tx.focus_visible() {
+                                s.pick(&*on_enter, tx);
+                                return true;
+                            }
+                            false
+                        });
+                } else {
+                    r = r.opacity(state::DISABLED_CONTENT).disabled(true);
+                }
+                panel_el = panel_el.child(r);
+            }
+        }
+    }
+    panel_el
 }
 
 /// The vault label's menu, where it was opened: the folder's path, then Switch folder and New
@@ -111,29 +224,43 @@ fn folder(v: V, at: (f32, f32)) -> El {
     let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
     let min_w: f32 = 228.0;
     let head_style = literal(panel::BODY_SMALL).lh(11.0 * 1.45);
-    let head_text_h = if path.is_empty() { 0.0 } else { rune::text::measure(&path, &[], head_style, Some((min_w - 30.0).max(40.0))).1 };
-    let head_h = (head_text_h + 15.0).ceil();
-    let head = text(path).font(head_style).color(p.mute).wrap().wrap_anywhere().pt(7.0).px(10.0).pb(8.0);
-    let items = vec![
-        Item { key: Some("menu-switch"), ..item("Switch folder…", Box::new(|s, tx| s.go_welcome(tx))) },
-        Item {
+    let head_text_h = if path.is_empty() {
+        0.0
+    } else {
+        rune::text::measure(&path, &[], head_style, Some((min_w - 2.0 * MENU_PAD - 2.0 * space::PX_8).max(40.0))).1
+    };
+    let head_h = if path.is_empty() { 0.0 } else { (head_text_h + space::PX_6 + space::PX_8 + MENU_SEP_H).ceil() };
+    let head = (!path.is_empty()).then(|| {
+        col()
+            .w_full()
+            .child(text(path).font(head_style).color(p.mute).wrap().wrap_anywhere().pt(space::PX_6).px(space::PX_8).pb(space::PX_4))
+            .child(el().w_full().px(space::PX_6).py(space::PX_4).inert().child(el().w_full().h(space::PX_1).fill(p.line)))
+    });
+    let entries = vec![
+        entry(Item { key: Some("menu-switch"), ..item(&icons::FOLDER_OPEN, "Switch folder…", Box::new(|s, tx| s.go_welcome(tx))) }),
+        entry(Item {
             key: Some("menu-new-folder"),
             ..item(
+                &icons::FOLDER_PLUS,
                 "New folder",
                 Box::new(|s, tx| {
                     s.persist.sidebar.unfold(crate::sidebar::Section::Vault);
                     s.start_new_folder("", tx);
                 }),
             )
-        },
+        }),
     ];
-    list(v, "vault-menu", at, min_w, Some(head), head_h, items)
+    list(v, "vault-menu", at, min_w, head, head_h, entries)
 }
 
 /// A recent folder row's context menu on the welcome screen.
-fn recent_vault(path: &std::path::Path) -> Vec<Item> {
+fn recent_vault(path: &std::path::Path) -> Vec<Entry> {
     let p = path.to_path_buf();
-    vec![Item { key: Some("menu-forget"), ..item("Remove from recent", Box::new(move |s, tx| s.forget_vault(&p, tx))) }]
+    vec![entry(Item {
+        key: Some("menu-forget"),
+        destructive: true,
+        ..item(&icons::CLOSE, "Remove from recent", Box::new(move |s, tx| s.forget_vault(&p, tx)))
+    })]
 }
 
 /// Shared lock actions for a note path in the file tree or Open shelf tab menu.
@@ -145,11 +272,11 @@ fn lock_menu_items(v: V, path: &str) -> Vec<Item> {
         items.push(Item {
             key: Some("menu-lock-now"),
             keys: lock_key,
-            ..item("Lock now", Box::new(move |s, tx| s.relock_path(&p1, tx)))
+            ..item(&icons::LOCK, "Lock now", Box::new(move |s, tx| s.relock_path(&p1, tx)))
         });
         items.push(Item {
             key: Some("menu-change-pass"),
-            ..item("Change password…", Box::new(move |s, tx| {
+            ..item(&icons::KEY, "Change password…", Box::new(move |s, tx| {
                 if s.active.as_deref() != Some(p2.as_str()) {
                     s.open_file(&p2, None, tx);
                 }
@@ -158,7 +285,7 @@ fn lock_menu_items(v: V, path: &str) -> Vec<Item> {
         });
         items.push(Item {
             key: Some("menu-remove-pass"),
-            ..item("Remove password", Box::new(move |s, tx| {
+            ..item(&icons::LOCK_OPEN, "Remove password", Box::new(move |s, tx| {
                 if s.active.as_deref() != Some(p3.as_str()) {
                     s.open_file(&p3, None, tx);
                 }
@@ -170,7 +297,7 @@ fn lock_menu_items(v: V, path: &str) -> Vec<Item> {
         items.push(Item {
             key: Some("menu-lock"),
             keys: lock_key,
-            ..item("Lock with password…", Box::new(move |s, tx| {
+            ..item(&icons::LOCK, "Lock with password…", Box::new(move |s, tx| {
                 if s.active.as_deref() != Some(p1.as_str()) {
                     s.open_file(&p1, None, tx);
                 }
@@ -181,119 +308,141 @@ fn lock_menu_items(v: V, path: &str) -> Vec<Item> {
     items
 }
 
-/// An Open shelf tab's context menu: Rename (folder mode), Copy path, Lock actions, Close, Close others.
-fn tab_menu(v: V, t: &crate::app::Shelved) -> Vec<Item> {
-    let mut items = Vec::new();
+/// An Open shelf tab's context menu: note actions, lock actions, then tab close actions.
+fn tab_menu(v: V, t: &crate::app::Shelved) -> Vec<Entry> {
+    let mut entries = Vec::new();
     if let crate::app::Shelved::Tab(p) = t {
         let (p1, p2) = (p.clone(), p.clone());
-        items.push(Item {
+        entries.push(entry(Item {
             key: Some("menu-tab-rename"),
-            ..item("Rename", Box::new(move |s, tx| s.rename_note_path(&p1, tx)))
-        });
-        items.push(Item {
+            ..item(&icons::PENCIL, "Rename", Box::new(move |s, tx| s.rename_note_path(&p1, tx)))
+        }));
+        entries.push(entry(Item {
             key: Some("menu-tab-move"),
-            ..item("Move to folder…", Box::new(move |s, tx| s.open_move_picker(&p2, tx)))
-        });
+            ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_picker(&p2, tx)))
+        }));
     }
     let (t1, t2, t3) = (t.clone(), t.clone(), t.clone());
-    items.push(Item {
+    entries.push(entry(Item {
         key: Some("menu-tab-copy-path"),
-        ..item("Copy path", Box::new(move |s, tx| s.copy_shelved_path(&t1, tx)))
-    });
-    match t {
-        crate::app::Shelved::Tab(p) => items.extend(lock_menu_items(v, p)),
+        ..item(&icons::COPY, "Copy path", Box::new(move |s, tx| s.copy_shelved_path(&t1, tx)))
+    }));
+    let lock_items = match t {
+        crate::app::Shelved::Tab(p) => lock_menu_items(v, p),
         crate::app::Shelved::File(f) => {
             if v.s.note_path().as_deref() == Some(f.as_path())
                 && let Some(a) = v.s.active.as_deref()
             {
-                items.extend(lock_menu_items(v, a));
+                lock_menu_items(v, a)
+            } else {
+                Vec::new()
             }
         }
+    };
+    if !lock_items.is_empty() {
+        push_sep(&mut entries);
+        entries.extend(lock_items.into_iter().map(entry));
     }
+    push_sep(&mut entries);
     let close_key = Some(v.s.keymap.label("app.close-tab")).filter(|k| !k.is_empty());
-    items.push(Item {
+    entries.push(entry(Item {
         key: Some("menu-tab-close"),
         keys: close_key,
-        ..item("Close", Box::new(move |s, tx| {
+        ..item(&icons::CLOSE, "Close", Box::new(move |s, tx| {
             s.close_shelved(&t2);
             s.keys_to_note(tx);
         }))
-    });
-    items.push(Item {
+    }));
+    entries.push(entry(Item {
         key: Some("menu-tab-close-others"),
         enabled: v.s.shelf().len() > 1,
-        ..item("Close others", Box::new(move |s, tx| s.close_other_shelved(&t3, tx)))
-    });
-    items.push(Item {
+        ..item(&icons::CLOSE, "Close others", Box::new(move |s, tx| s.close_other_shelved(&t3, tx)))
+    }));
+    entries.push(entry(Item {
         key: Some("menu-tab-close-all"),
         enabled: !v.s.shelf().is_empty(),
-        ..item("Close all tabs", Box::new(|s, tx| s.close_all_tabs(tx)))
-    });
-    items
+        ..item(&icons::CLOSE, "Close all tabs", Box::new(|s, tx| s.close_all_tabs(tx)))
+    }));
+    entries
 }
 
-/// The tree's menu: new notes and folders, rename, move, lock or delete for a note, and rename or
-/// delete for a folder.
-fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Item> {
+/// The tree's menu: grouped into create, organise/lock, and destructive actions.
+fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
     match on.clone() {
         MenuOn::Folder(f) => {
             let (f2, f3, f4) = (f.clone(), f.clone(), f.clone());
             vec![
-                item("New note here", Box::new(move |s, tx| s.new_note_in(Some(&f), None, tx))),
-                item("New folder here", Box::new(move |s, tx| s.start_new_folder(&f2, tx))),
-                Item {
+                entry(item(&icons::FILE_PLUS, "New note here", Box::new(move |s, tx| s.new_note_in(Some(&f), None, tx)))),
+                entry(item(&icons::FOLDER_PLUS, "New folder here", Box::new(move |s, tx| s.start_new_folder(&f2, tx)))),
+                Entry::Sep,
+                entry(Item {
                     key: Some("menu-rename-folder"),
-                    ..item("Rename folder", Box::new(move |s, tx| s.start_rename_folder(&f3, tx)))
-                },
-                item("Delete folder", Box::new(move |s, tx| s.ask_delete_folder(&f4, at, tx))),
+                    ..item(&icons::PENCIL, "Rename folder", Box::new(move |s, tx| s.start_rename_folder(&f3, tx)))
+                }),
+                Entry::Sep,
+                entry(Item {
+                    destructive: true,
+                    ..item(&icons::TRASH, "Delete folder", Box::new(move |s, tx| s.ask_delete_folder(&f4, at, tx)))
+                }),
             ]
         }
         MenuOn::Note(n) => {
             let (n1, n2, n3, n4) = (n.clone(), n.clone(), n.clone(), n.clone());
-            let mut items = vec![
-                item("New note here", Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx))),
-                item("Rename", Box::new(move |s, tx| {
+            let mut entries = vec![
+                entry(item(&icons::FILE_PLUS, "New note here", Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx)))),
+                Entry::Sep,
+                entry(item(&icons::PENCIL, "Rename", Box::new(move |s, tx| {
                     s.open_file(&n2, None, tx);
                     s.start_rename(tx);
-                })),
-                Item {
+                }))),
+                entry(Item {
                     key: Some("menu-move-folder"),
-                    ..item("Move to folder…", Box::new(move |s, tx| s.open_move_picker(&n4, tx)))
-                },
+                    ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_picker(&n4, tx)))
+                }),
             ];
             if !md::dir(&n).is_empty() {
-                items.push(item("Move to folder root", Box::new(move |s, tx| s.move_note(&n3, "", tx))));
+                entries.push(entry(item(&icons::FOLDER, "Move to folder root", Box::new(move |s, tx| s.move_note(&n3, "", tx)))));
             }
-            items.extend(lock_menu_items(v, &n));
-            items.push(item("Delete note", Box::new(move |s, tx| {
-                s.delete_path(&n);
-                s.row_deleted(tx);
-            })));
-            items
+            let lock_items = lock_menu_items(v, &n);
+            if !lock_items.is_empty() {
+                push_sep(&mut entries);
+                entries.extend(lock_items.into_iter().map(entry));
+            }
+            push_sep(&mut entries);
+            entries.push(entry(Item {
+                destructive: true,
+                ..item(&icons::TRASH, "Delete note", Box::new(move |s, tx| {
+                    s.delete_path(&n);
+                    s.row_deleted(tx);
+                }))
+            }));
+            entries
         }
         MenuOn::Root => vec![
-            item("New note", Box::new(|s, tx| s.new_note_in(Some(""), None, tx))),
-            item("New folder", Box::new(|s, tx| s.start_new_folder("", tx))),
+            entry(item(&icons::FILE_PLUS, "New note", Box::new(|s, tx| s.new_note_in(Some(""), None, tx)))),
+            entry(item(&icons::FOLDER_PLUS, "New folder", Box::new(|s, tx| s.start_new_folder("", tx)))),
         ],
     }
 }
 
-/// The editor's menu (WR-135, SHEET-032): Cut, Copy, Paste, Undo, Redo, Select all, and Follow
-/// link when over a link in Source. Cut/Copy/Paste stay first so Paste remains `tm-2`.
-fn edit(v: V) -> Vec<Item> {
+/// The editor's menu (WR-135, SHEET-032): Clipboard (Cut, Copy, Paste), History & selection
+/// (Undo, Redo, Select all), and Follow link when over a link in Source. Cut/Copy/Paste stay
+/// first so Paste remains `tm-2`.
+fn edit(v: V) -> Vec<Entry> {
     let selected = v.s.edit_menu_selected();
     let send = |c: char, shift: bool| -> Run {
         // As Rune's own field menu sends them.
         let mods = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), shift, ..rune::Mods::default() };
         Box::new(move |_, tx| tx.send_key(rune::KeyEvent { key: rune::Key::Command(c), mods }))
     };
-    let mut items = vec![
-        Item { keys: Some(keymap::cmd_label('x')), enabled: selected, ..item("Cut", send('x', false)) },
-        Item { keys: Some(keymap::cmd_label('c')), enabled: selected, ..item("Copy", send('c', false)) },
-        Item { keys: Some(keymap::cmd_label('v')), ..item("Paste", send('v', false)) },
-        Item { keys: Some(keymap::cmd_label('z')), ..item("Undo", send('z', false)) },
-        Item { keys: Some(keymap::label_of("Ctrl+Shift+Z")), ..item("Redo", send('z', true)) },
-        Item { keys: Some(keymap::cmd_label('a')), ..item("Select all", send('a', false)) },
+    let mut entries = vec![
+        entry(Item { keys: Some(keymap::cmd_label('x')), enabled: selected, ..item(&icons::SCISSORS, "Cut", send('x', false)) }),
+        entry(Item { keys: Some(keymap::cmd_label('c')), enabled: selected, ..item(&icons::COPY, "Copy", send('c', false)) }),
+        entry(Item { keys: Some(keymap::cmd_label('v')), ..item(&icons::CLIPBOARD, "Paste", send('v', false)) }),
+        Entry::Sep,
+        entry(Item { keys: Some(keymap::cmd_label('z')), ..item(&icons::RESET, "Undo", send('z', false)) }),
+        entry(Item { keys: Some(keymap::label_of("Ctrl+Shift+Z")), ..item(&icons::REDO, "Redo", send('z', true)) }),
+        entry(Item { keys: Some(keymap::cmd_label('a')), ..item(&icons::SELECTION_ALL, "Select all", send('a', false)) }),
     ];
     let has_link = v.s.sheet().is_none()
         && v.s.mode == crate::app::Mode::Source
@@ -302,111 +451,131 @@ fn edit(v: V) -> Vec<Item> {
         });
     if has_link {
         let follow_key = Some(v.s.keymap.label("writer.follow-link")).filter(|k| !k.is_empty());
-        items.push(Item {
+        entries.push(Entry::Sep);
+        entries.push(entry(Item {
             key: Some("menu-follow-link"),
             keys: follow_key,
-            ..item("Follow link", Box::new(|s, tx| super::editor::follow_link_at_caret(s, tx)))
-        });
+            ..item(&icons::EXTERNAL, "Follow link", Box::new(|s, tx| super::editor::follow_link_at_caret(s, tx)))
+        }));
     }
-    items
+    entries
 }
 
-/// The block menu (RD-68): what can be done to the block a right-click landed on. Each row
-/// names its key from the active keymap where it has one.
-fn block(v: V, line: usize) -> Vec<Item> {
+/// The block menu (RD-68): Copy group, then Edit group when unlocked. Each row names its key
+/// from the active keymap where it has one.
+fn block(v: V, line: usize) -> Vec<Entry> {
     use crate::sheet::Scope;
     let keys = |id: &str| Some(v.s.keymap.label(id)).filter(|k| !k.is_empty());
-    let with = |label: &'static str, keys: Option<String>, run: Run| Item { keys, ..item(label, run) };
-    let mut items = vec![
-        with("Copy Markdown", keys("reader.copy-block-under-pointer"), Box::new(move |s, tx| s.copy_block(line, tx))),
-        with("Copy text", None, Box::new(move |s, tx| s.copy_block_text(line, tx))),
+    let with = |ic: &'static Icon, label: &'static str, keys: Option<String>, run: Run| entry(Item { keys, ..item(ic, label, run) });
+    let mut entries = vec![
+        with(&icons::COPY, "Copy Markdown", keys("reader.copy-block-under-pointer"), Box::new(move |s, tx| s.copy_block(line, tx))),
+        with(&icons::FILE_TEXT, "Copy text", None, Box::new(move |s, tx| s.copy_block_text(line, tx))),
     ];
     let doc = v.s.doc();
     if let Some(crate::blocks::Kind::Heading { slug, .. }) = doc.blocks.iter().find(|b| b.lines.start == line).map(|b| &b.kind) {
         let slug = slug.clone();
-        items.push(with("Copy link", None, Box::new(move |s, tx| s.copy_heading_link(&slug, tx))));
+        entries.push(with(&icons::LINK, "Copy link", None, Box::new(move |s, tx| s.copy_heading_link(&slug, tx))));
     }
     if v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a)) {
-        items.push(with("Edit block", keys("reader.edit-block"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Block, tx))));
-        items.push(with("Edit section", keys("reader.edit-section"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Section, tx))));
+        push_sep(&mut entries);
+        entries.push(with(&icons::PENCIL, "Edit block", keys("reader.edit-block"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Block, tx))));
+        entries.push(with(&icons::EXPAND, "Edit section", keys("reader.edit-section"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Section, tx))));
     }
-    items
+    entries
 }
 
-/// A map node's menu (MAP-062): what the node can do, each item on the node it was opened on.
+/// A map node's menu (MAP-062): grouped into Structure & Edit, Convert, Clipboard, and Delete.
 /// The footnotes group folds and copies; a footnote edits and copies.
-fn node(v: V, id: crate::map::NodeId) -> Vec<Item> {
+fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     use crate::map::NodeKind;
     use crate::map_app::Place;
     let t = v.s.map_tree();
     let Some(i) = t.find(id) else { return Vec::new() };
     let n = &t.nodes[i];
-    let on = |key: &'static str, label: &'static str, keymap_id: &str, enabled: bool, run: fn(&mut App, usize, &mut rune::Tx)| Item {
+    let on = |key: &'static str, ic: &'static Icon, label: &'static str, keymap_id: &str, enabled: bool, destructive: bool, run: fn(&mut App, usize, &mut rune::Tx)| Item {
         key: Some(key),
         keys: Some(v.s.keymap.label(keymap_id)).filter(|k| !k.is_empty()),
         enabled,
-        ..item(label, Box::new(move |s, tx| if let Some(i) = s.map_pick(id, tx) { run(s, i, tx) }))
+        destructive,
+        ..item(ic, label, Box::new(move |s, tx| if let Some(i) = s.map_pick(id, tx) { run(s, i, tx) }))
     };
     let folded = v.s.map_view().is_some_and(|m| m.folds.whole(id));
-    let fold = (!n.children.is_empty()).then(|| on("menu-fold", if folded { "Unfold" } else { "Fold" }, "map.toggle-fold", true, |s, i, tx| s.map_toggle(i, None, false, tx)));
-    let copy = on("menu-copy", "Copy Markdown", "map.copy-node", true, |s, _, tx| s.map_copy(false, tx));
+    let fold_icon = if folded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
+    let fold = (!n.children.is_empty()).then(|| on("menu-fold", fold_icon, if folded { "Unfold" } else { "Fold" }, "map.toggle-fold", true, false, |s, i, tx| s.map_toggle(i, None, false, tx)));
+    let copy = on("menu-copy", &icons::COPY, "Copy Markdown", "map.copy-node", true, false, |s, _, tx| s.map_copy(false, tx));
     let is_media = matches!(&n.body, crate::map::Body::Card(bl) if matches!(bl.kind, crate::blocks::Kind::Image { .. } | crate::blocks::Kind::Gallery { .. }));
     let edit = if is_media {
-        on("menu-edit", "Edit", "map.edit", true, |s, _, tx| s.map_edit_sheet(tx))
+        on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, _, tx| s.map_edit_sheet(tx))
     } else {
-        on("menu-edit", "Edit", "map.edit", true, |s, _, tx| s.map_edit(tx))
+        on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, _, tx| s.map_edit(tx))
     };
     match n.kind {
-        NodeKind::Footnotes => fold.into_iter().chain([copy]).collect(),
-        NodeKind::Footnote { .. } => vec![edit, copy],
+        NodeKind::Footnotes => fold.into_iter().chain([copy]).map(entry).collect(),
+        NodeKind::Footnote { .. } => vec![entry(edit), entry(copy)],
         _ => {
             let root = i == crate::map::ROOT;
             let virtual_root = n.kind == NodeKind::Root;
-            let mut items = vec![on("menu-add-child", "Add child", "map.add-child", crate::map::takes_children(&t, i), |s, _, tx| s.map_add(Place::Child, tx))];
-            items.extend((!root).then(|| on("menu-add-sibling", "Add sibling", "map.add-sibling", true, |s, _, tx| s.map_add(Place::After, tx))));
-            items.push(edit);
-            items.extend((!virtual_root).then(|| on("menu-edit-branch", "Edit branch in sheet", "map.edit-subtree", true, |s, _, tx| s.map_edit_branch(tx))));
-            items.extend((root && t.props > 0).then(|| Item {
-                key: Some("menu-properties"),
-                keys: None,
-                enabled: true,
-                ..item("Edit properties", Box::new(|s, tx| s.map_props(tx)))
-            }));
-            items.extend(fold);
+            let mut entries = vec![entry(on("menu-add-child", &icons::PLUS, "Add child", "map.add-child", crate::map::takes_children(&t, i), false, |s, _, tx| s.map_add(Place::Child, tx)))];
+            if !root {
+                entries.push(entry(on("menu-add-sibling", &icons::PLUS, "Add sibling", "map.add-sibling", true, false, |s, _, tx| s.map_add(Place::After, tx))));
+            }
+            entries.push(entry(edit));
+            if !virtual_root {
+                entries.push(entry(on("menu-edit-branch", &icons::MAP, "Edit branch in sheet", "map.edit-subtree", true, false, |s, _, tx| s.map_edit_branch(tx))));
+            }
+            if root && t.props > 0 {
+                entries.push(entry(Item {
+                    key: Some("menu-properties"),
+                    ..item(&icons::GEAR, "Edit properties", Box::new(|s, tx| s.map_props(tx)))
+                }));
+            }
+            if let Some(f) = fold {
+                entries.push(entry(f));
+            }
             if !root && !v.s.active_locked() && crate::map::can_convert(&t, i) {
                 use crate::blocks::Task;
                 use crate::map::{BlockKind, NewKind};
+                let mut conv = Vec::new();
                 if !matches!(n.kind, NodeKind::Block(BlockKind::Paragraph)) {
-                    items.push(on("menu-convert-para", "Convert to paragraph", "map.paragraph", true, |s, _, tx| s.map_convert(NewKind::Paragraph, tx)));
+                    conv.push(on("menu-convert-para", &icons::PARAGRAPH, "Convert to paragraph", "map.paragraph", true, false, |s, _, tx| s.map_convert(NewKind::Paragraph, tx)));
                 }
                 if !matches!(n.kind, NodeKind::Heading { .. }) {
-                    items.push(on("menu-convert-heading", "Convert to heading", "map.heading-2", true, |s, _, tx| s.map_convert(NewKind::Heading(2), tx)));
+                    conv.push(on("menu-convert-heading", &icons::HEADING, "Convert to heading", "map.heading-2", true, false, |s, _, tx| s.map_convert(NewKind::Heading(2), tx)));
                 }
                 if !matches!(n.kind, NodeKind::Item { ordered: false, task, .. } if task != Task::None) {
-                    items.push(on("menu-convert-task", "Convert to task", "map.task", true, |s, _, tx| s.map_convert(NewKind::Task, tx)));
+                    conv.push(on("menu-convert-task", &icons::TASK, "Convert to task", "map.task", true, false, |s, _, tx| s.map_convert(NewKind::Task, tx)));
                 }
                 if !matches!(n.kind, NodeKind::Item { ordered: false, task: Task::None, .. }) {
-                    items.push(on("menu-convert-bullet", "Convert to bulleted list", "map.bulleted", true, |s, _, tx| s.map_convert(NewKind::Bullet, tx)));
+                    conv.push(on("menu-convert-bullet", &icons::BULLETS, "Convert to bulleted list", "map.bulleted", true, false, |s, _, tx| s.map_convert(NewKind::Bullet, tx)));
                 }
                 if !matches!(n.kind, NodeKind::Item { ordered: true, .. }) {
-                    items.push(on("menu-convert-number", "Convert to numbered list", "map.numbered", true, |s, _, tx| s.map_convert(NewKind::Number, tx)));
+                    conv.push(on("menu-convert-number", &icons::NUMBERS, "Convert to numbered list", "map.numbered", true, false, |s, _, tx| s.map_convert(NewKind::Number, tx)));
+                }
+                if !conv.is_empty() {
+                    push_sep(&mut entries);
+                    entries.extend(conv.into_iter().map(entry));
                 }
             }
-            items.extend((!root && !v.s.active_locked()).then(|| on("menu-cut", "Cut", "map.cut", true, |s, _, tx| s.map_cut(tx))));
-            items.push(copy);
-            items.push(on("menu-copy-branch", "Copy branch", "map.copy-subtree", true, |s, _, tx| s.map_copy(true, tx)));
-            items.extend((!v.s.active_locked()).then(|| {
-                on("menu-paste", "Paste", "map.paste", true, |s, _, tx| s.map_paste_menu(tx))
-            }));
-            items.extend((!root).then(|| on("menu-delete", "Delete", "map.delete", true, |s, _, tx| s.map_delete(tx))));
-            items
+            push_sep(&mut entries);
+            if !root && !v.s.active_locked() {
+                entries.push(entry(on("menu-cut", &icons::SCISSORS, "Cut", "map.cut", true, false, |s, _, tx| s.map_cut(tx))));
+            }
+            entries.push(entry(copy));
+            entries.push(entry(on("menu-copy-branch", &icons::MAP, "Copy branch", "map.copy-subtree", true, false, |s, _, tx| s.map_copy(true, tx))));
+            if !v.s.active_locked() {
+                entries.push(entry(on("menu-paste", &icons::CLIPBOARD, "Paste", "map.paste", true, false, |s, _, tx| s.map_paste_menu(tx))));
+            }
+            if !root {
+                push_sep(&mut entries);
+                entries.push(entry(on("menu-delete", &icons::TRASH, "Delete", "map.delete", true, true, |s, _, tx| s.map_delete(tx))));
+            }
+            entries
         }
     }
 }
 
-/// A board card's menu (BRD-028): Open, Edit, Fold/Unfold (if subtasks), Copy, Move to <Column>,
-/// and Delete.
-fn board_card(v: V, id: crate::map::NodeId) -> Vec<Item> {
+/// A board card's menu (BRD-028): View & Edit, Copy, Move to <Column>, and Delete.
+fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     let t = v.s.map_tree();
     let Some(i) = t.find(id) else { return Vec::new() };
     let model = crate::board::build(&t);
@@ -414,42 +583,42 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Item> {
     let cur_col = model.find_card_column(i);
     let key_of = |act: &str| Some(v.s.keymap.label(act)).filter(|k| !k.is_empty());
 
-    let mut items = vec![
-        Item {
+    let mut entries = vec![
+        entry(Item {
             key: Some("menu-board-open"),
             keys: key_of("board.open"),
-            ..item("Open", Box::new(move |s, tx| {
-                s.board_open_card(id, false, tx);
-            }))
-        },
-        Item {
+            ..item(&icons::EYE, "Open", Box::new(move |s, tx| s.board_open_card(id, false, tx)))
+        }),
+        entry(Item {
             key: Some("menu-board-edit"),
             keys: key_of("board.edit"),
-            ..item("Edit", Box::new(move |s, tx| {
-                s.board_open_card(id, true, tx);
-            }))
-        },
+            ..item(&icons::PENCIL, "Edit", Box::new(move |s, tx| s.board_open_card(id, true, tx)))
+        }),
     ];
     if !card.subtasks.is_empty() {
         let expanded = v.s.board_is_expanded(id);
-        items.push(Item {
+        let ic = if expanded { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_DOWN };
+        entries.push(entry(Item {
             key: Some("menu-board-fold"),
             keys: key_of("board.toggle-fold"),
             ..item(
+                ic,
                 if expanded { "Fold subtasks" } else { "Unfold subtasks" },
                 Box::new(move |s, tx| s.board_toggle_fold(id, tx)),
             )
-        });
+        }));
     }
-    items.push(Item {
+    push_sep(&mut entries);
+    entries.push(entry(Item {
         key: Some("menu-board-copy"),
         keys: key_of("board.copy"),
-        ..item("Copy", Box::new(move |s, tx| {
+        ..item(&icons::COPY, "Copy", Box::new(move |s, tx| {
             s.board_select(id);
             s.board_copy(tx);
         }))
-    });
+    }));
 
+    let mut moves = Vec::new();
     for (ci, col) in model.columns.iter().enumerate() {
         if Some(ci) == cur_col && model.find_card_slot(i).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)) {
             continue;
@@ -458,25 +627,32 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Item> {
         let allowed = crate::board::nearest_allowed(&model, &t, i, target_slot).is_some();
         let target_key = col.key_id(&t);
         let col_name = t.nodes[col.heading].label.clone();
-        items.push(Item {
+        moves.push(Item {
             dyn_key: Some(format!("menu-board-move-{target_key}")),
             enabled: allowed,
             ..item(
+                &icons::ARROW_RIGHT,
                 format!("Move to {col_name}"),
                 Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
             )
         });
     }
+    if !moves.is_empty() {
+        push_sep(&mut entries);
+        entries.extend(moves.into_iter().map(entry));
+    }
 
-    items.push(Item {
+    push_sep(&mut entries);
+    entries.push(entry(Item {
         key: Some("menu-board-delete"),
         keys: key_of("board.delete"),
-        ..item("Delete", Box::new(move |s, tx| {
+        destructive: true,
+        ..item(&icons::TRASH, "Delete", Box::new(move |s, tx| {
             s.board_select(id);
             s.board_delete(tx);
         }))
-    });
-    items
+    }));
+    entries
 }
 
 /// The tree menu's second step for a folder with notes: what moves to the trash, and two
@@ -488,8 +664,7 @@ fn confirm_delete_folder(v: V, folder: &str, at: (f32, f32)) -> El {
     let msg = format!("Move {name} and its {n} {} to the trash?", if n == 1 { "note" } else { "notes" });
     let w = 260.0;
     let h = 104.0;
-    let x = at.0.min(v.vw - w - 8.0).max(8.0);
-    let y = at.1.min(v.vh - h - 8.0).max(8.0);
+    let (x, y) = menu_pos(v.vw, v.vh, at, w, h);
     let f = folder.to_string();
     popup_frame(col(), p)
         .key("tree-menu")

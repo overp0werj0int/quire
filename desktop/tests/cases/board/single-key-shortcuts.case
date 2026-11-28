@@ -1,0 +1,16 @@
+Single-key non-typing shortcuts work in Board mode: b toggles the sidebar, . toggles focus mode, and p switches to Preview.
+state: {"mode": "board", "left_open": true, "right_open": false}
+events: key:b@0.2 key:.@0.5 key:p@0.8
+expect: state:left_open: false
+expect: text:focus-hint: '4 words · Esc to leave zen mode'
+expect: state:mode: "preview"
+--- before
+---
+kanban-plugin: board
+---
+
+# Board
+
+## Todo
+
+- [ ] First task

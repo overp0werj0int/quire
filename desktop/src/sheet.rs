@@ -132,6 +132,8 @@ pub struct Sheet {
     pub armed: Option<(f64, String)>,
     /// Present when opened from a Board task card: supports Preview <-> Edit toggle in the header.
     pub card: Option<CardView>,
+    /// Live scroll state of `sheet-scroll` / `card-sheet-preview` for smooth keyboard paging.
+    pub scroll: Rc<std::cell::Cell<crate::reader::HelpScroll>>,
 }
 
 impl App {
@@ -185,7 +187,8 @@ impl App {
         let pick = Pick { lines, before: None, after: None };
         let orig = base[line_bytes(&base, &pick.lines)].to_string();
         let mut edit = TextEdit::new(orig.clone());
-        edit.set_selection(0, 0);
+        let end = orig.len();
+        edit.set_selection(end, end);
         self.reader.pending = None;
         self.open_layer(
             Layer::Sheet(Box::new(Sheet {
@@ -199,6 +202,7 @@ impl App {
                 problem: None,
                 armed: None,
                 card: Some(CardView { node, editing, return_to_preview: false }),
+                scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
             })),
             tx,
         );
@@ -225,7 +229,8 @@ impl App {
         let base = self.active_text().to_string();
         let orig = base[line_bytes(&base, &lines)].to_string();
         let mut edit = TextEdit::new(orig.clone());
-        edit.set_selection(0, 0);
+        let end = orig.len();
+        edit.set_selection(end, end);
         let doc = self.doc();
         if let Some(sh) = self.sheet_mut() {
             sh.pick.lines = lines;
@@ -235,6 +240,7 @@ impl App {
             sh.edit = edit;
             sh.problem = None;
             sh.armed = None;
+            sh.scroll.set(crate::reader::HelpScroll::default());
             if let Some(c) = sh.card.as_mut() {
                 c.editing = true;
                 c.return_to_preview = true;
@@ -252,7 +258,22 @@ impl App {
         let mut edit = TextEdit::new(orig.clone());
         edit.set_selection(0, 0);
         self.reader.pending = None;
-        self.open_layer(Layer::Sheet(Box::new(Sheet { rel, scope, pick, doc, base, orig, edit, problem: None, armed: None, card: None })), tx);
+        self.open_layer(
+            Layer::Sheet(Box::new(Sheet {
+                rel,
+                scope,
+                pick,
+                doc,
+                base,
+                orig,
+                edit,
+                problem: None,
+                armed: None,
+                card: None,
+                scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
+            })),
+            tx,
+        );
         tx.clear_text_selection();
         tx.focus(EDITOR, false);
     }
@@ -347,6 +368,58 @@ impl App {
         // One step in the note's source history (edit-sheet.md, open questions).
         if matches!(self.mode, Mode::Map | Mode::Board) && self.active.as_deref() == Some(rel.as_str()) {
             self.map_replace(lines, &with, tx);
+        } else if self.mode == Mode::Preview && self.active.as_deref() == Some(rel.as_str()) {
+            let old_doc = self.doc();
+            let old_keys: Vec<String> = old_doc
+                .blocks
+                .iter()
+                .filter(|b| b.lines.start < lines.end && b.lines.end > lines.start)
+                .map(|b| self.block_key(b))
+                .collect();
+            let before_key = old_doc
+                .blocks
+                .iter()
+                .rev()
+                .find(|b| b.lines.end <= lines.start)
+                .map(|b| self.block_key(b));
+            let after_key = old_doc
+                .blocks
+                .iter()
+                .find(|b| b.lines.start >= lines.end)
+                .map(|b| self.block_key(b));
+            self.splice_note(&rel, r, &with);
+            let new_doc = self.doc();
+            let new_line_count = if with.is_empty() { 0 } else { with.split('\n').count() };
+            let new_end = lines.start + new_line_count;
+            let edited_indices: Vec<usize> = new_doc
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.lines.start < new_end && b.lines.end > lines.start)
+                .map(|(i, _)| i)
+                .collect();
+            let untouched_keys: std::collections::HashSet<String> = new_doc
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !edited_indices.contains(i))
+                .map(|(_, b)| self.block_key(b))
+                .collect();
+            let mut used = untouched_keys;
+            for (old_k, &ni) in old_keys.iter().zip(&edited_indices) {
+                if !used.contains(old_k) {
+                    self.reader.block_aliases.insert(new_doc.blocks[ni].key, old_k.clone());
+                    used.insert(old_k.clone());
+                }
+            }
+            let anchor = edited_indices
+                .first()
+                .map(|&i| self.block_key(&new_doc.blocks[i]))
+                .or(before_key)
+                .or(after_key);
+            if let Some(anchor) = anchor {
+                tx.keep_on_screen(anchor);
+            }
         } else {
             self.splice_note(&rel, r, &with);
         }
@@ -358,6 +431,51 @@ impl App {
         } else {
             tx.blur();
         }
+    }
+
+    /// Smoothly scrolls the open sheet (`sheet-scroll` or `card-sheet-preview`) for `Up`, `Down`,
+    /// `PageUp`, `PageDown`, `Home`, and `End`.
+    pub fn scroll_sheet(&mut self, key: rune::Key, live_only: bool, tx: &mut Tx) -> bool {
+        use rune::{Key, Spring};
+        let Some((scroll_key, scroll_cell)) = self.sheet().map(|sh| {
+            let k = if sh.card.is_some_and(|c| !c.editing) { "card-sheet-preview" } else { "sheet-scroll" };
+            (k, sh.scroll.clone())
+        }) else {
+            return false;
+        };
+        let mut st = scroll_cell.get();
+        let [_, max, vh, _] = st.pos;
+        if max <= 0.5 {
+            if live_only {
+                tx.live_only();
+            }
+            return matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End);
+        }
+        let now = tx.clock();
+        let line = crate::reader::line_step(self.b());
+        let page = if vh > 0.0 { crate::reader::page_step(self.b(), vh) } else { 240.0 };
+        let raw = match key {
+            Key::Down => st.step_from(line, now) + line,
+            Key::Up => (st.step_from(-line, now) - line).max(0.0),
+            Key::PageDown => st.step_from(page, now) + page,
+            Key::PageUp => (st.step_from(-page, now) - page).max(0.0),
+            Key::Home => 0.0,
+            Key::End => max,
+            _ => return false,
+        };
+        let to = raw.clamp(0.0, max);
+        st.glide = Some((to, now));
+        scroll_cell.set(st);
+        if crate::motion::reduced() {
+            tx.scroll_to_instant(scroll_key, 0.0, to);
+        } else {
+            let spring = if matches!(key, Key::Home | Key::End) { Spring::new(0.24, 0.0) } else { Spring::new(0.16, 0.0) };
+            tx.scroll_to_with(scroll_key, 0.0, to, spring);
+        }
+        if live_only {
+            tx.live_only();
+        }
+        true
     }
 
     /// Esc (SHEET-037 to SHEET-039): closes a preview card mini window or unchanged sheet; in a

@@ -11,7 +11,7 @@ use rune::{Drag, Phase, Tx};
 
 use crate::app::{App, Mode};
 use crate::board::{self, Board, Slot, SlotParent};
-use crate::board_app::{card_key, head_key};
+use crate::board_app::card_key;
 use crate::map::{self, NodeId};
 
 /// Pointer travel in points before a press lifts a card or column (BRD-014, BRD-021).
@@ -105,6 +105,10 @@ pub enum Hold {
         grab: [f32; 2],
         from_lean: f32,
         start: f64,
+        /// True while waiting one layout pass for a keyboard-moved card's target rect in its new column.
+        awaiting_target: bool,
+        /// True when settling after a pointer drag; false for keyboard cross-column glides.
+        from_drag: bool,
     },
 }
 
@@ -244,7 +248,11 @@ impl App {
                     return;
                 }
                 let origin = self.active_text_key().to_owned();
-                let layout = self.board.layout.borrow();
+                let mut layout = self.board.layout.borrow_mut();
+                layout.card_slot = None;
+                layout.card_slot_rel = None;
+                layout.col_slot = None;
+                layout.col_slot_rel = None;
                 let view = layout.view;
                 let rect = layout.cards.get(&id).copied().unwrap_or([view[0] + pt[0], view[1] + pt[1], 264.0, 40.0]);
                 let local = [rect[0] - view[0], rect[1] - view[1]];
@@ -267,6 +275,15 @@ impl App {
                             return;
                         }
                         let (origin, grab, size, origin_pos) = (origin.clone(), *grab, *size, *origin_pos);
+                        let seed_rel = {
+                            let mut l = self.board.layout.borrow_mut();
+                            let r = [l.view[0] + origin_pos[0], l.view[1] + origin_pos[1], size[0], size[1]];
+                            let rel = [r[0] - l.row_origin[0], r[1] - l.row_origin[1], r[2], r[3]];
+                            l.card_slot = Some(r);
+                            l.card_slot_rel = Some(rel);
+                            rel
+                        };
+                        self.board.card_slot_live.set(seed_rel);
                         let (lean, sign) = (BASE_DEG.to_radians(), 1.0);
                         self.board.hold = Hold::Held {
                             what: Held::Card(id),
@@ -323,7 +340,8 @@ impl App {
                 if !self.board_editable() || !self.layers.is_empty() || !origin.matches(self.active_text_key()) {
                     return;
                 }
-                let from = [at[0] - grab[0], at[1] - grab[1]];
+                let release_pt = if d.cancelled() { at } else { pt };
+                let from = [release_pt[0] - grab[0], release_pt[1] - grab[1]];
                 if d.cancelled() {
                     self.start_settle(Held::Card(cid), from, origin_pos, size, grab, lean, tx);
                     return;
@@ -342,7 +360,14 @@ impl App {
                                 self.board_apply(&t, &splice, tx);
                                 if let Some(sel) = self.board_selected() {
                                     final_id = sel;
-                                    tx.scroll_into_view(card_key(sel));
+                                    {
+                                        let mut l = self.board.layout.borrow_mut();
+                                        l.cards.remove(&cid);
+                                        l.card_scroll.remove(&cid);
+                                        l.cards.remove(&sel);
+                                        l.card_scroll.remove(&sel);
+                                    }
+                                    self.board.pending_reveal = Some(sel);
                                 }
                             }
                             Err(Some(why)) => {
@@ -365,13 +390,60 @@ impl App {
     }
 
     fn start_settle(&mut self, what: Held, from: [f32; 2], to: [f32; 2], size: [f32; 2], grab: [f32; 2], from_lean: f32, tx: &mut Tx) {
+        {
+            let mut l = self.board.layout.borrow_mut();
+            l.card_slot = None;
+            l.card_slot_rel = None;
+            l.col_slot = None;
+            l.col_slot_rel = None;
+        }
         if crate::motion::reduced() {
             self.board.hold = Hold::None;
+            if self.board.pending_reveal.is_some() {
+                tx.wake_after(Duration::ZERO);
+            }
             return;
         }
         let origin = self.active_text_key().to_owned();
-        self.board.hold = Hold::Settling { what, origin, from, to, size, grab, from_lean, start: self.now.get() };
+        self.board.hold = Hold::Settling {
+            what,
+            origin,
+            from,
+            to,
+            size,
+            grab,
+            from_lean,
+            start: self.now.get(),
+            awaiting_target: false,
+            from_drag: true,
+        };
         tx.wake_after(Duration::from_millis(16));
+    }
+
+    /// Starts a smooth cross-column slide for a keyboard-moved card (or `Move to <Column>`),
+    /// waiting one layout frame for the destination slot's real rect and column scroll.
+    pub(crate) fn start_key_slide(&mut self, id: NodeId, from: [f32; 2], size: [f32; 2], tx: &mut Tx) {
+        {
+            let mut l = self.board.layout.borrow_mut();
+            l.card_slot = None;
+            l.card_slot_rel = None;
+            l.col_slot = None;
+            l.col_slot_rel = None;
+        }
+        let origin = self.active_text_key().to_owned();
+        self.board.hold = Hold::Settling {
+            what: Held::Card(id),
+            origin,
+            from,
+            to: from,
+            size,
+            grab: [size[0] * 0.5, size[1] * 0.5],
+            from_lean: 0.0,
+            start: self.now.get(),
+            awaiting_target: true,
+            from_drag: false,
+        };
+        tx.wake_after(Duration::ZERO);
     }
 
     /// Cancels any active hold on Esc, settling back with nothing written (BRD-019).
@@ -482,10 +554,15 @@ impl App {
         }
     }
 
-    /// Estimates the board-local `[x, y]` of `slot` for the settle glide target.
+    /// Board-local `[x, y]` of `slot` for the settle glide target: uses the actual laid-out
+    /// `board-slot` rect when present so the card glides directly into the open dashed slot
+    /// rather than into the shifted card below it.
     fn slot_local_pos(&self, model: &Board, t: &map::Tree, held_idx: usize, slot: Slot) -> Option<[f32; 2]> {
         let layout = self.board.layout.borrow();
         let view = layout.view;
+        if let Some(sr) = layout.card_slot {
+            return Some([sr[0] - view[0], sr[1] - view[1]]);
+        }
         let rest = model.rest(slot.parent, Some(held_idx));
         if let Some(&after_idx) = rest.get(slot.index)
             && let Some(&r) = layout.cards.get(&t.nodes[after_idx].id)
@@ -531,7 +608,11 @@ impl App {
                     return;
                 }
                 let origin = self.active_text_key().to_owned();
-                let layout = self.board.layout.borrow();
+                let mut layout = self.board.layout.borrow_mut();
+                layout.card_slot = None;
+                layout.card_slot_rel = None;
+                layout.col_slot = None;
+                layout.col_slot_rel = None;
                 let view = layout.view;
                 let rect = layout.cols.get(&id).copied().unwrap_or([view[0] + pt[0], view[1] + pt[1], 280.0, 200.0]);
                 let local = [rect[0] - view[0], rect[1] - view[1]];
@@ -554,6 +635,15 @@ impl App {
                             return;
                         }
                         let (origin, grab, size, origin_pos) = (origin.clone(), *grab, *size, *origin_pos);
+                        let seed_rel = {
+                            let mut l = self.board.layout.borrow_mut();
+                            let r = [l.view[0] + origin_pos[0] - 1.0, l.view[1] + origin_pos[1] - 1.0, size[0] + 2.0, size[1] + 2.0];
+                            let rel = [r[0] - l.row_origin[0], r[1] - l.row_origin[1], r[2], r[3]];
+                            l.col_slot = Some(r);
+                            l.col_slot_rel = Some(rel);
+                            rel
+                        };
+                        self.board.col_slot_live.set(seed_rel);
                         let (lean, sign) = ((BASE_DEG * 0.5).to_radians(), 1.0);
                         self.board.hold = Hold::Held {
                             what: Held::Column(id),
@@ -610,7 +700,8 @@ impl App {
                 if !self.board_editable() || !self.layers.is_empty() || !origin.matches(self.active_text_key()) {
                     return;
                 }
-                let from = [at[0] - grab[0], at[1] - grab[1]];
+                let release_pt = if d.cancelled() { at } else { pt };
+                let from = [release_pt[0] - grab[0], release_pt[1] - grab[1]];
                 if d.cancelled() {
                     self.start_settle(Held::Column(cid), from, origin_pos, size, grab, lean, tx);
                     return;
@@ -629,7 +720,7 @@ impl App {
                                 self.board_apply(&t, &splice, tx);
                                 if let Some(sel) = self.board_selected() {
                                     final_id = sel;
-                                    tx.scroll_into_view(head_key(sel));
+                                    self.board.pending_reveal = Some(sel);
                                 }
                             }
                             Err(Some(why)) => {
@@ -694,10 +785,15 @@ impl App {
         }
     }
 
-    /// Estimates the board-local `[x, y]` of column slot `target_col` for the settle glide target.
+    /// Board-local `[x, y]` of column slot `target_col` for the settle glide target: uses the
+    /// actual laid-out `board-col-slot` rect (+1 px border inset matching `bounds_marker`) so the
+    /// column glides straight into the open slot instead of overshooting onto the shifted neighbour.
     fn col_slot_local_pos(&self, model: &Board, t: &map::Tree, held_idx: usize, target_col: usize) -> Option<[f32; 2]> {
         let layout = self.board.layout.borrow();
         let view = layout.view;
+        if let Some(sr) = layout.col_slot {
+            return Some([sr[0] + 1.0 - view[0], sr[1] + 1.0 - view[1]]);
+        }
         let b = self.settings().size as f32;
         let col_gap = crate::page::r(b * 12.0 / 14.0);
         let outer_pad = crate::page::r(b * 16.0 / 14.0);
@@ -730,9 +826,62 @@ impl App {
         let mut keep_waking = false;
 
         match &mut self.board.hold {
-            Hold::Settling { start, .. } => {
-                if crate::motion::reduced() || now - *start >= SETTLE_SECS {
+            Hold::Settling { what, to, start, awaiting_target, .. } => {
+                if crate::motion::reduced() {
                     self.board.hold = Hold::None;
+                    if self.board.pending_reveal.is_some() {
+                        tx.wake_after(Duration::ZERO);
+                    }
+                    return true;
+                }
+                if *awaiting_target {
+                    let Held::Card(id) = *what else {
+                        self.board.hold = Hold::None;
+                        return true;
+                    };
+                    let t = self.map_tree();
+                    let Some(sel) = t.find(id) else {
+                        self.board.hold = Hold::None;
+                        return true;
+                    };
+                    let model = board::build(&t);
+                    let Some(ci) = model.find_card_column(sel) else {
+                        self.board.hold = Hold::None;
+                        return true;
+                    };
+                    let cid = model.columns[ci].key_id(&t);
+                    let ready = {
+                        let l = self.board.layout.borrow();
+                        l.card_scroll
+                            .get(&id)
+                            .filter(|&&(c, _)| c == cid)
+                            .and_then(|_| l.cards.get(&id).copied())
+                            .map(|r| (r, l.view))
+                    };
+                    let Some((r, view)) = ready else {
+                        tx.wake_after(Duration::from_millis(16));
+                        return false;
+                    };
+                    let old_x = self.board.scroll_x.get();
+                    let old_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+                    self.board_scroll_to_item(sel, &t, tx);
+                    let new_x = self.board.scroll_x.get();
+                    let new_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+                    let dest = [r[0] - view[0] - (new_x - old_x), r[1] - view[1] - (new_y - old_y)];
+                    if let Hold::Settling { to, start, awaiting_target, .. } = &mut self.board.hold {
+                        *to = dest;
+                        *start = now;
+                        *awaiting_target = false;
+                    }
+                    tx.wake_after(Duration::from_millis(16));
+                    return true;
+                }
+                let _ = to;
+                if now - *start >= SETTLE_SECS {
+                    self.board.hold = Hold::None;
+                    if self.board.pending_reveal.is_some() {
+                        tx.wake_after(Duration::ZERO);
+                    }
                     return true;
                 }
                 tx.wake_after(Duration::from_millis(16));
@@ -856,7 +1005,32 @@ impl App {
                     keep_waking = true;
                 }
             }
-            _ => return false,
+            Hold::None => {
+                if let Some(reveal_id) = self.board.pending_reveal.take() {
+                    let t = self.map_tree();
+                    if let Some(sel) = t.find(reveal_id) {
+                        let model = board::build(&t);
+                        let is_head = t.nodes[sel].parent == Some(map::ROOT) && board::is_heading(&t, sel);
+                        let ready = if is_head {
+                            self.board.layout.borrow().cols.contains_key(&reveal_id)
+                        } else if let Some(ci) = model.find_card_column(sel) {
+                            let cid = model.columns[ci].key_id(&t);
+                            let l = self.board.layout.borrow();
+                            l.card_scroll.get(&reveal_id).is_some_and(|&(c, _)| c == cid) && l.cards.contains_key(&reveal_id)
+                        } else {
+                            true
+                        };
+                        if ready {
+                            self.board_scroll_to_item(sel, &t, tx);
+                        } else {
+                            self.board.pending_reveal = Some(reveal_id);
+                            tx.wake_after(Duration::from_millis(16));
+                        }
+                    }
+                }
+                return false;
+            }
+            Hold::Pressed { .. } => return false,
         }
 
         if let Some(what) = do_reaim {

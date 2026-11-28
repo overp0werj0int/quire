@@ -191,6 +191,8 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-105** [adapted: 0014] [verify: unit, script] map.up (map): `Up` or `k`. Selects the neighbour above (MAP-056).
 - **KEY-106** [adapted: 0014] [verify: unit, script] map.down (map): `Down` or `j`. Selects the neighbour below (MAP-056).
 - **KEY-107** [adapted: 0014] [verify: unit, script] map.root (map): `Home` or `g g`. Selects the root node (MAP-056, KEY-04).
+- **KEY-233** [adapted: 0014] [verify: unit, script] map.page-down (map): `PageDown`. Smoothly pans the map canvas down by one viewport page.
+- **KEY-234** [adapted: 0014] [verify: unit, script] map.page-up (map): `PageUp`. Smoothly pans the map canvas up by one viewport page.
 - **KEY-108** [adapted: 0014] [verify: unit, script] map.edit (map): `F2` or `e`. Starts inline edit on a text node, opens the Edit Sheet on a non-image card or multi-line setext heading, or opens the lightbox on an image card (MAP-016, MAP-020, MAP-047).
 - **KEY-109** [adapted: 0014] [verify: unit, script] map.edit-subtree (map): `E`. Opens the Edit Sheet scoped to the selected node's `subtree_lines` (MAP-020).
 - **KEY-110** [adapted: 0014] [verify: unit, script] map.add-child (map): `Tab`. Unfolds the selected container node if folded and starts inline edit on a new child at the end of its children (MAP-021, MAP-022).
@@ -265,6 +267,9 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-198** [adapted: 0015] [verify: unit, script] board.up (board): `Up` or `k`. Selects the previous card in the column, or from the first card its header (BRD-025).
 - **KEY-199** [adapted: 0015] [verify: unit, script] board.down (board): `Down` or `j`. Selects the next card in the column, or from the header its first card (BRD-025).
 - **KEY-200** [adapted: 0015] [verify: unit, script] board.home (board): `Home`. Selects the first column's header (BRD-025).
+- **KEY-230** [adapted: 0015] [verify: unit, script] board.end (board): `End`. Selects the last column's header and glides the board to it (BRD-025).
+- **KEY-231** [adapted: 0015] [verify: unit, script] board.page-down (board): `PageDown`. Smoothly scrolls the active column down one page, or the board right when the column fits (BRD-025).
+- **KEY-232** [adapted: 0015] [verify: unit, script] board.page-up (board): `PageUp`. Smoothly scrolls the active column up one page, or the board left when the column fits (BRD-025).
 - **KEY-201** [adapted: 0015] [verify: unit, script] board.move-up (board): `Alt+Up`. Moves the selected card one place earlier in its column (BRD-026).
 - **KEY-202** [adapted: 0015] [verify: unit, script] board.move-down (board): `Alt+Down`. Moves the selected card one place later in its column (BRD-026).
 - **KEY-203** [adapted: 0015] [verify: unit, script] board.move-left (board): `Alt+Left`. Moves the selected card to the end of the previous column, or moves the selected column left (BRD-026).
@@ -284,6 +289,16 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-215** [adapted: 0015] [verify: unit, script] board.find-previous (board): `N`, `Shift+F3` or `Ctrl+Shift+G`. Steps to the previous board match; `N` acts only while a query exists (BRD-030).
 - **KEY-216** [adapted: 0015] [verify: unit, script] board.help (board): `?`. Opens the Board help sheet (BRD-029).
 - **KEY-217** [adapted: 0015] [verify: unit, script] board.escape (board): `Esc`. Cancels an active hold, else dismisses a notice, else closes Find, else runs `app.escape` (BRD-019, BRD-030).
+- **KEY-220** [adapted: 0015] [verify: unit, script] board.toggle-sidebar (board): `b`, `B` or `Ctrl+B`. Runs `app.toggle-sidebar`.
+- **KEY-221** [adapted: 0015] [verify: unit, script] board.toggle-outline (board): `o` or `O`. Runs `app.toggle-outline`.
+- **KEY-222** [adapted: 0015] [verify: unit, script] board.mode-preview (board): `p`. Switches to Preview mode.
+- **KEY-223** [adapted: 0015] [verify: unit, script] board.mode-map (board): `m`. Switches to Map mode.
+- **KEY-224** [adapted: 0015] [verify: unit, script] board.read-from-disk (board): `r`. Runs `app.read-from-disk`.
+- **KEY-225** [adapted: 0015] [verify: unit, script] board.focus-mode (board): `z` or `.`. Runs `app.focus-mode`.
+- **KEY-226** [adapted: 0015] [verify: unit, script] board.settings (board): `,`. Runs `app.settings`.
+- **KEY-227** [adapted: 0015] [verify: unit, script] board.save (board): `s`. Runs `app.save`.
+- **KEY-228** [adapted: 0015] [verify: unit, script] board.insert-image (board): `i`. Runs `app.insert-image`.
+- **KEY-229** [adapted: 0015] [verify: unit, script] board.copy-all (board): `Ctrl+Shift+A`. Copies the whole note and toasts "Copied the whole note".
 
 ## Checks
 
