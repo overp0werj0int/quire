@@ -6,10 +6,6 @@
 //! channels, not in linear light as `Color::mix` does. Roles are cheap to derive, so views
 //! derive them from the current palette and a theme switch recolours the page at once.
 
-// The page takes up the rest of the roles and the code styles as phase 5 of the reader plan
-// sets each block and adds a highlighter.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use rune::Color;
 use rune::color::{srgb_decode, srgb_encode};
 

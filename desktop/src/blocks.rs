@@ -5,8 +5,6 @@
 //! styled runs whose plain text is exactly what the reader sees. Front matter is cut out first
 //! with its lines blanked, so every later block keeps its true line numbers (BLK-04).
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;

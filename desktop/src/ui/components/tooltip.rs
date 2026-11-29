@@ -16,6 +16,6 @@ pub fn tooltip_look(p: &Pal) -> rune::HelpLook {
         .radius(radius::CONTROL)
         .padding(space::PX_8, space::PX_4)
         .font(styles::tooltip())
-        .max_width(Some(super::TIP_WRAP))
+        .max_width(Some(super::chrome::TIP_WRAP))
         .shadows(Elevation::Toolbar.shadows(p, 1.0))
 }

@@ -149,12 +149,9 @@ pub fn hex(h: &str) -> Color {
     rune::color::hex(h).unwrap_or(Color::BLACK)
 }
 
-#[derive(Clone, Copy, Debug)]
-#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pal {
     pub dark: bool,
-    /// The design's backdrop around its mock window; the app window has none.
-    pub desk: Color,
     pub bg: Color,
     pub side: Color,
     pub ink: Color,
@@ -171,7 +168,6 @@ pub struct Pal {
     /// The solid accent of primary buttons and switches, the same in both themes.
     pub button: Color,
     pub button_hover: Color,
-    pub white: Color,
     /// `rgba(138,95,201,.4)`: the underline of a resolved wiki link.
     pub link_line: Color,
     /// Text and icons on the accent colour (primary buttons, ticked boxes).
@@ -188,7 +184,7 @@ pub struct Pal {
 
 /// A theme's own named colours, which the page's code, alerts and links use (decision 0005).
 /// None where the theme defines none; `crate::roles` then falls back to the accent.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Named {
     pub green: Option<Color>,
     pub red: Option<Color>,
@@ -298,7 +294,6 @@ pub fn omarchy_pal(src: &str) -> Option<Pal> {
     let hover_a = if dark { 0.05 } else { 0.06 };
     Some(Pal {
         dark,
-        desk: c("darker_background").unwrap_or(side),
         bg,
         side,
         ink: fg,
@@ -314,7 +309,6 @@ pub fn omarchy_pal(src: &str) -> Option<Pal> {
         err: c("red").unwrap_or(if dark { hex("#e8907c") } else { hex("#b0432f") }),
         button: acc,
         button_hover: acc.mix(bg, 0.15),
-        white: Color::WHITE,
         link_line: acc.alpha(0.4),
         on_acc,
         sel: acc.alpha(0.24),
@@ -342,7 +336,7 @@ pub fn reload_omarchy() -> bool {
     let next = omarchy_dir().and_then(|d| std::fs::read_to_string(d.join("colors.toml")).ok()).and_then(|s| omarchy_pal(&s));
     let mut slot = OMARCHY.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     let same = match (&*slot, &next) {
-        (Some(a), Some(b)) => format!("{a:?}") == format!("{b:?}"),
+        (Some(a), Some(b)) => **a == *b,
         (None, None) => true,
         _ => false,
     };
@@ -445,7 +439,6 @@ fn build(t: &ThemeDef) -> Pal {
     let hover_a = if dark { 0.05 } else { 0.06 };
     let base = Pal {
         dark,
-        desk: side,
         bg,
         side,
         ink,
@@ -461,7 +454,6 @@ fn build(t: &ThemeDef) -> Pal {
         err,
         button: acc,
         button_hover: acc,
-        white: Color::WHITE,
         link_line: acc,
         on_acc: Color::WHITE,
         sel: acc,

@@ -595,22 +595,7 @@ pub fn backlink_infos(files: &BTreeMap<String, String>, active: &str) -> Vec<Bac
 
 /// Notes that link to `active`, with the number of links in each.
 pub fn backlinks(files: &BTreeMap<String, String>, active: &str) -> Vec<(String, usize)> {
-    let b = base(active).to_lowercase();
-    let full = strip_md(active).to_lowercase();
-    let mut out = Vec::new();
-    for (p, t) in files {
-        if p == active {
-            continue;
-        }
-        let n = wiki_links(t).iter().filter(|x| {
-            let t = wiki_parts(x).0.to_lowercase();
-            !t.is_empty() && (t == b || t == full)
-        }).count();
-        if n > 0 {
-            out.push((p.clone(), n));
-        }
-    }
-    out
+    backlink_infos(files, active).into_iter().map(|b| (b.path, b.count)).collect()
 }
 
 /// The paragraph (run of non-blank lines) around byte `pos`, as first and last line index.

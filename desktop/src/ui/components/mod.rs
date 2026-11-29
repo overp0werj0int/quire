@@ -21,7 +21,7 @@ pub mod tooltip;
 pub use badge::{count_pill, error_line, progress_dot, status_dot, subtask_progress, tag_badge};
 pub use button::{Button, ButtonVariant};
 pub use choice::{checkbox_box, choice_card, choice_pill};
-pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, TIP_WRAP, bar_sep, dots, label, name_tip, padded};
+pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
 pub use dialog::{SCROLL_FADE, bar_edge, dialog_frame, dialog_plane, faded, faded_h, popup_frame};
 pub use icon_button::{IconButton, IconButtonSize, ToggleKind};
 pub use input::{InputSize, area_frame, input_frame, literal_field, password_field, secret_display};

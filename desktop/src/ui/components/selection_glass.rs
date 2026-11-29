@@ -4,9 +4,7 @@
 //! container's coordinate space so Rune glides and morphs it smoothly between items whenever
 //! selection moves, paired with Map mode's subtle content zoom (`SelectionGlass::scale_for`).
 //!
-//! Changing any constant here updates Map, Board, Map Layout Picker, Settings spatial pickers
-//! (Light/Dark theme grids, Editor font cards, Sync provider cards), and Command Palette /
-//! Quick Switcher in lockstep.
+//! Changing any constant here updates Map, Board, and the Map Layout Picker in lockstep.
 
 use rune::{El, Shadow, el};
 

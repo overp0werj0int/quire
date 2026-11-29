@@ -1,8 +1,8 @@
 //! Reduced motion: one gate for every animation (PAGE-84). The view hands it to Rune, which
 //! snaps its springs, flights and scroll glides, and lands every entrance, exit and opacity
 //! change in the window at once (`ui::view` sets `El::instant_changes` on the root, since Rune
-//! alone would still fade them). Quire's own durations go through `ms`. Timers (toast hold,
-//! chord timeout, debounces) are not animations and never pass through here.
+//! alone would still fade them). Timers (toast hold, chord timeout, debounces) are not animations
+//! and never pass through here.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,12 +46,6 @@ pub fn reduced() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-/// An animation's duration in ms, or 0 under reduced motion.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn ms(d: f32) -> f32 {
-    if reduced() { 0.0 } else { d }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,9 +57,5 @@ mod tests {
         assert!(hyprland_json_off(r#"{"option": "animations:enabled", "int": 0, "set": true}"#));
         assert!(!hyprland_json_off(r#"{"option": "animations:enabled", "int": 1, "set": true}"#));
         assert!(!hyprland_json_off("hyprctl: no instance"));
-        set(true);
-        assert_eq!(ms(160.0), 0.0);
-        set(false);
-        assert_eq!(ms(160.0), 160.0);
     }
 }

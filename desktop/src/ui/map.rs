@@ -1306,9 +1306,3 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
 fn color_bits(c: Color) -> [u32; 4] {
     [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]
 }
-
-/// Where node `i` shows in the canvas's own points, for tests of the camera.
-#[allow(dead_code)]
-pub fn on_canvas(p: Place, cam: ([f32; 2], f32)) -> [f32; 2] {
-    [cam.0[0] + p.x * cam.1, cam.0[1] + p.y * cam.1]
-}

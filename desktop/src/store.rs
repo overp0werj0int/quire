@@ -151,10 +151,10 @@ impl Mcp {
 /// A random `qk_` token, 28 characters from an unambiguous alphabet.
 pub fn new_token() -> String {
     let a = b"abcdefghijkmnopqrstuvwxyz23456789";
-    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-    seed ^= std::process::id() as u64;
     let mut bytes = [0u8; 28];
-    if std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes)).is_err() {
+    if getrandom::getrandom(&mut bytes).is_err() {
+        let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64)
+            ^ std::process::id() as u64;
         for b in &mut bytes {
             seed ^= seed << 13;
             seed ^= seed >> 7;

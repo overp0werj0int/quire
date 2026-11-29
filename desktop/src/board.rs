@@ -736,16 +736,10 @@ pub fn ancestors_to_expand(t: &Tree, board: &Board, i: usize) -> Vec<NodeId> {
     out
 }
 
-/// First selectable board item: first top-level card of the first column that has one, else first
-/// column heading.
+/// First selectable board item: the first column's first top-level card, else its heading.
 pub fn default_selection(board: &Board) -> Option<usize> {
-    for col in &board.columns {
-        if let Some(first) = col.cards.first() {
-            return Some(first.node);
-        }
-        return Some(col.heading);
-    }
-    None
+    let col = board.columns.first()?;
+    Some(col.cards.first().map_or(col.heading, |c| c.node))
 }
 
 /// Computes the `map::Splice` that inserts a brand-new task block `raw` (single or multi-line)
