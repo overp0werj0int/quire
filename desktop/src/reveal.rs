@@ -140,6 +140,7 @@ pub struct Reveal {
     /// Extra end room held after the page's last line for the band, released gradually.
     pub room: f32,
     room_at: f64,
+    last_poll: f64,
     caret_seq: u32,
     /// Active find-match placement awaiting layout.
     pub place: Option<Place>,
@@ -156,6 +157,7 @@ impl Default for Reveal {
             band: 0.0,
             room: 0.0,
             room_at: 0.0,
+            last_poll: f64::NEG_INFINITY,
             caret_seq: 0,
             place: None,
             placed: 0,
@@ -328,9 +330,13 @@ impl Reveal {
     ///
     /// Returns `(action, needs_view_rebuild, wake_next_frame)`.
     pub fn poll(&mut self, foot_shows: bool, now: f64, base_room: f32, scroll_offset: f32, reduced: bool) -> (RevealAction, bool, bool) {
+        let same_frame = now == self.last_poll;
+        self.last_poll = now;
         let mut sig = self.signal.get();
-        sig.editor_key_frame = false;
-        self.signal.set(sig);
+        if !same_frame {
+            sig.editor_key_frame = false;
+            self.signal.set(sig);
+        }
 
         if !foot_shows {
             self.band = 0.0;
@@ -346,7 +352,9 @@ impl Reveal {
                 if sig.hand_gen != armed_gen || now - sig.hand_at < HAND_STILL {
                     self.state = BandState::Deferred;
                 } else if settle_frames > 0 {
-                    self.state = BandState::PendingLift { target, armed_gen, settle_frames: settle_frames - 1 };
+                    if !same_frame {
+                        self.state = BandState::PendingLift { target, armed_gen, settle_frames: settle_frames - 1 };
+                    }
                     action = RevealAction::Wake;
                     wake = true;
                 } else if reduced {
@@ -564,8 +572,12 @@ mod tests {
     #[test]
     fn post_typing_save_is_not_blocked_by_follow_caret() {
         let mut r = Reveal::default();
-        // t=0.55s: Enter runs in editor -> marks editor_key_frame.
+        // Start-of-frame poll at t=0.55s, then Enter runs in editor -> marks editor_key_frame.
+        let _ = r.poll(false, 0.55, 0.0, 564.0, false);
         assert!(!r.on_editor_key(false, false));
+        // Same-frame follow-up poll (at the same clock) must not clear editor_key_frame before
+        // commit's follow_caret() runs.
+        let _ = r.poll(false, 0.55, 0.0, 564.0, false);
         // Same frame: Rune's follow_caret() moves doc-scroll with by_hand=true.
         let mut sig = r.signal.get();
         assert!(!sig.on_scroll_offset(true, true, 0.55), "editor follow_caret is not a hand swipe");

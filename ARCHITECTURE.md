@@ -734,13 +734,13 @@ decided, not why. Each point says how sure it is.
   design, used for pixel comparisons. That is why the desktop code copies details of how
   Chromium measures text, such as `line-height: normal`. Why the design was made in a browser
   is not recorded.
-- **Vendored winit.** Confirmed. `desktop/vendor/winit` is Rune's winit with
-  two changes: file drops on Wayland (`vendor/winit/src/platform_impl/linux/wayland/dnd.rs`),
-  and the touchpad pinch on Wayland, sent as `PinchGesture` for the map's zoom
-  (`seat/pointer/pointer_gestures.rs`, beside Rune's hold gesture).
-  Rune's own winit already scales touchpad scrolling as Chromium does (12 points per unit),
-  gives each Wayland scroll event its own time and reports the touchpad hold gesture, which
-  Rune's Chrome-style fling uses (decision 0012). `Cargo.toml` points the `winit` patch at it.
+- **Patched winit in the Rune fork.** Confirmed. Quire no longer carries its own
+  `desktop/vendor/winit` tree: upstream Rune handles Wayland file drops natively via
+  `wl_data_device`, and `overp0werj0int/rune`'s `vendor/winit` carries the touchpad
+  pinch binding (`zwp_pointer_gesture_pinch_v1`, sent as `PinchGesture` for map zoom in
+  `seat/pointer/pointer_gestures.rs`) beside its hold gesture, scroll event timestamps,
+  and Chromium-matched 12-point-per-unit touchpad scroll scaling (decision 0012).
+  `desktop/Cargo.toml` pins `winit` to the same Rune fork revision as `rune`.
 - **Storage the user owns.** The docs say "object storage that you control", with optional
   encryption so "the store sees no note names and no note text". Privacy and having no
   server to run are the likely reasons, but they are not written down. Other options, such as

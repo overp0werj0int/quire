@@ -178,6 +178,9 @@ pub struct App {
     /// The result row that has the keyboard, by its key, as the last frame saw it: the row
     /// the list fills (SB-65).
     pub res_focus: Option<String>,
+    /// Last focused element key observed by `poll`, so same-frame follow-up polls don't
+    /// clobber a `res_focus` set by a handler whose `tx.focus` has not yet latched.
+    last_focused: Option<String>,
     /// The layers open over the page, bottom first (`crate::layer`).
     pub(crate) layers: Vec<crate::layer::Open>,
     /// Where focus goes back to, from a layer that closed in this change, for a layer that
@@ -185,6 +188,9 @@ pub struct App {
     pub(crate) handed: Option<Option<String>>,
     /// A layer replaced another in this change: the one leaving goes at once (`ui::view`).
     pub(crate) layer_swap: bool,
+    /// Whether `ui::view` has already rendered the current `layer_swap` commit, so same-frame
+    /// follow-up polls do not clear `layer_swap` before the commit while multi-pass commits still see it.
+    pub(crate) layer_swap_shown: std::cell::Cell<bool>,
     pub set_sec: Sec,
     /// Incremented whenever the active settings section changes so the body slides vertically.
     pub(crate) set_gen: u64,
@@ -442,9 +448,11 @@ pub fn init() -> App {
         search: Default::default(),
         tree: Default::default(),
         res_focus: None,
+        last_focused: None,
         layers: Vec::new(),
         handed: None,
         layer_swap: false,
+        layer_swap_shown: std::cell::Cell::new(false),
         set_sec: Sec::Appearance,
         set_gen: 0,
         set_slide: 0,
@@ -865,10 +873,14 @@ impl App {
         }
         self.poll_prepare(t, tx);
         changed |= self.search_due(t, tx);
-        let res = tx.focused().filter(|k| k.starts_with("res-")).map(str::to_string);
-        if res != self.res_focus {
-            self.res_focus = res;
-            changed = true;
+        let focused_now = tx.focused().map(str::to_string);
+        if focused_now != self.last_focused {
+            self.last_focused = focused_now;
+            let res = self.last_focused.as_deref().filter(|k| k.starts_with("res-")).map(str::to_string);
+            if res != self.res_focus {
+                self.res_focus = res;
+                changed = true;
+            }
         }
         if self.theme_changed.as_ref().is_some_and(|f| f.swap(false, std::sync::atomic::Ordering::SeqCst)) {
             changed |= crate::theme::reload_omarchy();

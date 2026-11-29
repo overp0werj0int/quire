@@ -310,6 +310,7 @@ impl App {
         // One that gives way to this one, now or earlier in this change, leaves at once rather
         // than fading out under it.
         self.layer_swap = !replaced.is_empty() || self.handed.is_some();
+        self.layer_swap_shown.set(false);
         // A drag in the tree or on the board under it ends: its ghost would outlive the press.
         self.dragging = None;
         self.board_cancel_hold();
@@ -509,7 +510,9 @@ impl App {
     /// change keeps its hand-over only until then.
     pub(crate) fn drop_stale_layers(&mut self, tx: &mut Tx) -> bool {
         self.handed = None;
-        self.layer_swap = false;
+        if self.layer_swap_shown.take() {
+            self.layer_swap = false;
+        }
         if self.layers.is_empty() {
             return false;
         }

@@ -250,6 +250,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     root = root.children(reader::find_placed(v)).children(reader::caret_reveal(v));
     root = root.children(layer::layers(v));
     if s.layer_swap {
+        s.layer_swap_shown.set(true);
         // The palette giving way to Settings: the two cards never show together.
         root = root.child_exit(rune::Transition::none());
     }

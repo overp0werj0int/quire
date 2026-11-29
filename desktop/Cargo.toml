@@ -10,28 +10,29 @@ name = "quire"
 path = "src/main.rs"
 
 [dependencies]
-# Rune comes from the fork overp0werj0int/rune, branch quire/dev: upstream origin/dev 2a1d6caf9
-# (rebased 2026-11-26) plus the 9 commits Quire still needs and upstream does not have:
+# Rune comes from the fork overp0werj0int/rune, branch quire/dev: upstream origin/dev dbe04be33
+# (rebased 2026-11-29, +324 upstream commits) plus the 8 commits Quire still needs and upstream
+# does not have:
 # 1. `El::modal_keeps` (a modal that leaves chosen elements live to the pointer, e.g. title bar),
 # 2. field menus: caret moved before custom right-click menu, keyboard menu opened below caret
-#    with its first item marked,
-# 3. a long field's layout kept past the stale budget while another screen shows (editor back
-#    from preview),
+#    with its first item marked (simplified to share upstream's `field_menu` caret placement),
+# 3. a long field's layout kept past the stale budget and visible-idle `rest()` while another
+#    screen shows (editor back from preview),
 # 4. per-paragraph layout styles (`ParagraphStyle`, `El::paragraph_styles`) for hanging marks,
 # 5. superscript spans (footnote numbers), bisector-joined and tapered strokes, and round joined
 #    ends (the map's branches),
-# 6. sliding glass focus cards (`Cx::focus_glass`) and `ElementInfo::stroke`,
-# 7. Wayland Chrome-style touchpad fling (decision 0012), wheel event timestamps, and
-#    `App::on_touchpad_hold` (the map stops its own coast when fingers land),
+# 6. sliding glass focus cards (`Cx::focus_glass`, with `paint_keep` invalidation squashed in)
+#    and `ElementInfo::stroke`,
+# 7. Wayland Chrome-style touchpad fling (decision 0012), wheel event timestamps,
+#    `App::on_touchpad_hold`, and `zwp_pointer_gesture_pinch_v1` in Rune's vendored `winit`,
 # 8. prefer non-conformant hardware GPUs (Asahi Borealis/Honeykrisp reporting conformance 0.0.0.0)
-#    over conformant lavapipe (`DeviceType::Cpu`), and warn once on software rendering,
-# 9. invalidate `paint_keep` during `Cx::focus_glass` slides and hash `focus_glass` defaults.
-# Dropped at the 2026-11-26 rebase because upstream now handles them: drag-selection edge scroll,
-# right-click outside a modal closing it, isolated-layer pipeline pre-warming, Phosphor pan
-# cursors, caret follow after `on_input_key`, and earlier by-paragraph/highlight fixes.
+#    over conformant lavapipe (`DeviceType::Cpu`), and warn once on software rendering.
+# Dropped at the 2026-11-29 rebase: `desktop/vendor/winit/` (upstream Rune now handles Wayland
+# file drops natively via `wl_data_device`, and pinch gesture binding moved into Rune's fork
+# `vendor/winit`), and the separate `paint_keep` fix (squashed into commit 6).
 # To try a Rune change before pushing it, add a [patch."https://github.com/overp0werj0int/rune"]
 # section pointing rune and rune-highlights at a local checkout, and remove it before committing.
-rune = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a", default-features = false, features = ["dbus", "svg", "native-file-dialog"] }
+rune = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a", default-features = false, features = ["dbus", "svg", "native-file-dialog"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Sync: HTTPS requests, request signing, and encryption before upload.
@@ -46,7 +47,7 @@ getrandom = "0.2"
 # The reader's Markdown parser (docs/reader-writer, phase 4).
 pulldown-cmark = { version = "0.13", default-features = false }
 # Code colours on the reader page (docs/reader-writer, phase 5): Rune's own lexers.
-rune-highlights = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
+rune-highlights = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
 
 [features]
 # Phase timings (view, layout, text, paint) in the benches (`src/bench.rs`).
@@ -60,20 +61,19 @@ embed-resource = "3"
 # (`accesskit_consumer 0.39.2` panics at `text.rs:1533` on the first keystroke in an empty
 # `text_input`). Keep `accessibility` off on Linux until Rune guards or patches Linux AT-SPI.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-rune = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a", default-features = false, features = ["accessibility"] }
+rune = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a", default-features = false, features = ["accessibility"] }
 
 # Rune builds these crates with its own changes. Cargo ignores a dependency's [patch]
 # section, so the app repeats it here at the same Rune revision.
 [patch.crates-io]
-naga = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
-wgpu-hal = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
-# Rune's winit, plus file drops from other apps and touchpad pinch on Wayland.
-winit = { path = "vendor/winit" }
-sctk-adwaita = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
-parley_engine = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
-accesskit_windows = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
-accesskit_macos = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
-accesskit_atspi_common = { git = "https://github.com/overp0werj0int/rune", rev = "e4f0675aba672dad1021f627a95718ddd426918a" }
+naga = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+wgpu-hal = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+winit = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+sctk-adwaita = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+parley_engine = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+accesskit_windows = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+accesskit_macos = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+accesskit_atspi_common = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
 
 [profile.dev]
 opt-level = 1

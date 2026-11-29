@@ -35,7 +35,7 @@ The script puts the binary in `~/.local/bin/quire`, the icon in `~/.local/share/
 
 - Shows images in the preview: `![alt](path)` relative to the note, `![[name.png]]` anywhere in the folder, and `https://` images. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF work.
 - Adds an image when you drop it on a note, paste it, or pick it with the image button in the toolbar (`Ctrl+Shift+I`). Images from outside the folder are copied into `attachments/`. A pasted screenshot is saved as `attachments/Pasted image <date> <time>.png`.
-- Takes file drops on Wayland too. Rune's winit gets no file drops from Wayland, so `vendor/winit` adds them. See `vendor/winit/src/platform_impl/linux/wayland/dnd.rs`.
+- Takes file drops on Wayland too (handled natively by Rune's Wayland `wl_data_device` drop support).
 
 ### Links and search
 
@@ -152,4 +152,4 @@ cargo run -- --script events.json --snap shot.png --at mark:end   # play input e
 
   `live_store_check` also writes and deletes one small object, `.quire/probe.txt`.
 - `QUIRE_SMOOTHING` picks another text rasterizer, for comparing renders. `ref/` holds renders of the design in Chromium, used as the reference for pixel comparisons.
-- `vendor/winit` is Rune's winit with Wayland file drops and the touchpad pinch added. `Cargo.toml` points the `winit` patch at it.
+- `Cargo.toml` pins `rune`, `rune-highlights`, and Rune's patched crates (including `winit`, with Wayland hold/pinch gestures and timestamps) to the same revision of `overp0werj0int/rune` (`quire/dev`).
