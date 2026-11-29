@@ -24,6 +24,29 @@ pub fn line_width(depth: usize) -> f32 {
 
 /// How tall the curly bracket along a label is, where branches grow down or up.
 const BRACE_H: f32 = 12.0;
+/// Shared smooth bend geometry used by curly brackets (`brace`) and vertical branch turns
+/// (`Branch::segments`): reach along the vertical stem (`BEND_MAIN`), reach along the horizontal
+/// crossbar (`BEND_CROSS`), and inner cubic handle ratio along the crossbar (`BEND_HANDLE`).
+pub const BEND_MAIN: f32 = BRACE_H / 2.0;
+pub const BEND_CROSS: f32 = 14.0;
+pub const BEND_HANDLE: f32 = 0.4;
+
+/// Single smooth corner-bend primitive from `stem` (on the stem leg) around right-angle `corner`
+/// onto `bar` (on the crossbar leg).
+pub fn smooth_bend(stem: [f32; 2], corner: [f32; 2], bar: [f32; 2]) -> [[f32; 2]; 4] {
+    let c2 = [
+        corner[0] + (bar[0] - corner[0]) * BEND_HANDLE,
+        corner[1] + (bar[1] - corner[1]) * BEND_HANDLE,
+    ];
+    [stem, corner, c2, bar]
+}
+
+/// Mirror of [`smooth_bend`]: curves from `bar` (on the crossbar leg) around `corner` back onto
+/// `stem` (on the stem leg).
+pub fn smooth_bend_rev(bar: [f32; 2], corner: [f32; 2], stem: [f32; 2]) -> [[f32; 2]; 4] {
+    let [p0, c1, c2, p3] = smooth_bend(stem, corner, bar);
+    [p3, c2, c1, p0]
+}
 
 /// The room a node's line takes beside its label: the bracket's height where branches grow
 /// `dir` down or up, else the underline's width. The root has no line.
@@ -80,7 +103,7 @@ impl Dir {
     }
 
     /// One step this way.
-    fn unit(self) -> [f32; 2] {
+    pub(crate) fn unit(self) -> [f32; 2] {
         match self {
             Dir::Right => [1.0, 0.0],
             Dir::Left => [-1.0, 0.0],
@@ -303,34 +326,91 @@ impl Place {
     }
 }
 
-/// One branch: from the parent's ring edge to the child's entry, and on along its underline.
+/// One branch: from the parent's ring edge to `to` (where the straight arm starts outside the
+/// child's selection outline), through `entry` (the child's box edge) and on along its underline.
 #[derive(Clone, Copy, Debug)]
 pub struct Branch {
     pub from: [f32; 2],
     pub to: [f32; 2],
-    /// The far end of the child's underline, where the branch draws it.
+    /// Where the branch meets the child's box (underline start or curly bracket tip).
+    pub entry: [f32; 2],
+    /// The far end of the straight segment from `to`, where the branch draws it.
     pub end: Option<[f32; 2]>,
     pub dir: Dir,
     pub lw: f32,
 }
 
-impl Branch {
-    /// The cubic from `from` to `to`, leaving and landing along `dir`: an S.
-    pub fn curve(&self) -> [[f32; 2]; 4] {
-        let (a, z) = (self.from, self.to);
-        if self.dir.vertical() {
-            let mid = (a[1] + z[1]) / 2.0;
-            [a, [a[0], mid], [z[0], mid], z]
-        } else {
-            let mid = (a[0] + z[0]) / 2.0;
-            [a, [mid, a[1]], [mid, z[1]], z]
+/// One piece of a branch path from `from` to `to`.
+#[derive(Clone, Copy, Debug)]
+pub enum BranchSeg {
+    Line([f32; 2], [f32; 2]),
+    Cubic([[f32; 2]; 4]),
+}
+
+impl BranchSeg {
+    pub fn map(self, mut f: impl FnMut([f32; 2]) -> [f32; 2]) -> Self {
+        match self {
+            BranchSeg::Line(a, b) => BranchSeg::Line(f(a), f(b)),
+            BranchSeg::Cubic([a, c1, c2, z]) => BranchSeg::Cubic([f(a), f(c1), f(c2), f(z)]),
         }
     }
+}
 
-    /// The curve is as good as a straight line: its ends are under half a point apart across.
-    pub fn flat(&self) -> bool {
-        let k = if self.dir.vertical() { 0 } else { 1 };
-        (self.from[k] - self.to[k]).abs() < 0.5
+impl Branch {
+    /// Piecewise path from `from` to `to`: horizontal layouts use a single smooth cubic Bézier
+    /// fanning from the fold ring into the straight arm — keeping the classic symmetric S-curve
+    /// (`h = 0.5`) on normal nodes and smoothly pulling the leaf-side handle back up to `1.0`
+    /// when `cross_len > main_len` (tall cards/tables) so the bend straightening into the leaf
+    /// stays round (~4× larger radius) while keeping a flowing diagonal sweep; vertical layouts
+    /// use the shared `smooth_bend` / `smooth_bend_rev` brace curvature.
+    pub fn segments(&self) -> Vec<BranchSeg> {
+        let (a, z) = (self.from, self.to);
+        let (k, fwd) = self.dir.axis();
+        let j = 1 - k;
+        let sm = if fwd { 1.0 } else { -1.0 };
+        let (m0, m1) = (a[k], z[k]);
+        let (c0, c1) = (a[j], z[j]);
+        let main_len = (m1 - m0) * sm;
+        let dc = c1 - c0;
+        let cross_len = dc.abs();
+        if cross_len < 0.5 || main_len < 0.5 {
+            return vec![BranchSeg::Line(a, z)];
+        }
+        let sc = dc.signum();
+        let pt = |m: f32, c: f32| if k == 0 { [m, c] } else { [c, m] };
+        if !self.dir.vertical() {
+            let ratio = cross_len / main_len;
+            let extra = ((ratio - 1.0) / 2.5).clamp(0.0, 1.0);
+            let h1 = 0.5;
+            let h2 = 0.5 + 0.5 * extra;
+            let c1_pt = pt(m0 + sm * main_len * h1, c0);
+            let c2_pt = pt(m1 - sm * main_len * h2, c1);
+            return vec![BranchSeg::Cubic([a, c1_pt, c2_pt, z])];
+        }
+        let mid_m = (m0 + m1) / 2.0;
+        let rm = BEND_MAIN.min(main_len / 2.0);
+        let p1 = pt(mid_m - sm * rm, c0);
+        let p4 = pt(mid_m + sm * rm, c1);
+        let mut out = Vec::with_capacity(5);
+        if main_len / 2.0 - rm > 0.25 {
+            out.push(BranchSeg::Line(a, p1));
+        }
+        if cross_len < 2.0 * BEND_MAIN {
+            out.push(BranchSeg::Cubic([p1, pt(mid_m, c0), pt(mid_m, c1), p4]));
+        } else {
+            let rc = BEND_CROSS.min(cross_len / 2.0);
+            let p2 = pt(mid_m, c0 + sc * rc);
+            let p3 = pt(mid_m, c1 - sc * rc);
+            out.push(BranchSeg::Cubic(smooth_bend(p1, pt(mid_m, c0), p2)));
+            if cross_len - 2.0 * rc > 0.25 {
+                out.push(BranchSeg::Line(p2, p3));
+            }
+            out.push(BranchSeg::Cubic(smooth_bend_rev(p3, pt(mid_m, c1), p4)));
+        }
+        if main_len / 2.0 - rm > 0.25 {
+            out.push(BranchSeg::Line(p4, z));
+        }
+        out
     }
 
     /// The box round the curve and the underline to `end`, `[x0, y0, x1, y1]`: widened by the
@@ -350,7 +430,7 @@ impl Branch {
         let [x0, y0, ..] = self.bbox(end);
         let rel = |[x, y]: [f32; 2]| [(x - x0).to_bits(), (y - y0).to_bits()];
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (self.dir, self.curve().map(rel), end.map(rel), self.lw.to_bits(), color).hash(&mut h);
+        (self.dir, rel(self.from), rel(self.to), end.map(rel), self.lw.to_bits(), color).hash(&mut h);
         h.finish()
     }
 }

@@ -52,6 +52,9 @@ impl Metrics {
 /// How far the selection glass (MAP-055) reaches past its node's box: left and right, then
 /// above the node and below its underline.
 pub const GLASS_PAD: [f32; 2] = [12.0, 10.0];
+/// How far a branch's straight arm extends outside the selection outline before curving toward
+/// its parent, so the branch crosses the outline edge perpendicularly.
+pub const ARM_OUTSIDE: f32 = 6.0;
 /// The least room between a node's glass and the node next to it.
 const GLASS_CLEAR: f32 = 4.0;
 /// Where branches grow down or up: the gap between siblings side by side, and between
@@ -201,6 +204,7 @@ pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, mut size: impl FnMut(usize
             let base = r(m.sv * if same { ROW_GAP } else { ROW_GAP_APART });
             return (if card { r(base * 0.6) } else { base }).max(GLASS_PAD[0] + GLASS_CLEAR);
         }
+        let min_gap = if !card { 2.0 * GLASS_PAD[1] } else { GLASS_PAD[1] + GLASS_CLEAR };
         let base = if same {
             if tree.nodes[a].card() { card_sv } else { m.sv }
         } else if card {
@@ -208,7 +212,7 @@ pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, mut size: impl FnMut(usize
         } else {
             r(m.sv * 1.7)
         };
-        base.max(GLASS_PAD[1] + GLASS_CLEAR) + line_width(depth(a))
+        base.max(min_gap) + line_width(depth(a))
     };
     let mut profile: Vec<Option<Vec<Seg>>> = vec![None; n];
     let mut dy = vec![0.0f32; n];
@@ -401,18 +405,29 @@ pub enum DropMark {
 }
 
 impl Laid {
-    /// The branch into node `i` from its parent.
+    /// The branch into node `i` from its parent, with a short straight arm extending outside the
+    /// child's selection outline before curving.
     pub fn branch(&self, t: &Tree, i: usize) -> Option<Branch> {
         let p = self.at[i]?;
         let q = self.at[t.nodes[i].parent?]?;
-        Some(Branch { from: q.branch_start(p.dir), to: p.entry(), end: p.underline_end(), dir: p.dir, lw: line_width(p.depth) })
+        let from = q.branch_start(p.dir);
+        let entry = p.entry();
+        let [ux, uy] = p.dir.unit();
+        let avail = ((entry[0] - from[0]) * ux + (entry[1] - from[1]) * uy).max(0.0);
+        let pad = if p.dir.vertical() { GLASS_PAD[1] } else { GLASS_PAD[0] };
+        let arm = (pad + ARM_OUTSIDE).min(avail * 0.45);
+        let to = [entry[0] - ux * arm, entry[1] - uy * arm];
+        let end = p.underline_end().or_else(|| (arm > 0.0).then_some(entry));
+        Some(Branch { from, to, entry, end, dir: p.dir, lw: line_width(p.depth) })
     }
 
-    /// The branch into node `i` where no fold ring is drawn: it leaves its parent's edge.
+    /// The branch into node `i` where no fold ring is drawn: it leaves its parent's edge and
+    /// lands directly on the child's entry.
     pub fn ringless_branch(&self, t: &Tree, i: usize) -> Option<Branch> {
-        let b = self.branch(t, i)?;
+        let p = self.at[i]?;
         let q = self.at[t.nodes[i].parent?]?;
-        Some(Branch { from: q.side_mid(b.dir), ..b })
+        let entry = p.entry();
+        Some(Branch { from: q.side_mid(p.dir), to: entry, entry, end: p.underline_end(), dir: p.dir, lw: line_width(p.depth) })
     }
 
     /// Node `i`'s fold rings: one on its growing side, and for the root one on each of its sides.

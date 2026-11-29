@@ -194,7 +194,8 @@ fn schematic(p: &'static crate::theme::Pal, l: Layout) -> El {
         for &i in &laid.shown {
             let color = branch_color(&c, tree.nodes[i].branch);
             if let Some(b) = laid.ringless_branch(&tree, i) {
-                shape = tapered_on(shape, b.curve().map(at), (b.lw * k * 1.6).max(1.0), color);
+                let segs: Vec<_> = b.segments().into_iter().map(|s| s.map(at)).collect();
+                shape = tapered_on(shape, &segs, (b.lw * k * 1.6).max(1.0), color);
             }
         }
         for &i in &laid.shown {

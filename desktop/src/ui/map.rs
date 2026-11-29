@@ -388,10 +388,10 @@ fn links_batch(t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
     }
     let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for (b, _) in &segs {
-        bx0 = bx0.min(b.from[0].min(b.to[0]) - b.lw);
-        by0 = by0.min(b.from[1].min(b.to[1]) - b.lw);
-        bx1 = bx1.max(b.from[0].max(b.to[0]) + b.lw);
-        by1 = by1.max(b.from[1].max(b.to[1]) + b.lw);
+        bx0 = bx0.min(b.from[0].min(b.to[0]).min(b.entry[0]) - b.lw);
+        by0 = by0.min(b.from[1].min(b.to[1]).min(b.entry[1]) - b.lw);
+        bx1 = bx1.max(b.from[0].max(b.to[0]).max(b.entry[0]) + b.lw);
+        by1 = by1.max(b.from[1].max(b.to[1]).max(b.entry[1]) + b.lw);
     }
     let w = (bx1 - bx0).max(1.0);
     let h = (by1 - by0).max(1.0);
@@ -399,13 +399,21 @@ fn links_batch(t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     (w.to_bits(), h.to_bits(), segs.len()).hash(&mut hash);
     for (b, color) in &segs {
-        (b.dir, rel(b.from).map(f32::to_bits), rel(b.to).map(f32::to_bits), b.lw.to_bits(), color_bits(*color)).hash(&mut hash);
+        (b.dir, rel(b.from).map(f32::to_bits), rel(b.to).map(f32::to_bits), rel(b.entry).map(f32::to_bits), b.lw.to_bits(), color_bits(*color)).hash(&mut hash);
     }
     let shape_el = rune::memo("map-links-batch".to_string(), hash.finish(), move || {
         let mut shape = Shape::new();
         for (b, color) in segs {
-            let [a, c1, c2, z] = b.curve().map(rel);
-            let path = if b.flat() { Path::new().move_to(a).line_to(z) } else { Path::new().move_to(a).cubic_to(c1, c2, z) };
+            let mut path = Path::new().move_to(rel(b.from));
+            for seg in b.segments() {
+                path = match seg.map(rel) {
+                    crate::map_geom::BranchSeg::Line(_, z) => path.line_to(z),
+                    crate::map_geom::BranchSeg::Cubic([_, c1, c2, z]) => path.cubic_to(c1, c2, z),
+                };
+            }
+            if b.to != b.entry {
+                path = path.line_to(rel(b.entry));
+            }
             shape = shape.stroke_path(&path, b.lw, LineCap::Round, color);
         }
         rune::canvas(shape).size(w, h).inert()
@@ -417,7 +425,7 @@ fn links_batch(t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
 /// underline as its last stroke, so the curve runs on into the line with nothing to meet.
 fn link(t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El {
     let Some(b) = l.branch(t, i) else { return el() };
-    let end = if plain { None } else { b.end };
+    let end = if plain { (b.to != b.entry).then_some(b.entry) } else { b.end };
     let [x0, y0, x1, y1] = b.bbox(end);
     let (w, h) = (x1 - x0, y1 - y0);
     let tail = key_tail(&node_key(t, i)).to_string();
@@ -426,7 +434,8 @@ fn link(t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El 
     // translations during fold/unfold relayout glides never re-tessellate unchanged links.
     let shape = rune::memo(format!("map-link-s:{tail}"), b.hash(end, color_bits(color)), move || {
         let rel = |[x, y]: [f32; 2]| [x - x0, y - y0];
-        let mut shape = tapered_on(Shape::new(), b.curve().map(rel), b.lw, color);
+        let segs: Vec<_> = b.segments().into_iter().map(|s| s.map(rel)).collect();
+        let mut shape = tapered_on(Shape::new(), &segs, b.lw, color);
         if let Some(e) = end {
             shape = shape.line(rel(b.to), rel(e), b.lw, LineCap::Butt, color);
         }
@@ -443,63 +452,105 @@ fn link(t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El 
 /// How far one piece of a branch turns at most: 2 degrees, so a bend stays round at 400%, each
 /// chord straying from the curve by under a 400th of its length.
 const BRANCH_TURN: f32 = 2.0 * std::f32::consts::PI / 180.0;
+/// Maximum arc-length distance over which a branch tapers from `1.0` at the fold ring to full
+/// `lw`, so wide crossbars reach full stroke weight cleanly near the ring.
+const TAPER_MAX_LEN: f32 = 28.0;
 
-/// After what `shape` already holds, a branch along the cubic `[a, c1, c2, z]`, from its
-/// parent's fold ring to its node: 1 point
-/// wide at the ring and widening to `lw` by halfway, so the branches fanning out of one ring
-/// don't merge into a blot. Drawn as strokes, shorter where it bends (`BRANCH_TURN`), each
-/// widening from the curve's width where it starts to its width where it ends (`Shape::taper`)
-/// and starting where the last ended, so Rune joins them into one stroke with smooth edges: a
-/// filled outline cut into thin triangles is stepped along its edges.
-fn tapered_on(shape: Shape, [a, c1, c2, z]: [[f32; 2]; 4], lw: f32, color: Color) -> Shape {
-    let at = |t: f32| {
-        let u = 1.0 - t;
-        let f = |i: usize| u * u * u * a[i] + 3.0 * u * u * t * c1[i] + 3.0 * u * t * t * c2[i] + t * t * t * z[i];
-        [f(0), f(1)]
+/// After what `shape` already holds, a branch along piecewise segments `segs`, from its parent's
+/// fold ring to its node: 1 point wide at the ring and widening smoothly to `lw`, so branches
+/// fanning out of one ring don't merge into a blot. Drawn as strokes, shorter where a bend turns
+/// (`BRANCH_TURN`), each starting where the last ended so Rune joins them on their bisector.
+fn tapered_on(shape: Shape, segs: &[crate::map_geom::BranchSeg], lw: f32, color: Color) -> Shape {
+    let mut pts: Vec<[f32; 2]> = Vec::new();
+    let push_pt = |pts: &mut Vec<[f32; 2]>, p: [f32; 2]| {
+        if pts.last().is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > 1e-3) {
+            pts.push(p);
+        }
     };
-    let tangent = |t: f32| {
-        let u = 1.0 - t;
-        let f = |i: usize| 3.0 * u * u * (c1[i] - a[i]) + 6.0 * u * t * (c2[i] - c1[i]) + 3.0 * t * t * (z[i] - c2[i]);
-        [f(0), f(1)]
-    };
-    // The angle between two tangents, which a difference of headings gets wrong where they
-    // wrap, on a curve running left.
-    let turn = |t0: f32, t1: f32| {
-        let ([x0, y0], [x1, y1]) = (tangent(t0), tangent(t1));
-        (x0 * y1 - y0 * x1).atan2(x0 * x1 + y0 * y1).abs()
-    };
-    let width = |t: f32| {
-        let e = (t / 0.5).min(1.0);
-        1.0 + (lw - 1.0).max(0.0) * e * e * (3.0 - 2.0 * e)
-    };
-    fn split(t0: f32, t1: f32, depth: u32, turn: &dyn Fn(f32, f32) -> f32, out: &mut Vec<f32>) {
-        if depth < 6 && turn(t0, t1) > BRANCH_TURN {
-            let m = (t0 + t1) / 2.0;
-            split(t0, m, depth + 1, turn, out);
-            split(m, t1, depth + 1, turn, out);
-        } else {
-            out.push(t1);
+    for &seg in segs {
+        match seg {
+            crate::map_geom::BranchSeg::Line(a, z) => {
+                push_pt(&mut pts, a);
+                // Split long lines when near the start so the taper ramps smoothly.
+                let dist = (z[0] - a[0]).hypot(z[1] - a[1]);
+                let steps = ((dist / 4.0).ceil() as usize).clamp(1, 16);
+                for k in 1..=steps {
+                    let t = k as f32 / steps as f32;
+                    push_pt(&mut pts, [a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t]);
+                }
+            }
+            crate::map_geom::BranchSeg::Cubic([a, c1, c2, z]) => {
+                let at = |t: f32| {
+                    let u = 1.0 - t;
+                    let f = |i: usize| u * u * u * a[i] + 3.0 * u * u * t * c1[i] + 3.0 * u * t * t * c2[i] + t * t * t * z[i];
+                    [f(0), f(1)]
+                };
+                let tangent = |t: f32| {
+                    let u = 1.0 - t;
+                    let f = |i: usize| 3.0 * u * u * (c1[i] - a[i]) + 6.0 * u * t * (c2[i] - c1[i]) + 3.0 * t * t * (z[i] - c2[i]);
+                    [f(0), f(1)]
+                };
+                let turn = |t0: f32, t1: f32| {
+                    let ([x0, y0], [x1, y1]) = (tangent(t0), tangent(t1));
+                    (x0 * y1 - y0 * x1).atan2(x0 * x1 + y0 * y1).abs()
+                };
+                fn split(t0: f32, t1: f32, depth: u32, turn: &dyn Fn(f32, f32) -> f32, out: &mut Vec<f32>) {
+                    if depth < 6 && turn(t0, t1) > BRANCH_TURN {
+                        let m = (t0 + t1) / 2.0;
+                        split(t0, m, depth + 1, turn, out);
+                        split(m, t1, depth + 1, turn, out);
+                    } else {
+                        out.push(t1);
+                    }
+                }
+                let mut ts = vec![0.0];
+                for k in 0..16 {
+                    split(k as f32 / 16.0, (k + 1) as f32 / 16.0, 0, &turn, &mut ts);
+                }
+                for t in ts {
+                    push_pt(&mut pts, at(t));
+                }
+            }
         }
     }
-    let mut ts = vec![0.0];
-    for k in 0..16 {
-        split(k as f32 / 16.0, (k + 1) as f32 / 16.0, 0, &turn, &mut ts);
+    if pts.len() < 2 {
+        return shape;
     }
-    ts.windows(2).fold(shape, |shape, t| shape.taper([at(t[0]), at(t[1])], width(t[0]), width(t[1]), LineCap::Round, color))
+    let mut dists = Vec::with_capacity(pts.len());
+    dists.push(0.0f32);
+    for w in pts.windows(2) {
+        let prev = *dists.last().unwrap_or(&0.0);
+        dists.push(prev + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+    let total = *dists.last().unwrap_or(&1.0);
+    // Single-cubic horizontal Béziers keep the classic gradual taper over the full first half;
+    // multi-segment vertical branches cap taper length so wide crossbars reach full stroke weight
+    // near the fold ring.
+    let taper_len = if segs.len() == 1 { (total * 0.5).max(1e-3) } else { (total * 0.5).min(TAPER_MAX_LEN).max(1e-3) };
+    let width = |s: f32| {
+        let e = (s / taper_len).min(1.0);
+        1.0 + (lw - 1.0).max(0.0) * e * e * (3.0 - 2.0 * e)
+    };
+    (0..pts.len() - 1).fold(shape, |shape, i| {
+        shape.taper([pts[i], pts[i + 1]], width(dists[i]), width(dists[i + 1]), LineCap::Round, color)
+    })
 }
 
 /// A wide curly bracket filling the box `[w, h]` at `[x, y]`: its point in the middle of the
-/// top, or of the bottom, and its two ends at the other edge.
+/// top, or of the bottom, and its two ends at the other edge. Uses the shared `smooth_bend`
+/// primitive so bracket corners match every horizontal and vertical branch bend.
 fn brace(shape: Shape, [x, y]: [f32; 2], [w, h]: [f32; 2], up: bool, lw: f32, color: Color) -> Shape {
     let (mid, cx, edge) = (h / 2.0, w / 2.0, lw / 2.0);
-    let turn = 14f32.min(w / 4.0);
+    let turn = crate::map_geom::BEND_CROSS.min(w / 4.0);
     let half = |s: f32| {
         let at = |px: f32, py: f32| [x + cx + s * (cx - px), y + if up { py } else { h - py }];
+        let [p0, c1, c2, p3] = crate::map_geom::smooth_bend(at(edge, h - edge), at(edge, mid), at(turn, mid));
+        let [q0, d1, d2, q3] = crate::map_geom::smooth_bend_rev(at(cx - turn, mid), at(cx, mid), at(cx, 0.0));
         Path::new()
-            .move_to(at(edge, h - edge))
-            .cubic_to(at(edge, mid), at(turn * 0.4, mid), at(turn, mid))
-            .line_to(at(cx - turn, mid))
-            .cubic_to(at(cx - turn * 0.4, mid), at(cx, mid), at(cx, 0.0))
+            .move_to(p0)
+            .cubic_to(c1, c2, p3)
+            .line_to(q0)
+            .cubic_to(d1, d2, q3)
     };
     [-1.0, 1.0].into_iter().fold(shape, |shape, s| shape.stroke_path(&half(s), lw, LineCap::Round, color))
 }
