@@ -187,11 +187,20 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let model = board::build(&tree);
     let is_new = card.new_in_column.is_some();
     let node_idx = (!is_new).then(|| tree.find(card.node)).flatten();
-    let done = node_idx.and_then(|i| board::task_state(&tree, i)) == Some(Task::Done);
+    let is_col = node_idx.is_some_and(|i| !board::is_task(&tree, i) && board::is_heading(&tree, i));
+    let done = !is_col && node_idx.and_then(|i| board::task_state(&tree, i)) == Some(Task::Done);
     let col_info = if let Some(col_id) = card.new_in_column {
         tree.find(col_id).map(|hi| {
             let hn = &tree.nodes[hi];
             (hn.label.clone(), ui_map::branch_color(&c, hn.branch))
+        })
+    } else if is_col {
+        node_idx.and_then(|i| model.find_column(i)).map(|ci| {
+            let col = &model.columns[ci];
+            let hn = &tree.nodes[col.heading];
+            let n = col.cards.len();
+            let lbl = if n == 1 { "1 card".to_string() } else { format!("{n} cards") };
+            (lbl, ui_map::branch_color(&c, hn.branch))
         })
     } else {
         node_idx
@@ -269,7 +278,8 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     // Hover-revealed top-right icon mini-bar (never text buttons or always-visible close `×`).
     let (rw, rg, rc) = super::focus_ring(v.p);
     let (leading_btn, close_btn) = if !card.editing {
-        let edit_btn = mini_button(v.p, "card-sheet-edit", &icons::PENCIL, "Edit card", None)
+        let edit_lbl = if is_col { "Edit column" } else { "Edit card" };
+        let edit_btn = mini_button(v.p, "card-sheet-edit", &icons::PENCIL, edit_lbl, None)
             .focus_ring(rw, rg, rc)
             .control(|s: &mut App, tx| s.sheet_enter_edit(tx));
         let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, "Close", None)
@@ -304,7 +314,9 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             meta = meta.child(subtask_progress(&subtask_dots, dot_col, c.readable_dim(), "card-sheet-dots"));
         }
     }
-    meta = meta.child(status_pill);
+    if !is_col {
+        meta = meta.child(status_pill);
+    }
 
     // Hidden keyboard focus anchor in Preview mode: `no_focus_ring` prevents the corner square
     // outline artefact when opened via keyboard (`Enter`).
@@ -331,15 +343,35 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let chrome = 96.0 + FOOTER_H + 2.0 * space::PX_16;
     let limit = (r(0.72 * v.vh) - chrome).max(120.0);
     let body = if !card.editing {
-        let blocks = node_idx
-            .and_then(|i| super::preview::item_content_blocks(&doc.blocks, tree.nodes[i].own.start))
-            .unwrap_or(&[]);
+        let blocks: &[crate::blocks::Block] = if is_col {
+            if let Some(i) = node_idx {
+                let head_end = tree.nodes[i].own.end;
+                let span_end = tree.nodes[i].span.end;
+                let first = doc.blocks.iter().position(|b| b.lines.start >= head_end && b.lines.start < span_end);
+                let last = doc.blocks.iter().rposition(|b| b.lines.start >= head_end && b.lines.start < span_end);
+                match (first, last) {
+                    (Some(a), Some(b)) if a <= b => &doc.blocks[a..=b],
+                    _ => &[],
+                }
+            } else {
+                &[]
+            }
+        } else {
+            node_idx
+                .and_then(|i| super::preview::item_content_blocks(&doc.blocks, tree.nodes[i].own.start))
+                .unwrap_or(&[])
+        };
         let content = if blocks.is_empty() {
+            let empty_msg = if is_col {
+                "No cards in this column yet. Press e to edit its markdown."
+            } else {
+                "No details under this card yet. Press e to add notes or subtasks."
+            };
             el().key("card-sheet-empty")
                 .w_full()
                 .py(space::PX_8)
                 .child(
-                    text("No details under this card yet. Press e to add notes or subtasks.")
+                    text(empty_msg)
                         .font(styles::desc())
                         .color(c.readable_dim())
                         .wrap(),
@@ -378,18 +410,21 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     };
 
     let foot = if !card.editing {
-        row()
+        let mut r = row()
             .key("card-sheet-keys")
             .min_h(KEY_ROW)
             .w_full()
             .gap(space::PX_8)
             .center_y()
             .child(cap("e".into(), v.p))
-            .child(text("edits").font(styles::small()).color(c.faint))
-            .child(el().w(space::PX_2))
-            .child(cap("x".into(), v.p))
-            .child(text("toggles task").font(styles::small()).color(c.faint))
-            .child(el().w(space::PX_2))
+            .child(text("edits").font(styles::small()).color(c.faint));
+        if !is_col {
+            r = r
+                .child(el().w(space::PX_2))
+                .child(cap("x".into(), v.p))
+                .child(text("toggles task").font(styles::small()).color(c.faint));
+        }
+        r.child(el().w(space::PX_2))
             .child(cap(s.keymap.label("sheet.cancel"), v.p))
             .child(text("closes").font(styles::small()).color(c.faint))
     } else {

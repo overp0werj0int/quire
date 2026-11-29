@@ -1,0 +1,15 @@
+Left/Right arrows in Ctrl+K cycle Commands, Search (tags and text), and Notes while keeping the query intact, and clicking the mode badge opens the mode picker dropdown.
+state: {"mode": "board", "right_open": false}
+events: key:k+cmd@0.2 type:ui@0.4 key:Right@0.7 tap:pal-mode-badge@1.0 tap:pal-mode-notes@1.3
+expect: text:pal-mode-badge: 'notes'
+expect: text:pal-items: 'Create note “ui” new'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+## Todo
+
+- [ ] Tiny card #ui

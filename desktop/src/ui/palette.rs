@@ -1,17 +1,17 @@
 //! The quick switcher and command palette.
 
 use crate::roles::Roles;
-use rune::{Color, Key, KeyEvent, ScrollSpec, Span, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, Key, KeyEvent, ScrollSpec, Span, Transition, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::components::{dialog_frame, faded_h, kbd, key_hint, label, tag_badge};
-use super::icons::{LOCK, WARNING};
+use super::components::{dialog_frame, faded_h, kbd, key_hint, label, popup_frame, tag_badge};
+use super::icons::{CHECK, CHEVRON_DOWN, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
 use super::layer::Card;
-use super::tokens::{radius, size, space};
+use super::tokens::{Zone, motion, radius, size, space};
 use crate::app::{App, PalMode, Palette};
 use crate::commands::{self, pal_data};
 use crate::keymap::Ctx;
-use super::styles::{keys, sans};
+use super::styles::{self, keys, sans};
 
 const HEAD_H: f32 = 53.0;
 const FOOT_H: f32 = 35.0;
@@ -27,26 +27,92 @@ const SUB_W: f32 = 220.0;
 /// The quick switcher or the command palette, near the window's top (`super::layer`).
 pub(super) fn palette(v: V, pal: &Palette) -> Option<Card> {
     let d = pal_data(v.s, v.dark)?;
-    Some(palette_card(v, d, &pal.q))
+    Some(palette_card(v, d, pal))
 }
 
 /// Offscreen command palette built inside `Tx::prepare_text` to warm Instrument Sans font loading
 /// and command-row text layouts at exact palette width before the first `Ctrl+Shift+K` (`COLDPACE`).
 pub(super) fn prepare_commands(v: V) -> rune::El {
     let d = commands::pal_data_for(v.s, v.dark, PalMode::Commands, "", 0, None);
-    let q = rune::TextEdit::new("");
-    let card = palette_card(v, d, &q);
+    let pal = Palette {
+        mode: PalMode::Commands,
+        q: rune::TextEdit::new(""),
+        idx: 0,
+        move_path: None,
+        slide_dir: 0,
+        mode_gen: 0,
+        mode_picker_open: false,
+    };
+    let card = palette_card(v, d, &pal);
     col().w_full().items_center().px(20.0).child(card.el)
 }
 
-fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
+fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let p = v.p;
+    let q = &pal.q;
     let cmds = d.mode == PalMode::Commands;
+    let searching = d.mode == PalMode::Search;
     let moving = d.mode == PalMode::MoveFolder;
-    let badge_lbl = if moving { "move" } else if cmds { "run" } else { "open" };
-    let input_lbl = if moving { "Move to folder" } else if cmds { "Command palette" } else { "Quick switcher" };
-    let input_ph = if moving { "Choose destination folder…" } else if cmds { "Type a command…" } else { "Find a note by name…" };
-    let list_lbl = if moving { "Folders" } else if cmds { "Commands" } else { "Notes" };
+    let reduced = crate::motion::reduced();
+    let badge_lbl = match d.mode {
+        PalMode::MoveFolder => "move",
+        PalMode::Commands => "commands",
+        PalMode::Search => "search",
+        PalMode::Files => "notes",
+    };
+    let input_lbl = match d.mode {
+        PalMode::MoveFolder => "Move to folder",
+        PalMode::Commands => "Command palette",
+        PalMode::Search => "Search tags and text",
+        PalMode::Files => "Quick switcher",
+    };
+    let input_ph = match d.mode {
+        PalMode::MoveFolder => "Choose destination folder…",
+        PalMode::Commands => "Type a command…",
+        PalMode::Search => "Search tags and text…",
+        PalMode::Files => "Find a note by name…",
+    };
+    let list_lbl = match d.mode {
+        PalMode::MoveFolder => "Folders",
+        PalMode::Commands => "Commands",
+        PalMode::Search => "Search results",
+        PalMode::Files => "Notes",
+    };
+
+    let badge_el = if moving {
+        tag_badge(p, badge_lbl)
+    } else {
+        let chev = icon(&CHEVRON_DOWN, 10.0)
+            .color(p.acc)
+            .rotate(if pal.mode_picker_open { std::f32::consts::PI } else { 0.0 })
+            .rotate_motion(if reduced { rune::Spring::NONE } else { motion::layout_glide_spring() });
+        let mut badge = row()
+            .key("pal-mode-badge")
+            .h(size::CONTROL_BAR)
+            .px(space::PX_8)
+            .gap(space::PX_4)
+            .center_y()
+            .radius(radius::INNER)
+            .fill(p.soft)
+            .hover(p.hover)
+            .cursor(rune::Cursor::Pointer)
+            .role("button")
+            .expanded(pal.mode_picker_open)
+            .label(format!("Mode: {badge_lbl}"))
+            .on_press_tx(|s: &mut App, tx| {
+                if let Some(pal) = s.pal_mut() {
+                    pal.mode_picker_open = !pal.mode_picker_open;
+                }
+                tx.focus("pal-input", false);
+            })
+            .child(text(badge_lbl).font(styles::sans(styles::scale::SMALL, 500.0)).color(p.acc))
+            .child(chev);
+        if !pal.mode_picker_open {
+            badge = badge.help("Switch palette mode");
+        }
+        badge
+    };
+
     let head = row()
         .key("pal-head")
         .h(HEAD_H)
@@ -56,7 +122,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
         .border_layout()
-        .child(tag_badge(p, badge_lbl))
+        .child(badge_el)
         .child(
             text_input(q, super::styles::palette_input())
                 .key("pal-input")
@@ -73,6 +139,7 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
                 .on_input_change(|s: &mut App, _| {
                     if let Some(p) = s.pal_mut() {
                         p.idx = 0;
+                        p.mode_picker_open = false;
                     }
                 })
                 .on_input_key(on_pal_key),
@@ -152,7 +219,12 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
         );
     }
     if d.items.is_empty() {
-        list = list.child(label("Nothing matches.", sans(13.0, 400.0), p.mute).py(14.0).px(space::PX_12));
+        let empty_msg = if searching && q.text.trim().is_empty() {
+            "Type to search notes and #tags."
+        } else {
+            "Nothing matches."
+        };
+        list = list.child(label(empty_msg, sans(13.0, 400.0), p.mute).py(14.0).px(space::PX_12));
     }
     // The list is at most 392 tall, and less in a short window, snapped to whole rows so no
     // command row is sliced in half across the bottom scrollport edge on open.
@@ -166,14 +238,32 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
     } else {
         (2.0 * LIST_PAD + visible_rows * ROW_H).min(avail)
     };
-    let scroller = col()
-        .key("pal-scroll")
+    let (enter_t, exit_t) = if reduced {
+        (Transition::none(), Transition::none())
+    } else {
+        super::tab_transition(pal.slide_dir)
+    };
+    let scroller = el()
+        .key("pal-pane-clip")
         .w_full()
-        .max_h(scroll_max_h)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_margin(PAL_FADE)
-        .child(faded_h("pal", p.bg, PAL_FADE, list));
+        .clip_soft(0.0)
+        .child_exit(exit_t)
+        .child(
+            el()
+                .key(format!("pal-pane-{}", pal.mode_gen))
+                .w_full()
+                .transition(enter_t)
+                .child(
+                    col()
+                        .key("pal-scroll")
+                        .w_full()
+                        .max_h(scroll_max_h)
+                        .min_h(0.0)
+                        .scroll(ScrollSpec { stick_bottom: false })
+                        .scroll_margin(PAL_FADE)
+                        .child(faded_h("pal", p.bg, PAL_FADE, list)),
+                ),
+        );
 
     // A key cap in the shared `<kbd>` style, then what it does (C14, SCROLLFADE).
     let hint = |k: String, what: &str| key_hint(p, k, what, p.mute);
@@ -200,13 +290,16 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
         .border_layout()
         .clip_rounded(0.0)
         .children((!nav_k.is_empty()).then(|| hint(nav_k, "select")))
+        .children((!moving).then(|| hint("\u{2190} \u{2192}".into(), "mode")))
         .children((!run_k.is_empty()).then(|| hint(run_k, if moving { "move" } else if cmds { "run" } else { "open" })))
         .children((!close_k.is_empty()).then(|| hint(close_k, "close")))
         .child(el().grow(1.0))
         .child(if moving {
             el()
-        } else if !cmds && d.total > 50 {
+        } else if !cmds && !searching && d.total > 50 {
             label(format!("Showing 50 of {}", d.total), sans(11.5, 400.0), p.mute)
+        } else if searching && d.total > 0 {
+            label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), sans(11.5, 400.0), p.mute)
         } else if cmds {
             hint(km.label("app.quick-switcher"), "for notes")
         } else {
@@ -218,18 +311,79 @@ fn palette_card(v: V, d: commands::PalData, q: &rune::TextEdit) -> Card {
                 .child(label("for commands", sans(11.5, 400.0), p.mute))
         });
 
-    let panel = dialog_frame(p, "palette-frame", Some(size::DIALOG_W_PALETTE)).child(
-        col()
-            .key("palette")
-            .w_full()
-            .radius(radius::DIALOG)
-            .clip_rounded(radius::DIALOG)
-            .role("dialog")
-            .label(if moving { "Move to folder" } else if cmds { "Commands" } else { "Quick switcher" })
-            .child(head)
-            .child(scroller)
-            .child(foot),
-    );
+    let mode_picker = (!moving && pal.mode_picker_open).then(|| {
+        let ic_ink = Zone::Chrome.icon_rest(p);
+        let modes: [(PalMode, &str, &str, &rune::Icon); 3] = [
+            (PalMode::Commands, "pal-mode-commands", "Commands", &KEY_CMD),
+            (PalMode::Search, "pal-mode-search", "Search", &SEARCH),
+            (PalMode::Files, "pal-mode-notes", "Notes", &FILE_TEXT),
+        ];
+        let mut menu = popup_frame(col(), p)
+            .key("pal-mode-picker")
+            .pin(Some(18.0), Some(HEAD_H - 4.0), None, None)
+            .w(180.0)
+            .padding(space::PX_4)
+            .gap(space::GAP_MICRO)
+            .radius(radius::FIELD)
+            .paint_order(30)
+            .role("menu");
+        for (m, key, title, ic) in modes {
+            let active = d.mode == m;
+            let row_el = row()
+                .key(key)
+                .w_full()
+                .h(size::MENU_ROW)
+                .px(space::PX_8)
+                .gap(space::GAP_CONTROL)
+                .center_y()
+                .radius(radius::CONTROL)
+                .fill(if active { p.act } else { Color::TRANSPARENT })
+                .hover(if active { p.act } else { p.hover })
+                .cursor(rune::Cursor::Pointer)
+                .role("menuitemradio")
+                .checked(active)
+                .label(title)
+                .on_press_tx(move |s: &mut App, tx| {
+                    if let Some(pal) = s.pal_mut() {
+                        if pal.mode != m {
+                            let old_i = pal.mode.cycle_index().unwrap_or(0);
+                            let new_i = m.cycle_index().unwrap_or(0);
+                            pal.slide_dir = if new_i >= old_i { 1 } else { -1 };
+                            pal.mode = m;
+                            pal.mode_gen = pal.mode_gen.wrapping_add(1);
+                            pal.idx = 0;
+                        }
+                        pal.mode_picker_open = false;
+                    }
+                    tx.focus("pal-input", false);
+                })
+                .child(icon(ic, 14.0).color(if active { p.acc } else { ic_ink }))
+                .child(label(title, styles::control(), p.ink).grow(1.0))
+                .children(active.then(|| icon(&CHECK, 12.0).color(p.acc)));
+            menu = menu.child(row_el);
+        }
+        menu
+    });
+
+    let panel = dialog_frame(p, "palette-frame", Some(size::DIALOG_W_PALETTE))
+        .child(
+            col()
+                .key("palette")
+                .w_full()
+                .radius(radius::DIALOG)
+                .clip_rounded(radius::DIALOG)
+                .role("dialog")
+                .label(match d.mode {
+                    PalMode::MoveFolder => "Move to folder",
+                    PalMode::Commands => "Commands",
+                    PalMode::Search => "Search",
+                    PalMode::Files => "Quick switcher",
+                })
+                .child(head)
+                .child(scroller)
+                .child(foot),
+        )
+        .children(mode_picker);
     Card { el: panel, plane: Some(col().items_center().pt(top).px(space::DIALOG_MARGIN).pb(LAYER_BOTTOM)) }
 }
 
@@ -247,6 +401,17 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let dark = s.is_dark(dark);
     let Some(d) = pal_data(s, dark) else { return false };
     let n = d.items.len().max(1);
+    if matches!(ev.key, Key::Left | Key::Right) && ev.mods == rune::Mods::default() && d.mode != PalMode::MoveFolder {
+        if let Some(p) = s.pal_mut() {
+            let dir = if ev.key == Key::Right { 1 } else { -1 };
+            p.mode = p.mode.cycle(dir);
+            p.slide_dir = dir;
+            p.mode_gen = p.mode_gen.wrapping_add(1);
+            p.idx = 0;
+            p.mode_picker_open = false;
+        }
+        return true;
+    }
     for a in s.keymap.lookup(Ctx::Palette, ev) {
         match a.id {
             "palette.next" => {
@@ -273,12 +438,21 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 let Some(p) = s.pal_mut() else { return false };
                 if p.q.text.is_empty() && p.mode == PalMode::Commands {
                     p.mode = PalMode::Files;
+                    p.slide_dir = -1;
+                    p.mode_gen = p.mode_gen.wrapping_add(1);
                     p.idx = 0;
+                    p.mode_picker_open = false;
                     return true;
                 }
                 return false;
             }
             "palette.close" => {
+                if let Some(p) = s.pal_mut()
+                    && p.mode_picker_open
+                {
+                    p.mode_picker_open = false;
+                    return true;
+                }
                 // IX-03: Esc clears a non-empty filter first; the next Esc closes the palette.
                 if let Some(p) = s.pal_mut()
                     && !p.q.text.is_empty()
@@ -295,6 +469,12 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // Esc with Shift/Ctrl/Alt still dismisses when palette.close is bound to Esc (MODESC2).
     if matches!(ev.key, Key::Escape) && !ev.mods.logo && s.keymap.chords("palette.close").contains(&"Esc") {
+        if let Some(p) = s.pal_mut()
+            && p.mode_picker_open
+        {
+            p.mode_picker_open = false;
+            return true;
+        }
         if let Some(p) = s.pal_mut()
             && !p.q.text.is_empty()
         {

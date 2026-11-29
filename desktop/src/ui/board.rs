@@ -8,17 +8,18 @@ use std::collections::HashSet;
 use rune::{Anim, Drag, El, ScrollSpec, Spring, SpringPair, TextHighlight, Transition, Tx, col, el, icon, row, text};
 
 use super::components::{
-    GLASS_R, IconButton, IconButtonSize, SelectionGlass, faded_h, filter_pill, mini_bar, mini_button, subtask_progress,
+    Control, MINI_DISABLED_ALPHA, SelectionGlass, checkbox_box, faded_h, mini_bar, mini_button, padded, popup_frame,
+    subtask_progress, tag_badge,
 };
 use super::icons;
 use super::map as ui_map;
-use super::preview::{Cx, Look, look_at};
+use super::preview::{Cx, Look, look_at, tag_chip};
 use super::tokens::{Elevation, FocusRing, motion, radius, size, space};
 use super::{V, styles};
 use crate::app::App;
 use crate::blocks::Task;
-use crate::board::{self, Card, Column, Slot, SlotParent};
-use crate::board_app::{card_key, col_key, head_key};
+use crate::board::{self, Card, Column, Slot, SlotParent, Swimlane};
+use crate::board_app::{LANES_SCROLL_ID, card_key, col_key, head_key};
 use crate::board_drag::{Held, Hold, SETTLE_SECS, ease_out};
 use crate::map::{NodeId, Tree};
 use crate::map_app::{self, Tier};
@@ -100,8 +101,8 @@ struct RenderCtx<'a> {
     find: Option<BoardFind<'a>>,
     reduced: bool,
     card_inner_w: f32,
-    hide_done: bool,
-    tag_filter: Option<String>,
+    filters: board::BoardFilters<'a>,
+    target_lane: Option<Option<String>>,
 }
 
 impl RenderCtx<'_> {
@@ -149,9 +150,11 @@ pub(super) fn board(v: V) -> El {
     let doc = s.doc();
     let (t, model) = s.board_model();
     let expanded = s.board_expanded();
+    let folded_cols = s.board_folded_cols();
     let sel = s.board_selected();
-    let hide_done = s.board_hide_done();
-    let tag_filter = s.board_tag_filter();
+    let filters = s.board_filters();
+    let ordered_tags = s.board_ordered_tags(&t, &model);
+    let swimlanes_on = s.board_swimlanes();
     let find = s.find_query().map(|q| BoardFind { q, cur: s.board_hits().get(s.reader.find.cur).copied() });
     let hold = &s.board.hold;
     let holding = hold.active();
@@ -160,6 +163,7 @@ pub(super) fn board(v: V) -> El {
     let held_col = hold.held_column();
     let settling_col = hold.settling_column();
     let slot = hold.slot();
+    let target_lane = hold.target_lane().cloned();
     let col_drag_slot = hold.col_slot();
     let slot_h = match hold {
         Hold::Held { size, .. } => size[1],
@@ -180,100 +184,148 @@ pub(super) fn board(v: V) -> El {
         find,
         reduced,
         card_inner_w,
-        hide_done,
-        tag_filter,
+        filters,
+        target_lane,
     };
 
     let header_el = board_header_el(&rc, &doc, &model, col_w, col_gap, outer_pad);
     let top_pad = if header_el.is_some() { space::PX_8 } else { outer_pad };
+    let lanes = swimlanes_on
+        .then(|| model.swimlanes(&t, filters, &ordered_tags))
+        .filter(|l| !l.is_empty());
 
-    let mut cols_row = row()
-        .key("board-row")
-        .items_start()
-        .gap(col_gap)
-        .pt(top_pad)
-        .pb(outer_pad)
-        .px(outer_pad)
-        .h_full()
-        .motion(rc.glide_spring())
-        .child_exit(Transition::none())
-        .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx));
-
-    let mut col_slot_placed = false;
-    let mut heading_k = 0usize;
+    let mut folded_els: Vec<El> = Vec::new();
     for (ci, col_data) in model.columns.iter().enumerate() {
         let hid = col_data.key_id(&t);
-        if held_col == Some(hid) {
-            // Keep the column header's drag host alive at the exact same tree path while pinned
-            // out of flow so Rune keeps the drag capture and the column's old place closes.
-            cols_row = cols_row.child(
-                el().key(format!("board-col-host:{hid}"))
-                    .pin(Some(0.0), Some(0.0), None, None)
-                    .size(0.0, 0.0)
-                    .child(
-                        el().key(format!("board-head-host:{hid}"))
-                            .size(0.0, 0.0)
-                            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(hid, d, tx)),
-                    ),
-            );
-            continue;
+        if folded_cols.contains(&hid) {
+            folded_els.push(folded_column_el(&rc, ci, col_data, col_w));
         }
-        if col_drag_slot == Some(heading_k) {
+    }
+
+    let cols_row = if let Some(ref lanes) = lanes {
+        swimlanes_board_row(
+            &rc,
+            &model,
+            lanes,
+            &folded_cols,
+            held_col,
+            settling_col,
+            col_drag_slot,
+            col_w,
+            col_gap,
+            outer_pad,
+            top_pad,
+        )
+    } else {
+        let mut cols_row = row()
+            .key("board-row")
+            .items_start()
+            .gap(col_gap)
+            .pt(top_pad)
+            .pb(outer_pad)
+            .px(outer_pad)
+            .h_full()
+            .motion(rc.glide_spring())
+            .child_exit(Transition::none())
+            .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx));
+
+        let mut col_slot_placed = false;
+        let mut heading_k = 0usize;
+        for (ci, col_data) in model.columns.iter().enumerate() {
+            let hid = col_data.key_id(&t);
+            if folded_cols.contains(&hid) {
+                heading_k += 1;
+                continue;
+            }
+            if held_col == Some(hid) {
+                // Keep the column header's drag host alive at the exact same tree path while pinned
+                // out of flow so Rune keeps the drag capture and the column's old place closes.
+                cols_row = cols_row.child(
+                    el().key(format!("board-col-host:{hid}"))
+                        .pin(Some(0.0), Some(0.0), None, None)
+                        .size(0.0, 0.0)
+                        .child(
+                            el().key(format!("board-head-host:{hid}"))
+                                .size(0.0, 0.0)
+                                .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(hid, d, tx)),
+                        ),
+                );
+                continue;
+            }
+            if col_drag_slot == Some(heading_k) {
+                cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
+                col_slot_placed = true;
+            }
+            heading_k += 1;
+            let col_settling = settling_col == Some(hid);
+            cols_row = cols_row.child(column_el(&rc, ci, col_data, col_w, top_pad, col_settling));
+        }
+        if col_drag_slot.is_some() && !col_slot_placed {
             cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
-            col_slot_placed = true;
         }
-        heading_k += 1;
-        let col_settling = settling_col == Some(hid);
-        cols_row = cols_row.child(column_el(&rc, ci, col_data, col_w, top_pad, col_settling));
-    }
-    if col_drag_slot.is_some() && !col_slot_placed {
-        cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
-    }
 
-    if !model.has_headings() {
-        cols_row = cols_row.child(empty_hint(v, outer_pad));
-    }
+        if !model.has_headings() {
+            cols_row = cols_row.child(empty_hint(v, outer_pad));
+        }
 
-    // Single persistent dashed dropzone overlays pinned inside `board-row` (which has
-    // `.motion(rc.glide_spring())`), so both card dropzones (within and across columns) and
-    // column dropzones slide smoothly on the exact same spring as cards.
-    if slot.is_some()
-        && let Some(sr) = s.board.layout.borrow().card_slot_rel
-    {
-        cols_row = cols_row.child(slot_el(&rc, sr));
-    }
-    if col_drag_slot.is_some()
-        && let Some(sr) = s.board.layout.borrow().col_slot_rel
-    {
-        cols_row = cols_row.child(col_slot_el(&rc, sr));
-    }
+        // Single persistent dashed dropzone overlays pinned inside `board-row` (which has
+        // `.motion(rc.glide_spring())`), so both card dropzones (within and across columns) and
+        // column dropzones slide smoothly on the exact same spring as cards.
+        let slot_in_folded = slot.is_some_and(|sl| match sl.parent {
+            SlotParent::Column(ci) => model.columns.get(ci).is_some_and(|col| folded_cols.contains(&col.key_id(&t))),
+            SlotParent::Card(_) => false,
+        });
+        if slot.is_some()
+            && !slot_in_folded
+            && let Some(sr) = s.board.layout.borrow().card_slot_rel
+        {
+            cols_row = cols_row.child(slot_el(&rc, sr));
+        }
+        if col_drag_slot.is_some()
+            && let Some(sr) = s.board.layout.borrow().col_slot_rel
+        {
+            cols_row = cols_row.child(col_slot_el(&rc, sr));
+        }
+        cols_row
+    };
 
-    // Shared sliding glass selection outline (`components::SelectionGlass`), pinned in `board-row`
-    // so it glides smoothly between cards and across columns on Rune's spring while moving in
-    // lockstep with horizontal board scroll (via `board-row`) and vertical column scroll (via
-    // `Live` offset/opacity updated directly from `on_scroll_offset`, zero view commits).
+    // Single persistent sliding glass selection outline (`components::SelectionGlass`), mounted
+    // once on `board-canvas` so it glides smoothly in both directions across open cards, open
+    // headers, and bottom-docked folded columns without ever remounting or sliding from origin.
+    // Horizontal board/dock scroll and vertical column scroll update `sel_scroll_offset` live on
+    // the GPU with zero view commits.
     s.board.sel_scroll_offset.set([0.0, 0.0]);
-    if !holding
+    let sel_rim = if !holding
         && let Some(sid) = sel
         && settling_card != Some(sid)
         && settling_col != Some(sid)
-        && let Some((glass_r, glass_rad, anchor, alpha)) = selection_glass_rect(s, sid)
+        && let Some((glass_r, glass_rad, anchor, alpha)) = selection_glass_rect(s, sid, &folded_cols, reduced)
     {
         s.board.sel_col_anchor.set(anchor);
         s.board.sel_scroll_opacity.set(alpha);
         let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
-        let rim = SelectionGlass::spatial("board", v.p, c, glass_r)
-            .keys("board-glass", "board-selection")
-            .radius(glass_rad)
-            .lit(lit)
-            .rim_el()
-            .live_offset(&s.board.sel_scroll_offset)
-            .live_opacity(&s.board.sel_scroll_opacity);
-        cols_row = cols_row.child(rim);
+        Some(
+            SelectionGlass::spatial("board", v.p, c, glass_r)
+                .keys("board-glass", "board-selection")
+                .radius(glass_rad)
+                .lit(lit)
+                .rim_el()
+                .live_offset(&s.board.sel_scroll_offset)
+                .live_opacity(&s.board.sel_scroll_opacity),
+        )
     } else {
         s.board.sel_col_anchor.set(None);
         s.board.sel_scroll_opacity.set(1.0);
-    }
+        None
+    };
+    let sel_layer = el()
+        .key("board-selection-layer")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .paint_order(25)
+        .inert()
+        .children(sel_rim);
 
     // Native Rune horizontal scroll viewport: touchpad swipes, inertial throw, fling boost,
     // touchpad hold stop, and Shift+wheel all flow through Rune's single built-in scroll/throw
@@ -281,22 +333,86 @@ pub(super) fn board(v: V) -> El {
     let scroll = el()
         .key("board-scroll")
         .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .min_h(0.0)
         .w_full()
-        .h_full()
         .scroll_x()
         .scroll_margin(outer_pad + COL_PAD)
         .on_layout_tx(|s: &mut App, r, tx| s.board_scroll_view_laid_out(r, tx))
         .on_scroll_offset({
             let sx = s.board.scroll_x.clone();
-            move |at| sx.set(at.offset[0])
+            let col_map = s.board.col_scroll.clone();
+            let anchor = s.board.sel_col_anchor.clone();
+            let sel_off = s.board.sel_scroll_offset.clone();
+            move |at| {
+                let off_x = at.offset[0];
+                sx.set(off_x);
+                if let Some(a) = anchor.get()
+                    && !a.in_folded_dock
+                {
+                    let dx = -(off_x - a.base_scroll_x);
+                    let dy = a.col_id.map_or(0.0, |cid| {
+                        let cur_y = col_map.borrow().get(&cid).copied().unwrap_or(a.base_scroll);
+                        -(cur_y - a.base_scroll)
+                    });
+                    sel_off.set([dx, dy]);
+                }
+            }
         })
         .child(cols_row);
 
-    let overlay = hold_overlay(&rc, &model, hold);
+    let folded_dock = (!folded_els.is_empty()).then(|| {
+        let dock_t = if rc.reduced {
+            Transition::none()
+        } else {
+            let s = motion::layout_glide_spring();
+            let mut tr = Transition::move_edge(rune::Edge::Bottom).springs(SpringPair::new(s, s));
+            tr.insertion.opacity = 0.0;
+            tr.removal.opacity = 0.0;
+            tr
+        };
+        let mut dock_row = row()
+            .key("board-folded-row")
+            .px(outer_pad)
+            .pt(space::PX_8)
+            .pb(outer_pad)
+            .gap(col_gap)
+            .items_end()
+            .motion(rc.glide_spring())
+            .child_exit(dock_t)
+            .on_layout_tx(|s: &mut App, r, tx| s.board_folded_row_laid_out(r, tx));
+        for f_el in folded_els {
+            dock_row = dock_row.child(f_el);
+        }
+        el().key("board-folded-dock")
+            .w_full()
+            .scroll_x()
+            .scroll_margin(outer_pad)
+            .transition(dock_t)
+            .on_layout_tx(|s: &mut App, r, tx| s.board_folded_dock_laid_out(r, tx))
+            .on_scroll_offset({
+                let dsx = s.board.dock_scroll_x.clone();
+                let anchor = s.board.sel_col_anchor.clone();
+                let sel_off = s.board.sel_scroll_offset.clone();
+                move |at| {
+                    let off_x = at.offset[0];
+                    dsx.set(off_x);
+                    if let Some(a) = anchor.get()
+                        && a.in_folded_dock
+                    {
+                        sel_off.set([-(off_x - a.base_scroll_x), 0.0]);
+                    }
+                }
+            })
+            .child(dock_row)
+    });
 
-    col()
+    let overlay = hold_overlay(&rc, &model, hold);
+    let tags_popup = (s.board.tags_menu_open && !ordered_tags.is_empty())
+        .then(|| tags_dropdown_els(&rc, &model, &ordered_tags, outer_pad));
+
+    let mut canvas = col()
         .key("board-canvas")
         .grow(1.0)
         .min_w(0.0)
@@ -313,66 +429,248 @@ pub(super) fn board(v: V) -> El {
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_pan_drag(d, tx))
         .children(header_el)
         .child(scroll)
-        .children(overlay)
+        .children(folded_dock)
+        .child(sel_layer);
+    if let Some((scrim, menu)) = tags_popup {
+        canvas = canvas.child(scrim).child(menu);
+    }
+    canvas.children(overlay)
 }
 
-/// Quiet board summary and ephemeral filter strip (`done/total` + accent progress bar,
-/// `Hide done` toggle pill, and `#tag` filter chips when the board uses tags).
+/// Quiet board progress summary (`done/total` + accent progress bar) in the right side of the
+/// board header. Board view controls (`Hide done`, `Swimlanes`, `Tags`) live in the top bar's
+/// mode-specific section (`ui::titlebar`).
 fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     let (done, total) = model.stats(rc.t);
     if total == 0 {
         return None;
     }
-    let p = rc.v.p;
     let c = &rc.cx.look.c;
     let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
     let track_w: f32 = 48.0;
-    let progress = row()
-        .key("board-progress")
+    Some(
+        row()
+            .key("board-progress")
+            .center_y()
+            .gap(space::PX_8)
+            .label(format!("{done} of {total} tasks done"))
+            .child(text(format!("{done}/{total}")).font(styles::small()).color(c.faint))
+            .child(
+                el().size(track_w, 3.0)
+                    .radius(radius::PILL)
+                    .fill(c.hairline)
+                    .child(el().size((track_w * frac).round(), 3.0).radius(radius::PILL).fill(c.accent)),
+            ),
+    )
+}
+
+/// 1-column Tags dropdown anchored below the top bar's `board-tags-btn` on `board-canvas`: lets
+/// the user toggle tag visibility (controlling displayed cards and swimlanes) and rearrange tags
+/// (via drag or up/down buttons) to set swimlane order.
+fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_tags: &[String], outer_pad: f32) -> (El, El) {
+    let p = rc.v.p;
+    let c = &rc.cx.look.c;
+    let s = rc.v.s;
+    let hover_anim = rc.hover_anim();
+    let menu_w: f32 = 252.0;
+
+    let (left, top, max_h) = {
+        let l = s.board.layout.borrow();
+        let view = l.view;
+        let vw = if view[2] > 0.0 { view[2] } else { rc.v.vw };
+        let vh = if view[3] > 0.0 { view[3] } else { rc.v.vh };
+        if l.tags_btn[2] > 0.0 && view[2] > 0.0 {
+            let right_x = l.tags_btn[0] + l.tags_btn[2] - view[0];
+            let x = (right_x - menu_w).clamp(outer_pad, (vw - menu_w - outer_pad).max(outer_pad));
+            let y = ((l.tags_btn[1] + l.tags_btn[3] + space::PX_8) - view[1]).max(space::PX_4);
+            (x, y, (vh - y - outer_pad).max(140.0))
+        } else {
+            let x = (vw - menu_w - outer_pad).max(outer_pad);
+            let y = space::PX_4;
+            (x, y, (vh - y - outer_pad).max(140.0))
+        }
+    };
+
+    let scrim = el()
+        .key("board-tags-scrim")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .paint_order(28)
+        .on_press_tx(|s: &mut App, tx| s.board_close_tags_menu(tx));
+
+    let mut head_row = row()
+        .w_full()
+        .px(space::PX_8)
+        .py(space::PX_4)
         .center_y()
-        .gap(space::PX_8)
-        .label(format!("{done} of {total} tasks done"))
-        .child(text(format!("{done}/{total}")).font(styles::small()).color(c.faint))
-        .child(
-            el().size(track_w, 3.0)
-                .radius(radius::PILL)
-                .fill(c.hairline)
-                .child(el().size((track_w * frac).round(), 3.0).radius(radius::PILL).fill(c.accent)),
+        .child(text("Tags").font(styles::small()).color(c.readable_dim()))
+        .child(el().grow(1.0));
+    if rc.filters.has_tag_filtering() {
+        head_row = head_row.child(
+            row()
+                .key("board-tags-reset")
+                .px(space::PX_6)
+                .py(space::PX_2)
+                .radius(radius::INNER)
+                .hover(p.hover)
+                .hover_motion(hover_anim, hover_anim)
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .label("Show all tags")
+                .on_press_tx(|s: &mut App, tx| s.board_reset_tag_filters(tx))
+                .child(text("Show all").font(styles::small()).color(p.acc)),
         );
-
-    let done_lbl = if rc.hide_done { "Done hidden" } else { "Hide done" };
-    let hide_pill = filter_pill(p, "board-filter-done", done_lbl, "Hide done tasks", rc.hide_done, |s, tx| {
-        s.board_toggle_hide_done(tx)
-    });
-
-    let mut bar = row()
-        .key("board-controls")
-        .center_y()
-        .flex_wrap()
-        .gap(space::PX_8)
-        .child(progress)
-        .child(hide_pill);
-
-    for tag in model.tags(rc.t).into_iter().take(8) {
-        let active = rc.tag_filter.as_deref().is_some_and(|cur| cur.eq_ignore_ascii_case(&tag));
-        let tg = tag.clone();
-        let pill = filter_pill(
-            p,
-            format!("board-filter-tag:{tag}"),
-            format!("#{tag}"),
-            format!("Filter by #{tag}"),
-            active,
-            move |s, tx| s.board_toggle_tag_filter(&tg, tx),
-        );
-        bar = bar.child(pill);
     }
 
-    Some(bar)
+    let mut list = col()
+        .key("board-tags-list")
+        .w_full()
+        .gap(space::GAP_MICRO);
+
+    let n_tags = ordered_tags.len();
+    for (idx, tag) in ordered_tags.iter().enumerate() {
+        let checked = s.board_tag_is_visible(tag);
+        let card_n = model.tag_card_count(rc.t, Some(tag), rc.filters.hide_done);
+        let dragging = s.board.tag_drag.as_ref().is_some_and(|td| td.moved && td.tag.eq_ignore_ascii_case(tag));
+        let tg_toggle = tag.clone();
+        let tg_layout = tag.clone();
+        let tg_drag = tag.clone();
+        let tg_up = tag.clone();
+        let tg_dn = tag.clone();
+
+        let toggle_area = row()
+            .key(format!("board-tag-toggle:{tag}"))
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h_full()
+            .center_y()
+            .gap(space::PX_8)
+            .cursor(rune::Cursor::Pointer)
+            .role("checkbox")
+            .checked(checked)
+            .label(format!("Toggle {tag} tag"))
+            .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_visible(&tg_toggle, tx))
+            .child(checkbox_box(p, checked))
+            .child(tag_badge(p, tag.clone()))
+            .child(el().grow(1.0))
+            .child(text(card_n.to_string()).font(styles::small()).color(c.faint));
+
+        let mut up_btn = mini_button(p, &format!("board-tag-up:{tag}"), &icons::CHEVRON_UP, "Move tag up", None)
+            .disabled(idx == 0)
+            .on_press_tx(move |s: &mut App, tx| s.board_move_tag_order(&tg_up, -1, tx));
+        if idx == 0 {
+            up_btn = up_btn.opacity(MINI_DISABLED_ALPHA);
+        }
+        let mut dn_btn = mini_button(p, &format!("board-tag-down:{tag}"), &icons::CHEVRON_DOWN, "Move tag down", None)
+            .disabled(idx + 1 >= n_tags)
+            .on_press_tx(move |s: &mut App, tx| s.board_move_tag_order(&tg_dn, 1, tx));
+        if idx + 1 >= n_tags {
+            dn_btn = dn_btn.opacity(MINI_DISABLED_ALPHA);
+        }
+
+        let drag_area = row()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h_full()
+            .center_y()
+            .gap(space::PX_6)
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx))
+            .child(
+                el().key(format!("board-tag-grip:{tag}"))
+                    .cursor(rune::Cursor::Grab)
+                    .child(icon(&icons::GRIP, 12.0).color(c.faint)),
+            )
+            .child(toggle_area);
+
+        let mut row_el = row()
+            .key(format!("board-tag-row:{tag}"))
+            .w_full()
+            .h(size::MENU_ROW)
+            .px(space::PX_6)
+            .gap(space::PX_6)
+            .center_y()
+            .radius(radius::CONTROL)
+            .hover(p.hover)
+            .hover_motion(hover_anim, hover_anim)
+            .on_layout_tx(move |s: &mut App, r, tx| s.board_tag_row_laid_out(&tg_layout, r, tx))
+            .child(drag_area)
+            .child(row().center_y().gap(space::GAP_MICRO).child(up_btn).child(dn_btn));
+
+        if dragging {
+            row_el = row_el.fill(p.soft);
+        }
+        list = list.child(row_el);
+    }
+
+    if model.has_untagged(rc.t) {
+        let untagged_checked = s.board_untagged_is_visible();
+        let untagged_n = model.tag_card_count(rc.t, None, rc.filters.hide_done);
+        let lane_font = styles::sans(styles::scale::SMALL, 500.0);
+        let untagged_badge = padded("Untagged", lane_font, c.readable_dim(), space::PX_6, space::PX_2, 0.0)
+            .radius(radius::INNER)
+            .fill(c.hover);
+        list = list
+            .child(el().w_full().h(1.0).my(space::PX_4).fill(c.hairline))
+            .child(
+                row()
+                    .key("board-tag-toggle:untagged")
+                    .w_full()
+                    .h(size::MENU_ROW)
+                    .px(space::PX_6)
+                    .gap(space::PX_6)
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .hover(p.hover)
+                    .hover_motion(hover_anim, hover_anim)
+                    .cursor(rune::Cursor::Pointer)
+                    .role("checkbox")
+                    .checked(untagged_checked)
+                    .label("Toggle untagged cards")
+                    .on_press_tx(|s: &mut App, tx| s.board_toggle_untagged_visible(tx))
+                    .child(el().w(12.0))
+                    .child(
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(space::PX_8)
+                            .child(checkbox_box(p, untagged_checked))
+                            .child(untagged_badge)
+                            .child(el().grow(1.0))
+                            .child(text(untagged_n.to_string()).font(styles::small()).color(c.faint)),
+                    ),
+            );
+    }
+
+    let list_scroll = col()
+        .w_full()
+        .max_h((max_h - 40.0).max(80.0))
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(list);
+
+    let card = popup_frame(
+        col()
+            .key("board-tags-menu")
+            .w(menu_w)
+            .padding(space::PX_4)
+            .radius(radius::FIELD)
+            .role("menu")
+            .label("Board tags")
+            .child(head_row)
+            .child(el().w_full().h(1.0).mb(space::PX_4).fill(c.hairline))
+            .child(list_scroll),
+        p,
+    )
+    .pin(Some(left), Some(top), None, None)
+    .paint_order(30);
+
+    (scrim, card)
 }
 
 /// Collapsible H1 board title displayed at the top of the Kanban canvas, paired with the quiet
-/// progress summary and ephemeral filter strip (`Hide done`, `#tag` chips). For boards without an
-/// H1 heading, displays the quiet summary/filter strip alone when the board has tasks.
+/// progress summary on the right. For boards without an H1 heading, displays the quiet summary
+/// alone when the board has tasks.
 fn board_header_el(
     rc: &RenderCtx,
     doc: &crate::blocks::Doc,
@@ -391,6 +689,7 @@ fn board_header_el(
                 .px(outer_pad)
                 .pb(space::PX_4)
                 .center_y()
+                .child(el().grow(1.0))
                 .child(ctrl)
         });
     };
@@ -437,7 +736,7 @@ fn board_header_el(
             .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
             .rotate_motion(rc.glide_spring());
         let fold_btn = FocusRing::Tight.apply(
-            row()
+            super::focus::stop(row())
                 .key("board-title-fold")
                 .size(size::CONTROL_BAR, size::CONTROL_BAR)
                 .radius(radius::INNER)
@@ -446,9 +745,10 @@ fn board_header_el(
                 .hover(c.hover)
                 .hover_motion(hover_anim, hover_anim)
                 .role("button")
+                .expanded(is_expanded)
                 .label(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
                 .help(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
-                .on_press_tx(|s: &mut App, tx| s.board_toggle_header_fold(tx))
+                .control(|s: &mut App, tx| s.board_toggle_header_fold(tx))
                 .child(chev),
             rc.v.p,
         );
@@ -529,41 +829,397 @@ fn sel_card_alpha(vis_top: f32, card_h: f32, col_h: f32) -> f32 {
     top_a.min(bot_a)
 }
 
-/// Computes the `board-row`-local rect, corner radius, optional vertical column-scroll anchor,
-/// and current opacity for the sliding selection glass around selected card or header `sid`.
-fn selection_glass_rect(s: &App, sid: NodeId) -> Option<([f32; 4], f32, Option<crate::board_app::SelColAnchor>, f32)> {
+/// Computes the `board-canvas`-local rect, corner radius, scroll anchor, and current opacity for
+/// the single persistent sliding selection glass around selected open card, open header, or
+/// folded column `sid`.
+fn selection_glass_rect(
+    s: &App,
+    sid: NodeId,
+    folded_cols: &std::collections::HashSet<NodeId>,
+    reduced: bool,
+) -> Option<([f32; 4], f32, Option<crate::board_app::SelColAnchor>, f32)> {
     let layout = s.board.layout.borrow();
+    let view = layout.view;
+    if view[2] <= 0.0 {
+        return None;
+    }
+    if folded_cols.contains(&sid) {
+        if layout.folded_row_w <= 0.0 {
+            return None;
+        }
+        let &rel = layout.folded_col_rel.get(&sid)?;
+        let cur_dx = s.board.dock_scroll_x.get();
+        let dock_x = if layout.folded_dock_view[2] > 0.0 {
+            layout.folded_dock_view[0]
+        } else {
+            view[0]
+        };
+        let x = (dock_x - view[0]) + rel[0] - cur_dx;
+        let y = (layout.folded_row_origin[1] - view[1]) + rel[1];
+        let (rect, k) = SelectionGlass::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let anchor = crate::board_app::SelColAnchor {
+            in_folded_dock: true,
+            base_scroll_x: cur_dx,
+            col_id: None,
+            base_scroll: 0.0,
+            vis_top: 0.0,
+            card_h: 0.0,
+            col_h: 0.0,
+        };
+        return Some((rect, (radius::COLUMN * k).min(rect[3] * 0.5), Some(anchor), 1.0));
+    }
     if layout.row_w <= 0.0 {
         return None;
     }
-    let [rx, ry] = layout.row_origin;
-    if let Some(&r) = layout.cards.get(&sid) {
-        let mut y = r[1];
-        let mut anchor = None;
+    let cur_sx = s.board.scroll_x.get();
+    let sv_x = if layout.scroll_view[2] > 0.0 { layout.scroll_view[0] } else { view[0] };
+    if let Some(&r) = layout.cards.get(&sid)
+        && let Some(&rel) = layout.card_rel.get(&sid)
+    {
+        let x = (sv_x - view[0]) + rel[0] - cur_sx;
+        let mut y_win = r[1];
         let mut alpha = 1.0;
+        let mut col_id = None;
+        let mut base_scroll = 0.0;
+        let mut vis_top = 0.0;
+        let mut col_h = 0.0;
         if let Some(&(cid, laid_scroll)) = layout.card_scroll.get(&sid) {
             let cur_scroll = s.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
-            y -= cur_scroll - laid_scroll;
+            y_win -= cur_scroll - laid_scroll;
             if let Some(&cv) = layout.col_views.get(&cid) {
-                let vis_top = y - cv[1];
+                vis_top = y_win - cv[1];
                 alpha = sel_card_alpha(vis_top, r[3], cv[3]);
-                anchor = Some(crate::board_app::SelColAnchor {
-                    col_id: cid,
-                    base_scroll: cur_scroll,
-                    vis_top,
-                    card_h: r[3],
-                    col_h: cv[3],
-                });
+                col_id = Some(cid);
+                base_scroll = cur_scroll;
+                col_h = cv[3];
             }
         }
-        let rect = SelectionGlass::expanded_rect([r[0] - rx, y - ry, r[2], r[3]]);
-        return Some((rect, GLASS_R.min(rect[3] * 0.5), anchor, alpha));
+        let (rect, k) = SelectionGlass::scaled_rect([x, y_win - view[1], r[2], r[3]], reduced);
+        let anchor = crate::board_app::SelColAnchor {
+            in_folded_dock: false,
+            base_scroll_x: cur_sx,
+            col_id,
+            base_scroll,
+            vis_top,
+            card_h: r[3],
+            col_h,
+        };
+        return Some((rect, (radius::FIELD * k).min(rect[3] * 0.5), Some(anchor), alpha));
     }
-    if let Some(&r) = layout.heads.get(&sid) {
-        let rect = SelectionGlass::expanded_rect([r[0] - rx, r[1] - ry, r[2], r[3]]);
-        return Some((rect, (radius::CONTROL + 2.0).min(rect[3] * 0.5), None, 1.0));
+    if let Some(&rel) = layout.head_rel.get(&sid) {
+        let x = (sv_x - view[0]) + rel[0] - cur_sx;
+        let y = (layout.row_origin[1] - view[1]) + rel[1];
+        let (rect, k) = SelectionGlass::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let anchor = crate::board_app::SelColAnchor {
+            in_folded_dock: false,
+            base_scroll_x: cur_sx,
+            col_id: None,
+            base_scroll: 0.0,
+            vis_top: 0.0,
+            card_h: 0.0,
+            col_h: 0.0,
+        };
+        return Some((rect, (radius::CONTROL * k).min(rect[3] * 0.5), Some(anchor), 1.0));
     }
     None
+}
+
+/// Cross-board horizontal swimlanes layout: sticky top column headers aligned above a vertically
+/// scrollable stack of H2-headed horizontal tag swimlanes splitting every open column.
+#[allow(clippy::too_many_arguments)]
+fn swimlanes_board_row(
+    rc: &RenderCtx,
+    model: &board::Board,
+    lanes: &[Swimlane],
+    folded_cols: &HashSet<NodeId>,
+    held_col: Option<NodeId>,
+    settling_col: Option<NodeId>,
+    col_drag_slot: Option<usize>,
+    col_w: f32,
+    col_gap: f32,
+    outer_pad: f32,
+    top_pad: f32,
+) -> El {
+    let c = &rc.cx.look.c;
+    let t = rc.t;
+    let panel_surf = c.on_page(c.panel);
+
+    let open_cols: Vec<(usize, &Column)> = model
+        .columns
+        .iter()
+        .enumerate()
+        .filter(|(_, col_data)| !folded_cols.contains(&col_data.key_id(t)))
+        .collect();
+    let open_n = open_cols.len();
+    let row_inner_w = if open_n > 0 {
+        open_n as f32 * col_w + (open_n - 1) as f32 * col_gap
+    } else {
+        col_w
+    };
+
+    // 1. Sticky top column headers row matching the exact open-column header grammar.
+    let mut headers_row = row()
+        .key("board-lane-headers")
+        .w(row_inner_w)
+        .gap(col_gap)
+        .pb(space::PX_8)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none());
+    let mut col_slot_placed = false;
+    let mut heading_k = 0usize;
+    for (ci, col_data) in model.columns.iter().enumerate() {
+        let hid = col_data.key_id(t);
+        if folded_cols.contains(&hid) {
+            heading_k += 1;
+            continue;
+        }
+        if held_col == Some(hid) {
+            headers_row = headers_row.child(
+                el().key(format!("board-col-host:{hid}"))
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .size(0.0, 0.0)
+                    .child(
+                        el().key(format!("board-head-host:{hid}"))
+                            .size(0.0, 0.0)
+                            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(hid, d, tx)),
+                    ),
+            );
+            continue;
+        }
+        if col_drag_slot == Some(heading_k) {
+            headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+            col_slot_placed = true;
+        }
+        heading_k += 1;
+        let col_settling = settling_col == Some(hid);
+        let h_key = head_key(hid);
+        let head_selected = rc.sel == Some(hid) && !col_settling;
+        let visible_cards = col_data.filtered_cards(t, rc.filters);
+        let header = column_header(rc, col_data, &h_key, head_selected, hid, visible_cards.len());
+        let bounds_marker = el()
+            .key(if col_settling { format!("board-col-seat:{hid}") } else { col_key(hid) })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(hid, r, tx));
+        let mut head_box = col()
+            .key(if col_settling { format!("board-col-seat-host:{hid}") } else { format!("board-col-host:{hid}") })
+            .w(col_w)
+            .py(COL_PAD)
+            .radius(radius::COLUMN)
+            .fill(panel_surf)
+            .child(bounds_marker)
+            .child(el().w_full().px(space::PX_4).child(header));
+        if col_settling {
+            head_box = head_box.opacity(0.0);
+        }
+        headers_row = headers_row.child(head_box);
+        let _ = ci;
+    }
+    if col_drag_slot.is_some() && !col_slot_placed {
+        headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+    }
+
+    // 2. Vertically scrollable cross-board swimlanes stack with left-sticky standard tag chips.
+    let chip_size = page::r(rc.cx.look.b * 0.86);
+    let chip_h = page::r(chip_size * 1.5);
+    let lane_font = rc.cx.look.mono_at(chip_size, 1.3);
+
+    let mut lanes_stack = col()
+        .key("board-lanes-stack")
+        .w(row_inner_w)
+        .gap(space::PX_16)
+        .pt(space::PX_6)
+        .pb(outer_pad)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .on_layout_tx(|s: &mut App, r, tx| s.board_col_content_laid_out(LANES_SCROLL_ID, r[3], tx));
+
+    for lane in lanes {
+        let lane_key = lane.key();
+        let lane_title = lane.title();
+        let lane_total: usize = open_cols
+            .iter()
+            .map(|(_, col_data)| {
+                col_data
+                    .cards
+                    .iter()
+                    .filter(|card| lane.matches_card(t, card) && card.matches_filters(t, rc.filters))
+                    .count()
+            })
+            .sum();
+
+        let lane_badge = tag_chip(
+            rc.cx.look,
+            lane_title,
+            if lane.tag.is_some() { c.accent } else { c.readable_dim() },
+            None,
+        )
+        .key(format!("board-lane-title:{lane_key}"));
+
+        // Full-width horizontal hairline with the standard tag chip + `·` + count pinned on the
+        // left edge and held in view with `sticky_left(0.0)` during horizontal scrolling (`pl`
+        // masks the outer-pad margin on the left so no hairline stub peeks past the chip).
+        let lane_head = el()
+            .key(format!("board-lane-head:{lane_key}"))
+            .w_full()
+            .pb(space::PX_8)
+            .child(
+                row()
+                    .w_full()
+                    .h(chip_h)
+                    .center_y()
+                    .child(el().w_full().h(1.0).fill(c.hairline)),
+            )
+            .child(
+                row()
+                    .key(format!("board-lane-label:{lane_key}"))
+                    .pin(Some(-outer_pad), Some(0.0), None, None)
+                    .h(chip_h)
+                    .pl(outer_pad)
+                    .pr(space::PX_10)
+                    .gap(space::PX_6)
+                    .center_y()
+                    .fill(c.bg)
+                    .sticky_left(0.0)
+                    .paint_order(2)
+                    .child(lane_badge)
+                    .child(text("·").font(lane_font).color(c.faint))
+                    .child(
+                        text(lane_total.to_string())
+                            .key(format!("board-lane-count:{lane_key}"))
+                            .font(lane_font)
+                            .color(c.faint),
+                    ),
+            );
+
+        let mut lane_row = row()
+            .key(format!("board-lane-row:{lane_key}"))
+            .w_full()
+            .gap(col_gap)
+            .items_stretch();
+
+        for &(ci, col_data) in &open_cols {
+            let hid = col_data.key_id(t);
+            if held_col == Some(hid) {
+                continue;
+            }
+            let col_branch = t.nodes[col_data.heading].branch;
+            let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci))
+                && rc.target_lane.as_ref().is_some_and(|tl| tl == &lane.tag);
+
+            let mut cell = col()
+                .key(format!("board-lane-cell:{hid}:{lane_key}"))
+                .w(col_w)
+                .min_h(56.0)
+                .py(COL_PAD)
+                .px(space::PX_4)
+                .gap(CARD_GAP)
+                .radius(radius::COLUMN)
+                .fill(panel_surf)
+                .motion(rc.glide_spring())
+                .child_exit(Transition::none())
+                .on_layout_tx({
+                    let lt = lane.tag.clone();
+                    move |s: &mut App, r, tx| s.board_lane_cell_laid_out(ci, lt.clone(), r, tx)
+                });
+
+            for card in &col_data.cards {
+                if !lane.matches_card(t, card) {
+                    continue;
+                }
+                let cid = t.nodes[card.node].id;
+                if rc.held_card == Some(cid) {
+                    cell = cell.child(held_card_host(cid));
+                    continue;
+                }
+                if card.matches_filters(t, rc.filters) {
+                    cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch, 0));
+                }
+            }
+
+            if is_drop {
+                cell = cell.child(
+                    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .radius(radius::COLUMN)
+                        .fill(c.accent.alpha(0.06))
+                        .border(1.5, c.accent.alpha(0.75))
+                        .border_dash(6.0, 4.0)
+                        .inert(),
+                );
+            }
+
+            lane_row = lane_row.child(cell);
+        }
+
+        let lane_section = col()
+            .key(format!("board-lane:{lane_key}"))
+            .w_full()
+            .child(lane_head)
+            .child(lane_row);
+        lanes_stack = lanes_stack.child(lane_section);
+    }
+
+    // Cap swimlane viewport height to `board-scroll` (above `board-folded-dock`), matching
+    // `column_el`, so swimlanes scroll vertically without ever covering folded columns.
+    let view_h = {
+        let l = rc.v.s.board.layout.borrow();
+        if l.scroll_view[3] > 0.0 {
+            l.scroll_view[3]
+        } else if l.view[3] > 0.0 {
+            l.view[3]
+        } else {
+            rc.v.vh
+        }
+    };
+    let row_h = view_h.max(160.0);
+    let head_row_h = 32.0 + 2.0 * COL_PAD + space::PX_8;
+    let lanes_max_h = (row_h - top_pad - head_row_h).max(100.0);
+
+    let faded_lanes = faded_h("board-lanes", c.bg, COL_FADE, lanes_stack);
+    let lanes_scroll = col()
+        .key("board-lanes-scroll")
+        .w(row_inner_w)
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .max_h(lanes_max_h)
+        .scroll(ScrollSpec::default())
+        .scroll_margin(COL_FADE)
+        .on_scroll_offset({
+            let map = rc.v.s.board.col_scroll.clone();
+            let sx = rc.v.s.board.scroll_x.clone();
+            let anchor = rc.v.s.board.sel_col_anchor.clone();
+            let sel_off = rc.v.s.board.sel_scroll_offset.clone();
+            let sel_vis = rc.v.s.board.sel_scroll_opacity.clone();
+            move |at| {
+                let off = at.offset[1];
+                map.borrow_mut().insert(LANES_SCROLL_ID, off);
+                if let Some(a) = anchor.get()
+                    && a.col_id == Some(LANES_SCROLL_ID)
+                {
+                    let dx = -(sx.get() - a.base_scroll_x);
+                    let dy = -(off - a.base_scroll);
+                    sel_off.set([dx, dy]);
+                    sel_vis.set(sel_card_alpha(a.vis_top + dy, a.card_h, a.col_h));
+                }
+            }
+        })
+        .on_layout_tx(|s: &mut App, r, tx| s.board_col_view_laid_out(LANES_SCROLL_ID, r, tx))
+        .child(faded_lanes);
+
+    col()
+        .key("board-row")
+        .items_start()
+        .pt(top_pad)
+        .px(outer_pad)
+        .h(row_h)
+        .max_h(row_h)
+        .clip_soft(0.0)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx))
+        .child(headers_row)
+        .child(lanes_scroll)
 }
 
 /// Quiet empty-board hint when a kanban note has no column headings yet (BRD-006).
@@ -589,7 +1245,7 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
     let h_key = head_key(key_id);
     let head_selected = rc.sel == Some(key_id) && !col_settling;
 
-    let visible_cards = col_data.filtered_cards(t, rc.hide_done, rc.tag_filter.as_deref());
+    let visible_cards = col_data.filtered_cards(t, rc.filters);
     let header = column_header(rc, col_data, &h_key, head_selected, key_id, visible_cards.len());
 
     let mut cards_stack = col()
@@ -616,7 +1272,7 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
             cards_stack = cards_stack.child(slot_space_el(rc, true));
             slot_placed = true;
         }
-        if card.matches_filter(t, rc.hide_done, rc.tag_filter.as_deref()) {
+        if card.matches_filters(t, rc.filters) {
             cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch, 0));
             rendered_cards += 1;
         }
@@ -628,7 +1284,7 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
     if rendered_cards == 0 && col_slot.is_none() {
         let empty_msg = if col_data.cards.is_empty() {
             "No tasks"
-        } else if rc.hide_done && rc.tag_filter.is_none() {
+        } else if rc.filters.hide_done && !rc.filters.has_tag_filtering() {
             "All done"
         } else {
             "No matching tasks"
@@ -661,6 +1317,7 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
         .scroll_margin(COL_FADE)
         .on_scroll_offset({
             let map = rc.v.s.board.col_scroll.clone();
+            let sx = rc.v.s.board.scroll_x.clone();
             let anchor = rc.v.s.board.sel_col_anchor.clone();
             let sel_off = rc.v.s.board.sel_scroll_offset.clone();
             let sel_vis = rc.v.s.board.sel_scroll_opacity.clone();
@@ -668,10 +1325,11 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
                 let off = at.offset[1];
                 map.borrow_mut().insert(key_id, off);
                 if let Some(a) = anchor.get()
-                    && a.col_id == key_id
+                    && a.col_id == Some(key_id)
                 {
+                    let dx = -(sx.get() - a.base_scroll_x);
                     let dy = -(off - a.base_scroll);
-                    sel_off.set([0.0, dy]);
+                    sel_off.set([dx, dy]);
                     sel_vis.set(sel_card_alpha(a.vis_top + dy, a.card_h, a.col_h));
                 }
             }
@@ -698,7 +1356,6 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
     } else {
         format!("board-col-host:{key_id}")
     };
-    let hover_anim = rc.hover_anim();
     let mut column = col()
         .key(host_key)
         .w(col_w)
@@ -707,8 +1364,6 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
         .px(space::PX_4)
         .radius(radius::COLUMN)
         .fill(c.panel)
-        .hover_group_shared(format!("board-col-hover:{key_id}"))
-        .hover_motion(hover_anim, hover_anim)
         .child(bounds_marker)
         .child(el().w_full().px(space::PX_4).child(header))
         .child(cards_scroll);
@@ -717,6 +1372,135 @@ fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: 
         column = column.opacity(0.0);
     }
     column
+}
+
+/// Compact folded column docked below the open columns: follows the exact same borderless tonal
+/// surface, width, radius, padding, 32 pt header, and hover `mini_bar` conventions as unfolded
+/// columns, with plain centered hidden-card count text directly over the column background.
+fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32) -> El {
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let t = rc.t;
+    let n = &t.nodes[col_data.heading];
+    let id = n.id;
+    let hover_anim = rc.hover_anim();
+    let selected = rc.sel == Some(id);
+    let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
+    let panel_surf = c.on_page(c.panel);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), panel_surf, 4.5);
+    let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci));
+    let visible_n = col_data.filtered_cards(t, rc.filters).len();
+    let hidden_n = col_data.cards.len();
+    let count_text = if visible_n == hidden_n {
+        hidden_n.to_string()
+    } else {
+        format!("{visible_n}/{hidden_n}")
+    };
+
+    let count_el = text(count_text)
+        .key(format!("board-folded-count:{id}"))
+        .font(st)
+        .color(bar_col);
+    let bar = el().key(format!("board-folded-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let mut rich = ui_map::label(rc.cx, n, st, c.strong);
+    if let Some(f) = rc.find {
+        rich.marks = find_marks(c, &rich.text, f, col_data.heading);
+    }
+    let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
+
+    let can_add = rc.v.s.board_editable() && !rc.holding;
+    let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_open_column(id, true, tx));
+    let unfold_btn = mini_button(rc.v.p, &format!("board-unfold-col:{id}"), &icons::CHEVRON_UP, "Unfold column", None)
+        .disabled(rc.holding)
+        .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
+    let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
+    let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
+        .child(edit_btn)
+        .child(unfold_btn)
+        .child(add_btn);
+    let actions_wrap = el()
+        .key(format!("board-add-wrap:{id}"))
+        .pin(None, Some(space::PX_2), Some(space::PX_2), None)
+        .child(el().group_opacity(0.0, 1.0).child(actions));
+
+    let mut head = row()
+        .key(format!("board-folded-head:{id}"))
+        .w_full()
+        .h(32.0)
+        .px(space::PX_4)
+        .gap(space::PX_8)
+        .center_y()
+        .radius(radius::CONTROL)
+        .child(count_el)
+        .child(bar)
+        .child(title)
+        .child(actions_wrap);
+    if !rc.holding {
+        head = head.hover_group().hover_motion(hover_anim, hover_anim);
+    }
+
+    let cards_label = if hidden_n == 1 {
+        "1 card".to_string()
+    } else {
+        format!("{hidden_n} cards")
+    };
+    let center_msg = if is_drop {
+        "Drop to add".to_string()
+    } else {
+        cards_label.clone()
+    };
+    let center_box = row()
+        .key(format!("board-folded-summary:{id}"))
+        .w_full()
+        .h(28.0)
+        .center()
+        .child(
+            text(center_msg)
+                .font(styles::small())
+                .color(if is_drop { c.accent } else { c.readable_dim() }),
+        );
+
+    let drop_ring = is_drop.then(|| {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(radius::COLUMN)
+            .fill(c.accent.alpha(0.06))
+            .border(1.5, c.accent.alpha(0.75))
+            .border_dash(6.0, 4.0)
+            .inert()
+    });
+
+    let mut tile = col()
+        .key(format!("board-folded-col:{id}"))
+        .w(col_w)
+        .py(COL_PAD)
+        .gap(space::PX_6)
+        .radius(radius::COLUMN)
+        .fill(panel_surf)
+        .hover_motion(hover_anim, hover_anim)
+        .cursor(rune::Cursor::Pointer)
+        .focus_selected(selected)
+        .role("button")
+        .label(format!("{}, {}", n.label, cards_label))
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_folded_col_laid_out(id, r, tx))
+        .on_press_tx(move |s: &mut App, tx| s.board_click_folded(id, false, tx))
+        .on_double_press_tx(move |s: &mut App, tx| s.board_click_folded(id, true, tx))
+        .child(el().w_full().px(space::PX_4).child(head))
+        .child(el().w_full().px(space::PX_4).child(center_box))
+        .children(drop_ring);
+
+    if !rc.holding && !selected && !is_drop {
+        tile = tile.hover(c.hover);
+    }
+    if selected && !rc.holding {
+        let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
+        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
+        tile = SelectionGlass::lift(tile.scale(grow).paint_order(10), rc.v.p, true);
+    }
+    tile
 }
 
 /// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted.
@@ -1048,25 +1832,20 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
     let bar = el().size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let rich = ui_map::label(rc.cx, n, st, c.strong);
     let title = rich.el(st, c.strong, None).truncate().grow(1.0).shrink().min_w(0.0);
-    let add_ghost = row()
-        .size(size::CONTROL_BAR, size::CONTROL_BAR)
-        .center()
-        .child(icon(&icons::PLUS, 12.0).color(super::tokens::Zone::Page.icon_rest(rc.v.p)));
     let header = row()
         .w_full()
+        .h(32.0)
         .px(space::PX_4)
-        .py(space::PX_4)
         .gap(space::PX_8)
         .center_y()
         .radius(radius::CONTROL)
         .child(count_el)
         .child(bar)
-        .child(title)
-        .child(add_ghost);
+        .child(title);
 
     let mut stack = col().w_full().gap(CARD_GAP).pt(space::PX_6);
     for card_data in &col_data.cards {
-        if !card_data.matches_filter(t, rc.hide_done, rc.tag_filter.as_deref()) {
+        if !card_data.matches_filters(t, rc.filters) {
             continue;
         }
         let body = card_body(rc, card_data, col_branch, false, false, 0);
@@ -1131,22 +1910,29 @@ fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool,
     let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
     let hover_anim = rc.hover_anim();
     let can_add = rc.v.s.board_editable() && !rc.holding;
-    let add_btn = IconButton::new(rc.v.p, format!("board-add:{id}"), &icons::PLUS, "New task")
-        .size(IconButtonSize::Mini)
-        .zone(super::tokens::Zone::Page)
+    let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
         .disabled(!can_add)
-        .on_press(move |s: &mut App, tx| s.board_new_card(id, tx));
+        .on_press_tx(move |s: &mut App, tx| s.board_open_column(id, true, tx));
+    let fold_btn = mini_button(rc.v.p, &format!("board-fold-col:{id}"), &icons::CHEVRON_DOWN, "Fold column", None)
+        .disabled(rc.holding)
+        .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
+    let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
+    let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
+        .child(edit_btn)
+        .child(fold_btn)
+        .child(add_btn);
     let add_wrap = el()
         .key(format!("board-add-wrap:{id}"))
-        .hover_group_shared(format!("board-col-hover:{key_id}"))
-        .hover_motion(hover_anim, hover_anim)
-        .child(el().group_opacity(if selected { 1.0 } else { 0.0 }, 1.0).child(add_btn));
+        .pin(None, Some(space::PX_2), Some(space::PX_2), None)
+        .child(el().group_opacity(0.0, 1.0).child(actions));
 
     let mut head_row = row()
         .key(h_key)
         .w_full()
+        .h(32.0)
         .px(space::PX_4)
-        .py(space::PX_4)
         .gap(space::PX_8)
         .center_y()
         .radius(radius::CONTROL)
@@ -1159,8 +1945,11 @@ fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool,
         .child(title)
         .child(add_wrap);
 
-    if !rc.holding && !selected {
-        head_row = head_row.hover(c.hover).hover_motion(hover_anim, hover_anim);
+    if !rc.holding {
+        head_row = head_row.hover_group().hover_motion(hover_anim, hover_anim);
+        if !selected {
+            head_row = head_row.hover(c.hover);
+        }
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
@@ -1191,6 +1980,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, col_id: u64, col_branch: usize, sel
     let top_level = depth == 0;
 
     let body = card_body(rc, card_data, col_branch, is_expanded, true, depth);
+    let glass_selected = selected && !rc.holding && !settling;
     let mut card = el()
         .key(key)
         .w_full()
@@ -1198,7 +1988,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, col_id: u64, col_branch: usize, sel
         .px(CARD_PX)
         .radius(radius::FIELD)
         .fill(c.on_page(c.card))
-        .border(1.0, c.hairline)
+        .border(1.0, if glass_selected { rune::Color::TRANSPARENT } else { c.hairline })
         .border_layout()
         .role("listitem")
         .label(n.label.clone())
@@ -1254,8 +2044,6 @@ fn card_el(rc: &RenderCtx, card_data: &Card, col_id: u64, col_branch: usize, sel
         .key(host_key)
         .w_full()
         .cursor(rune::Cursor::Pointer)
-        .hover_group_shared(format!("board-col-hover:{col_id}"))
-        .hover_motion(hover_anim, hover_anim)
         .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
         .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, false, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))

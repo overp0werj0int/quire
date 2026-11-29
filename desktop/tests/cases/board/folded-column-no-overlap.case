@@ -1,0 +1,44 @@
+Tall open columns cap and scroll above the folded-column dock instead of being covered by folded columns.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold-col:10856064137881781609@0.2 tap:board-fold-col:3797247949787526136@0.4
+expect: rect:board-scroll: [248.0, 87.0, 1032.0, 607.0]
+expect: rect:board-col-host:10736194977767075865: [264.0, 95.0, 280.0, 583.0]
+expect: rect:board-folded-dock: [248.0, 694.0, 1032.0, 106.0]
+expect: rect:board-folded-col:10856064137881781609: [264.0, 702.0, 280.0, 82.0]
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+## Todo
+
+- [ ] Task 1 #ui
+- [ ] Task 2
+- [ ] Task 3
+- [ ] Task 4
+- [ ] Task 5
+- [ ] Task 6
+- [ ] Task 7
+- [ ] Task 8
+- [ ] Task 9
+- [ ] Task 10
+- [ ] Task 11
+- [ ] Task 12
+- [ ] Task 13
+- [ ] Task 14
+- [ ] Task 15
+- [ ] Task 16
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+Notes summarizing what shipped in this sprint.
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

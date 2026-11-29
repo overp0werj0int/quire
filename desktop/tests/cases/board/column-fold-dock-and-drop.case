@@ -1,0 +1,53 @@
+Folding a Board column docks it in the bottom-left corner with its hidden card count, and dragging a card onto the folded column moves the card into it on disk.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold-col:3797247949787526136@0.2 drag:board-card:1902670188444756756>-300,575,0.4@0.5 key:s+cmd@1.2
+expect: text:board-folded-summary:3797247949787526136: '3 cards'
+expect: text:board-count:10856064137881781609: '1'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+--- after
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+- [ ] Fix folded column dock dropzone #ui

@@ -197,6 +197,8 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
 #[derive(Clone)]
 pub enum Action {
     Open(String),
+    OpenAt { path: String, line: usize },
+    FilterTag(String),
     Create(String),
     Cmd(Run),
     Move { note: String, folder: String },
@@ -343,6 +345,116 @@ pub fn pal_data_for(s: &App, dark: bool, mut mode: PalMode, raw_q: &str, raw_idx
                 conflict: false,
             });
         }
+    } else if mode == PalMode::Search {
+        let files = s.files();
+        let ql = q.to_lowercase();
+        let tag_only = ql.strip_prefix('#').map(|t| t.trim().to_string());
+        let mut tag_counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut tagged_notes: Vec<(String, String)> = Vec::new();
+        let mut text_hits: Vec<(usize, String, usize, String)> = Vec::new();
+
+        for (path, body) in files {
+            if crate::lock::is_locked(body) {
+                continue;
+            }
+            let tags = md::all_tags(body);
+            for t in &tags {
+                *tag_counts.entry(t.clone()).or_default() += 1;
+            }
+            if let Some(ref want) = tag_only {
+                if !want.is_empty() && tags.iter().any(|t| t == want || t.contains(want.as_str())) {
+                    tagged_notes.push((path.clone(), md::dir(path).to_string()));
+                }
+            } else if !ql.is_empty() {
+                let mut count = 0usize;
+                let mut first_line = None;
+                let mut first_snip = String::new();
+                for (li, ln) in body.lines().enumerate() {
+                    let low = ln.to_lowercase();
+                    let n = low.matches(&ql).count();
+                    if n > 0 {
+                        count += n;
+                        if first_line.is_none() {
+                            first_line = Some(li);
+                            let trimmed = ln.trim();
+                            first_snip = if trimmed.chars().count() > 64 {
+                                format!("{}…", trimmed.chars().take(64).collect::<String>())
+                            } else {
+                                trimmed.to_string()
+                            };
+                        }
+                    }
+                }
+                if let Some(line) = first_line {
+                    text_hits.push((count, path.clone(), line, first_snip));
+                }
+            }
+        }
+
+        let mut tags: Vec<(String, usize)> = tag_counts
+            .into_iter()
+            .filter(|(t, _)| match &tag_only {
+                Some(want) => want.is_empty() || t.contains(want.as_str()),
+                None => ql.is_empty() || t.contains(&ql),
+            })
+            .collect();
+        tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        tagged_notes.sort_by(|a, b| a.0.cmp(&b.0));
+        text_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        let tag_term = tag_only.as_deref().unwrap_or(&ql);
+        let highlight_sub = |text: &str, needle: &str| -> Vec<(String, bool)> {
+            if needle.is_empty() {
+                return vec![(text.to_string(), false)];
+            }
+            let low = text.to_lowercase();
+            let Some(pos) = low.find(needle) else {
+                return vec![(text.to_string(), false)];
+            };
+            let start = low[..pos].chars().count();
+            let len = needle.chars().count();
+            let idx: Vec<usize> = (start..start + len).collect();
+            segs(text, &idx)
+        };
+
+        for (tag, cnt) in tags.iter().take(20) {
+            let lbl = format!("#{tag}");
+            let sub = format!("{cnt} {}", if *cnt == 1 { "note" } else { "notes" });
+            items.push(Item {
+                segs: highlight_sub(&lbl, tag_term),
+                sub,
+                action: Action::FilterTag(tag.clone()),
+                locked: false,
+                unlocked: false,
+                conflict: false,
+            });
+        }
+        if tag_only.is_some() {
+            for (path, dir) in tagged_notes.iter().take(40) {
+                items.push(Item {
+                    segs: vec![(md::base(path).to_string(), false)],
+                    sub: dir.clone(),
+                    action: Action::Open(path.clone()),
+                    locked: s.note_locked(path),
+                    unlocked: s.note_unlocked(path),
+                    conflict: md::conflict_origin(path).is_some(),
+                });
+            }
+        } else {
+            for (cnt, path, line, snip) in text_hits.iter().take(40) {
+                let sub = if *cnt > 1 { format!("{cnt} · {snip}") } else { snip.clone() };
+                items.push(Item {
+                    segs: highlight_sub(md::base(path), &ql),
+                    sub,
+                    action: Action::OpenAt { path: path.clone(), line: *line },
+                    locked: s.note_locked(path),
+                    unlocked: s.note_unlocked(path),
+                    conflict: md::conflict_origin(path).is_some(),
+                });
+            }
+        }
+        total = tags.len() + tagged_notes.len() + text_hits.len();
     } else {
         let cmds = commands(s, dark);
         let mut list: Vec<(f32, Cmd, Vec<usize>)> = if q.is_empty() {
@@ -370,12 +482,27 @@ pub fn pal_data_for(s: &App, dark: bool, mut mode: PalMode, raw_q: &str, raw_idx
     PalData { mode, items, idx, total }
 }
 
-/// Runs a row: the palette closes first, so a command that opens a layer opens it in the
-/// palette's place.
+/// Runs a row: the palette closes first (except when drilling into a `#tag` inside Search mode),
+/// so a command that opens a layer opens it in the palette's place.
 pub fn run(s: &mut App, action: Action, tx: &mut Tx) {
+    if let Action::FilterTag(tag) = action {
+        if let Some(p) = s.pal_mut() {
+            p.mode = PalMode::Search;
+            p.q = rune::TextEdit::new(format!("#{tag}"));
+            p.idx = 0;
+            p.mode_picker_open = false;
+        }
+        tx.focus("pal-input", false);
+        return;
+    }
     s.close_layer(tx);
     match action {
         Action::Open(p) => s.open_file(&p, None, tx),
+        Action::OpenAt { path, line } => {
+            s.open_file(&path, None, tx);
+            s.jump(line, tx);
+        }
+        Action::FilterTag(_) => unreachable!(),
         Action::Create(q) => s.new_note(Some(&q), tx),
         Action::Cmd(f) => f(s, tx),
         Action::Move { note, folder } => s.move_note(&note, &folder, tx),

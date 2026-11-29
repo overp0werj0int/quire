@@ -1,0 +1,10 @@
+Zen mode in Map mode hides the word count and shows only the exit hint.
+state: {"mode": "map", "right_open": false}
+events: tap:focus@0.2
+expect: text:focus-hint: 'Esc to leave zen mode'
+--- before
+# Project
+
+## Area
+
+- [ ] One task

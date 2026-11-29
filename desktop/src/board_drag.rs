@@ -75,6 +75,9 @@ pub enum Hold {
         origin_pos: [f32; 2],
         /// Target slot for a card drag.
         slot: Option<Slot>,
+        /// Target swimlane tag (`Some(Some("ui"))` / `Some(None)` for Untagged) when dragging in
+        /// swimlane mode, or `None` outside swimlanes.
+        target_lane: Option<Option<String>>,
         /// Target column index among remaining heading columns for a column drag.
         col_slot: Option<usize>,
         /// Refusal reason when the hovered target allows no slot.
@@ -148,6 +151,13 @@ impl Hold {
     pub fn slot(&self) -> Option<Slot> {
         match self {
             Hold::Held { slot, .. } => *slot,
+            _ => None,
+        }
+    }
+
+    pub fn target_lane(&self) -> Option<&Option<String>> {
+        match self {
+            Hold::Held { target_lane, .. } => target_lane.as_ref(),
             _ => None,
         }
     }
@@ -293,6 +303,7 @@ impl App {
                             size,
                             origin_pos,
                             slot: None,
+                            target_lane: None,
                             col_slot: None,
                             refused: None,
                             lean,
@@ -334,7 +345,7 @@ impl App {
                     Hold::Held { what: Held::Card(cid), .. } if *cid == id => {}
                     _ => return,
                 }
-                let Hold::Held { what: Held::Card(cid), origin, grab, at, size, origin_pos, slot, refused, lean, .. } = std::mem::take(&mut self.board.hold) else {
+                let Hold::Held { what: Held::Card(cid), origin, grab, at, size, origin_pos, slot, target_lane, refused, lean, .. } = std::mem::take(&mut self.board.hold) else {
                     return;
                 };
                 if !self.board_editable() || !self.layers.is_empty() || !origin.matches(self.active_text_key()) {
@@ -350,14 +361,41 @@ impl App {
                 let Some(held_idx) = t.find(cid) else { return };
                 let model = board::build(&t);
                 if let Some(slot) = slot {
+                    let dropped_into_folded = matches!(slot.parent, SlotParent::Column(ci) if model.columns.get(ci).is_some_and(|c| self.board_is_col_folded(c.key_id(&t))));
                     let target_to = self.slot_local_pos(&model, &t, held_idx, slot).unwrap_or(origin_pos);
                     let mut final_id = cid;
+                    let old_primary_tag = model.card(held_idx).and_then(|c| c.primary_tag(&t));
+                    let lane_changed = target_lane.as_ref().is_some_and(|want| match (old_primary_tag.as_deref(), want.as_deref()) {
+                        (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
+                        (None, None) => false,
+                        _ => true,
+                    });
                     if !board::is_same_slot(&model, held_idx, slot)
                         && let Ok(add) = board::slot_add(&model, &t, held_idx, slot)
                     {
                         match map::move_to(self.active_text(), &t, held_idx, add) {
-                            Ok(splice) => {
+                            Ok(mut splice) => {
+                                if lane_changed
+                                    && let Some(ref want_tag) = target_lane
+                                    && let Some(focus_line) = splice.focus
+                                    && let Some(rel_idx) = focus_line.checked_sub(splice.lines.start)
+                                    && let Some(moved_line) = splice.with.get_mut(rel_idx)
+                                {
+                                    *moved_line = board::retag_line(moved_line, old_primary_tag.as_deref(), want_tag.as_deref());
+                                }
                                 self.board_apply(&t, &splice, tx);
+                                if dropped_into_folded {
+                                    {
+                                        let mut l = self.board.layout.borrow_mut();
+                                        l.cards.remove(&cid);
+                                        l.card_scroll.remove(&cid);
+                                        l.card_slot = None;
+                                        l.card_slot_rel = None;
+                                    }
+                                    self.board.hold = Hold::None;
+                                    self.board_ensure_selection();
+                                    return;
+                                }
                                 if let Some(sel) = self.board_selected() {
                                     final_id = sel;
                                     {
@@ -376,6 +414,31 @@ impl App {
                                 return;
                             }
                             Err(None) => {}
+                        }
+                    } else if lane_changed
+                        && let Some(ref want_tag) = target_lane
+                    {
+                        let line_idx = t.nodes[held_idx].own.start;
+                        if let Some(orig_line) = self.active_text().lines().nth(line_idx) {
+                            let next_line = board::retag_line(orig_line, old_primary_tag.as_deref(), want_tag.as_deref());
+                            if next_line != orig_line {
+                                let splice = map::Splice {
+                                    lines: line_idx..line_idx + 1,
+                                    with: vec![next_line],
+                                    focus: Some(line_idx),
+                                    moved: None,
+                                };
+                                self.board_apply(&t, &splice, tx);
+                                if let Some(sel) = self.board_selected() {
+                                    final_id = sel;
+                                    let mut l = self.board.layout.borrow_mut();
+                                    l.cards.remove(&cid);
+                                    l.card_scroll.remove(&cid);
+                                    l.cards.remove(&sel);
+                                    l.card_scroll.remove(&sel);
+                                    self.board.pending_reveal = Some(sel);
+                                }
+                            }
                         }
                     }
                     self.start_settle(Held::Card(final_id), from, target_to, size, grab, lean, tx);
@@ -474,12 +537,67 @@ impl App {
             return;
         }
         let expanded = self.board_expanded();
+        let folded = self.board_folded_cols();
         let layout = self.board.layout.borrow();
         let view = layout.view;
         let px = view[0] + at[0];
+        let py = view[1] + at[1];
         let mid_y = view[1] + (at[1] - grab[1]) + size[1] * 0.5;
 
-        // 1. Pick column under pointer's x, or nearest when between or past columns.
+        // 0. Folded columns docked at bottom-left act as floating dropzones: check them first.
+        for (ci, col) in model.columns.iter().enumerate() {
+            let cid = col.key_id(&t);
+            if !folded.contains(&cid) {
+                continue;
+            }
+            if let Some(&fr) = layout.folded_cols.get(&cid)
+                && px >= fr[0] - 8.0
+                && px <= fr[0] + fr[2] + 8.0
+                && py >= fr[1] - 8.0
+                && py <= fr[1] + fr[3] + 8.0
+            {
+                drop(layout);
+                let want = Slot { parent: SlotParent::Column(ci), index: col.cards.len() };
+                let allowed = board::nearest_allowed(&model, &t, held_idx, want);
+                let refused = if allowed.is_none() { board::slot_refusal(&model, &t, held_idx, want) } else { None };
+                if let Hold::Held { slot, target_lane, refused: r, .. } = &mut self.board.hold {
+                    *slot = allowed;
+                    *target_lane = None;
+                    *r = refused;
+                }
+                return;
+            }
+        }
+
+        // 0b. In swimlane mode, aim directly at the hovered `(column, swimlane)` cell.
+        if self.board_swimlanes() && !layout.lane_cells.is_empty() {
+            let mut hit: Option<(usize, Option<String>, f32)> = None;
+            for (ci, lane_tag, cr) in &layout.lane_cells {
+                let dx = if px < cr[0] { cr[0] - px } else if px > cr[0] + cr[2] { px - (cr[0] + cr[2]) } else { 0.0 };
+                let dy = if py < cr[1] { cr[1] - py } else if py > cr[1] + cr[3] { py - (cr[1] + cr[3]) } else { 0.0 };
+                let dist = dx.hypot(dy);
+                if hit.as_ref().is_none_or(|(_, _, best)| dist < *best) {
+                    hit = Some((*ci, lane_tag.clone(), dist));
+                }
+            }
+            if let Some((ci, lane_tag, _)) = hit
+                && let Some(col) = model.columns.get(ci)
+            {
+                let remaining: Vec<usize> = col.cards.iter().map(|c| c.node).filter(|&n| n != held_idx).collect();
+                let want = Slot { parent: SlotParent::Column(ci), index: remaining.len() };
+                drop(layout);
+                let allowed = board::nearest_allowed(&model, &t, held_idx, want);
+                let refused = if allowed.is_none() { board::slot_refusal(&model, &t, held_idx, want) } else { None };
+                if let Hold::Held { slot, target_lane, refused: r, .. } = &mut self.board.hold {
+                    *slot = allowed;
+                    *target_lane = Some(lane_tag);
+                    *r = refused;
+                }
+                return;
+            }
+        }
+
+        // 1. Pick open column under pointer's x, or nearest when between or past columns.
         let b = self.settings().size as f32;
         let col_w = crate::page::r(b * 20.0);
         let col_gap = crate::page::r(b * 12.0 / 14.0);
@@ -492,9 +610,12 @@ impl App {
             [x, view[1] + outer_pad, col_w, 80.0]
         };
 
-        let mut best_col = 0usize;
+        let mut best_col: Option<usize> = None;
         let mut best_dist = f32::MAX;
         for (ci, col) in model.columns.iter().enumerate() {
+            if folded.contains(&col.key_id(&t)) {
+                continue;
+            }
             let r = col_rect(ci, col);
             let d = if px < r[0] {
                 r[0] - px
@@ -505,9 +626,17 @@ impl App {
             };
             if d < best_dist {
                 best_dist = d;
-                best_col = ci;
+                best_col = Some(ci);
             }
         }
+        let Some(best_col) = best_col else {
+            drop(layout);
+            if let Hold::Held { slot, refused: r, .. } = &mut self.board.hold {
+                *slot = None;
+                *r = None;
+            }
+            return;
+        };
 
         // 2. Check if pointer sits inside an expanded parent card's subtask container in `best_col`
         // (excluding `held_idx` and its own subtree). Pick deepest matching container so recursive
@@ -560,6 +689,12 @@ impl App {
     fn slot_local_pos(&self, model: &Board, t: &map::Tree, held_idx: usize, slot: Slot) -> Option<[f32; 2]> {
         let layout = self.board.layout.borrow();
         let view = layout.view;
+        if let SlotParent::Column(ci) = slot.parent
+            && let Some(col) = model.columns.get(ci)
+            && let Some(&fr) = layout.folded_cols.get(&col.key_id(t))
+        {
+            return Some([fr[0] - view[0], fr[1] - view[1]]);
+        }
         if let Some(sr) = layout.card_slot {
             return Some([sr[0] - view[0], sr[1] - view[1]]);
         }
@@ -653,6 +788,7 @@ impl App {
                             size,
                             origin_pos,
                             slot: None,
+                            target_lane: None,
                             col_slot: None,
                             refused: None,
                             lean,
@@ -824,6 +960,7 @@ impl App {
         let mut do_reaim: Option<Held> = None;
         let mut changed = false;
         let mut keep_waking = false;
+        let in_swimlanes = self.board_swimlanes();
 
         match &mut self.board.hold {
             Hold::Settling { what, to, start, awaiting_target, .. } => {
@@ -850,11 +987,12 @@ impl App {
                         return true;
                     };
                     let cid = model.columns[ci].key_id(&t);
+                    let scroll_cid = if in_swimlanes { crate::board_app::LANES_SCROLL_ID } else { cid };
                     let ready = {
                         let l = self.board.layout.borrow();
                         l.card_scroll
                             .get(&id)
-                            .filter(|&&(c, _)| c == cid)
+                            .filter(|&&(c, _)| c == scroll_cid)
                             .and_then(|_| l.cards.get(&id).copied())
                             .map(|r| (r, l.view))
                     };
@@ -863,10 +1001,10 @@ impl App {
                         return false;
                     };
                     let old_x = self.board.scroll_x.get();
-                    let old_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+                    let old_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
                     self.board_scroll_to_item(sel, &t, tx);
                     let new_x = self.board.scroll_x.get();
-                    let new_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+                    let new_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
                     let dest = [r[0] - view[0] - (new_x - old_x), r[1] - view[1] - (new_y - old_y)];
                     if let Hold::Settling { to, start, awaiting_target, .. } = &mut self.board.hold {
                         *to = dest;
@@ -954,11 +1092,15 @@ impl App {
                 if !what.is_column() {
                     let px = view[0] + at[0];
                     let py = view[1] + at[1];
-                    let hovered_col = layout
-                        .cols
-                        .iter()
-                        .find(|&(_, cr)| px >= cr[0] && px <= cr[0] + cr[2])
-                        .map(|(&k, _)| k);
+                    let hovered_col = if in_swimlanes {
+                        Some(crate::board_app::LANES_SCROLL_ID)
+                    } else {
+                        layout
+                            .cols
+                            .iter()
+                            .find(|&(_, cr)| px >= cr[0] && px <= cr[0] + cr[2])
+                            .map(|(&k, _)| k)
+                    };
                     if let Some(key_id) = hovered_col
                         && let Some(&cv) = layout.col_views.get(&key_id)
                         && let Some(&content_h) = layout.col_content_h.get(&key_id)
@@ -999,7 +1141,12 @@ impl App {
                 }
                 if let Some((key_id, next_y)) = v_scroll {
                     self.board.col_scroll.borrow_mut().insert(key_id, next_y);
-                    tx.scroll_to_instant(format!("board-col-scroll:{key_id}"), 0.0, next_y);
+                    let key = if key_id == crate::board_app::LANES_SCROLL_ID {
+                        "board-lanes-scroll".to_string()
+                    } else {
+                        format!("board-col-scroll:{key_id}")
+                    };
+                    tx.scroll_to_instant(key, 0.0, next_y);
                     changed = true;
                     *reaim = true;
                     keep_waking = true;
@@ -1015,8 +1162,9 @@ impl App {
                             self.board.layout.borrow().cols.contains_key(&reveal_id)
                         } else if let Some(ci) = model.find_card_column(sel) {
                             let cid = model.columns[ci].key_id(&t);
+                            let scroll_cid = if in_swimlanes { crate::board_app::LANES_SCROLL_ID } else { cid };
                             let l = self.board.layout.borrow();
-                            l.card_scroll.get(&reveal_id).is_some_and(|&(c, _)| c == cid) && l.cards.contains_key(&reveal_id)
+                            l.card_scroll.get(&reveal_id).is_some_and(|&(c, _)| c == scroll_cid) && l.cards.contains_key(&reveal_id)
                         } else {
                             true
                         };

@@ -242,7 +242,11 @@ fn on_link(s: &mut App, id: &str, tx: &mut Tx) {
     } else if let Some(a) = id.strip_prefix("anchor:") {
         s.go_anchor(a, tx);
     } else if let Some(t) = id.strip_prefix("tag:") {
-        s.search_tag(t, tx);
+        if s.mode == crate::app::Mode::Board && s.layer().is_none() {
+            s.board_toggle_tag_filter(t, tx);
+        } else {
+            s.search_tag(t, tx);
+        }
     } else if let Some(u) = id.strip_prefix("url:") {
         s.follow(u, tx);
     }
@@ -1194,6 +1198,27 @@ fn is_tag_line(runs: &[Run]) -> bool {
     runs.iter().any(|r| matches!(r.link, Some(Link::Tag(_)))) && runs.iter().all(|r| matches!(r.link, Some(Link::Tag(_))) || (r.link.is_none() && r.t.trim().is_empty()))
 }
 
+/// Standard note `#tag` chip (`BLK-101`, `PAGE-76`): mono at `round(b * 0.86)`, `1.5×` tall,
+/// `code_bg` fill, `1 pt` `chip_edge` border, and `ink` (`c.accent` for tags, `c.readable_dim()`
+/// for neutral labels). Shared by Preview tag lines and Board swimlane headers.
+pub(super) fn tag_chip(look: &Look, label: String, ink: Color, selectable: Option<&Cx>) -> El {
+    let size = r(look.b * 0.86);
+    let chip_h = r(size * 1.5);
+    let t = text(label).font(look.mono_at(size, 1.3)).color(ink);
+    let inner = match selectable {
+        Some(cx) => cx.selectable_text(t),
+        None => t,
+    };
+    row()
+        .h(chip_h)
+        .center_y()
+        .px(r(size * 0.25))
+        .radius(3f32.max(r(chip_h * 0.22)))
+        .fill(look.c.code_bg)
+        .border(1.0, look.c.chip_edge)
+        .child(inner)
+}
+
 /// Tags drawn as chips (BLK-101, PAGE-76), on the paragraph's baseline.
 fn tag_line(cx: &Cx, runs: &[Run], tone: Tone) -> El {
     let look = cx.look;
@@ -1206,20 +1231,13 @@ fn tag_line(cx: &Cx, runs: &[Run], tone: Tone) -> El {
         let Some(Link::Tag(tag)) = &run.link else { continue };
         let tag = tag.clone();
         out = out.child(
-            row()
+            tag_chip(look, run.t.clone(), look.c.accent, Some(cx))
                 .key(format!("tag-{i}"))
                 .mt(top)
-                .h(chip_h)
-                .center_y()
-                .px(r(size * 0.25))
-                .radius(3f32.max(r(chip_h * 0.22)))
-                .fill(look.c.code_bg)
-                .border(1.0, look.c.chip_edge)
                 .cursor(rune::Cursor::Pointer)
                 .role("link")
                 .label(run.t.clone())
-                .on_press_tx(move |s: &mut App, tx| s.search_tag(&tag, tx))
-                .child(cx.selectable_text(text(run.t.clone()).font(look.mono_at(size, 1.3)).color(look.c.accent))),
+                .on_press_tx(move |s: &mut App, tx| s.search_tag(&tag, tx)),
         );
     }
     out

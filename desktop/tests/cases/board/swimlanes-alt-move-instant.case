@@ -1,0 +1,54 @@
+Moving a card across columns with Alt+Right while horizontal swimlanes are enabled settles within the 180 ms slide instead of stalling on awaiting_target.
+state: {"mode": "board", "right_open": false}
+events: tap:board-swimlanes@0.2 key:Right+alt@0.5 key:s+cmd@0.72
+at: 0.75
+expect: rect:board-selection: [560.0, 256.39, 272.0, 41.22]
+expect: text:board-count:10856064137881781609: '3'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+--- after
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+- [ ] Tiny card #ui
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

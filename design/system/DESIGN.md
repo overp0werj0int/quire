@@ -88,7 +88,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   `AccentOutline`, `Destructive`, `ArmedDestructive`; sizes `Dialog` 32, `Sm` 28, `Bar` 24),
   `icon_button.rs` (`Mini`, `Bar`, `Panel`, `Toolbar` with `ToggleKind`), `input.rs` (`Dialog` 32 /
   r=8, `Panel` 28 / r=6, password, literal, secret and area helpers), `choice.rs` (`choice_card`,
-  `choice_pill`, `filter_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
+  `choice_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
   `pill_group` 24 / r=6 inside hairline track), `selection_glass.rs` (`SelectionGlass`, `GlassBackdrop`,
   `GLASS_R` — single sliding glass selection outline + zoom shared exclusively by spatial views:
   Map, Board, and Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
@@ -98,14 +98,41 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   (`dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`), `tooltip.rs`
   (`tooltip_look`), and `chrome.rs`
   (`Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`).
-- **Tonal regions vs. hairlines**: read-only tonal containers (`c.panel` Board columns, Preview/Map
-  code and diff blocks, Map gallery blocks, Preview front-matter panels) separate from the page by
-  surface tone without an outer box border; `1 pt` hairlines frame interactive cards, inputs,
-  tables, and floating popups/dialogs.
-- **Filter chips & subtask progress**: `filter_pill` (`24 pt` `CONTROL_BAR`, `p.soft` fill +
-  `p.acc` border/ink when active) powers ephemeral toggle/filter strips; `subtask_progress` shows
-  up to 5 individual `progress_dot` circles and collapses past 5 to one dot plus `done/total` across
-  both Board cards and the Card Mini Window.
+- **Tonal regions vs. hairlines**: read-only tonal containers (`c.panel` Board columns — both open
+  and folded — Preview/Map code and diff blocks, Map gallery blocks, Preview front-matter panels)
+  separate from the page by surface tone without an outer box border or resting drop shadow;
+  `1 pt` hairlines frame interactive cards, inputs, tables, and floating popups/dialogs.
+- **Board folded columns**: folded columns share the exact container grammar of open columns —
+  same `c.panel` tonal background with no resting outline or shadow, identical `col_w`,
+  `radius::COLUMN`, `8 pt` vertical / `4 pt` horizontal padding, identical `32 pt` header
+  (count + `3 × 14` branch bar + truncated title) with the same top-right 3-button `mini_bar`
+  (`[Edit column]`, `[Fold/Unfold column]`, `[+ New task]`) revealed strictly on hovering the
+  header row itself (never on keyboard selection or body/card hover), and plain centered summary
+  text (`"N cards"`) directly over the column background with no nested card/pill highlight. Folded
+  columns live in a dedicated bottom dock row below `board-scroll` so open columns (in both normal
+  and swimlane modes) cap and scroll cleanly above them without overlap, support keyboard arrow
+  navigation and `SelectionGlass` lift, toggle fold symmetrically via `Space`, and open the whole
+  column's Markdown in the shared `MiniCard` for Preview/Edit.
+- **Top bar 3-section layout**: the 40 pt window title bar (`titlebar.rs`) organizes right-side
+  controls into three hairline-separated sections: `[mode-specific tools] | [mode switches] |
+  [global all-mode actions (Find, Help, Zen, Outline)]`. Both the mode switches and global actions
+  keep identical pixel coordinates across Source, Preview, Map, and Board, and fold cleanly into
+  the hover-revealed `zen-actions` pill in Zen mode.
+- **Board top-bar controls, Tags dropdown & horizontal swimlanes**: Board's mode-specific top-bar
+  toggles (`IconButtonSize::Bar`, `24 × 24`, `14 pt` glyphs) are `Hide done` (`icons::CIRCLE_DASHED`,
+  Linear-style open-tasks icon), `Swimlanes` (`icons::ROWS`), and `Tags` (`icons::TAG`), leaving
+  the board header clean with only the H1 title and right-aligned task progress counter. Clicking
+  `Tags` opens a 1-column `popup_frame` dropdown (`board-tags-menu`, `size::MENU_ROW` rows, flat
+  `p.hover`, drag-to-reorder + up/down chevrons) anchored below the top bar whose tag order locks
+  on first show so card moves never reshuffle swimlanes; toggling tags controls visible cards and
+  swimlanes. In swimlane mode, sticky column headers (`board-lane-headers`) sit above a
+  height-capped vertically scrollable stack (`board-lanes-scroll`) of cross-board tag swimlanes
+  whose headers pin the standard note `#tag` chip (`ui::preview::tag_chip` with `#`, `code_bg`,
+  `chip_edge`, mono font) + `·` + matching-font count at the left edge of a full-width horizontal
+  hairline and stick to the left viewport edge (`sticky_left`) during horizontal scrolling,
+  splitting every open column into equal-height borderless tonal `c.panel` cells.
+- **Subtask progress**: `subtask_progress` shows up to 5 individual `progress_dot` circles and
+  collapses past 5 to one dot plus `done/total` across both Board cards and the Card Mini Window.
 - **Quick-move pickers & branch bars**: lightweight `popup_frame` pickers (`Move to column`,
   `Move to heading`, `Move to folder`) reuse `ui/menu.rs` with an uppercase caption header,
   `1`..`9` single-key digit shortcuts, and `3 × 12` branch-colour bars matching Board column headers

@@ -14,6 +14,11 @@ use crate::board::{self, Board, Slot, SlotParent};
 use crate::board_drag::Hold;
 use crate::map::{self, NodeId};
 
+/// Sentinel column scroll key used by the shared vertical swimlanes viewport (`board-lanes-scroll`)
+/// so `SelectionGlass` and keyboard reveal track vertical swimlane scrolling through the exact same
+/// live-scroll path as per-column vertical scrolling.
+pub const LANES_SCROLL_ID: u64 = u64::MAX;
+
 /// Layout rectangles reported by Rune (`El::on_layout`) during the last frame, in window points.
 #[derive(Default)]
 pub struct BoardLayout {
@@ -27,6 +32,16 @@ pub struct BoardLayout {
     pub row_w: f32,
     /// Column outer rects by column heading `NodeId`.
     pub cols: HashMap<u64, [f32; 4]>,
+    /// Folded column dock tile rects by column heading `NodeId` (dropzones at bottom-left).
+    pub folded_cols: HashMap<u64, [f32; 4]>,
+    /// Scroll-invariant `board-folded-row`-local `[x, y, w, h]` of each folded column.
+    pub folded_col_rel: HashMap<u64, [f32; 4]>,
+    /// Viewport `[x, y, w, h]` of `board-folded-dock` in window points.
+    pub folded_dock_view: [f32; 4],
+    /// Origin `[x, y]` of `board-folded-row` in window points when laid out.
+    pub folded_row_origin: [f32; 2],
+    /// Total laid-out width of `board-folded-row`.
+    pub folded_row_w: f32,
     /// Column header rects by column heading `NodeId`.
     pub heads: HashMap<u64, [f32; 4]>,
     /// Scroll-invariant `board-row`-local `[x, y, w, h]` of each column header for change detection.
@@ -52,13 +67,30 @@ pub struct BoardLayout {
     pub col_slot: Option<[f32; 4]>,
     /// `board-row`-local rect of the active column drop slot, for smooth column dropzone glide.
     pub col_slot_rel: Option<[f32; 4]>,
+    /// Laid-out window rects of `(col_idx, lane_tag)` cells when horizontal swimlanes are enabled.
+    pub lane_cells: Vec<(usize, Option<String>, [f32; 4])>,
+    /// Laid-out window rect of the top-bar Tags dropdown trigger (`board-tags-btn`).
+    pub tags_btn: [f32; 4],
+    /// Laid-out window rects of tag rows inside `board-tags-menu`, keyed by lowercased tag name.
+    pub tag_rows: HashMap<String, [f32; 4]>,
 }
 
-/// Anchor linking the mounted `board-selection` glass rim to the selected card's column scroll so
-/// vertical column scrolling translates and clips the rim live on the GPU with zero view commits.
+/// Active pointer drag state for reordering a tag row inside the Tags dropdown.
+#[derive(Clone, Debug)]
+pub struct TagDrag {
+    pub tag: String,
+    pub start_y: f32,
+    pub moved: bool,
+}
+
+/// Anchor linking the mounted `board-selection` glass rim to horizontal board/dock scroll and
+/// vertical column scroll so scrolling translates and clips the rim live on the GPU with zero
+/// view commits while keeping one single persistent glass element across open and folded columns.
 #[derive(Clone, Copy)]
 pub struct SelColAnchor {
-    pub col_id: u64,
+    pub in_folded_dock: bool,
+    pub base_scroll_x: f32,
+    pub col_id: Option<u64>,
     pub base_scroll: f32,
     pub vis_top: f32,
     pub card_h: f32,
@@ -77,6 +109,8 @@ pub struct BoardState {
     pub pan_drag: Option<(f32, f32)>,
     /// Current horizontal scroll offset of `board-scroll`.
     pub scroll_x: Rc<Cell<f32>>,
+    /// Current horizontal scroll offset of `board-folded-dock`.
+    pub dock_scroll_x: Rc<Cell<f32>>,
     /// Current vertical scroll offset per column (keyed by column heading `NodeId`).
     pub col_scroll: Rc<RefCell<HashMap<u64, f32>>>,
     /// Live vertical offset applied to `board-selection` while its owning column scrolls.
@@ -91,6 +125,8 @@ pub struct BoardState {
     pub sel_col_anchor: Rc<Cell<Option<SelColAnchor>>>,
     /// Expanded parent task cards per note path (default folded).
     pub expanded: HashMap<String, HashSet<NodeId>>,
+    /// Folded columns docked to the bottom-left corner per note path (ephemeral, default open).
+    pub folded_cols: HashMap<String, HashSet<NodeId>>,
     /// Notes whose H1 board header preamble is currently unfolded (default folded).
     pub header_expanded: HashSet<String>,
     /// Explicit per-note mode chosen by the user in this session/vault. A kanban note without
@@ -104,8 +140,21 @@ pub struct BoardState {
     pub row_glide: Option<(f32, f64)>,
     /// Ephemeral "Hide done" filter per note path (never persisted to Markdown or state).
     pub hide_done: HashSet<String>,
-    /// Ephemeral `#tag` filter per note path (never persisted to Markdown or state).
+    /// Ephemeral solo `#tag` filter per note path (e.g. clicking `#tag` on a card).
     pub tag_filter: HashMap<String, String>,
+    /// Per-note locked display/swimlane order for board tags (captured on first show so moving
+    /// cards between columns does not reshuffle swimlanes; rearrangeable via the Tags dropdown).
+    pub tag_order: RefCell<HashMap<String, Vec<String>>>,
+    /// Per-note set of lowercased tag names toggled off in the Tags dropdown.
+    pub hidden_tags: HashMap<String, HashSet<String>>,
+    /// Notes whose untagged cards are toggled off in the Tags dropdown.
+    pub hide_untagged: HashSet<String>,
+    /// True while the top-bar Tags dropdown is open.
+    pub tags_menu_open: bool,
+    /// Active drag-to-reorder state for a row inside the Tags dropdown.
+    pub tag_drag: Option<TagDrag>,
+    /// Notes currently grouped into cross-board horizontal swimlanes by `#tag` (ephemeral, default off).
+    pub swimlanes: HashSet<String>,
     /// Last applied temporary in-card Find scroll `(card_id, match_k, query)` so stepping matches
     /// scrolls once without fighting manual wheel scrolling inside a matched card.
     pub find_card_scrolled: RefCell<Option<(NodeId, usize, String)>>,
@@ -119,6 +168,7 @@ impl Default for BoardState {
             layout: RefCell::new(BoardLayout::default()),
             pan_drag: None,
             scroll_x: Rc::new(Cell::new(0.0)),
+            dock_scroll_x: Rc::new(Cell::new(0.0)),
             col_scroll: Rc::new(RefCell::new(HashMap::new())),
             sel_scroll_offset: Live::new([0.0, 0.0]),
             sel_scroll_opacity: Live::new(1.0),
@@ -126,6 +176,7 @@ impl Default for BoardState {
             col_slot_live: Live::new([0.0; 4]),
             sel_col_anchor: Rc::new(Cell::new(None)),
             expanded: HashMap::new(),
+            folded_cols: HashMap::new(),
             header_expanded: HashSet::new(),
             note_modes: HashMap::new(),
             pending_reveal: None,
@@ -133,6 +184,12 @@ impl Default for BoardState {
             row_glide: None,
             hide_done: HashSet::new(),
             tag_filter: HashMap::new(),
+            tag_order: RefCell::new(HashMap::new()),
+            hidden_tags: HashMap::new(),
+            hide_untagged: HashSet::new(),
+            tags_menu_open: false,
+            tag_drag: None,
+            swimlanes: HashSet::new(),
             find_card_scrolled: RefCell::new(None),
         }
     }
@@ -176,6 +233,95 @@ impl App {
             .is_some_and(|rel| self.board.header_expanded.contains(rel))
     }
 
+    /// Folded column heading `NodeId`s docked at the bottom-left corner for the active note.
+    pub fn board_folded_cols(&self) -> HashSet<NodeId> {
+        self.active
+            .as_deref()
+            .and_then(|rel| self.board.folded_cols.get(rel))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// True when column heading `id` is currently folded to the bottom-left dock.
+    pub fn board_is_col_folded(&self, id: NodeId) -> bool {
+        self.active
+            .as_deref()
+            .and_then(|rel| self.board.folded_cols.get(rel))
+            .is_some_and(|set| set.contains(&id))
+    }
+
+    /// Toggles folding column `id` into or out of the bottom-left folded-column dock.
+    pub fn board_toggle_fold_column(&mut self, id: NodeId, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        let set = self.board.folded_cols.entry(rel).or_default();
+        let now_folded = if !set.remove(&id) {
+            set.insert(id);
+            true
+        } else {
+            false
+        };
+        {
+            let mut l = self.board.layout.borrow_mut();
+            l.cols.remove(&id);
+            l.heads.remove(&id);
+            l.head_rel.remove(&id);
+            l.col_views.remove(&id);
+            l.folded_cols.remove(&id);
+            l.folded_col_rel.remove(&id);
+        }
+        if now_folded {
+            self.board_ensure_selection();
+        } else {
+            self.board_select(id);
+            self.board.pending_reveal = Some(id);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        self.keys_to_note(tx);
+    }
+
+    /// Records the folded-column dock viewport rect in window points.
+    pub fn board_folded_dock_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        let changed = (l.folded_dock_view[0] - r[0]).abs() > 0.5 || (l.folded_dock_view[1] - r[1]).abs() > 0.5;
+        l.folded_dock_view = r;
+        drop(l);
+        let sel_folded = self.board_selected().is_some_and(|id| self.board_is_col_folded(id));
+        if !(changed && sel_folded) {
+            tx.live_only();
+        }
+    }
+
+    /// Records the folded-column dock row's laid-out origin and width for selection glass placement.
+    pub fn board_folded_row_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        let first = l.folded_row_w <= 0.0 && r[2] > 0.0;
+        let y_changed = (l.folded_row_origin[1] - r[1]).abs() > 0.5;
+        l.folded_row_origin = [r[0], r[1]];
+        l.folded_row_w = r[2];
+        drop(l);
+        let sel_folded = self.board_selected().is_some_and(|id| self.board_is_col_folded(id));
+        if !((first || y_changed) && sel_folded) {
+            tx.live_only();
+        }
+    }
+
+    /// Records a folded column dock tile's outer window rect for card drag-drop targeting and
+    /// selection glass placement.
+    pub fn board_folded_col_laid_out(&self, col_key: u64, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        let rel = [r[0] - l.folded_row_origin[0], r[1] - l.folded_row_origin[1], r[2], r[3]];
+        let prev = l.folded_col_rel.insert(col_key, rel);
+        l.folded_cols.insert(col_key, r);
+        drop(l);
+        let changed = prev.is_none_or(|p| (0..4).any(|k| (p[k] - rel[k]).abs() > 0.5));
+        if !(changed && self.board_selected() == Some(col_key)) {
+            tx.live_only();
+        }
+    }
+
     /// Toggles the fold on the active board's H1 header preamble Markdown.
     pub fn board_toggle_header_fold(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
@@ -188,14 +334,315 @@ impl App {
         self.keys_to_note(tx);
     }
 
-    /// True when the ephemeral "Hide done" filter is active on the current board.
-    pub fn board_hide_done(&self) -> bool {
-        self.active.as_deref().is_some_and(|rel| self.board.hide_done.contains(rel))
+    /// Combined ephemeral visibility filters for the active board.
+    pub fn board_filters(&self) -> board::BoardFilters<'_> {
+        let rel = self.active.as_deref();
+        board::BoardFilters {
+            hide_done: rel.is_some_and(|r| self.board.hide_done.contains(r)),
+            tag_filter: rel.and_then(|r| self.board.tag_filter.get(r).map(String::as_str)),
+            hidden_tags: rel.and_then(|r| self.board.hidden_tags.get(r)),
+            hide_untagged: rel.is_some_and(|r| self.board.hide_untagged.contains(r)),
+        }
     }
 
-    /// Active ephemeral `#tag` filter on the current board, if any.
-    pub fn board_tag_filter(&self) -> Option<String> {
-        self.active.as_deref().and_then(|rel| self.board.tag_filter.get(rel).cloned())
+    /// True when `tag` is currently checked/visible in the Tags dropdown.
+    pub fn board_tag_is_visible(&self, tag: &str) -> bool {
+        let Some(rel) = self.active.as_deref() else { return true };
+        if let Some(solo) = self.board.tag_filter.get(rel) {
+            return solo.eq_ignore_ascii_case(tag);
+        }
+        !self.board.hidden_tags.get(rel).is_some_and(|set| set.contains(&tag.to_ascii_lowercase()))
+    }
+
+    /// True when untagged cards are currently checked/visible in the Tags dropdown.
+    pub fn board_untagged_is_visible(&self) -> bool {
+        let Some(rel) = self.active.as_deref() else { return true };
+        if self.board.tag_filter.contains_key(rel) {
+            return false;
+        }
+        !self.board.hide_untagged.contains(rel)
+    }
+
+    /// Returns the active note's ordered list of current primary board tags, capturing and locking
+    /// their order on first show so moving cards between columns does not reorder swimlanes.
+    /// Newly added tags are appended to the end without disturbing existing order.
+    pub fn board_ordered_tags(&self, t: &map::Tree, model: &Board) -> Vec<String> {
+        let current = model.primary_tags(t);
+        let Some(rel) = self.active.as_deref() else { return current };
+        let mut map = self.board.tag_order.borrow_mut();
+        let entry = map.entry(rel.to_string()).or_insert_with(|| current.clone());
+        for tg in &current {
+            if !entry.iter().any(|existing| existing.eq_ignore_ascii_case(tg)) {
+                entry.push(tg.clone());
+            }
+        }
+        let mut present: HashMap<String, String> = current
+            .into_iter()
+            .map(|tg| (tg.to_ascii_lowercase(), tg))
+            .collect();
+        let mut out = Vec::with_capacity(present.len());
+        for saved in entry.iter() {
+            if let Some(orig) = present.remove(&saved.to_ascii_lowercase()) {
+                out.push(orig);
+            }
+        }
+        out
+    }
+
+    /// True when cross-board horizontal swimlanes by `#tag` are enabled on the current board.
+    pub fn board_swimlanes(&self) -> bool {
+        self.active.as_deref().is_some_and(|rel| self.board.swimlanes.contains(rel))
+    }
+
+    /// Toggles the top-bar Tags dropdown open or closed.
+    pub fn board_toggle_tags_menu(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        self.board.tags_menu_open = !self.board.tags_menu_open;
+        self.board.tag_drag = None;
+        if !self.board.tags_menu_open {
+            self.board.layout.borrow_mut().tag_rows.clear();
+        }
+        self.keys_to_note(tx);
+    }
+
+    /// Closes the top-bar Tags dropdown if open.
+    pub fn board_close_tags_menu(&mut self, tx: &mut Tx) {
+        if self.board.tags_menu_open {
+            self.board.tags_menu_open = false;
+            self.board.tag_drag = None;
+            self.board.layout.borrow_mut().tag_rows.clear();
+            self.keys_to_note(tx);
+        }
+    }
+
+    /// Records the window rect of `board-tags-btn` so `board-tags-menu` anchors right underneath.
+    pub fn board_tags_btn_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        let changed = (l.tags_btn[0] - r[0]).abs() > 0.5 || (l.tags_btn[1] - r[1]).abs() > 0.5;
+        l.tags_btn = r;
+        if !(changed && self.board.tags_menu_open) {
+            tx.live_only();
+        }
+    }
+
+    /// Records a tag row's window rect inside `board-tags-menu` for drag-to-reorder.
+    pub fn board_tag_row_laid_out(&self, tag: &str, r: [f32; 4], tx: &mut Tx) {
+        self.board.layout.borrow_mut().tag_rows.insert(tag.to_ascii_lowercase(), r);
+        tx.live_only();
+    }
+
+    fn board_clear_lane_layout(&self) {
+        let mut l = self.board.layout.borrow_mut();
+        l.cards.clear();
+        l.card_rel.clear();
+        l.card_scroll.clear();
+        l.lane_cells.clear();
+    }
+
+    /// Converts an active solo `tag_filter` into explicit `hidden_tags` + `hide_untagged` when the
+    /// user toggles an individual tag checkbox inside the Tags dropdown.
+    fn board_materialize_solo_tag_filter(&mut self, rel: &str) {
+        let Some(solo) = self.board.tag_filter.remove(rel) else { return };
+        let (t, model) = self.board_model();
+        let all = self.board_ordered_tags(&t, &model);
+        let hidden = self.board.hidden_tags.entry(rel.to_string()).or_default();
+        hidden.clear();
+        for tg in all {
+            if !tg.eq_ignore_ascii_case(&solo) {
+                hidden.insert(tg.to_ascii_lowercase());
+            }
+        }
+        self.board.hide_untagged.insert(rel.to_string());
+    }
+
+    /// Toggles visibility of `tag` from the Tags dropdown (controls both displayed cards and
+    /// swimlanes).
+    pub fn board_toggle_tag_visible(&mut self, tag: &str, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        self.board_materialize_solo_tag_filter(&rel);
+        let key = tag.to_ascii_lowercase();
+        let set = self.board.hidden_tags.entry(rel).or_default();
+        if !set.remove(&key) {
+            set.insert(key);
+        }
+        self.board_clear_lane_layout();
+        self.board_ensure_selection();
+        self.keys_to_note(tx);
+    }
+
+    /// Toggles visibility of untagged cards from the Tags dropdown.
+    pub fn board_toggle_untagged_visible(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        self.board_materialize_solo_tag_filter(&rel);
+        if !self.board.hide_untagged.remove(&rel) {
+            self.board.hide_untagged.insert(rel);
+        }
+        self.board_clear_lane_layout();
+        self.board_ensure_selection();
+        self.keys_to_note(tx);
+    }
+
+    /// Clears tag-only visibility filters (from "Show all" inside the Tags dropdown).
+    pub fn board_reset_tag_filters(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        let a = self.board.tag_filter.remove(&rel).is_some();
+        let b = self.board.hidden_tags.remove(&rel).is_some_and(|s| !s.is_empty());
+        let c = self.board.hide_untagged.remove(&rel);
+        if a || b || c {
+            self.board_clear_lane_layout();
+            self.board_ensure_selection();
+            self.keys_to_note(tx);
+        }
+    }
+
+    /// Moves `tag` up (`dir = -1`) or down (`dir = 1`) in the active note's locked tag order.
+    pub fn board_move_tag_order(&mut self, tag: &str, dir: isize, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let ordered = self.board_ordered_tags(&t, &model);
+        let Some(pos) = ordered.iter().position(|x| x.eq_ignore_ascii_case(tag)) else { return };
+        let Some(target) = pos.checked_add_signed(dir) else { return };
+        if target >= ordered.len() {
+            return;
+        }
+        self.board_reorder_tag_to(tag, target, tx);
+    }
+
+    /// Moves `tag` to `target_idx` within the currently present ordered tags for the active note.
+    pub fn board_reorder_tag_to(&mut self, tag: &str, target_idx: usize, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        let (t, model) = self.board_model();
+        let mut ordered = self.board_ordered_tags(&t, &model);
+        let Some(from_idx) = ordered.iter().position(|x| x.eq_ignore_ascii_case(tag)) else { return };
+        let to_idx = target_idx.min(ordered.len().saturating_sub(1));
+        if from_idx == to_idx {
+            return;
+        }
+        let moved = ordered.remove(from_idx);
+        ordered.insert(to_idx, moved);
+        {
+            let mut map = self.board.tag_order.borrow_mut();
+            let saved = map.entry(rel).or_default();
+            // Keep any currently absent historical tags after the active reordered list.
+            let mut next = ordered;
+            for old in saved.iter() {
+                if !next.iter().any(|x| x.eq_ignore_ascii_case(old)) {
+                    next.push(old.clone());
+                }
+            }
+            *saved = next;
+        }
+        self.board_clear_lane_layout();
+        self.board_ensure_selection();
+        self.keys_to_note(tx);
+    }
+
+    /// Vertical drag-to-reorder handler on a tag row inside `board-tags-menu`.
+    pub fn board_tag_row_drag(&mut self, tag: &str, d: &Drag, tx: &mut Tx) {
+        if !self.board_editable() || !self.board.tags_menu_open {
+            return;
+        }
+        let wy = d.window_point()[1];
+        match d.phase {
+            Phase::Down => {
+                self.board.tag_drag = Some(TagDrag { tag: tag.to_string(), start_y: wy, moved: false });
+                tx.live_only();
+            }
+            Phase::Move => {
+                let Some(ref mut td) = self.board.tag_drag else { return };
+                if !td.tag.eq_ignore_ascii_case(tag) {
+                    return;
+                }
+                if !td.moved && (wy - td.start_y).abs() <= 4.0 {
+                    tx.live_only();
+                    return;
+                }
+                td.moved = true;
+                let (t, model) = self.board_model();
+                let ordered = self.board_ordered_tags(&t, &model);
+                let Some(cur_idx) = ordered.iter().position(|x| x.eq_ignore_ascii_case(tag)) else {
+                    tx.live_only();
+                    return;
+                };
+                let target_idx = {
+                    let l = self.board.layout.borrow();
+                    let mut idx = cur_idx;
+                    for (k, tg) in ordered.iter().enumerate() {
+                        if let Some(&r) = l.tag_rows.get(&tg.to_ascii_lowercase()) {
+                            let mid = r[1] + r[3] * 0.5;
+                            if k < cur_idx && wy < mid {
+                                idx = k;
+                                break;
+                            }
+                            if k > cur_idx && wy > mid {
+                                idx = k;
+                            }
+                        }
+                    }
+                    idx
+                };
+                if target_idx != cur_idx {
+                    self.board_reorder_tag_to(tag, target_idx, tx);
+                } else {
+                    tx.live_only();
+                }
+            }
+            Phase::Up => {
+                self.board.tag_drag = None;
+            }
+        }
+    }
+
+    /// Toggles cross-board horizontal swimlanes by `#tag` on the active board.
+    pub fn board_toggle_swimlanes(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        if !self.board.swimlanes.remove(&rel) {
+            self.board.swimlanes.insert(rel);
+        }
+        {
+            let mut l = self.board.layout.borrow_mut();
+            l.cards.clear();
+            l.card_rel.clear();
+            l.card_scroll.clear();
+            l.heads.clear();
+            l.head_rel.clear();
+            l.col_views.clear();
+            l.col_content_h.clear();
+            l.lane_cells.clear();
+        }
+        self.board.col_scroll.borrow_mut().clear();
+        self.board_ensure_selection();
+        self.keys_to_note(tx);
+    }
+
+    /// Records a swimlane cell's window rect for drag-drop targeting in swimlane mode.
+    pub fn board_lane_cell_laid_out(&self, col_idx: usize, lane_tag: Option<String>, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        if let Some(entry) = l.lane_cells.iter_mut().find(|(ci, tg, _)| *ci == col_idx && *tg == lane_tag) {
+            entry.2 = r;
+        } else {
+            l.lane_cells.push((col_idx, lane_tag, r));
+        }
+        tx.live_only();
     }
 
     /// Toggles the ephemeral "Hide done" filter for the active board.
@@ -211,17 +658,20 @@ impl App {
         self.keys_to_note(tx);
     }
 
-    /// Toggles an ephemeral `#tag` filter for the active board (clicking the active tag clears it).
+    /// Toggles an ephemeral `#tag` solo filter for the active board (clicking the active tag clears it).
     pub fn board_toggle_tag_filter(&mut self, tag: &str, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         let Some(rel) = self.active.clone() else { return };
+        self.board.hidden_tags.remove(&rel);
+        self.board.hide_untagged.remove(&rel);
         if self.board.tag_filter.get(&rel).is_some_and(|cur| cur.eq_ignore_ascii_case(tag)) {
             self.board.tag_filter.remove(&rel);
         } else {
             self.board.tag_filter.insert(rel, tag.to_string());
         }
+        self.board_clear_lane_layout();
         self.board_ensure_selection();
         self.keys_to_note(tx);
     }
@@ -231,7 +681,10 @@ impl App {
         let Some(rel) = self.active.clone() else { return false };
         let a = self.board.hide_done.remove(&rel);
         let b = self.board.tag_filter.remove(&rel).is_some();
-        if a || b {
+        let c = self.board.hidden_tags.remove(&rel).is_some_and(|s| !s.is_empty());
+        let d = self.board.hide_untagged.remove(&rel);
+        if a || b || c || d {
+            self.board_clear_lane_layout();
             self.board_ensure_selection();
             self.keys_to_note(tx);
             true
@@ -278,6 +731,8 @@ impl App {
         if self.mode == Mode::Board && !self.active_is_kanban() {
             self.board_cancel_hold();
             self.board.pan_drag = None;
+            self.board.tags_menu_open = false;
+            self.board.tag_drag = None;
             let back = match self.board.back {
                 Mode::Preview => Mode::Preview,
                 _ => Mode::Source,
@@ -403,6 +858,8 @@ impl App {
         }
         self.board_cancel_hold();
         self.board.pan_drag = None;
+        self.board.tags_menu_open = false;
+        self.board.tag_drag = None;
         let line = if self.active_locked() {
             0
         } else {
@@ -443,29 +900,40 @@ impl App {
     }
 
     /// Selected board item index in `t`, reading `MapView::selected` and projecting any hidden or
-    /// nested node to its deepest visible card/column heading, falling back to the first visible item.
+    /// nested node to its deepest visible card/column heading (including folded columns), falling
+    /// back to the first visible item.
     pub fn board_selected_index(&self, t: &map::Tree) -> Option<usize> {
         let b = board::build(t);
         let expanded = self.board_expanded();
-        let hide_done = self.board_hide_done();
-        let tag = self.board_tag_filter();
+        let folded = self.board_folded_cols();
+        let filters = self.board_filters();
+        let is_open_col = |ci: usize| !folded.contains(&b.columns[ci].key_id(t));
         if let Some(v) = self.map_view()
             && let Some(i) = t.find(v.selected)
             && let Some(item) = board::item_of(t, &b, &expanded, i)
         {
-            if b.find_column(item).is_some()
-                || b.card(item).is_some_and(|c| c.matches_filter(t, hide_done, tag.as_deref()))
-            {
+            if b.find_column(item).is_some() {
                 return Some(item);
             }
+            if let Some(ci) = b.find_card_column(item) {
+                if !is_open_col(ci) {
+                    return Some(b.columns[ci].heading);
+                }
+                if b.card(item).is_some_and(|c| c.matches_filters(t, filters)) {
+                    return Some(item);
+                }
+            }
         }
-        for col in &b.columns {
-            if let Some(&(first, _)) = col.visible_cards_filtered(t, &expanded, None, hide_done, tag.as_deref()).first() {
+        for (ci, col) in b.columns.iter().enumerate() {
+            if !is_open_col(ci) {
+                continue;
+            }
+            if let Some(&(first, _)) = col.visible_cards_filtered(t, &expanded, None, filters).first() {
                 return Some(first);
             }
             return Some(col.heading);
         }
-        None
+        b.columns.first().map(|c| c.heading)
     }
 
     /// Selected board item's `NodeId`, if the board has any selectable card or column header.
@@ -527,27 +995,40 @@ impl App {
         self.keys_to_note(tx);
     }
 
-    /// `Space` (`board.toggle-fold`): toggles subtask folding on the selected card if it has subtasks.
+    /// `Space` (`board.toggle-fold`): toggles subtask folding on the selected task card, or
+    /// folds/unfolds the selected column header.
     pub fn board_toggle_selected_fold(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        if let Some(id) = self.board_selected() {
-            self.board_toggle_fold(id, tx);
+        let t = self.map_tree();
+        let Some(i) = self.board_selected_index(&t) else { return };
+        let n = &t.nodes[i];
+        if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
+            self.board_toggle_fold_column(n.id, tx);
+        } else {
+            self.board_toggle_fold(n.id, tx);
         }
     }
 
-    /// Carries expanded parent card `NodeId`s across a splice edit using `map::follow`.
+    /// Carries expanded parent card `NodeId`s and folded column `NodeId`s across a splice edit.
     pub(crate) fn board_follow_expanded(&mut self, rel: &str, old: &map::Tree, new: &map::Tree, s: &map::Splice) {
         if let Some(set) = self.board.expanded.get_mut(rel) {
             let next: HashSet<NodeId> = set.iter().filter_map(|&id| map::follow(old, new, s, id)).collect();
             *set = next;
         }
+        if let Some(set) = self.board.folded_cols.get_mut(rel) {
+            let next: HashSet<NodeId> = set.iter().filter_map(|&id| map::follow(old, new, s, id)).collect();
+            *set = next;
+        }
     }
 
-    /// Carries expanded parent card `NodeId`s across an outside reload by keeping surviving IDs.
+    /// Carries expanded parent card `NodeId`s and folded columns across an outside reload.
     pub(crate) fn board_reloaded(&mut self, rel: &str, new: &map::Tree) {
         if let Some(set) = self.board.expanded.get_mut(rel) {
+            set.retain(|&id| new.find(id).is_some());
+        }
+        if let Some(set) = self.board.folded_cols.get_mut(rel) {
             set.retain(|&id| new.find(id).is_some());
         }
     }
@@ -563,6 +1044,34 @@ impl App {
             }
         } else if !double {
             self.board_open_card(id, false, tx);
+        }
+    }
+
+    /// Clicks a folded column in the bottom dock: single click selects it, double click opens
+    /// the whole column's Markdown in the preview mini window.
+    pub fn board_click_folded(&mut self, id: NodeId, double: bool, tx: &mut Tx) {
+        self.board_select(id);
+        self.keys_to_note(tx);
+        if double {
+            self.board_open_column(id, false, tx);
+        }
+    }
+
+    /// Opens the mini window on column heading `id` showing the whole column's Markdown in Preview
+    /// (`editing = false`) or Edit (`editing = true`) mode.
+    pub fn board_open_column(&mut self, id: NodeId, editing: bool, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let Some(i) = t.find(id) else { return };
+        if !board::is_heading(&t, i) {
+            return;
+        }
+        self.board_select(id);
+        let lines = t.nodes[i].span.clone();
+        if !lines.is_empty() {
+            self.open_card_sheet(id, lines, editing, tx);
         }
     }
 
@@ -639,8 +1148,8 @@ impl App {
         self.open_menu(crate::layer::MenuOf::BoardMove(id), pos, tx);
     }
 
-    /// `Enter` (`board.open`): opens the selected card's mini window in Preview mode, or edits
-    /// the selected column header in the Edit Sheet.
+    /// `Enter` (`board.open`): opens the selected card's mini window in Preview mode, opens a
+    /// folded column's whole Markdown in Preview mode, or edits an open column header.
     pub fn board_open_selected(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -649,7 +1158,9 @@ impl App {
         let Some(i) = self.board_selected_index(&t) else { return };
         let n = &t.nodes[i];
         if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
-            if !n.own.is_empty() {
+            if self.board_is_col_folded(n.id) {
+                self.board_open_column(n.id, false, tx);
+            } else if !n.own.is_empty() {
                 self.open_sheet_lines(n.own.clone(), crate::sheet::Scope::Block, tx);
             }
         } else {
@@ -657,8 +1168,8 @@ impl App {
         }
     }
 
-    /// `e` / `F2` (`board.edit`): opens the selected card's mini window directly in Edit mode, or
-    /// edits the selected column header in the Edit Sheet.
+    /// `e` / `F2` (`board.edit`): opens the selected card's mini window directly in Edit mode,
+    /// edits a folded column's whole Markdown in the mini window, or edits an open column header.
     pub fn board_edit_selected(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -667,7 +1178,9 @@ impl App {
         let Some(i) = self.board_selected_index(&t) else { return };
         let n = &t.nodes[i];
         if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
-            if !n.own.is_empty() {
+            if self.board_is_col_folded(n.id) {
+                self.board_open_column(n.id, true, tx);
+            } else if !n.own.is_empty() {
                 self.open_sheet_lines(n.own.clone(), crate::sheet::Scope::Block, tx);
             }
         } else {
@@ -877,6 +1390,10 @@ impl App {
             model.find_card_column(i).map(|ci| model.columns[ci].key_id(t))
         };
         let Some(cid) = col_id else { return };
+        if is_head && self.board_is_col_folded(cid) {
+            tx.scroll_into_view(format!("board-folded-col:{cid}"));
+            return;
+        }
         let reduced = crate::motion::reduced();
         let b = self.settings().size as f32;
         let outer_pad = crate::page::r(b * 16.0 / 14.0);
@@ -916,16 +1433,17 @@ impl App {
             tx.scroll_into_view(format!("board-col-host:{cid}"));
         }
 
-        // 2. Vertical column glide on `board-col-scroll:{cid}` for cards.
+        // 2. Vertical glide on `board-col-scroll:{cid}` (or `board-lanes-scroll` in swimlanes).
         if !is_head {
+            let scroll_cid = if self.board_swimlanes() { LANES_SCROLL_ID } else { cid };
             let fresh_card = layout
                 .card_scroll
                 .get(&n.id)
-                .filter(|&&(card_cid, _)| card_cid == cid)
+                .filter(|&&(card_cid, _)| card_cid == scroll_cid)
                 .and_then(|&(_, laid_y)| layout.cards.get(&n.id).map(|&r| (r, laid_y)));
-            if let (Some((card_r, laid_y)), Some(&cv)) = (fresh_card, layout.col_views.get(&cid)) {
+            if let (Some((card_r, laid_y)), Some(&cv)) = (fresh_card, layout.col_views.get(&scroll_cid)) {
                 let vpad = crate::ui::tokens::space::SCROLL_FADE_PANEL + crate::ui::tokens::space::PX_6;
-                let cur_y = self.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+                let cur_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
                 let card_top_in_col = (card_r[1] - cv[1]) + laid_y;
                 let vis_top = card_top_in_col - cur_y;
                 let vis_bot = vis_top + card_r[3];
@@ -937,12 +1455,16 @@ impl App {
                     0.0
                 };
                 if delta.abs() > 0.5 {
-                    let content_h = layout.col_content_h.get(&cid).copied().unwrap_or(0.0);
+                    let content_h = layout.col_content_h.get(&scroll_cid).copied().unwrap_or(0.0);
                     let max_y = (content_h - cv[3]).max(0.0);
                     let next_y = (cur_y + delta).clamp(0.0, max_y);
                     if (next_y - cur_y).abs() > 0.5 {
-                        self.board.col_scroll.borrow_mut().insert(cid, next_y);
-                        let key = format!("board-col-scroll:{cid}");
+                        self.board.col_scroll.borrow_mut().insert(scroll_cid, next_y);
+                        let key = if scroll_cid == LANES_SCROLL_ID {
+                            "board-lanes-scroll".to_string()
+                        } else {
+                            format!("board-col-scroll:{scroll_cid}")
+                        };
                         if reduced {
                             tx.scroll_to_instant(key, 0.0, next_y);
                         } else {
@@ -968,7 +1490,8 @@ impl App {
     }
 
     /// `Up`/`k` (`dir = -1`) and `Down`/`j` (`dir = 1`) in Board mode (BRD-025), walking visible
-    /// top-level cards and unfolded sub-cards in visual order.
+    /// top-level cards and unfolded sub-cards in visual order and stepping into/out of the
+    /// bottom folded-column dock.
     pub fn board_move_sel_v(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -976,20 +1499,55 @@ impl App {
         let t = self.map_tree();
         let model = board::build(&t);
         let expanded = self.board_expanded();
-        let hide_done = self.board_hide_done();
-        let tag = self.board_tag_filter();
+        let folded = self.board_folded_cols();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(&t, &model);
+        let lanes = self.board_swimlanes().then(|| model.swimlanes(&t, filters, &tag_order)).filter(|l| !l.is_empty());
+        let col_vis = |ci: usize| -> Vec<(usize, usize)> {
+            match &lanes {
+                Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+                None => model.columns[ci].visible_cards_filtered(&t, &expanded, None, filters),
+            }
+        };
         let Some(cur) = self.board_selected_index(&t) else { return };
+        let open_cols: Vec<usize> = model
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(ci, c)| (!folded.contains(&c.key_id(&t))).then_some(ci))
+            .collect();
+        let folded_cols: Vec<usize> = model
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(ci, c)| folded.contains(&c.key_id(&t)).then_some(ci))
+            .collect();
+
         if let Some(ci) = model.find_column(cur) {
+            if folded.contains(&model.columns[ci].key_id(&t)) {
+                if dir < 0 && !open_cols.is_empty() {
+                    let fi = folded_cols.iter().position(|&c| c == ci).unwrap_or(0);
+                    let target_ci = open_cols[fi.min(open_cols.len() - 1)];
+                    let vis = col_vis(target_ci);
+                    let target = vis.last().map_or(model.columns[target_ci].heading, |&(n, _)| n);
+                    self.board_select_and_show(target, &t, tx);
+                }
+                return;
+            }
             if dir > 0 {
-                let vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
+                let vis = col_vis(ci);
                 if let Some(&(first, _)) = vis.first() {
                     self.board_select_and_show(first, &t, tx);
+                } else if !folded_cols.is_empty() {
+                    let oi = open_cols.iter().position(|&c| c == ci).unwrap_or(0);
+                    let target_ci = folded_cols[oi.min(folded_cols.len() - 1)];
+                    self.board_select_and_show(model.columns[target_ci].heading, &t, tx);
                 }
             }
             return;
         }
         let Some(ci) = model.find_card_column(cur) else { return };
-        let vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
+        let vis = col_vis(ci);
         let Some(pos) = vis.iter().position(|&(n, _)| n == cur) else { return };
         if dir < 0 {
             if pos > 0 {
@@ -999,12 +1557,17 @@ impl App {
             }
         } else if pos + 1 < vis.len() {
             self.board_select_and_show(vis[pos + 1].0, &t, tx);
+        } else if !folded_cols.is_empty() {
+            let oi = open_cols.iter().position(|&c| c == ci).unwrap_or(0);
+            let target_ci = folded_cols[oi.min(folded_cols.len() - 1)];
+            self.board_select_and_show(model.columns[target_ci].heading, &t, tx);
         }
     }
 
     /// `Left`/`h` (`dir = -1`) and `Right`/`l` (`dir = 1`) in Board mode (BRD-025):
     /// from a card picks the visible card at the same vertical height in the adjacent column (else
-    /// its last visible card, else its header); from a header moves to the adjacent column's header.
+    /// its last visible card, else its header); from a header moves to the adjacent column's header;
+    /// from a folded column steps horizontally across folded columns in the bottom dock.
     pub fn board_move_sel_h(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -1012,8 +1575,7 @@ impl App {
         let t = self.map_tree();
         let model = board::build(&t);
         let expanded = self.board_expanded();
-        let hide_done = self.board_hide_done();
-        let tag = self.board_tag_filter();
+        let filters = self.board_filters();
         let Some(cur) = self.board_selected_index(&t) else { return };
         let (ci, is_card) = if let Some(ci) = model.find_column(cur) {
             (ci, false)
@@ -1022,11 +1584,39 @@ impl App {
         } else {
             return;
         };
-        let Some(next_ci) = ci.checked_add_signed(dir) else { return };
-        let Some(next_col) = model.columns.get(next_ci) else { return };
+        let folded = self.board_folded_cols();
+        if !is_card && folded.contains(&model.columns[ci].key_id(&t)) {
+            let folded_cols: Vec<usize> = model
+                .columns
+                .iter()
+                .enumerate()
+                .filter_map(|(k, c)| folded.contains(&c.key_id(&t)).then_some(k))
+                .collect();
+            let Some(pos) = folded_cols.iter().position(|&k| k == ci) else { return };
+            let Some(next_pos) = pos.checked_add_signed(dir) else { return };
+            if let Some(&next_ci) = folded_cols.get(next_pos) {
+                self.board_select_and_show(model.columns[next_ci].heading, &t, tx);
+            }
+            return;
+        }
+        let mut step_ci = ci;
+        let next_ci = loop {
+            let Some(cand) = step_ci.checked_add_signed(dir) else { return };
+            let Some(c) = model.columns.get(cand) else { return };
+            if !folded.contains(&c.key_id(&t)) {
+                break cand;
+            }
+            step_ci = cand;
+        };
+        let next_col = &model.columns[next_ci];
 
         let target = if is_card {
-            let vis = next_col.visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
+            let tag_order = self.board_ordered_tags(&t, &model);
+            let lanes = self.board_swimlanes().then(|| model.swimlanes(&t, filters, &tag_order)).filter(|l| !l.is_empty());
+            let vis = match &lanes {
+                Some(ls) => next_col.visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+                None => next_col.visible_cards_filtered(&t, &expanded, None, filters),
+            };
             if vis.is_empty() {
                 Some(next_col.heading)
             } else {
@@ -1049,7 +1639,7 @@ impl App {
                         })
                         .or_else(|| vis.last().map(|&(c, _)| c))
                 } else {
-                    let cur_vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, hide_done, tag.as_deref());
+                    let cur_vis = model.columns[ci].visible_cards_filtered(&t, &expanded, None, filters);
                     let ki = cur_vis.iter().position(|&(c, _)| c == cur).unwrap_or(0);
                     vis.get(ki).or_else(|| vis.last()).map(|&(c, _)| c)
                 }
@@ -1062,26 +1652,51 @@ impl App {
         }
     }
 
-    /// `Home` (BRD-025): selects the first column's header and glides smoothly to it.
+    /// `Home` (BRD-025): selects the first open column's header (or first folded column when
+    /// currently in the folded dock or when all columns are folded) and glides smoothly to it.
     pub fn board_home(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         let t = self.map_tree();
         let model = board::build(&t);
-        if let Some(first) = model.columns.first() {
+        let folded = self.board_folded_cols();
+        let on_folded = self.board_selected().is_some_and(|id| folded.contains(&id));
+        let target = if on_folded {
+            model.columns.iter().find(|c| folded.contains(&c.key_id(&t)))
+        } else {
+            model
+                .columns
+                .iter()
+                .find(|c| !folded.contains(&c.key_id(&t)))
+                .or_else(|| model.columns.first())
+        };
+        if let Some(first) = target {
             self.board_select_and_show(first.heading, &t, tx);
         }
     }
 
-    /// `End` (BRD-025): selects the last column's header and glides smoothly to it.
+    /// `End` (BRD-025): selects the last open column's header (or last folded column when
+    /// currently in the folded dock or when all columns are folded) and glides smoothly to it.
     pub fn board_end(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         let t = self.map_tree();
         let model = board::build(&t);
-        if let Some(last) = model.columns.last() {
+        let folded = self.board_folded_cols();
+        let on_folded = self.board_selected().is_some_and(|id| folded.contains(&id));
+        let target = if on_folded {
+            model.columns.iter().rev().find(|c| folded.contains(&c.key_id(&t)))
+        } else {
+            model
+                .columns
+                .iter()
+                .rev()
+                .find(|c| !folded.contains(&c.key_id(&t)))
+                .or_else(|| model.columns.last())
+        };
+        if let Some(last) = target {
             self.board_select_and_show(last.heading, &t, tx);
         }
     }
@@ -1097,12 +1712,16 @@ impl App {
         let reduced = crate::motion::reduced();
         let now = self.now.get();
         let dir = if down { 1.0 } else { -1.0 };
-        let sel_col = self.board_selected_index(&t).and_then(|cur| {
-            model
-                .find_column(cur)
-                .or_else(|| model.find_card_column(cur))
-                .map(|ci| model.columns[ci].key_id(&t))
-        });
+        let sel_col = if self.board_swimlanes() {
+            Some(LANES_SCROLL_ID)
+        } else {
+            self.board_selected_index(&t).and_then(|cur| {
+                model
+                    .find_column(cur)
+                    .or_else(|| model.find_card_column(cur))
+                    .map(|ci| model.columns[ci].key_id(&t))
+            })
+        };
 
         let layout = self.board.layout.borrow();
         if let Some(cid) = sel_col
@@ -1117,7 +1736,11 @@ impl App {
                 drop(layout);
                 self.board.col_scroll.borrow_mut().insert(cid, to);
                 self.board.col_glide.insert(cid, (to, now));
-                let key = format!("board-col-scroll:{cid}");
+                let key = if cid == LANES_SCROLL_ID {
+                    "board-lanes-scroll".to_string()
+                } else {
+                    format!("board-col-scroll:{cid}")
+                };
                 if reduced {
                     tx.scroll_to_instant(key, 0.0, to);
                 } else {
@@ -1395,16 +2018,21 @@ impl App {
         match runs.iter().filter(|r| r.img.is_none()).find_map(|r| r.link.clone()) {
             Some(crate::blocks::Link::Wiki(w)) => self.open_link(w.trim(), tx),
             Some(crate::blocks::Link::Anchor(a)) => self.go_anchor(&a, tx),
-            Some(crate::blocks::Link::Tag(tag)) => self.search_tag(&tag, tx),
+            Some(crate::blocks::Link::Tag(tag)) => self.board_toggle_tag_filter(&tag, tx),
             Some(crate::blocks::Link::Url(u)) => self.follow(&u, tx),
             None => {}
         }
     }
 
-    /// `Esc` in Board mode (BRD-019, BRD-030): cancels an active hold, else dismisses notice,
-    /// else closes Find, else clears active ephemeral board filters, else runs `app.escape`.
+    /// `Esc` in Board mode (BRD-019, BRD-030): cancels an active hold, else closes the Tags
+    /// dropdown, else dismisses notice, else closes Find, else clears active ephemeral board
+    /// filters, else runs `app.escape`.
     pub fn board_escape(&mut self, tx: &mut Tx) -> bool {
         if self.board_escape_hold(tx) {
+            return true;
+        }
+        if self.board.tags_menu_open {
+            self.board_close_tags_menu(tx);
             return true;
         }
         if self.notice.take().is_some() {
@@ -1491,6 +2119,16 @@ impl App {
                         && !card.has_tag(&t, tg)
                     {
                         self.board.tag_filter.remove(&rel);
+                    }
+                    match card.primary_tag(&t) {
+                        Some(pt) => {
+                            if let Some(set) = self.board.hidden_tags.get_mut(&rel) {
+                                set.remove(&pt.to_ascii_lowercase());
+                            }
+                        }
+                        None => {
+                            self.board.hide_untagged.remove(&rel);
+                        }
                     }
                 }
                 self.board_expand_ancestors(h.node, &t, &model);

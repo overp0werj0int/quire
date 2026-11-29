@@ -444,6 +444,28 @@ impl App {
         picks(found).into_iter().filter(|r| self.help_row_runnable(mode, r)).collect()
     }
 
+    /// Runnable row indices split into the left and right columns of the two-column Help sheet.
+    fn help_column_picks(&self, mode: Mode, found: &[(&'static str, Vec<&'static Row>)]) -> (Vec<usize>, Vec<usize>) {
+        let (all, left_split) = groups(mode);
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        let mut n = 0usize;
+        for (title, rows) in found {
+            let gi = all.iter().position(|(t, _)| t == title).unwrap_or(0);
+            for r in rows {
+                if self.help_row_runnable(mode, r) {
+                    if gi < left_split {
+                        left.push(n);
+                    } else {
+                        right.push(n);
+                    }
+                    n += 1;
+                }
+            }
+        }
+        (left, right)
+    }
+
     /// The rows the help's query keeps, and the selected one among those that run.
     pub fn help_found(&self) -> (Vec<(&'static str, Vec<&'static Row>)>, Option<&'static Row>) {
         let (q, mode, idx) = self.help_search().map_or(("", self.mode, None), |h| (h.q.text.as_str(), h.mode, h.idx));
@@ -508,6 +530,43 @@ impl App {
                     }
                 }
                 return true;
+            }
+            Key::Left | Key::Right if !chord && !ev.mods.shift && !query => {
+                let mode = self.help_search().map_or(self.mode, |h| h.mode);
+                let (found, _) = self.help_found();
+                let (left_col, right_col) = self.help_column_picks(mode, &found);
+                if !left_col.is_empty() && !right_col.is_empty()
+                    && let Some(h) = self.help_search_mut()
+                {
+                    let next = match ev.key {
+                        Key::Right => match h.idx {
+                            None => Some(right_col[0]),
+                            Some(cur) => {
+                                if let Some(pos) = left_col.iter().position(|&i| i == cur) {
+                                    Some(right_col[pos.min(right_col.len() - 1)])
+                                } else {
+                                    Some(cur)
+                                }
+                            }
+                        },
+                        Key::Left => match h.idx {
+                            None => Some(left_col[0]),
+                            Some(cur) => {
+                                if let Some(pos) = right_col.iter().position(|&i| i == cur) {
+                                    Some(left_col[pos.min(left_col.len() - 1)])
+                                } else {
+                                    Some(cur)
+                                }
+                            }
+                        },
+                        _ => h.idx,
+                    };
+                    h.idx = next;
+                    if let Some(i) = next {
+                        tx.scroll_into_view(row_key(i));
+                    }
+                    return true;
+                }
             }
             Key::Enter if !chord => {
                 if let (_, Some(r)) = self.help_found() {
@@ -614,5 +673,26 @@ mod tests {
         let by_secondary = filter(&km, Mode::Preview, "down");
         assert!(by_secondary.iter().flat_map(|(_, r)| r.iter().map(|r| r.what)).any(|w| w == "Scroll"));
         assert!(filter(&km, Mode::Map, "zzz").is_empty());
+    }
+
+    #[test]
+    fn column_picks_partition_two_column_help() {
+        let km = Overrides::default();
+        let (all_groups, left_n) = groups(Mode::Board);
+        let found = filter(&km, Mode::Board, "");
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        let mut idx = 0usize;
+        for (title, rows) in &found {
+            let gi = all_groups.iter().position(|(t, _)| t == title).unwrap_or(0);
+            for r in rows {
+                if r.runs {
+                    if gi < left_n { left.push(idx); } else { right.push(idx); }
+                    idx += 1;
+                }
+            }
+        }
+        assert!(!left.is_empty() && !right.is_empty(), "Board help splits across two runnable columns");
+        assert_eq!(left.last().unwrap() + 1, right[0], "right column continues directly after left column");
     }
 }

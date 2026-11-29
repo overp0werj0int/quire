@@ -3,13 +3,12 @@
 //! Used by Settings (theme cards, font cards, sync provider cards, choice pills, MCP tool
 //! checkboxes and folder toggles).
 
-use rune::{Color, El, Tx, col, icon, row, text};
+use rune::{Color, El, Tx, col, icon, row};
 
 use super::Control;
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::icons::CHECK;
-use crate::ui::styles;
 use crate::ui::tokens::{radius, size, space};
 
 /// Selectable bordered card (`radius::FIELD`, `role("radio")` inside a `radiogroup`
@@ -70,24 +69,6 @@ pub fn choice_pill(
     } else {
         base.role("checkbox").checked(selected).control(run)
     }
-}
-
-/// Compact `24 pt` (`size::CONTROL_BAR`) ephemeral toggle/filter chip built on [`choice_pill`],
-/// used in Board headers (`Hide done`, `#tag` filters) and inline filter strips. Active chips
-/// render in `p.acc` on `p.soft`; idle chips render in `styles::caption_ink(p)` (`>= 4.5:1`).
-pub fn filter_pill(
-    p: &Pal,
-    key: impl Into<String>,
-    label_text: impl Into<String>,
-    aria_label: impl Into<String>,
-    selected: bool,
-    run: impl Fn(&mut App, &mut Tx) + 'static,
-) -> El {
-    let ink = if selected { p.acc } else { styles::caption_ink(p) };
-    choice_pill(p, key, aria_label, selected, false, run)
-        .h(size::CONTROL_BAR)
-        .px(space::PX_8)
-        .child(text(label_text.into()).font(styles::small()).color(ink))
 }
 
 /// `16 × 16` checkbox box (`radius::INNER`, accent fill + `CHECK` glyph when checked).

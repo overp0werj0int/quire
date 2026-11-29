@@ -4,7 +4,7 @@
 //! Pure, with no `App` or UI. Every move maps a board `Slot` to a `map::Add` and asks
 //! `map::zone` whether the note's Markdown rules allow it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::blocks::{Doc, Kind, Task};
 use crate::map::{self, Add, NodeId, NodeKind, ROOT, Refused, Tree};
@@ -73,6 +73,114 @@ pub enum SlotParent {
     Card(usize),
 }
 
+/// One cross-board horizontal swimlane grouping cards by their primary `#tag` (or untagged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swimlane {
+    /// `Some("ui")` for `#ui`, or `None` for cards without any tag.
+    pub tag: Option<String>,
+}
+
+impl Swimlane {
+    /// Stable element-key suffix (`"tag:ui"` or `"untagged"`).
+    pub fn key(&self) -> String {
+        match &self.tag {
+            Some(t) => format!("tag:{}", t.to_ascii_lowercase()),
+            None => "untagged".to_string(),
+        }
+    }
+
+    /// Display label for this swimlane (`"#ui"` with `#`, or `"Untagged"`).
+    pub fn title(&self) -> String {
+        match &self.tag {
+            Some(t) => format!("#{t}"),
+            None => "Untagged".to_string(),
+        }
+    }
+
+    /// True when top-level `card` belongs to this swimlane.
+    pub fn matches_card(&self, t: &Tree, card: &Card) -> bool {
+        match (&self.tag, card.primary_tag(t)) {
+            (Some(want), Some(got)) => got.eq_ignore_ascii_case(want),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Ephemeral visibility filters applied to board cards and swimlanes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BoardFilters<'a> {
+    pub hide_done: bool,
+    pub tag_filter: Option<&'a str>,
+    pub hidden_tags: Option<&'a HashSet<String>>,
+    pub hide_untagged: bool,
+}
+
+impl BoardFilters<'_> {
+    pub fn has_tag_filtering(self) -> bool {
+        self.tag_filter.is_some()
+            || self.hide_untagged
+            || self.hidden_tags.is_some_and(|set| !set.is_empty())
+    }
+}
+
+/// Replaces, adds, or removes a `#tag` token on a single Markdown task line when dragging a card
+/// between horizontal swimlanes.
+pub fn retag_line(line: &str, old_tag: Option<&str>, new_tag: Option<&str>) -> String {
+    let same = match (old_tag, new_tag) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return line.to_string();
+    }
+    let is_tag_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '/');
+    let find_tag = |s: &str, want: &str| -> Option<(usize, usize)> {
+        let want_low = want.to_ascii_lowercase();
+        let bytes = s.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'#' {
+                let prev_ok = i == 0 || s[..i].chars().next_back().is_some_and(|c| !is_tag_char(c));
+                if prev_ok {
+                    let rest = &s[i + 1..];
+                    let end_rel = rest.find(|c: char| !is_tag_char(c)).unwrap_or(rest.len());
+                    if end_rel > 0 && rest[..end_rel].to_ascii_lowercase() == want_low {
+                        return Some((i, i + 1 + end_rel));
+                    }
+                }
+            }
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    };
+
+    if let Some(old) = old_tag
+        && let Some((a, b)) = find_tag(line, old)
+    {
+        return match new_tag {
+            Some(new) => format!("{}#{new}{}", &line[..a], &line[b..]),
+            None => {
+                let before = &line[..a];
+                let after = &line[b..];
+                if before.ends_with(' ') && (after.is_empty() || after.starts_with(' ')) {
+                    format!("{}{}", &before[..before.len() - 1], after)
+                } else if after.starts_with(' ') {
+                    format!("{before}{}", &after[1..])
+                } else {
+                    format!("{before}{after}")
+                }
+            }
+        };
+    }
+    if let Some(new) = new_tag {
+        let trimmed = line.trim_end();
+        return format!("{trimmed} #{new}");
+    }
+    line.to_string()
+}
+
 /// A drop position on the board: `index` is the insertion index among remaining direct task cards
 /// under `parent` (excluding the held card if it comes from there).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,18 +238,17 @@ impl Card {
         t: &Tree,
         expanded: &HashSet<NodeId>,
         held: Option<usize>,
-        hide_done: bool,
-        tag: Option<&str>,
+        filters: BoardFilters,
         depth: usize,
         out: &mut Vec<(usize, usize)>,
     ) {
-        if Some(self.node) == held || !self.matches_filter(t, hide_done, tag) {
+        if Some(self.node) == held || !self.matches_filters(t, filters) {
             return;
         }
         out.push((self.node, depth));
         if !self.subtasks.is_empty() && expanded.contains(&t.nodes[self.node].id) {
             for sub in &self.subtasks {
-                sub.collect_visible(t, expanded, held, hide_done, tag, depth + 1, out);
+                sub.collect_visible(t, expanded, held, filters, depth + 1, out);
             }
         }
     }
@@ -153,21 +260,22 @@ impl Card {
         }
     }
 
-    /// Collects all `#tag` names appearing in this card's own inline runs (and subtasks).
-    pub fn collect_tags(&self, t: &Tree, seen: &mut HashSet<String>, out: &mut Vec<String>) {
+    /// First `#tag` appearing in this card's own inline runs (or subtasks), used as its primary
+    /// swimlane tag.
+    pub fn primary_tag(&self, t: &Tree) -> Option<String> {
         if let map::Body::Runs(runs) = &t.nodes[self.node].body {
             for r in runs {
                 if let Some(crate::blocks::Link::Tag(tag)) = &r.link {
-                    let key = tag.to_ascii_lowercase();
-                    if seen.insert(key) {
-                        out.push(tag.clone());
-                    }
+                    return Some(tag.clone());
                 }
             }
         }
         for sub in &self.subtasks {
-            sub.collect_tags(t, seen, out);
+            if let Some(tag) = sub.primary_tag(t) {
+                return Some(tag);
+            }
         }
+        None
     }
 
     /// True when this card or any subtask contains `#tag` (case-insensitive).
@@ -180,15 +288,26 @@ impl Card {
         self.subtasks.iter().any(|sub| sub.has_tag(t, tag))
     }
 
-    /// True when this card should remain visible under ephemeral board filters (`hide_done`, `tag`).
-    pub fn matches_filter(&self, t: &Tree, hide_done: bool, tag: Option<&str>) -> bool {
-        if hide_done && task_state(t, self.node) == Some(Task::Done) {
+    /// True when this card should remain visible under ephemeral board filters (`hide_done`,
+    /// solo `tag_filter`, and per-tag visibility toggles `hidden_tags` / `hide_untagged`).
+    pub fn matches_filters(&self, t: &Tree, f: BoardFilters) -> bool {
+        if f.hide_done && task_state(t, self.node) == Some(Task::Done) {
             return false;
         }
-        if let Some(tg) = tag
-            && !self.has_tag(t, tg)
-        {
-            return false;
+        if let Some(tg) = f.tag_filter {
+            return self.has_tag(t, tg);
+        }
+        match self.primary_tag(t) {
+            Some(pt) => {
+                if f.hidden_tags.is_some_and(|set| set.contains(&pt.to_ascii_lowercase())) {
+                    return false;
+                }
+            }
+            None => {
+                if f.hide_untagged {
+                    return false;
+                }
+            }
         }
         true
     }
@@ -203,28 +322,47 @@ impl Column {
     /// Visible cards `(node_idx, depth)` in visual preorder, respecting `expanded` and omitting
     /// `held` (and its subtree).
     pub fn visible_cards(&self, t: &Tree, expanded: &HashSet<NodeId>, held: Option<usize>) -> Vec<(usize, usize)> {
-        self.visible_cards_filtered(t, expanded, held, false, None)
+        self.visible_cards_filtered(t, expanded, held, BoardFilters::default())
     }
 
-    /// Visible cards `(node_idx, depth)` respecting ephemeral `hide_done` and `tag` filters.
+    /// Visible cards `(node_idx, depth)` respecting ephemeral board filters.
     pub fn visible_cards_filtered(
         &self,
         t: &Tree,
         expanded: &HashSet<NodeId>,
         held: Option<usize>,
-        hide_done: bool,
-        tag: Option<&str>,
+        filters: BoardFilters,
     ) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         for card in &self.cards {
-            card.collect_visible(t, expanded, held, hide_done, tag, 0, &mut out);
+            card.collect_visible(t, expanded, held, filters, 0, &mut out);
+        }
+        out
+    }
+
+    /// Visible cards `(node_idx, depth)` ordered by cross-board swimlanes.
+    pub fn visible_cards_in_lanes(
+        &self,
+        t: &Tree,
+        expanded: &HashSet<NodeId>,
+        held: Option<usize>,
+        filters: BoardFilters,
+        lanes: &[Swimlane],
+    ) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        for lane in lanes {
+            for card in &self.cards {
+                if lane.matches_card(t, card) {
+                    card.collect_visible(t, expanded, held, filters, 0, &mut out);
+                }
+            }
         }
         out
     }
 
     /// Top-level cards matching the active ephemeral board filters.
-    pub fn filtered_cards<'a>(&'a self, t: &Tree, hide_done: bool, tag: Option<&str>) -> Vec<&'a Card> {
-        self.cards.iter().filter(|c| c.matches_filter(t, hide_done, tag)).collect()
+    pub fn filtered_cards<'a>(&'a self, t: &Tree, filters: BoardFilters) -> Vec<&'a Card> {
+        self.cards.iter().filter(|c| c.matches_filters(t, filters)).collect()
     }
 
     /// Every task card in this column (including folded subtasks), in note order.
@@ -243,6 +381,71 @@ impl Board {
         !self.columns.is_empty()
     }
 
+    /// Cross-board horizontal swimlanes ordered by `tag_order` (with any remaining visible primary
+    /// tags appended in first-appearance order), followed by an `Untagged` lane when any visible
+    /// card carries no tag.
+    pub fn swimlanes(&self, t: &Tree, filters: BoardFilters, tag_order: &[String]) -> Vec<Swimlane> {
+        let mut present: HashMap<String, String> = HashMap::new();
+        let mut note_order: Vec<String> = Vec::new();
+        let mut has_untagged = false;
+        for col in &self.columns {
+            for card in &col.cards {
+                if !card.matches_filters(t, filters) {
+                    continue;
+                }
+                match card.primary_tag(t) {
+                    Some(tg) => {
+                        let key = tg.to_ascii_lowercase();
+                        if !present.contains_key(&key) {
+                            present.insert(key.clone(), tg);
+                            note_order.push(key);
+                        }
+                    }
+                    None => has_untagged = true,
+                }
+            }
+        }
+        let mut lanes: Vec<Swimlane> = Vec::new();
+        for want in tag_order {
+            if let Some(orig) = present.remove(&want.to_ascii_lowercase()) {
+                lanes.push(Swimlane { tag: Some(orig) });
+            }
+        }
+        for key in note_order {
+            if let Some(orig) = present.remove(&key) {
+                lanes.push(Swimlane { tag: Some(orig) });
+            }
+        }
+        if has_untagged {
+            lanes.push(Swimlane { tag: None });
+        }
+        lanes
+    }
+
+    /// True when any top-level card across all columns has no `#tag`.
+    pub fn has_untagged(&self, t: &Tree) -> bool {
+        self.columns.iter().any(|col| col.cards.iter().any(|c| c.primary_tag(t).is_none()))
+    }
+
+    /// Count of top-level cards whose primary tag matches `tag` (`None` = untagged), respecting
+    /// `hide_done`.
+    pub fn tag_card_count(&self, t: &Tree, tag: Option<&str>, hide_done: bool) -> usize {
+        self.columns
+            .iter()
+            .flat_map(|col| col.cards.iter())
+            .filter(|card| {
+                if hide_done && task_state(t, card.node) == Some(Task::Done) {
+                    return false;
+                }
+                match (tag, card.primary_tag(t)) {
+                    (Some(want), Some(got)) => got.eq_ignore_ascii_case(want),
+                    (None, None) => true,
+                    _ => false,
+                }
+            })
+            .count()
+    }
+
     /// `(done_count, total_count)` of top-level task cards across all columns.
     pub fn stats(&self, t: &Tree) -> (usize, usize) {
         let mut done = 0usize;
@@ -258,13 +461,18 @@ impl Board {
         (done, total)
     }
 
-    /// All unique `#tag` names appearing across board cards in note order (case-insensitive dedup).
-    pub fn tags(&self, t: &Tree) -> Vec<String> {
+    /// All unique primary `#tag` names appearing across top-level board cards in note order
+    /// (case-insensitive dedup). Each primary tag owns one horizontal swimlane.
+    pub fn primary_tags(&self, t: &Tree) -> Vec<String> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for col in &self.columns {
             for card in &col.cards {
-                card.collect_tags(t, &mut seen, &mut out);
+                if let Some(tg) = card.primary_tag(t)
+                    && seen.insert(tg.to_ascii_lowercase())
+                {
+                    out.push(tg);
+                }
             }
         }
         out
@@ -673,5 +881,34 @@ mod tests {
         let s2 = new_task_splice(src, &t, b.columns[2].heading, "- [ ] Shipped").unwrap();
         let out2 = apply(src, &s2);
         assert!(out2.ends_with("## Done\n\n- [ ] Shipped\n"), "empty tail col:\n{out2}");
+    }
+
+    #[test]
+    fn swimlanes_group_by_primary_tag_and_retag_line_updates_tags() {
+        let src = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] Alpha #ui #polish\n- [ ] Plain task\n\n## Doing\n\n- [ ] Beta #ux\n- [ ] Gamma #UI\n";
+        let (_, t) = doc_and_tree(src);
+        let b = build(&t);
+        let lanes = b.swimlanes(&t, BoardFilters::default(), &[]);
+        let labels: Vec<String> = lanes.iter().map(Swimlane::title).collect();
+        assert_eq!(labels, vec!["#ui", "#ux", "Untagged"]);
+        assert!(lanes[0].matches_card(&t, &b.columns[0].cards[0]));
+        assert!(lanes[0].matches_card(&t, &b.columns[1].cards[1]));
+        assert!(lanes[2].matches_card(&t, &b.columns[0].cards[1]));
+
+        // Explicit tag_order pins swimlane order regardless of note appearance order.
+        let ordered = b.swimlanes(&t, BoardFilters::default(), &["ux".into(), "ui".into()]);
+        let ordered_labels: Vec<String> = ordered.iter().map(Swimlane::title).collect();
+        assert_eq!(ordered_labels, vec!["#ux", "#ui", "Untagged"]);
+
+        // Hidden tags omit both cards and swimlanes.
+        let hidden: HashSet<String> = ["ui".to_string()].into_iter().collect();
+        let filt = BoardFilters { hidden_tags: Some(&hidden), ..BoardFilters::default() };
+        let filtered_lanes = b.swimlanes(&t, filt, &["ui".into(), "ux".into()]);
+        let filtered_labels: Vec<String> = filtered_lanes.iter().map(Swimlane::title).collect();
+        assert_eq!(filtered_labels, vec!["#ux", "Untagged"]);
+
+        assert_eq!(retag_line("- [ ] Alpha #ui #polish", Some("ui"), Some("ux")), "- [ ] Alpha #ux #polish");
+        assert_eq!(retag_line("- [ ] Alpha #ui", Some("ui"), None), "- [ ] Alpha");
+        assert_eq!(retag_line("- [ ] Plain task", None, Some("ui")), "- [ ] Plain task #ui");
     }
 }

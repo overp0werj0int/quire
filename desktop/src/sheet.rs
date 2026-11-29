@@ -414,10 +414,10 @@ impl App {
                 .and_then(|id| new_tree.find(id))
                 .or_else(|| {
                     let at = new_tree.at_line(lines.start);
-                    crate::board::is_task(&new_tree, at).then_some(at)
+                    (crate::board::is_task(&new_tree, at) || crate::board::is_heading(&new_tree, at)).then_some(at)
                 });
             if let Some(ni) = next_node
-                && crate::board::is_task(&new_tree, ni)
+                && (crate::board::is_task(&new_tree, ni) || crate::board::is_heading(&new_tree, ni))
             {
                 let next_id = new_tree.nodes[ni].id;
                 self.board_select(next_id);

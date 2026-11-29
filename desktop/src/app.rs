@@ -68,7 +68,28 @@ impl Mode {
 pub enum PalMode {
     Files,
     Commands,
+    Search,
     MoveFolder,
+}
+
+impl PalMode {
+    /// Cycles through the three primary `Ctrl+K` modes (`Commands` ↔ `Search` ↔ `Files`).
+    pub fn cycle(self, dir: i8) -> Self {
+        const ORDER: [PalMode; 3] = [PalMode::Commands, PalMode::Search, PalMode::Files];
+        let Some(pos) = ORDER.iter().position(|&m| m == self) else { return self };
+        let next = if dir >= 0 { (pos + 1) % ORDER.len() } else { (pos + ORDER.len() - 1) % ORDER.len() };
+        ORDER[next]
+    }
+
+    /// Position in the primary 3-mode cycle (`Commands` = 0, `Search` = 1, `Files` = 2).
+    pub fn cycle_index(self) -> Option<usize> {
+        match self {
+            PalMode::Commands => Some(0),
+            PalMode::Search => Some(1),
+            PalMode::Files => Some(2),
+            PalMode::MoveFolder => None,
+        }
+    }
 }
 
 pub struct Palette {
@@ -77,6 +98,12 @@ pub struct Palette {
     pub idx: usize,
     /// Target note path when `mode == PalMode::MoveFolder`.
     pub move_path: Option<String>,
+    /// Slide direction for mode switches (`-1` = left, `1` = right, `0` = initial open).
+    pub slide_dir: i8,
+    /// Monotonic counter incremented on each mode switch so the results pane slides cleanly.
+    pub mode_gen: u64,
+    /// Whether the clickable mode badge dropdown selector is open.
+    pub mode_picker_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2739,7 +2766,18 @@ impl App {
     }
 
     pub fn open_palette(&mut self, mode: PalMode, tx: &mut Tx) {
-        self.open_layer(crate::layer::Layer::Palette(Palette { mode, q: TextEdit::new(""), idx: 0, move_path: None }), tx);
+        self.open_layer(
+            crate::layer::Layer::Palette(Palette {
+                mode,
+                q: TextEdit::new(""),
+                idx: 0,
+                move_path: None,
+                slide_dir: 0,
+                mode_gen: 0,
+                mode_picker_open: false,
+            }),
+            tx,
+        );
         tx.focus("pal-input", false);
     }
 
@@ -2754,6 +2792,9 @@ impl App {
                 q: TextEdit::new(""),
                 idx: 0,
                 move_path: Some(note_path.to_string()),
+                slide_dir: 0,
+                mode_gen: 0,
+                mode_picker_open: false,
             }),
             tx,
         );

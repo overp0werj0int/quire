@@ -1,0 +1,29 @@
+Clicking a #tag inside a Kanban card filters the board for that tag instead of opening sidebar search.
+state: {"mode": "board", "right_open": false}
+events: tap:tag:ui@0.2
+expect: text:board-count:10736194977767075865: '2/3'
+expect: focus: note-keys (no ring)
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

@@ -5,7 +5,10 @@ use rune::{El, Tx, el, row};
 
 use super::V;
 use super::components::{IconButton, IconButtonSize, ToggleKind};
-use super::icons::{CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TYPEWRITER, WIDEN, icon_of};
+use super::icons::{
+    CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, ROWS,
+    SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, icon_of,
+};
 use super::components::{DOTS_W, dots, label};
 use crate::app::{App, Mode};
 use crate::layer::Kind;
@@ -47,6 +50,8 @@ fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::I
 pub(super) fn act(f: fn(&mut App, &mut Tx)) -> impl Fn(&mut App, &mut Tx) + 'static {
     move |s, tx| {
         s.close_layers(tx);
+        s.board.tags_menu_open = false;
+        s.board.tag_drag = None;
         f(s, tx);
     }
 }
@@ -124,110 +129,160 @@ fn bar(v: V) -> El {
         .child(el().w(v.trailing))
 }
 
-/// The bar's buttons for the shown note, into `r`. The buttons both modes have (mode, zen and
-/// outline) hold the bar's right end in that order, so none moves when the mode changes. The
-/// mode's own buttons stand left of them, after a hairline. In zen mode (the floating pill) the
-/// outline toggle is left out, as zen mode hides the outline, and the zen button shows as on.
+/// The bar's buttons for the shown note, split into three sections separated by hairlines:
+/// `[mode-specific tools] | [mode switches] | [global all-mode actions (Find, Help, Zen, Outline)]`.
+/// Keeping mode switches and global actions on the right means none of them moves when the mode
+/// changes. In zen mode (the floating pill) the outline toggle is left out and the zen button
+/// shows as on.
 fn actions(v: V, mut r: El) -> El {
     let p = v.p;
     let s = v.s;
     let zen = v.focus();
     let tip = |name: &str, id: &str| s.keymap.tip(name, id);
-    // In preview, omarky's header chips: find, copy all, the measure and the shortcuts (RD-34).
-    // Each shows as on while its feature is (RD-35).
-    let preview = v.has_doc() && s.mode == Mode::Preview;
-    if preview {
-        if s.active_locked() {
-            r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
-            r = r.child(bar_button_disabled(p, "copy-all", &COPY, "Unlock note to copy"));
-        } else {
-            let find = tip("Find in note", "reader.find");
-            r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
-            let all = tip("Copy the whole note", "reader.copy-all");
-            r = r.child(bar_button(p, "copy-all", &COPY, &all, act(|s, tx| s.copy_all(tx))));
-        }
-        let wide = s.wide();
-        let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };
-        let help = tip(name, "reader.toggle-wide");
-        r = r.child(bar_toggle(p, "wide", glyph, &help, wide, act(|s, _| s.toggle_wide())));
-        let help = tip("Show shortcuts", "reader.help");
-        r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
-    } else if v.has_doc() && s.mode == Mode::Map {
-        // Find, Layout, Fit and Help (MAP-064, MAP-089).
-        if s.active_locked() {
-            r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
-            r = r.child(bar_button_disabled(p, "map-layout", &LAYOUT_RIGHT, "Unlock the note to change its layout"));
-        } else {
-            let find = tip("Find in note", "map.find");
-            r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
-            let lay = s.map_tree().opts.layout;
-            let help = tip("Layout", "map.layout");
-            let layout = bar_toggle(p, "map-layout", icon_of(lay), &help, s.layer_is(Kind::Layouts), act(|s, tx| s.open_layouts(tx)));
-            r = r.child(layout.on_layout_tx(|s: &mut App, [x, _, w, _], _| s.map.layout_button_right = x + w));
-            let help = tip("Fit the map", "map.fit");
-            r = r.child(bar_button(p, "map-fit", &FIT, &help, act(|s, tx| s.map_fit(tx))));
-        }
-        let help = tip("Show shortcuts", "map.help");
-        r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
-    } else if v.has_doc() && s.mode == Mode::Board {
-        if s.active_locked() {
-            r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
-        } else {
-            let find = tip("Find in note", "board.find");
-            r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
-        }
-        let help = tip("Show shortcuts", "board.help");
-        r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
-    } else if v.has_doc() {
-        // Find, the writer's view toggles (WR-79, WR-85, WR-125), and shortcuts help.
-        if s.active_locked() {
-            r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
-        } else {
-            let find = tip("Find in note", "writer.find");
-            r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
-        }
-        let set = s.settings();
-        let name = if set.paragraph_focus { "Turn off paragraph focus" } else { "Turn on paragraph focus" };
-        let help = tip(name, "writer.paragraph-focus");
-        r = r.child(bar_toggle(p, "paragraph-focus", &PARAGRAPH, &help, set.paragraph_focus, act(|s, tx| s.toggle_paragraph_focus(tx))));
-        let name = if set.typewriter_scroll { "Turn off typewriter scrolling" } else { "Turn on typewriter scrolling" };
-        let help = tip(name, "writer.typewriter");
-        r = r.child(bar_toggle(p, "typewriter", &TYPEWRITER, &help, set.typewriter_scroll, act(|s, tx| s.toggle_typewriter(tx))));
-        let help = tip("Use next font", "writer.next-font");
-        r = r.child(bar_button(p, "next-font", &FONT, &help, act(|s, tx| s.next_font(tx))));
-        let help = tip("Show shortcuts", "app.help");
-        r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
+    if !v.has_doc() {
+        return r;
     }
-    if v.has_doc() {
-        r = r.child(super::components::bar_sep(p, "bar-sep", 16.0));
-        // Source, Preview, Map and (for kanban notes) Board, the shown one marked (MAP-064, BRD-029).
-        let mut modes = row().key("modes").gap(4.0).center_y().role("radiogroup").label("Mode");
-        let is_kanban = s.active_is_kanban();
-        for (m, key, glyph, name) in [
-            (Mode::Source, "mode-source", &CODE, "Source"),
-            (Mode::Preview, "mode-preview", &EYE, "Preview"),
-            (Mode::Map, "mode-map", &MAP, "Map"),
-            (Mode::Board, "mode-board", &KANBAN, "Board"),
-        ] {
-            if m == Mode::Board && !is_kanban {
-                continue;
+
+    // 1. Mode-specific buttons (left section).
+    let mut has_mode_tools = false;
+    match s.mode {
+        Mode::Preview => {
+            if s.active_locked() {
+                r = r.child(bar_button_disabled(p, "copy-all", &COPY, "Unlock note to copy"));
+            } else {
+                let all = tip("Copy the whole note", "reader.copy-all");
+                r = r.child(bar_button(p, "copy-all", &COPY, &all, act(|s, tx| s.copy_all(tx))));
             }
-            let on = s.mode == m;
-            let help = if on { name.to_string() } else { tip(crate::commands::show_name(m), crate::commands::mode_action(m)) };
-            modes = modes.child(
-                IconButton::new(p, key, glyph, help)
-                    .size(IconButtonSize::Bar)
-                    .toggle(ToggleKind::Radio(on))
-                    .focus_stop()
-                    .keeps_text_selection()
-                    .on_press(act(crate::commands::show(m))),
-            );
+            let wide = s.wide();
+            let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };
+            let help = tip(name, "reader.toggle-wide");
+            r = r.child(bar_toggle(p, "wide", glyph, &help, wide, act(|s, _| s.toggle_wide())));
+            has_mode_tools = true;
         }
-        r = r.child(modes);
-        let help = tip(crate::commands::zen_name(s), if zen { "app.escape" } else { "app.focus-mode" });
-        r = r.child(bar_toggle(p, "focus", &FOCUS, &help, zen, act(|s, tx| s.toggle_focus(tx))));
+        Mode::Map => {
+            if s.active_locked() {
+                r = r.child(bar_button_disabled(p, "map-layout", &LAYOUT_RIGHT, "Unlock the note to change its layout"));
+            } else {
+                let lay = s.map_tree().opts.layout;
+                let help = tip("Layout", "map.layout");
+                let layout = bar_toggle(p, "map-layout", icon_of(lay), &help, s.layer_is(Kind::Layouts), act(|s, tx| s.open_layouts(tx)));
+                r = r.child(layout.on_layout_tx(|s: &mut App, [x, _, w, _], _| s.map.layout_button_right = x + w));
+                let help = tip("Fit the map", "map.fit");
+                r = r.child(bar_button(p, "map-fit", &FIT, &help, act(|s, tx| s.map_fit(tx))));
+            }
+            has_mode_tools = true;
+        }
+        Mode::Board => {
+            if !s.active_locked() {
+                let (t, model) = s.board_model();
+                let (_, total) = model.stats(&t);
+                if total > 0 {
+                    let filters = s.board_filters();
+                    let hide_tip = if filters.hide_done { "Show done tasks" } else { "Hide done tasks" };
+                    r = r.child(bar_toggle(
+                        p,
+                        "board-filter-done",
+                        &CIRCLE_DASHED,
+                        hide_tip,
+                        filters.hide_done,
+                        act(|s, tx| s.board_toggle_hide_done(tx)),
+                    ));
+                    if !model.primary_tags(&t).is_empty() {
+                        r = r.child(bar_toggle(
+                            p,
+                            "board-swimlanes",
+                            &ROWS,
+                            "Swimlanes by tag",
+                            s.board_swimlanes(),
+                            act(|s, tx| s.board_toggle_swimlanes(tx)),
+                        ));
+                        let tags_active = s.board.tags_menu_open || filters.has_tag_filtering();
+                        let tags_btn = bar_toggle(
+                            p,
+                            "board-tags-btn",
+                            &TAG,
+                            "Filter and order tags",
+                            tags_active,
+                            |s, tx| {
+                                s.close_layers(tx);
+                                s.board_toggle_tags_menu(tx);
+                            },
+                        )
+                        .on_layout_tx(|s: &mut App, rect, tx| s.board_tags_btn_laid_out(rect, tx));
+                        r = r.child(tags_btn);
+                    }
+                    has_mode_tools = true;
+                }
+            }
+        }
+        Mode::Source => {
+            let set = s.settings();
+            let name = if set.paragraph_focus { "Turn off paragraph focus" } else { "Turn on paragraph focus" };
+            let help = tip(name, "writer.paragraph-focus");
+            r = r.child(bar_toggle(p, "paragraph-focus", &PARAGRAPH, &help, set.paragraph_focus, act(|s, tx| s.toggle_paragraph_focus(tx))));
+            let name = if set.typewriter_scroll { "Turn off typewriter scrolling" } else { "Turn on typewriter scrolling" };
+            let help = tip(name, "writer.typewriter");
+            r = r.child(bar_toggle(p, "typewriter", &TYPEWRITER, &help, set.typewriter_scroll, act(|s, tx| s.toggle_typewriter(tx))));
+            let help = tip("Use next font", "writer.next-font");
+            r = r.child(bar_button(p, "next-font", &FONT, &help, act(|s, tx| s.next_font(tx))));
+            has_mode_tools = true;
+        }
     }
-    if !zen && v.has_doc() {
+
+    if has_mode_tools {
+        r = r.child(super::components::bar_sep(p, "bar-sep", 16.0));
+    }
+
+    // 2. Mode switches (middle section: Source, Preview, Map, and Board on kanban notes).
+    let mut modes = row().key("modes").gap(4.0).center_y().role("radiogroup").label("Mode");
+    let is_kanban = s.active_is_kanban();
+    for (m, key, glyph, name) in [
+        (Mode::Source, "mode-source", &CODE, "Source"),
+        (Mode::Preview, "mode-preview", &EYE, "Preview"),
+        (Mode::Map, "mode-map", &MAP, "Map"),
+        (Mode::Board, "mode-board", &KANBAN, "Board"),
+    ] {
+        if m == Mode::Board && !is_kanban {
+            continue;
+        }
+        let on = s.mode == m;
+        let help = if on { name.to_string() } else { tip(crate::commands::show_name(m), crate::commands::mode_action(m)) };
+        modes = modes.child(
+            IconButton::new(p, key, glyph, help)
+                .size(IconButtonSize::Bar)
+                .toggle(ToggleKind::Radio(on))
+                .focus_stop()
+                .keeps_text_selection()
+                .on_press(act(crate::commands::show(m))),
+        );
+    }
+    r = r.child(modes);
+    r = r.child(super::components::bar_sep(p, "bar-sep-global", 16.0));
+
+    // 3. Global all-mode actions (right section: Find, Help, Zen, Outline).
+    if s.active_locked() {
+        r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
+    } else {
+        let find_action = match s.mode {
+            Mode::Preview => "reader.find",
+            Mode::Map => "map.find",
+            Mode::Board => "board.find",
+            Mode::Source => "writer.find",
+        };
+        let find = tip("Find in note", find_action);
+        r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
+    }
+    let help_action = match s.mode {
+        Mode::Preview => "reader.help",
+        Mode::Map => "map.help",
+        Mode::Board => "board.help",
+        Mode::Source => "app.help",
+    };
+    let help = tip("Show shortcuts", help_action);
+    r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
+    let help = tip(crate::commands::zen_name(s), if zen { "app.escape" } else { "app.focus-mode" });
+    r = r.child(bar_toggle(p, "focus", &FOCUS, &help, zen, act(|s, tx| s.toggle_focus(tx))));
+    if !zen {
         let outline_action = match s.mode {
             Mode::Map => "map.toggle-outline",
             Mode::Preview => "reader.toggle-outline",
@@ -239,29 +294,36 @@ fn actions(v: V, mut r: El) -> El {
     r
 }
 
-/// The width of zen mode's pill in the widest mode (Source): ten buttons (`actions`), the rule
-/// between them, their gaps and its padding.
-const PILL_ROOM: f32 = 10.0 * (BUTTON + 4.0) + 1.0 + 8.0;
+/// The width of zen mode's pill in the widest mode (Board on a tagged kanban note): ten buttons
+/// (`actions`), two hairline dividers, their gaps and its padding.
+const PILL_ROOM: f32 = 10.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
 
 /// Zen mode's bar: the word count and how to leave, centred in the band above the text, so
 /// nothing covers it; the window dots and a button to leave show under the pointer.
 fn focus_bar(v: V) -> El {
     let p = v.p;
+    let show_words = !matches!(v.s.mode, crate::app::Mode::Map | crate::app::Mode::Board);
     let wc = v.s.word_count().words;
     let count = format!("{} {}", super::editor::group(wc), if wc == 1 { "word" } else { "words" });
     // The hint stays 16 pt clear of the pill and the dots, which show under the pointer. It is
     // centred on the window when that leaves the pill its room, else centred in the room left
-    // of the pill. A window too narrow even for that shows only the word count. The room is the
-    // wider pill's, the preview's, in both modes, so the hint does not move when the mode does.
+    // of the pill. A window too narrow even for that shows only the word count (or hides the hint
+    // in Map/Board where word count is omitted). The room is the wider pill's, the preview's, in
+    // both modes, so the hint does not move when the mode does.
     // The pill's right margin and the gap before the window's trailing room are 10 and 8.
     let right = PILL_ROOM + 10.0 + 8.0 + v.trailing + 16.0;
     let left = 14.0 + super::components::DOTS_W + 16.0;
-    let full = format!("{count} · Esc to leave zen mode");
+    let full = if show_words {
+        format!("{count} · Esc to leave zen mode")
+    } else {
+        "Esc to leave zen mode".to_string()
+    };
+    let fallback = if show_words { count } else { String::new() };
     let w = rune::text::measure(&full, &[], sans(12.0, 400.0), None).0;
     let (words, left) = if w <= v.vw - 2.0 * right {
         (full, right)
     } else {
-        (if w <= v.vw - left - right { full } else { count }, left)
+        (if w <= v.vw - left - right { full } else { fallback }, left)
     };
     let hint = row()
         .key("focus-hint")

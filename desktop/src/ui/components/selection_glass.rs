@@ -141,6 +141,15 @@ impl<'a> SelectionGlass<'a> {
         [x - dx, y - dy, w + 2.0 * dx, h + 2.0 * dy]
     }
 
+    /// Exact scaled rect of a boxed spatial item under [`SelectionGlass::scale_for`], so the
+    /// glass rim hugs the card's outer edge flush on every card size without double borders.
+    pub fn scaled_rect([x, y, w, h]: [f32; 4], no_zoom: bool) -> ([f32; 4], f32) {
+        let k = Self::scale_for(w, h, no_zoom);
+        let dx = w * (k - 1.0) * 0.5;
+        let dy = h * (k - 1.0) * 0.5;
+        ([x - dx, y - dy, w * k, h * k], k)
+    }
+
     /// Exact container-local `[x, y, w, h]` of item `idx` inside a uniform `cols`-wide grid.
     pub fn grid_item_rect(idx: usize, cols: usize, cell_w: f32, cell_h: f32, gap_x: f32, gap_y: f32) -> [f32; 4] {
         let cols = cols.max(1);

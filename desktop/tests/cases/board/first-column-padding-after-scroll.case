@@ -4,7 +4,7 @@ events: key:Right@0.2 key:Right@0.35 key:Right@0.5 key:Right@0.65 key:Home@0.9
 expect: rect:board-row: [248.0, 87.0, 1480.0, 713.0]
 expect: rect:board-col-host:5290096467913515200: [264.0, 95.0, 280.0, {any}]
 expect: rect:board-head:5290096467913515200: [268.0, 102.52, 272.0, 32.97]
-expect: rect:board-selection: [268.0, 101.0, 272.0, 36.0]
+expect: rect:board-selection: [268.0, 102.52, 272.0, 32.97]
 --- before
 ---
 kanban-plugin: board

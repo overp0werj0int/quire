@@ -1,0 +1,54 @@
+Arrow keys navigate into and across folded columns, Enter previews the whole column's Markdown, and e edits and saves it back to disk returning to Preview.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold-col:10856064137881781609@0.2 tap:board-fold-col:3797247949787526136@0.4 key:Down@0.6 key:Down@0.75 key:Down@0.9 key:Right@1.1 key:Enter@1.3 key:e@1.6 key:Enter@1.8 type:Ship_folded_nav@2.0 key:Enter+cmd@3.0
+expect: text:card-sheet-meta: '3 cards'
+expect: text:card-sheet-keys: 'e edits ⎋ closes'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+--- after
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+- [ ] Ship folded nav

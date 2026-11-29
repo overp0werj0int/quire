@@ -3743,12 +3743,12 @@ mod writer_chrome_tests {
             for _ in 0..60 {
                 rt.frame(DT);
             }
-            ["mode-source", "mode-preview", "mode-map", "focus", "toggle-right"].map(|k| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).expect(k).rect)
+            ["mode-source", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"].map(|k| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).expect(k).rect)
         };
         let source = places(&mut rt);
         rt.update(|s, tx| s.switch_mode(tx));
         let preview = places(&mut rt);
-        assert_eq!(source, preview, "mode, zen and outline sit alike in source and preview");
+        assert_eq!(source, preview, "modes, find, help, zen and outline sit alike in source and preview");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3893,19 +3893,23 @@ mod writer_chrome_tests {
         if !cfg!(target_os = "macos") {
             assert_eq!(left[0], 8.0, "toggle-left sits 8 pt from the left edge: {left:?}");
         }
-        let buttons = ["find", "copy-all", "wide", "help", "mode-source", "mode-preview", "mode-map", "focus", "toggle-right"];
+        let buttons = ["copy-all", "wide", "mode-source", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"];
         let rects: Vec<[f32; 4]> = buttons.iter().map(|k| info(&rt, k).expect(k).rect).collect();
         assert!(info(&rt, "mode-board").is_none(), "non-kanban note hides mode-board");
         let right_edge = rects.last().unwrap()[0] + rects.last().unwrap()[2];
         assert!((root_w - right_edge - 8.0).abs() < 0.5, "toggle-right ends 8 pt from right edge: {right_edge} vs {root_w}");
-        for pair in [(0, 1), (1, 2), (2, 3), (4, 5), (5, 6), (6, 7), (7, 8)] {
+        for pair in [(0, 1), (2, 3), (3, 4), (5, 6), (6, 7), (7, 8)] {
             let gap = rects[pair.1][0] - (rects[pair.0][0] + rects[pair.0][2]);
             assert!((gap - 4.0).abs() < 0.5, "4 pt gap between {} and {}: {gap}", buttons[pair.0], buttons[pair.1]);
         }
         let sep = info(&rt, "bar-sep").expect("bar-sep").rect;
-        let before = sep[0] - (rects[3][0] + rects[3][2]);
-        let after = rects[4][0] - (sep[0] + sep[2]);
-        assert!((before - 4.0).abs() < 0.5 && (after - 4.0).abs() < 0.5, "uniform 4 pt around divider: before={before} after={after}");
+        let before = sep[0] - (rects[1][0] + rects[1][2]);
+        let after = rects[2][0] - (sep[0] + sep[2]);
+        assert!((before - 4.0).abs() < 0.5 && (after - 4.0).abs() < 0.5, "uniform 4 pt around bar-sep: before={before} after={after}");
+        let sep2 = info(&rt, "bar-sep-global").expect("bar-sep-global").rect;
+        let before2 = sep2[0] - (rects[4][0] + rects[4][2]);
+        let after2 = rects[5][0] - (sep2[0] + sep2[2]);
+        assert!((before2 - 4.0).abs() < 0.5 && (after2 - 4.0).abs() < 0.5, "uniform 4 pt around bar-sep-global: before={before2} after={after2}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

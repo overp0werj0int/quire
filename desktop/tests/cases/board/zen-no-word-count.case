@@ -1,0 +1,14 @@
+Zen mode in Board mode hides the word count and shows only the exit hint.
+state: {"mode": "board", "right_open": false}
+events: tap:focus@0.2
+expect: text:focus-hint: 'Esc to leave zen mode'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] One task

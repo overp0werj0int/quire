@@ -409,7 +409,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                 // The field takes its editing keys before the window's: the sheet's go first.
                 .on_input_key(|s: &mut App, ev: &KeyEvent, tx| s.help_key(ev, tx)),
         )
-        .child(hint("\u{2191} \u{2193}", "select"));
+        .child(hint(if cols == 2 { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "select"));
     let card = col().key("help-body").w(w).px(24.0).py(18.0).gap(18.0);
     let mut columns: Vec<El> = (0..cols).map(|i| col().key(format!("help-col-{i}")).w(COL_W.min(w - 48.0)).gap(18.0)).collect();
     let mut n = 0;
