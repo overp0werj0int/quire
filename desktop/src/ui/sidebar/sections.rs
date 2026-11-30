@@ -79,11 +79,21 @@ fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
     let head = label(v, Section::Shelf, "Open", count, folds.then_some(folded));
     let out = col().key("shelf").w_full().min_h(0.0).fill(c.shelf).pt(SHELF_TOP).child(head);
     if folded {
+        let max_rows = (room(v) - vault_min() - SHELF_TOP - LABEL_H - SHELF_END - 1.0)
+            .max(super::parts::TWO_ROWS_H + panel::RING_ROOM);
+        let folded_rows = col()
+            .key("shelf-scroll")
+            .w_full()
+            .max_h(max_rows)
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_fade(super::scroll_fade())
+            .scroll_margin(panel::RING_ROOM)
+            .child(col().w_full().pt(panel::RING_ROOM).pb(SHELF_END).child(shelf::rows(v, true)));
         return out
-            .pb(SHELF_END)
             .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
             .border_layout()
-            .child(col().w_full().pt(panel::RING_ROOM).child(shelf::rows(v, true)));
+            .child(folded_rows);
     }
     let rows = col()
         .key("shelf-scroll")

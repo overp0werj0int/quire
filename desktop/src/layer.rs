@@ -325,7 +325,12 @@ impl App {
         // key visibly acts on it. Rune's modal would focus it without one.
         if let Layer::Drawer(d) = &layer {
             if tx.by_keys() {
-                tx.focus(if *d == Drawer::Sidebar { "sidebar-over" } else { "outline-over" }, true);
+                let target = if *d == Drawer::Sidebar {
+                    if self.note_mode() { self.sidebar_stop() } else { "search".into() }
+                } else {
+                    "outline-over".into()
+                };
+                tx.focus(target, true);
             }
             // When the sidebar drawer opens, scroll an expanded active note into view so deep
             // notes are visible even inside short drawers (520×400, 640×480).

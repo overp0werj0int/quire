@@ -5,12 +5,12 @@
 //! Alt+Up and Alt+Down move the focused one, Delete and Backspace close it. In Folder mode a
 //! tab per open note, in Note mode one per note opened as a file.
 
-use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerButton, Spring, Tx, col, el, icon, row, text};
+use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerButton, Spring, Tx, col, icon, row, text};
 
 use super::super::V;
 use super::super::lists;
 use super::super::styles::nav;
-use super::super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CLOSE, LOCK, WARNING};
+use super::super::icons::{CHEVRON_DOWN, CLOSE, LOCK, WARNING};
 use super::super::components::name_tip;
 use super::{BUTTON_END, ICON};
 use super::parts::{GAP, INNER_RADIUS, INSET, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style, two_rows};
@@ -199,10 +199,13 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
             .child(text(n).key("sections-count").font(small).color(c.faint));
         if on {
             let tip_text = if out { "Collapse outline" } else { "Expand outline" };
+            let turn = if out { 0.0 } else { -std::f32::consts::FRAC_PI_2 };
             sec = sec.child(
-                icon(if out { &CHEVRON_DOWN } else { &CHEVRON_RIGHT }, 10.0)
+                icon(&CHEVRON_DOWN, 10.0)
                     .key(format!("tab-chev:{chev_id}"))
                     .color(c.dim)
+                    .rotate(turn)
+                    .rotate_motion(Spring::new(0.12, 0.0))
                     .label(tip_text)
                     .help(tip_text),
             );
@@ -327,14 +330,28 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
     for (n, h) in heads.iter().enumerate() {
         let on = cur == Some(n);
         let ink = |on: bool| if on { c.accent_text } else { c.faint };
+        let tick_col = |on: bool| if on { v.p.acc } else { Color::TRANSPARENT };
         let mut name = text(h.text.clone()).key(format!("shelf-h:{n}")).font(nav(OUT_TEXT, on)).color(ink(on)).truncate().shrink().min_w(0.0).help_when_truncated(h.text.clone());
+        let mut tick = rune::el()
+            .key(format!("toc-tick:{n}"))
+            .pin(Some(-ENTRY_IN - 1.5), Some(5.0), None, Some(5.0))
+            .w(2.0)
+            .radius(1.0)
+            .fill(tick_col(on))
+            .inert();
         if live {
-            // The ink alone: an entry is never filled (SB-30).
-            let mark = crate::reader::Mark { on: [Color::TRANSPARENT, ink(true)], off: [Color::TRANSPARENT, ink(false)], fill: Live::new(Color::TRANSPARENT), ink: Live::new(ink(on)) };
+            // Both text ink and the 2 pt left tick follow Preview/Writer scroll live with zero view runs.
+            let mark = crate::reader::Mark {
+                on: [tick_col(true), ink(true)],
+                off: [tick_col(false), ink(false)],
+                fill: Live::new(tick_col(on)),
+                ink: Live::new(ink(on)),
+            };
             name = name.live_text_color(&mark.ink);
+            tick = tick.live_fill(&mark.fill);
             map.shelf.marks.push(mark);
         }
-        out = out.child(entry(v, t, n, h, name, on));
+        out = out.child(entry(v, t, n, h, name, tick));
     }
     out
 }
@@ -343,10 +360,10 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
 /// a click scrolls the note to its heading, as the outline panel's rows do, and Enter or Space
 /// does too and gives the note the keyboard (SB-28, SB-83). Left moves the keyboard to its tab
 /// (SB-84). Subtle background hover keeps the live accent ink legible.
-fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, on: bool) -> El {
+fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, tick: El) -> El {
     let c = Roles::panel(v.p);
     let line = h.line;
-    let mut row_el = row()
+    let row_el = row()
         .key(format!("toc:{n}"))
         .h(ENTRY_H)
         .ml(ENTRY_IN)
@@ -355,18 +372,8 @@ fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, on: bool) -> El
         .radius(RADIUS)
         .hover(c.hover)
         .role("listitem")
-        .label(h.text.clone());
-    if on {
-        row_el = row_el.child(
-            el()
-                .key("toc-active-mark")
-                .pin(Some(-ENTRY_IN - 1.5), Some(5.0), None, Some(5.0))
-                .w(2.0)
-                .radius(1.0)
-                .fill(v.p.acc)
-                .inert(),
-        );
-    }
+        .label(h.text.clone())
+        .child(tick);
     let tab = t.key();
     lists::item(row_el, v.p, false, move |s: &mut App, tx| {
         s.jump(line, tx);
@@ -522,6 +529,61 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.drawer(), None, "clicking an outline heading closes the drawer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cycle5_drawer_search_focus_folded_outline_bound_and_collapsed_folder_tick() {
+        let dir = std::env::temp_dir().join(format!("quire-c5-polish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Nested")).unwrap();
+        let mut long_note = String::new();
+        for i in 1..=25 {
+            long_note.push_str(&format!("# Section {i}\n\nParagraph {i}.\n\n"));
+        }
+        std::fs::write(dir.join("Nested/Long.md"), &long_note).unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 520.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Nested/Long.md", None, tx);
+            s.expanded.remove("Nested");
+            s.persist.sidebar.folded = Some(crate::sidebar::Section::Shelf);
+            s.outline_out = s.shelved();
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        // 1. Opening narrow drawer via keyboard lands focus in `search`, NOT `vault-switcher`.
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('b'),
+            mods: rune::Mods { cmd: true, ctrl: true, shift: true, ..rune::Mods::default() },
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let focused = els.iter().find(|e| e.focused && !e.exiting).and_then(|e| e.key.as_deref());
+        assert_eq!(focused, Some("search"), "drawer keyboard open focuses search, not vault-switcher");
+
+        // 2. Folded shelf with 25-heading outline stays bounded so vault label & tree stay visible.
+        let vault_r = els.iter().find(|e| e.key.as_deref() == Some("vault") && !e.exiting).expect("vault visible").rect;
+        assert!(vault_r[3] >= 60.0, "vault stays reachable under folded 25-heading outline: {vault_r:?}");
+
+        // 3. Collapsed folder containing active note displays `folder-active-tick`.
+        assert!(
+            els.iter().any(|e| e.key.as_deref() == Some("folder-active-tick") && !e.exiting),
+            "collapsed folder containing active note shows folder-active-tick"
+        );
+
+        // 4. Outline active tick exists with live fill binding on `toc-tick:0`.
+        let tick0 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:0") && !e.exiting).expect("toc-tick:0");
+        assert!(tick0.fill.a > 0.5, "active heading tick starts visible: {:?}", tick0.fill);
+        let tick1 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:1") && !e.exiting).expect("toc-tick:1");
+        assert!(tick1.fill.a < 0.01, "inactive heading tick starts transparent: {:?}", tick1.fill);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

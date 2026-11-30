@@ -294,7 +294,12 @@ impl App {
             return shown.map_or_else(|| "open-notes".into(), |t| t.key());
         }
         if let Some(r) = self.results() {
-            return r.first().map_or_else(|| "search".into(), |row| row.key());
+            return self
+                .res_focus
+                .clone()
+                .filter(|k| r.rows().any(|row| row.key() == *k))
+                .or_else(|| r.first().map(|row| row.key()))
+                .unwrap_or_else(|| "search".into());
         }
         let folded = self.persist.sidebar.folded;
         if let Some(t) = self.shelved().filter(|_| folded != Some(Section::Shelf)) {

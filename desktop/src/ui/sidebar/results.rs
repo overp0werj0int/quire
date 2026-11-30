@@ -176,7 +176,7 @@ fn note_row(v: V, key: &str, path: &str, (name, marks): (String, Vec<Span>), lin
             .w_full()
             .gap(6.0)
             .center_y()
-            .child(title_text.grow(1.0).shrink().min_w(0.0))
+            .child(title_text.shrink().min_w(0.0))
             .child(super::super::components::count_pill_on(v.p, format!("search-count:{}", path.replace('/', "|")), n, on)),
         None => title_text.w_full(),
     };

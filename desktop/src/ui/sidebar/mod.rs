@@ -70,13 +70,13 @@ fn header(v: V) -> El {
     let p = v.p;
     let c = Roles::panel(p);
     let s = v.s;
-    let (rw, rg, rc) = super::focus_ring(p);
+    let (rw, rg, rc) = super::tokens::FocusRing::Inset.spec(p);
     let mut head = row()
         .key("side-head")
         .w_full()
         .h(super::titlebar::BAR_H)
         .pr(BAR_PAD)
-        .gap(4.0)
+        .gap(6.0)
         .center_y()
         .child(super::titlebar::corner_room().w(super::titlebar::CORNER_W));
     if s.note_mode() {
@@ -290,7 +290,7 @@ fn foot(v: V) -> El {
             } else {
                 "Open sync settings".to_string()
             };
-            let sync_text = if failed { "Sync failed · Retry".to_string() } else { lbl.clone() };
+            let sync_text = if failed { "Retry sync".to_string() } else { lbl.clone() };
             let mut sync = super::focus::stop(row())
                 .key("side-sync")
                 .h(if failed { 24.0 } else { BUTTON })

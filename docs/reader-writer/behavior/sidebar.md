@@ -51,13 +51,13 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 | Row: vault note, folder | 12.5 px mono, about 27 tall, padding 5 and 8, 1 px gap, radius 6 | `styles::nav(12.5, false)` (panel family: iA Writer Quattro S by default, SB-07); 28 pt tall (shared side-panel row height); 8 pt outer inset, 8 pt side padding, 1 pt gap, radius 6 |
 | Folder name | weight 500, text strong | `styles::medium(12.5)` (weight 600, resolving to Bold on Quattro S) |
 | Active note in the vault | weight 600, text strong | `styles::nav(12.5, true)` |
-| Tab | title 12.5 px mono, caption 10.5 px sans, line 1.15, padding 4, about 35 tall | title `styles::nav(12.5, false).lh(14.0)`; caption `styles::sans(10.5, 400).lh(12.0)`; 1 pt gap, 4 pt top and bottom padding, 8 pt side padding, 8 pt outer inset; 35 pt tall |
-| Outline entry | 11.5 px, padding 3, about 22 tall, indent 16 with a guide | `styles::nav(11.5, false)`; 24 tall, the least pointer target (SB-08), 1 pt gap; the guide 16 pt in from the tab's edge (x = 24), the text 12 pt past the guide (x = 37) |
+| Tab | title 12.5 px mono, caption 10.5 px sans, line 1.15, padding 4, about 35 tall | title `styles::nav(12.5, on).lh(14.0)`; caption `styles::sans(10.5, 400).lh(12.0)`; 1 pt gap, 8 pt side padding, 8 pt outer inset; 38 pt tall with 2 pt left accent bar when active |
+| Outline entry | 11.5 px, padding 3, about 22 tall, indent 16 with a guide | `styles::nav(11.5, on)`; 24 tall, the least pointer target (SB-08), 1 pt gap; `Roles::panel(p).guide` 16 pt in from the tab's edge (x = 24), live 2 pt active accent tick, subtle hover fill, text 12 pt past the guide (x = 37) |
 | Section label | 10 px sans, 600, capitals, 0.1 em apart; 10 px chevron; count 10 px, not capitals | Instrument Sans 10/1, 600, capitals, 1 pt tracking, faint; `icons::CHEVRON_DOWN` at 10 in faint with 6 pt gap; count Instrument Sans 10/1, 500 in faint; 8 pt inset and side padding; 24 pt tall for clickable labels (SB-08), 25 pt (10 top, 5 bottom) in search |
 | Icons | 14 px, 1.5 px stroke, round caps | 14 pt; `icons::{FOLDER, FOLDER_OPEN, TAG, TRASH, GEAR, PLUS, SEARCH, CLOSE}` from Phosphor Icons (`ui/icons.rs`); `icons::CHEVRON_DOWN` at 10 pt |
-| Tree indent | 21 px a level; guide 1 px at the parent icon's centre | 21 pt a level from x = 16; 1 pt guide 14 pt in from the parent row's left edge (x = 22 at level 1); `panel::INDENT` (14) stays for the outline panel |
-| Top bar, footer | padding 8; buttons 28 × 28, radius 6; field radius 6; 1 px divider | top bar padding 8; footer 41 pt tall (`FOOTER_H`: 28 pt controls + 6 pt top and bottom padding + 1 pt `Pal::line` divider); buttons 28 × 28, radius 6; field 28 pt tall, radius 6; 4 pt inner corners |
-| Handle | 9 px tall, a line above and below, grip 22 × 2 | the mock's values; lines `Pal::line`, grip in faint, radius 1 |
+| Tree indent | 21 px a level; guide 1 px at the parent icon's centre | 16 pt a level from x = 16 (capped at depth 5, 96 pt); 1 pt `Roles::panel(p).guide` (`guide_active` on active branch) at the parent icon's centre; `panel::INDENT` (14) stays for the outline panel |
+| Top bar, footer | padding 8; buttons 28 × 28, radius 6; field radius 6; 1 px divider | 40 pt header (`side-head`: corner toggle, Vault Switcher, "+"); full-width search bar (`side-top`, 8 pt horizontal/bottom pad); footer 41 pt tall (`FOOTER_H`: 28 pt controls + 6 pt top/bottom pad + 1 pt `Roles::panel(p).hairline`); buttons 28 × 28, radius 6; field 28 pt tall, radius 6; 4 pt inner corners |
+| Handle | 9 px tall, a line above and below, grip 22 × 2 | 16 pt vertical hit-apron; 1 pt `Roles::panel(p).hairline` above and below, `24 × 2` grip pill in faint, subtle hover tint, radius 1 |
 | Key hint (`Enter`) | 10 px sans, 500, 1 px border, radius 4 | `ui/components/kbd.rs` compact: `styles::keys(styles::CAPTION)` (panel family, PAGE-09) in panel dim, raised fill, 1 pt hairline border, 4 px side and 2 px vertical padding, radius 4 |
 
 - **SB-06** [adapted: 0013] [verify: unit, golden] The sidebar's colours are the roles in the first table, in every theme. `Roles::panel` lifts faint, dim and text against the shelf surface and the selected fill as well as today's fills, so faint keeps 4.5:1 on all of them. The accent as text gets the same lift to 4.5:1 (spec: sizes and colours; kept: decision 0008's contrast rule).
@@ -93,8 +93,8 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 - **SB-27** [adapted: 0013] [verify: unit, state] The outline lists the note's H1 headings, one level, in order, as the heading's text. A note with one H1 has a one-line outline. A note with none has no outline, and a click on its active tab does nothing (user; spec: S2).
 - **SB-28** [adapted: 0013] [verify: script] A click on an entry scrolls the note to its heading, as the outline panel's rows do (`App::jump`), in both modes (spec: interactions; kept: RD-47, WR-100's jump).
 - **SB-29** [adapted: 0013] [verify: state] The entry for the section in view is in the accent as text. In preview it is the last H1 at or above the top block and follows scrolling with no view run, as the outline panel does (VER-32). In the writer it is the last H1 at or before the caret. Above the first H1 no entry is marked (spec: S2; kept: RD-47, WR-100).
-- **SB-30** [adapted: 0013] [verify: geometry] Entries are smaller than tab titles, in faint, indented 16 pt under the tab with a 1 pt guide line, and never filled, under the pointer either (spec: S2, sizes).
-- **SB-31** [dropped] [verify: -] An entry has no hover mark. A text that turned from faint to Text under the pointer was proposed, but the hover tint paints over the live accent of the current entry in preview, so that entry lost its mark while the pointer was on it (stage 5, probe).
+- **SB-30** [adapted: 0013] [verify: geometry] Entries are smaller than tab titles, in faint, indented 16 pt under the tab with a 1 pt `Roles::panel(p).guide` line and live 2 pt active accent tick; subtle hover fill preserves live accent ink without washing out the active entry (spec: S2, sizes).
+- **SB-31** [adapted: 0013] [verify: state] Outline entries show a subtle `Roles::panel(p).hover` background tint under the pointer while keeping `live_text_color` accent ink intact during preview scroll.
 - **SB-32** [adapted: 0013] [verify: state] The outline panel on the right is unchanged and still lists H1 to H4 (spec: S2).
 
 ## Handle and split
@@ -144,7 +144,7 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 - **SB-66** [adapted: 0013] [verify: script] Enter in the field opens the filled row. Down in the field moves the keyboard to the first row. Up and Down move between rows. Up from the first row moves the keyboard back to the field (spec: S3; kept: KEY-98's Down and Up).
 - **SB-67** [adapted: 0013] [verify: state] Search never creates a note. There is no "create note" row (spec: S3).
 - **SB-68** [adapted: 0013] [verify: script] The "×" clears the field and leaves the keyboard in it (spec: S3; kept).
-- **SB-69** [adapted: 0013] [verify: state] With no match, the list shows "No matches" in faint and nothing else, and Enter does nothing (kept: today's text).
+- **SB-69** [adapted: 0013] [verify: state] With no match, the list shows a centered empty-search state ("No matches" or "No tags yet") with a "Clear search" button (`empty-clear-search`), and Enter in the field does nothing.
 - **SB-70** [adapted: 0013] [verify: script] [proposed] The results stay after a row is chosen, so several can be opened in turn. The lists come back only when the field is cleared. The other choice was to clear the field on a choice.
 - **SB-71** [adapted: 0013] [verify: script] The results follow the notes: a note saved, renamed, moved, deleted or synced in changes them on the next frame, with no new keystroke (kept: today's search reads the notes each frame).
 - **SB-72** [adapted: 0013] [verify: script] [proposed] A row that has the keyboard and leaves the results hands the keyboard to the field. The other choice was the note.
@@ -198,7 +198,7 @@ layout, or dropped, with why that is safe.
 
 - **SB-103** [dropped] [verify: -] The Files, Search and Tags tabs. Files is the vault section, Search the top field, Tags the footer's button (spec: removed).
 - **SB-104** [dropped] [verify: -] The New note and Settings rows at the foot, with their keys always shown. They are the "+" and the settings button, whose tooltips name the keys (spec: removed).
-- **SB-105** [dropped] [verify: -] The folder's name in bold with its chevron, and the menu a click on it opened. The vault's name is the vault's label, and the menu opens from it on a right-click (SB-110) (spec: removed).
+- **SB-105** [adapted: 0013] [verify: script] The vault switcher (`vault-switcher`) sits in the 40 pt sidebar header beside the corner toggle and opens `MenuOf::Folder` directly below; right-click / `Shift+F10` on the vault section label (SB-110) continues to open the same menu.
 - **SB-106** [dropped] [verify: -] The new folder button. New folder stays in four places: a folder's menu ("New folder here"), the tree's empty space, the vault label's menu and the palette (spec: removed; user).
 - **SB-107** [dropped] [verify: -] The accent wash on the active note's row in the tree. The tab is the one filled row (spec: removed).
 - **SB-108** [dropped] [verify: -] The Settings item of the folder's menu. The settings button and Ctrl+, open Settings.
@@ -225,10 +225,10 @@ layout, or dropped, with why that is safe.
 ## Edge cases
 
 - **SB-125** [adapted: 0013] [verify: geometry] With no note open the shelf, its label and the handle are gone, and the vault takes the full height. "+" makes a note at the root (kept: today's Open list goes with no note; spec: S1).
-- **SB-126** [adapted: 0013] [verify: state] A folder with no notes shows its label with 0 and "No notes yet." in faint. The tags list with no tags shows "No tags yet. Write #something in a note." (kept).
+- **SB-126** [adapted: 0013] [verify: state] A vault with no notes and no folders shows a centered empty-vault state (`side-empty-vault`) with "No notes yet" and a primary "New note" button (`empty-new-note`); if empty folders exist, they stay visible in the tree. The tags list with no tags shows "No tags yet" with "Clear search".
 - **SB-127** [adapted: 0013] [verify: state] Two notes of one name in different folders have two tabs, told apart by their captions, as their results are (spec: S1).
 - **SB-128** [adapted: 0013] [verify: geometry] A long title is cut at its end and keeps its start. A long caption cuts the folder's path at its start and keeps its last part, at most 72 pt, and " · N sections" or " · open" always shows whole. A long tree name is cut at its end (kept: RD-32, `last_part`).
-- **SB-129** [adapted: 0013] [verify: geometry] A deep tree indents 21 pt a level up to depth 5 (121 pt left edge), keeping readable label room in the 248 pt sidebar so deep rows never turn blank. Guide lines stop at the cap so they stay clear of text, names are cut to fit, and the tree never scrolls sideways.
+- **SB-129** [adapted: 0013] [verify: geometry] A deep tree indents 16 pt a level up to depth 5 (96 pt left edge), keeping readable label room in the 248 pt sidebar so deep rows never turn blank. Guide lines stop at the cap so they stay clear of text, names are cut to fit, and the tree never scrolls sideways.
 - **SB-130** [adapted: 0013] [verify: script] The active note deleted, from a menu, the palette, a sync or another app, closes its tab by SB-20's rule (kept: `App::close_tab`).
 - **SB-131** [adapted: 0013] [verify: script] The active note renamed or moved keeps its tab and its place, with the new name and folder. In the tree it shows bold at its new place, with the folders above it open (kept: `App::move_note`, rename).
 - **SB-132** [adapted: 0013] [verify: geometry] [proposed] A window too short for the handle's place moves the handle up as far as SB-36's limits need, and keeps the stored place, so a taller window puts it back. When the window cannot hold both limits, the vault's label stays and its tree scrolls in what is left. The other choice was to fold the vault.

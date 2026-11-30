@@ -77,7 +77,7 @@ fn build_tree(v: V, keyed: bool) -> El {
             .border(1.0, c_roles.hairline)
             .border_layout();
         let empty = col()
-            .key("empty-vault")
+            .key("side-empty-vault")
             .w_full()
             .px(16.0)
             .py(28.0)
@@ -214,9 +214,25 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
     let c = Roles::panel(p);
     let key = row_key("dir", &f.path);
     let target = v.s.dragging.as_ref().is_some_and(|d| d.active && d.target.as_deref() == Some(f.path.as_str()));
+    let holds_active = !open
+        && v.s
+            .active
+            .as_deref()
+            .is_some_and(|a| a.starts_with(&format!("{}/", f.path)));
     let mut r = shade(v, &key).pr(BUTTON_END).gap(4.0).hover_group().role("treeitem").label(f.name().to_string()).expanded(open);
     if target {
         r = r.fill(p.soft).border(1.0, p.acc.alpha(0.45));
+    }
+    if holds_active {
+        r = r.child(
+            el()
+                .key("folder-active-tick")
+                .pin(Some(0.0), Some(8.0), None, Some(8.0))
+                .w(2.0)
+                .radius(1.0)
+                .fill(p.acc.alpha(0.65))
+                .inert(),
+        );
     }
     let (glyph, icon_key) = if open { (&FOLDER_OPEN, "folder-open") } else { (&FOLDER, "folder-shut") };
     let head = row()
