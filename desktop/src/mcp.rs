@@ -480,7 +480,20 @@ fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &str) -> std::io::Re
     h.push_str("\r\n");
     s.write_all(h.as_bytes())?;
     s.write_all(body.as_bytes())?;
-    s.flush()
+    s.flush()?;
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    // Drain unread request bytes until the peer closes (bounded) so rejecting early before reading
+    // the body never triggers a Linux TCP RST (`ECONNRESET`) on the client.
+    let _ = s.set_read_timeout(Some(Duration::from_millis(50)));
+    let mut drain = [0u8; 1024];
+    let mut drained = 0usize;
+    while drained < 64 * 1024 {
+        match s.read(&mut drain) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained += n,
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
