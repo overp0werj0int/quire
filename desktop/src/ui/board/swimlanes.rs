@@ -1,0 +1,275 @@
+use super::*;
+use super::column::{card_tree_el, column_header, held_card_host};
+use super::drag::col_slot_space_el;
+
+pub(super) fn swimlanes_board_row(
+    rc: &RenderCtx,
+    model: &board::Board,
+    lanes: &[Swimlane],
+    folded_cols: &HashSet<NodeId>,
+    held_col: Option<NodeId>,
+    settling_col: Option<NodeId>,
+    col_drag_slot: Option<usize>,
+    col_w: f32,
+    col_gap: f32,
+    outer_pad: f32,
+    top_pad: f32,
+) -> El {
+    let c = &rc.cx.look.c;
+    let t = rc.t;
+    let panel_surf = c.on_page(c.panel);
+
+    let open_cols: Vec<(usize, &Column)> = model
+        .columns
+        .iter()
+        .enumerate()
+        .filter(|(_, col_data)| !folded_cols.contains(&col_data.key_id(t)))
+        .collect();
+    let open_n = open_cols.len();
+    let row_inner_w = if open_n > 0 {
+        open_n as f32 * col_w + (open_n - 1) as f32 * col_gap
+    } else {
+        col_w
+    };
+
+    // 1. Sticky top column headers row matching the exact open-column header grammar.
+    let mut headers_row = row()
+        .key("board-lane-headers")
+        .w(row_inner_w)
+        .gap(col_gap)
+        .pb(space::PX_8)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none());
+    let mut col_slot_placed = false;
+    let mut heading_k = 0usize;
+    for (ci, col_data) in model.columns.iter().enumerate() {
+        let hid = col_data.key_id(t);
+        if folded_cols.contains(&hid) {
+            heading_k += 1;
+            continue;
+        }
+        if held_col == Some(hid) {
+            headers_row = headers_row.child(held_col_host(hid));
+            continue;
+        }
+        if col_drag_slot == Some(heading_k) {
+            headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+            col_slot_placed = true;
+        }
+        heading_k += 1;
+        let col_settling = settling_col == Some(hid);
+        let h_key = head_key(hid);
+        let head_selected = rc.sel == Some(hid) && !col_settling;
+        let visible_cards = col_data.filtered_cards(t, rc.filters);
+        let header = column_header(rc, col_data, &h_key, head_selected, hid, visible_cards.len());
+        let bounds_marker = el()
+            .key(if col_settling { format!("board-col-seat:{hid}") } else { col_key(hid) })
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .inert()
+            .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(hid, r, tx));
+        let mut head_box = col()
+            .key(if col_settling { format!("board-col-seat-host:{hid}") } else { format!("board-col-host:{hid}") })
+            .w(col_w)
+            .py(COL_PAD)
+            .radius(radius::COLUMN)
+            .fill(panel_surf)
+            .child(bounds_marker)
+            .child(el().w_full().px(space::PX_4).child(header));
+        if col_settling {
+            head_box = head_box.opacity(0.0);
+        }
+        headers_row = headers_row.child(head_box);
+        let _ = ci;
+    }
+    if col_drag_slot.is_some() && !col_slot_placed {
+        headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+    }
+
+    // 2. Vertically scrollable cross-board swimlanes stack with left-sticky standard tag chips.
+    let chip_size = page::r(rc.cx.look.b * 0.86);
+    let chip_h = page::r(chip_size * 1.5);
+    let lane_font = rc.cx.look.mono_at(chip_size, 1.3);
+
+    let mut lanes_stack = col()
+        .key("board-lanes-stack")
+        .w(row_inner_w)
+        .gap(space::PX_16)
+        .pt(space::PX_6)
+        .pb(outer_pad)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .on_layout_tx(|s: &mut App, r, tx| s.board_col_content_laid_out(LANES_SCROLL_ID, r[3], tx));
+
+    for lane in lanes {
+        let lane_key = lane.key();
+        let lane_title = lane.title();
+        let lane_total: usize = open_cols
+            .iter()
+            .map(|(_, col_data)| {
+                col_data
+                    .cards
+                    .iter()
+                    .filter(|card| lane.matches_card(t, card) && card.matches_filters(t, rc.filters))
+                    .count()
+            })
+            .sum();
+
+        let lane_badge = tag_chip(
+            rc.cx.look,
+            lane_title,
+            if lane.tag.is_some() { c.accent } else { c.readable_dim() },
+            None,
+        )
+        .key(format!("board-lane-title:{lane_key}"));
+
+        // Full-width horizontal hairline with the standard tag chip + `·` + count pinned on the
+        // left edge and held in view with `sticky_left(0.0)` during horizontal scrolling (`pl`
+        // masks the outer-pad margin on the left so no hairline stub peeks past the chip).
+        let lane_head = el()
+            .key(format!("board-lane-head:{lane_key}"))
+            .w_full()
+            .pb(space::PX_8)
+            .child(
+                row()
+                    .w_full()
+                    .h(chip_h)
+                    .center_y()
+                    .child(el().w_full().h(1.0).fill(c.hairline)),
+            )
+            .child(
+                row()
+                    .key(format!("board-lane-label:{lane_key}"))
+                    .pin(Some(-outer_pad), Some(0.0), None, None)
+                    .h(chip_h)
+                    .pl(outer_pad)
+                    .pr(space::PX_10)
+                    .gap(space::PX_6)
+                    .center_y()
+                    .fill(c.bg)
+                    .sticky_left(0.0)
+                    .paint_order(2)
+                    .child(lane_badge)
+                    .child(text("·").font(lane_font).color(c.faint))
+                    .child(
+                        text(lane_total.to_string())
+                            .key(format!("board-lane-count:{lane_key}"))
+                            .font(lane_font)
+                            .color(c.faint),
+                    ),
+            );
+
+        let mut lane_row = row()
+            .key(format!("board-lane-row:{lane_key}"))
+            .w_full()
+            .gap(col_gap)
+            .items_stretch();
+
+        for &(ci, col_data) in &open_cols {
+            let hid = col_data.key_id(t);
+            if held_col == Some(hid) {
+                continue;
+            }
+            let col_branch = t.nodes[col_data.heading].branch;
+            let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci))
+                && rc.target_lane.as_ref().is_some_and(|tl| tl == &lane.tag);
+
+            let mut cell = col()
+                .key(format!("board-lane-cell:{hid}:{lane_key}"))
+                .w(col_w)
+                .min_h(56.0)
+                .py(COL_PAD)
+                .px(space::PX_4)
+                .gap(CARD_GAP)
+                .radius(radius::COLUMN)
+                .fill(panel_surf)
+                .motion(rc.glide_spring())
+                .child_exit(Transition::none())
+                .on_layout_tx({
+                    let lt = lane.tag.clone();
+                    move |s: &mut App, r, tx| s.board_lane_cell_laid_out(ci, lt.clone(), r, tx)
+                });
+
+            for card in &col_data.cards {
+                if !lane.matches_card(t, card) {
+                    continue;
+                }
+                let cid = t.nodes[card.node].id;
+                if rc.held_card == Some(cid) {
+                    cell = cell.child(held_card_host(cid));
+                    continue;
+                }
+                if card.matches_filters(t, rc.filters) {
+                    cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch, 0));
+                }
+            }
+
+            if is_drop {
+                cell = cell.child(
+                    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .radius(radius::COLUMN)
+                        .fill(c.accent.alpha(0.06))
+                        .border(1.5, c.accent.alpha(0.75))
+                        .border_dash(6.0, 4.0)
+                        .inert(),
+                );
+            }
+
+            lane_row = lane_row.child(cell);
+        }
+
+        let lane_section = col()
+            .key(format!("board-lane:{lane_key}"))
+            .w_full()
+            .child(lane_head)
+            .child(lane_row);
+        lanes_stack = lanes_stack.child(lane_section);
+    }
+
+    // Cap swimlane viewport height to `board-scroll` (above `board-folded-dock`), matching
+    // `column_el`, so swimlanes scroll vertically without ever covering folded columns.
+    let view_h = {
+        let l = rc.v.s.board.layout.borrow();
+        if l.scroll_view[3] > 0.0 {
+            l.scroll_view[3]
+        } else if l.view[3] > 0.0 {
+            l.view[3]
+        } else {
+            rc.v.vh
+        }
+    };
+    let row_h = view_h.max(160.0);
+    let head_row_h = 32.0 + 2.0 * COL_PAD + space::PX_8;
+    let lanes_max_h = (row_h - top_pad - head_row_h).max(100.0);
+
+    let faded_lanes = faded_h("board-lanes", c.bg, COL_FADE, lanes_stack);
+    let lanes_scroll = bind_col_scroll(
+        col()
+            .key("board-lanes-scroll")
+            .w(row_inner_w)
+            .grow(1.0)
+            .shrink()
+            .min_h(0.0)
+            .max_h(lanes_max_h)
+            .scroll(ScrollSpec::default())
+            .scroll_margin(COL_FADE),
+        rc,
+        LANES_SCROLL_ID,
+    )
+    .on_layout_tx(|s: &mut App, r, tx| s.board_col_view_laid_out(LANES_SCROLL_ID, r, tx))
+    .child(faded_lanes);
+
+    col()
+        .key("board-row")
+        .items_start()
+        .pt(top_pad)
+        .px(outer_pad)
+        .h(row_h)
+        .max_h(row_h)
+        .clip_soft(0.0)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx))
+        .child(headers_row)
+        .child(lanes_scroll)
+}
+

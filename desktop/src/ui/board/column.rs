@@ -1,0 +1,679 @@
+use super::*;
+use super::drag::slot_space_el;
+
+/// One heading column: header row + scrollable task card stack capped to the board height.
+pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: f32, col_settling: bool) -> El {
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let t = rc.t;
+    let key_id = col_data.key_id(t);
+    let col_branch = t.nodes[col_data.heading].branch;
+    let c_key = if col_settling { format!("board-col-seat:{key_id}") } else { col_key(key_id) };
+    let h_key = head_key(key_id);
+    let head_selected = rc.sel == Some(key_id) && !col_settling;
+
+    let visible_cards = col_data.filtered_cards(t, rc.filters);
+    let header = column_header(rc, col_data, &h_key, head_selected, key_id, visible_cards.len());
+
+    let mut cards_stack = col()
+        .key(format!("board-cards:{key_id}"))
+        .w_full()
+        .gap(CARD_GAP)
+        .pt(space::PX_6)
+        .pb(space::PX_4)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_col_content_laid_out(key_id, r[3], tx));
+
+    let col_slot = rc.slot.filter(|sl| sl.parent == SlotParent::Column(ci)).map(|sl| sl.index);
+    let mut slot_placed = false;
+    let mut rest_k = 0usize;
+    let mut rendered_cards = 0usize;
+    for card in &col_data.cards {
+        let cid = t.nodes[card.node].id;
+        if rc.held_card == Some(cid) {
+            cards_stack = cards_stack.child(held_card_host(cid));
+            continue;
+        }
+        if col_slot == Some(rest_k) {
+            cards_stack = cards_stack.child(slot_space_el(rc, true));
+            slot_placed = true;
+        }
+        if card.matches_filters(t, rc.filters) {
+            cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch, 0));
+            rendered_cards += 1;
+        }
+        rest_k += 1;
+    }
+    if col_slot.is_some() && !slot_placed {
+        cards_stack = cards_stack.child(slot_space_el(rc, true));
+    }
+    if rendered_cards == 0 && col_slot.is_none() {
+        let empty_msg = if col_data.cards.is_empty() {
+            "No tasks"
+        } else if rc.filters.hide_done && !rc.filters.has_tag_filtering() {
+            "All done"
+        } else {
+            "No matching tasks"
+        };
+        cards_stack = cards_stack.child(
+            el().key(format!("board-col-empty:{key_id}"))
+                .w_full()
+                .px(space::PX_4)
+                .inert()
+                .child(
+                    row()
+                        .w_full()
+                        .h(52.0)
+                        .center()
+                        .radius(radius::FIELD)
+                        .border(1.0, c.hairline.alpha(0.65))
+                        .border_dash(4.0, 4.0)
+                        .child(text(empty_msg).font(styles::small()).color(c.faint)),
+                ),
+        );
+    }
+
+    let faded_cards = faded_h(&format!("board-col-{key_id}"), c.on_page(c.panel), COL_FADE, cards_stack);
+    let cards_scroll = bind_col_scroll(
+        col()
+            .key(format!("board-col-scroll:{key_id}"))
+            .w_full()
+            .shrink()
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .scroll_margin(COL_FADE),
+        rc,
+        key_id,
+    )
+    .on_layout_tx(move |s: &mut App, r, tx| s.board_col_view_laid_out(key_id, r, tx))
+    .child(faded_cards);
+
+    // Column is as tall as its cards and never taller than the scroll viewport area (BRD-008).
+    let outer_pad = page::r(b * 16.0 / 14.0);
+    let view_h = {
+        let l = rc.v.s.board.layout.borrow();
+        if l.scroll_view[3] > 0.0 { l.scroll_view[3] } else { l.view[3] }
+    };
+    let avail_h = (view_h - top_pad - outer_pad).max(160.0);
+
+    let bounds_marker = el()
+        .key(c_key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert()
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(key_id, r, tx));
+
+    let host_key = if col_settling {
+        format!("board-col-seat-host:{key_id}")
+    } else {
+        format!("board-col-host:{key_id}")
+    };
+    let mut column = col()
+        .key(host_key)
+        .w(col_w)
+        .max_h(avail_h)
+        .py(COL_PAD)
+        .px(space::PX_4)
+        .radius(radius::COLUMN)
+        .fill(c.panel)
+        .child(bounds_marker)
+        .child(el().w_full().px(space::PX_4).child(header))
+        .child(cards_scroll);
+
+    if col_settling {
+        column = column.opacity(0.0);
+    }
+    column
+}
+
+/// Compact folded column docked below the open columns: follows the exact same borderless tonal
+/// surface, width, radius, padding, 32 pt header, and hover `mini_bar` conventions as unfolded
+/// columns, with plain centered hidden-card count text directly over the column background.
+pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32) -> El {
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let t = rc.t;
+    let n = &t.nodes[col_data.heading];
+    let id = n.id;
+    let hover_anim = rc.hover_anim();
+    let selected = rc.sel == Some(id);
+    let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
+    let panel_surf = c.on_page(c.panel);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), panel_surf, 4.5);
+    let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci));
+    let visible_n = col_data.filtered_cards(t, rc.filters).len();
+    let hidden_n = col_data.cards.len();
+    let count_text = if visible_n == hidden_n {
+        hidden_n.to_string()
+    } else {
+        format!("{visible_n}/{hidden_n}")
+    };
+
+    let count_el = text(count_text)
+        .key(format!("board-folded-count:{id}"))
+        .font(st)
+        .color(bar_col);
+    let bar = el().key(format!("board-folded-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let mut rich = ui_map::label(rc.cx, n, st, c.strong);
+    if let Some(f) = rc.find {
+        rich.marks = find_marks(c, &rich.text, f, col_data.heading);
+    }
+    let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
+
+    let can_add = rc.v.s.board_editable() && !rc.holding;
+    let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_open_column(id, true, tx));
+    let unfold_btn = mini_button(rc.v.p, &format!("board-unfold-col:{id}"), &icons::CHEVRON_UP, "Unfold column", None)
+        .disabled(rc.holding)
+        .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
+    let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
+    let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
+        .child(edit_btn)
+        .child(unfold_btn)
+        .child(add_btn);
+    let actions_wrap = el()
+        .key(format!("board-add-wrap:{id}"))
+        .pin(None, Some(space::PX_2), Some(space::PX_2), None)
+        .child(el().group_opacity(0.0, 1.0).child(actions));
+
+    let mut head = row()
+        .key(format!("board-folded-head:{id}"))
+        .w_full()
+        .h(32.0)
+        .px(space::PX_4)
+        .gap(space::PX_8)
+        .center_y()
+        .radius(radius::CONTROL)
+        .child(count_el)
+        .child(bar)
+        .child(title)
+        .child(actions_wrap);
+    if !rc.holding {
+        head = head.hover_group().hover_motion(hover_anim, hover_anim);
+    }
+
+    let cards_label = if hidden_n == 1 {
+        "1 card".to_string()
+    } else {
+        format!("{hidden_n} cards")
+    };
+    let center_msg = if is_drop {
+        "Drop to add".to_string()
+    } else {
+        cards_label.clone()
+    };
+    let center_box = row()
+        .key(format!("board-folded-summary:{id}"))
+        .w_full()
+        .h(28.0)
+        .center()
+        .child(
+            text(center_msg)
+                .font(styles::small())
+                .color(if is_drop { c.accent } else { c.readable_dim() }),
+        );
+
+    let drop_ring = is_drop.then(|| {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(radius::COLUMN)
+            .fill(c.accent.alpha(0.06))
+            .border(1.5, c.accent.alpha(0.75))
+            .border_dash(6.0, 4.0)
+            .inert()
+    });
+
+    let mut tile = col()
+        .key(format!("board-folded-col:{id}"))
+        .w(col_w)
+        .py(COL_PAD)
+        .gap(space::PX_6)
+        .radius(radius::COLUMN)
+        .fill(panel_surf)
+        .hover_motion(hover_anim, hover_anim)
+        .cursor(rune::Cursor::Pointer)
+        .focus_selected(selected)
+        .role("button")
+        .label(format!("{}, {}", n.label, cards_label))
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_folded_col_laid_out(id, r, tx))
+        .on_press_tx(move |s: &mut App, tx| s.board_click_folded(id, false, tx))
+        .on_double_press_tx(move |s: &mut App, tx| s.board_click_folded(id, true, tx))
+        .child(el().w_full().px(space::PX_4).child(head))
+        .child(el().w_full().px(space::PX_4).child(center_box))
+        .children(drop_ring);
+
+    if !rc.holding && !selected && !is_drop {
+        tile = tile.hover(c.hover);
+    }
+    if selected && !rc.holding {
+        let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
+        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
+        tile = SelectionGlass::lift(tile.scale(grow).paint_order(10), rc.v.p, true);
+    }
+    tile
+}
+
+/// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted.
+pub(super) fn held_card_host(cid: NodeId) -> El {
+    el().key(format!("board-card-host:{cid}"))
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(0.0, 0.0)
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
+}
+
+/// Renders a task card and, when it has subtasks, a persistent disclosure container underneath it
+/// so toggling fold/unfold never remounts (flickers) the parent card and sub-cards smoothly slide
+/// out from under the parent card's bottom edge.
+pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, depth: usize) -> El {
+    let t = rc.t;
+    let id = t.nodes[card.node].id;
+    let selected = rc.sel == Some(id);
+    let settling = rc.settling_card == Some(id);
+    let has_subs = !card.subtasks.is_empty();
+    let is_expanded = has_subs && rc.expanded.contains(&id);
+    let card_ui = card_el(rc, card, col_id, col_branch, selected, settling, is_expanded, depth);
+
+    if !has_subs {
+        return card_ui;
+    }
+
+    let sub_t = rc.sub_transition();
+    let sub_wrap = (is_expanded && !settling).then(|| {
+        let c = &rc.cx.look.c;
+        let rail_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.panel), 3.1);
+        let sub_slot = rc.slot.filter(|sl| sl.parent == SlotParent::Card(card.node)).map(|sl| sl.index);
+        let mut sub_stack = col()
+            .key(format!("board-subs-stack:{id}"))
+            .w_full()
+            .gap(CARD_GAP)
+            .motion(rc.glide_spring())
+            .child_exit(Transition::none());
+
+        let mut slot_placed = false;
+        let mut rest_k = 0usize;
+        for sub in &card.subtasks {
+            let sid = t.nodes[sub.node].id;
+            if rc.held_card == Some(sid) {
+                sub_stack = sub_stack.child(held_card_host(sid));
+                continue;
+            }
+            if sub_slot == Some(rest_k) {
+                sub_stack = sub_stack.child(slot_space_el(rc, false));
+                slot_placed = true;
+            }
+            sub_stack = sub_stack.child(card_tree_el(rc, sub, col_id, col_branch, depth + 1));
+            rest_k += 1;
+        }
+        if sub_slot.is_some() && !slot_placed {
+            sub_stack = sub_stack.child(slot_space_el(rc, false));
+        }
+
+        let rail_x = if depth == 0 { space::PX_4 + space::PX_4 } else { space::PX_4 };
+        let rail = el()
+            .pin(Some(rail_x), Some(space::PX_6), None, Some(space::PX_4))
+            .w(space::PX_2)
+            .radius(1.0)
+            .fill(rail_col.alpha(0.45))
+            .inert();
+
+        let pl = if depth == 0 { space::PX_12 + space::PX_4 } else { space::PX_12 };
+        let pr = if depth == 0 { space::PX_4 } else { 0.0 };
+        el().key(format!("board-subs:{id}"))
+            .w_full()
+            .pl(pl)
+            .pr(pr)
+            .pt(space::PX_6)
+            .transition(sub_t)
+            .on_layout_tx(move |s: &mut App, r, tx| s.board_sub_list_laid_out(id, r, tx))
+            .child(rail)
+            .child(sub_stack)
+    });
+
+    let clip_box = el()
+        .key(format!("board-subs-clip:{id}"))
+        .w_full()
+        .clip_soft(0.0)
+        .motion(rc.glide_spring())
+        .child_exit(sub_t)
+        .children(sub_wrap);
+
+    col()
+        .key(format!("board-card-group:{id}"))
+        .w_full()
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .child(card_ui.paint_order(if selected { 10 } else { 5 }))
+        .child(clip_box)
+}
+
+
+/// Column header row (BRD-009, BRD-021): bold card count in the column bar's colour, 3 × 14 px
+/// branch colour bar, bold `B` title truncated with ellipsis, and hover-revealed right-corner `+`
+/// add button at full `Zone::Page` rest contrast.
+pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool, key_id: u64, visible_count: usize) -> El {
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let t = rc.t;
+    let n = &t.nodes[col_data.heading];
+    let id = n.id;
+    let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), c.on_page(c.panel), 4.5);
+    let count_text = if visible_count == col_data.cards.len() {
+        visible_count.to_string()
+    } else {
+        format!("{visible_count}/{}", col_data.cards.len())
+    };
+    let count_el = text(count_text)
+        .key(format!("board-count:{id}"))
+        .font(st)
+        .color(bar_col);
+    let bar = el().key(format!("board-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let mut rich = ui_map::label(rc.cx, n, st, c.strong);
+    if let Some(f) = rc.find {
+        rich.marks = find_marks(c, &rich.text, f, col_data.heading);
+    }
+    let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
+    let hover_anim = rc.hover_anim();
+    let can_add = rc.v.s.board_editable() && !rc.holding;
+    let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_open_column(id, true, tx));
+    let fold_btn = mini_button(rc.v.p, &format!("board-fold-col:{id}"), &icons::CHEVRON_DOWN, "Fold column", None)
+        .disabled(rc.holding)
+        .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
+    let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
+        .disabled(!can_add)
+        .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
+    let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
+        .child(edit_btn)
+        .child(fold_btn)
+        .child(add_btn);
+    let add_wrap = el()
+        .key(format!("board-add-wrap:{id}"))
+        .pin(None, Some(space::PX_2), Some(space::PX_2), None)
+        .child(el().group_opacity(0.0, 1.0).child(actions));
+
+    let mut head_row = row()
+        .key(h_key)
+        .w_full()
+        .h(32.0)
+        .px(space::PX_4)
+        .gap(space::PX_8)
+        .center_y()
+        .radius(radius::CONTROL)
+        .focus_selected(selected)
+        .role("button")
+        .label(n.label.clone())
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(key_id, r, tx))
+        .child(count_el)
+        .child(bar)
+        .child(title)
+        .child(add_wrap);
+
+    if !rc.holding {
+        head_row = head_row.hover_group().hover_motion(hover_anim, hover_anim);
+        if !selected {
+            head_row = head_row.hover(c.hover);
+        }
+    }
+    if selected && !rc.holding {
+        let sz = rc.v.s.board.layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
+        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
+        head_row = SelectionGlass::lift(
+            head_row.fill(c.on_page(c.panel)).scale(grow).paint_order(10),
+            rc.v.p,
+            true,
+        );
+    }
+    el().key(format!("board-head-host:{id}"))
+        .w_full()
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut App, tx| s.board_click(id, true, false, tx))
+        .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, true, true, tx))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
+        .child(head_row)
+}
+
+/// One task card on the board (top-level or nested sub-card). Keyed by `NodeId`.
+fn card_el(rc: &RenderCtx, card_data: &Card, col_id: u64, col_branch: usize, selected: bool, settling: bool, is_expanded: bool, depth: usize) -> El {
+    let c = &rc.cx.look.c;
+    let n = &rc.t.nodes[card_data.node];
+    let id = n.id;
+    let key = if settling { format!("board-card-seat:{id}") } else { card_key(id) };
+    let hover_anim = rc.hover_anim();
+    let checked = board::task_state(rc.t, card_data.node) == Some(Task::Done);
+    let top_level = depth == 0;
+
+    let body = card_body(rc, card_data, col_branch, is_expanded, true, depth);
+    let glass_selected = selected && !rc.holding && !settling;
+    let mut card = el()
+        .key(key)
+        .w_full()
+        .py(CARD_PY)
+        .px(CARD_PX)
+        .radius(radius::FIELD)
+        .fill(c.on_page(c.card))
+        .border(1.0, if glass_selected { rune::Color::TRANSPARENT } else { c.hairline })
+        .border_layout()
+        .role("listitem")
+        .label(n.label.clone())
+        .focus_selected(selected && !settling)
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx))
+        .child(body);
+
+    if settling {
+        card = card.opacity(0.0);
+    } else {
+        if !rc.holding {
+            card = card.hover_group().hover_motion(hover_anim, hover_anim);
+            if !selected {
+                card = card.hover(c.hover);
+            }
+            if rc.v.s.board_editable() {
+                let toggle_tip = if checked { "Mark not done" } else { "Mark done" };
+                let toggle_ic = if checked { &icons::RESET } else { &icons::CHECK };
+                let actions = mini_bar(rc.v.p, &format!("board-card-actions:{id}"))
+                    .child(
+                        mini_button(rc.v.p, &format!("board-card-toggle:{id}"), toggle_ic, toggle_tip, None)
+                            .on_press_tx(move |s: &mut App, tx| s.board_toggle_task(id, tx)),
+                    )
+                    .child(
+                        mini_button(rc.v.p, &format!("board-card-edit:{id}"), &icons::PENCIL, "Edit card", None)
+                            .on_press_tx(move |s: &mut App, tx| s.board_open_card(id, true, tx)),
+                    );
+                card = card.child(
+                    el().pin(None, Some(space::PX_4), Some(space::PX_4), None)
+                        .group_opacity(0.0, 1.0)
+                        .paint_order(12)
+                        .child(actions),
+                );
+            }
+        }
+        if selected && !rc.holding {
+            let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
+            let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
+            card = SelectionGlass::lift(
+                card.scale(grow).paint_order(10),
+                rc.v.p,
+                true,
+            );
+        }
+    }
+
+    let host_key = if settling {
+        format!("board-card-seat-host:{id}")
+    } else {
+        format!("board-card-host:{id}")
+    };
+    let mut host = el()
+        .key(host_key)
+        .w_full()
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
+        .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, false, true, tx))
+        .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
+        .child(card);
+    if top_level {
+        host = host.px(space::PX_4);
+    }
+    host
+}
+
+/// Renders a task card's inner content: inline-run label in the note's chosen font at
+/// `round(B × 0.94)` (dimmed with strikethrough when done; capped to 3 lines with a soft bottom
+/// fade, switching to a temporary in-card scroll viewport when Find matches text in an overflowing
+/// card), plus the folding handle, colored subtask progress dots (or `done/total` past 5), and
+/// subtle details mark.
+pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool, depth: usize) -> El {
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let t = rc.t;
+    let i = card_data.node;
+    let n = &t.nodes[i];
+    let id = n.id;
+    let hover_anim = rc.hover_anim();
+    let card_surf = c.on_page(c.card);
+
+    let st = card_text_style(b, rc.cx.look.family);
+    let checked = board::task_state(t, i) == Some(Task::Done);
+    let ink = if checked { c.dim } else { c.text };
+    let mut rich = ui_map::label(rc.cx, n, st, ink);
+    if let Some(f) = rc.find {
+        rich.marks = find_marks(c, &rich.text, f, i);
+    }
+    let text_len = rich.text.len();
+    let inner_w = (rc.card_inner_w - depth as f32 * space::PX_12).max(60.0);
+    let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
+    let full_h = if rich.text.is_empty() {
+        st.line_height
+    } else {
+        rune::text::measure_with(&rich.text, &rich.spans, st, Some(inner_w), anywhere).1.max(st.line_height)
+    };
+    let max_label_h = (st.line_height * CARD_MAX_LINES).ceil();
+    let overflows = full_h > max_label_h + 1.0;
+    let has_find_hit = !rich.marks.is_empty();
+
+    // When this overflowing card holds the current Find match, precompute the exact y-offset so
+    // the temporary 3-line search viewport scrolls right to the matched line.
+    let cur_scroll_target = if overflows && has_find_hit && interactive
+        && let Some(f) = rc.find
+        && let Some(cur) = f.cur.filter(|h| h.node == i && h.pid.is_none())
+        && let Some(r) = crate::md::find_in(&rich.text, f.q).get(cur.k)
+    {
+        let end = r.end.min(rich.text.len());
+        let pre_spans: Vec<rune::Span> = rich
+            .spans
+            .iter()
+            .filter_map(|sp| {
+                let s = sp.start as usize;
+                let e = (sp.end as usize).min(end);
+                (s < e).then(|| rune::Span { start: s as u32, end: e as u32, ..*sp })
+            })
+            .collect();
+        let pre_h = if end == 0 {
+            st.line_height
+        } else {
+            rune::text::measure_with(&rich.text[..end], &pre_spans, st, Some(inner_w), anywhere).1.max(st.line_height)
+        };
+        let target_y = (pre_h - st.line_height * 2.0).clamp(0.0, (full_h - max_label_h).max(0.0));
+        Some((cur.k, f.q.to_string(), target_y))
+    } else {
+        None
+    };
+
+    let mut label_el = rich.el(st, ink, None).focusable(false).wrap_anywhere().w_full().min_w(0.0);
+    if checked && text_len > 0 {
+        label_el = label_el.strike(0, text_len, Some(c.dim));
+    }
+
+    let label_box = if !overflows {
+        label_el
+    } else if has_find_hit && interactive {
+        let mut sc = col()
+            .key(format!("board-card-scroll:{id}"))
+            .w_full()
+            .h(max_label_h)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_fade(rune::ScrollFade::strength(st.line_height * 0.9).full_at(0.15).linear())
+            .child(label_el);
+        if let Some((mk, mq, ty)) = cur_scroll_target {
+            sc = sc.on_layout_tx(move |s: &mut App, _, tx| s.board_card_find_scroll_laid_out(id, mk, &mq, ty, tx));
+        }
+        sc
+    } else {
+        let fade = el()
+            .key(format!("board-card-fade:{id}"))
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .h((st.line_height * 1.05).ceil())
+            .linear_gradient(std::f32::consts::PI, [(0.0, card_surf.alpha(0.0)), (1.0, card_surf)])
+            .inert();
+        el().key(format!("board-card-clip:{id}"))
+            .w_full()
+            .h(max_label_h)
+            .clip_soft(0.0)
+            .child(label_el)
+            .child(fade)
+    };
+
+    let has_subs = !card_data.subtasks.is_empty();
+    if !has_subs && !card_data.has_body {
+        return label_box;
+    }
+
+    let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
+    let mut meta_row = row().key(format!("board-meta:{id}")).w_full().gap(space::PX_6).center_y();
+
+    if has_subs {
+        let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
+        let chev = icon(&icons::CHEVRON_RIGHT, 10.0)
+            .color(dot_col)
+            .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+            .rotate_motion(rc.glide_spring());
+        let mut handle = row()
+            .key(format!("board-fold:{id}"))
+            .size(size::CONTROL_BAR, size::CONTROL_BAR)
+            .ml(-space::PX_6)
+            .radius(radius::INNER)
+            .center()
+            .role("button")
+            .label(if is_expanded { "Fold subtasks" } else { "Unfold subtasks" })
+            .help(fold_tip)
+            .child(chev);
+        if interactive {
+            handle = FocusRing::Tight.apply(
+                handle
+                    .cursor(rune::Cursor::Pointer)
+                    .hover(dot_col.alpha(0.16))
+                    .hover_motion(hover_anim, hover_anim)
+                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold(id, tx)),
+                rc.v.p,
+            );
+        }
+        meta_row = meta_row.child(handle);
+
+        let dots_states = card_data.subtask_dots(t);
+        let dots_wrap = subtask_progress(&dots_states, dot_col, c.faint, format!("board-dots:{id}"))
+            .grow(1.0)
+            .min_w(0.0);
+        meta_row = meta_row.child(dots_wrap);
+    } else {
+        meta_row = meta_row.child(el().grow(1.0));
+    }
+
+    if card_data.has_body {
+        meta_row = meta_row.child(
+            el().key(format!("board-body-mark:{id}"))
+                .help("Has details · click card to preview")
+                .child(icon(&icons::FILE_TEXT, 11.0).color(c.dim)),
+        );
+    }
+
+    col()
+        .w_full()
+        .gap(space::PX_4)
+        .child(label_box)
+        .child(meta_row)
+}
