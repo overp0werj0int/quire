@@ -841,7 +841,7 @@ impl App {
             Mode::Board => self.board.back,
         };
         let line = if !self.active_locked() && matches!(from, Mode::Source | Mode::Preview) {
-            Some(self.linear_place_line())
+            Some(self.current_source_line())
         } else {
             None
         };
@@ -850,8 +850,7 @@ impl App {
         self.board.pan_drag = None;
         self.close_find(tx);
         self.keys_to_note(tx);
-        let t = self.map_tree();
-        let b = board::build(&t);
+        let (t, b) = self.board_model();
         let expanded = self.board_expanded();
         if let Some(l) = line {
             let at = t.at_line(l);
@@ -890,26 +889,41 @@ impl App {
         if to == Mode::Source {
             self.source_jump(line, tx);
         } else {
-            let doc = self.doc();
-            let block = doc.blocks.iter().rposition(|b| b.lines.start <= line).unwrap_or(0);
-            self.keys_to_note(tx);
-            if block == 0 {
-                tx.scroll_to_instant(crate::reader::SCROLL, 0.0, 0.0);
-            } else {
-                self.land(block, false, tx);
-            }
+            self.land_preview_at_line(line, tx);
         }
     }
 
-    fn linear_place_line(&self) -> usize {
-        match self.mode {
-            Mode::Source => {
-                let text = self.active_text();
-                let caret = self.active.as_deref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(text.len()));
-                crate::md::line_col(text, caret).0
-            }
-            Mode::Preview => self.doc().blocks.get(self.top()).map_or(0, |b| b.lines.start),
-            _ => 0,
+    /// Remaps all per-note Board state when a note or folder is renamed from `from` to `to`.
+    pub(crate) fn board_remap_path(&mut self, from: &str, to: &str) {
+        if let Some(v) = self.board.expanded.remove(from) {
+            self.board.expanded.insert(to.to_string(), v);
+        }
+        if let Some(v) = self.board.folded_cols.remove(from) {
+            self.board.folded_cols.insert(to.to_string(), v);
+        }
+        if self.board.header_expanded.remove(from) {
+            self.board.header_expanded.insert(to.to_string());
+        }
+        if let Some(v) = self.board.note_modes.remove(from) {
+            self.board.note_modes.insert(to.to_string(), v);
+        }
+        if self.board.hide_done.remove(from) {
+            self.board.hide_done.insert(to.to_string());
+        }
+        if let Some(v) = self.board.tag_filter.remove(from) {
+            self.board.tag_filter.insert(to.to_string(), v);
+        }
+        if let Some(v) = self.board.tag_order.borrow_mut().remove(from) {
+            self.board.tag_order.borrow_mut().insert(to.to_string(), v);
+        }
+        if let Some(v) = self.board.hidden_tags.remove(from) {
+            self.board.hidden_tags.insert(to.to_string(), v);
+        }
+        if self.board.hide_untagged.remove(from) {
+            self.board.hide_untagged.insert(to.to_string());
+        }
+        if self.board.swimlanes.remove(from) {
+            self.board.swimlanes.insert(to.to_string());
         }
     }
 
@@ -1228,14 +1242,18 @@ impl App {
         }
     }
 
-    /// Applies a `map::Splice` from Board mode through the shared `App::map_apply` pipeline
-    /// (BRD-019, MAP-013, C7).
+    /// Applies a `map::Splice` from Board mode through `App::map_apply_splice` and reconciles
+    /// Board expansion, selection, and kanban eligibility (BRD-019, MAP-013, C7).
     pub fn board_apply(&mut self, old: &map::Tree, s: &map::Splice, tx: &mut Tx) {
-        let rel = self.active.clone();
-        self.map_apply(old, s, tx);
-        if let Some(rel) = rel {
-            let new_t = self.map_tree();
+        if let Some((rel, new_t, focus)) = self.map_apply_splice(old, s) {
             self.board_follow_expanded(&rel, old, &new_t, s);
+            let (_, model) = self.board_model();
+            let expanded = self.board_expanded();
+            if let Some(item) = board::item_of(&new_t, &model, &expanded, focus)
+                && let Some(v) = self.map_view_mut()
+            {
+                v.selected = new_t.nodes[item].id;
+            }
         }
         self.board_enforce_kanban(Some(tx));
         if self.mode == Mode::Board && self.layer().is_none() && crate::focus::on_note(tx) {
@@ -1987,19 +2005,9 @@ impl App {
         }
         let rel = self.active.clone();
         let old = self.map_tree();
-        let before = self.active_text().to_string();
-        let e = self.cur_edit();
-        if redo {
-            e.redo();
-        } else {
-            e.undo();
-        }
-        self.after_edit();
-        if self.active_text() == before {
-            return;
-        }
+        let Some(before) = self.undo_note(redo) else { return };
         let s = map::diff(&before, self.active_text());
-        let t = self.map_tree();
+        let (t, model) = self.board_model();
         if let Some(v) = self.map_view_mut() {
             v.follow(&old, &t, &s);
         }
@@ -2010,7 +2018,6 @@ impl App {
         if self.mode != Mode::Board {
             return;
         }
-        let model = board::build(&t);
         let expanded = self.board_expanded();
         let changed = t.nodes.iter().position(|n| !n.own.is_empty() && s.written().contains(&n.own.start));
         let item = changed
@@ -2049,7 +2056,7 @@ impl App {
             self.board_close_tags_menu(tx);
             return true;
         }
-        if self.notice.take().is_some() {
+        if self.dismiss_notice() {
             return true;
         }
         if self.reader.find.open {

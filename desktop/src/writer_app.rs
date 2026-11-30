@@ -675,8 +675,7 @@ impl App {
     /// folder, create), then Preview (staying in zen mode if active), and only with no open note
     /// does it leave zen mode. Help and every other layer take Esc first (`keys::on_key`).
     pub fn writer_escape(&mut self, tx: &mut Tx) -> bool {
-        if self.notice.take().is_some() {
-            self.notice_open = None;
+        if self.dismiss_notice() {
             return true;
         }
         if self.reader.find.open {
@@ -1142,22 +1141,12 @@ impl App {
             self.reader.find.due = None;
         }
         if self.mode == Mode::Source {
-            let text = self.active_text();
-            let caret = self.edits.get(self.active.as_deref().unwrap_or_default()).map_or(0, |e| e.focus.min(text.len()));
-            let line = md::line_col(text, caret).0;
+            let line = self.current_source_line();
             let doc = self.doc();
             let block = doc.blocks.iter().rposition(|b| b.lines.start <= line).unwrap_or(0);
             self.wstate.back = Some((self.reader.scroll.get()[0], block));
             self.mode = Mode::Preview;
-            // The editor leaves with the keyboard: hand focus to the reader's keyboard anchor
-            // (`focus::NOTE`) so Preview shortcuts and Tab into links stay wired (`FOCUSMODEL`).
-            self.keys_to_note(tx);
-            if block == 0 {
-                // The first block leaves the preview at its top, where progress reads 0 (RD-38).
-                tx.scroll_to_instant(crate::reader::SCROLL, 0.0, 0.0);
-            } else {
-                self.land(block, false, tx);
-            }
+            self.land_preview_at_line(line, tx);
         } else {
             let top = self.top();
             let line = self.doc().blocks.get(top).map_or(0, |b| b.lines.start);

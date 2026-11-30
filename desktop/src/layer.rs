@@ -546,10 +546,10 @@ impl App {
 /// closes it, rather than closing it and acting.
 pub fn toggles(id: &str) -> Option<Kind> {
     match id {
-        "app.settings" | "reader.settings" | "map.settings" => Some(Kind::Settings),
+        "app.settings" | "reader.settings" | "map.settings" | "board.settings" => Some(Kind::Settings),
         "app.help" | "reader.help" | "map.help" | "board.help" => Some(Kind::Help),
-        "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" => Some(Kind::Drawer(Drawer::Sidebar)),
-        "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" => Some(Kind::Drawer(Drawer::Outline)),
+        "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" | "board.toggle-sidebar" => Some(Kind::Drawer(Drawer::Sidebar)),
+        "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" | "board.toggle-outline" => Some(Kind::Drawer(Drawer::Outline)),
         "map.layout" => Some(Kind::Layouts),
         _ => None,
     }

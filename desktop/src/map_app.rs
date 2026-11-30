@@ -1167,13 +1167,6 @@ impl App {
     /// A node clicked on the canvas: an open field commits, then the node is selected, where
     /// it is. A double click edits it (MAP-016).
     pub fn map_click(&mut self, i: usize, double: bool, tx: &mut Tx) {
-        if self.mode == Mode::Board {
-            let t = self.map_tree();
-            let id = t.nodes[i].id;
-            let is_head = t.nodes[i].parent == Some(ROOT) && crate::board::is_heading(&t, i);
-            self.board_click(id, is_head, double, tx);
-            return;
-        }
         if std::mem::take(&mut self.map.dropped) || self.map_editing() == Some(i) {
             return;
         }
@@ -1312,24 +1305,8 @@ impl App {
         match self.mode {
             Mode::Preview => self.doc().blocks.get(self.top()).map_or(0..1, |b| b.lines.clone()),
             _ => {
-                let line = self.place_line_now();
+                let line = self.current_source_line();
                 line..line + 1
-            }
-        }
-    }
-
-    /// The source line the mode being left is at: the caret's, or the preview's top block's.
-    fn place_line_now(&self) -> usize {
-        match self.mode {
-            Mode::Source => {
-                let text = self.active_text();
-                let caret = self.active.as_deref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(text.len()));
-                crate::md::line_col(text, caret).0
-            }
-            Mode::Preview => self.doc().blocks.get(self.top()).map_or(0, |b| b.lines.start),
-            Mode::Map | Mode::Board => {
-                let t = self.map_tree();
-                t.nodes[self.map_selected()].own.start
             }
         }
     }
@@ -1341,10 +1318,7 @@ impl App {
         }
         tx.clear_text_selection();
         let span = self.place_span_now();
-        self.map.back = match self.mode {
-            Mode::Board => self.board.back,
-            m => m,
-        };
+        self.map.back = self.linear_back_mode();
         self.mode = Mode::Map;
         self.close_find(tx);
         self.keys_to_note(tx);
@@ -1359,20 +1333,13 @@ impl App {
         if self.mode != Mode::Map || to == Mode::Map {
             return;
         }
-        let line = if self.active_locked() { 0 } else { self.place_line_now() };
+        let line = if self.active_locked() { 0 } else { self.current_source_line() };
         self.mode = to;
         self.map.glide = None;
         if to == Mode::Source {
             self.source_jump(line, tx);
         } else {
-            let doc = self.doc();
-            let block = doc.blocks.iter().rposition(|b| b.lines.start <= line).unwrap_or(0);
-            self.keys_to_note(tx);
-            if block == 0 {
-                tx.scroll_to_instant(crate::reader::SCROLL, 0.0, 0.0);
-            } else {
-                self.land(block, false, tx);
-            }
+            self.land_preview_at_line(line, tx);
         }
     }
 
@@ -1382,7 +1349,7 @@ impl App {
         if self.map.node_drag.take().is_some() {
             return true;
         }
-        if self.notice.take().is_some() {
+        if self.dismiss_notice() {
             return true;
         }
         if self.reader.find.open {
@@ -1443,23 +1410,20 @@ impl App {
         self.map_apply_inner(old, s, Reveal::Always, tx);
     }
 
-    fn map_apply_inner(&mut self, old: &Tree, s: &map::Splice, reveal: Reveal, tx: &mut Tx) {
-        let Some(rel) = self.active.clone() else { return };
+    /// Applies splice `s` to the active note and updates the tab's map folds/selection to follow
+    /// the new tree. Shared by Map mode (`map_apply_inner`) and Board mode (`board_apply`) so
+    /// `map_app` carries zero upward knowledge of Board.
+    pub(crate) fn map_apply_splice(&mut self, old: &Tree, s: &map::Splice) -> Option<(String, Rc<Tree>, usize)> {
+        let rel = self.active.clone()?;
         let base = self.active_text().to_string();
         self.splice_into(&rel, &base, s);
         let t = self.map_follow(old, s);
         let focus = s.focus.map_or(ROOT, |l| t.at_line(l));
-        if self.mode == Mode::Board {
-            self.board_follow_expanded(&rel, old, &t, s);
-            let model = crate::board::build(&t);
-            let expanded = self.board_expanded();
-            if let Some(item) = crate::board::item_of(&t, &model, &expanded, focus)
-                && let Some(v) = self.map_view_mut()
-            {
-                v.selected = t.nodes[item].id;
-            }
-            return;
-        }
+        Some((rel, t, focus))
+    }
+
+    fn map_apply_inner(&mut self, old: &Tree, s: &map::Splice, reveal: Reveal, tx: &mut Tx) {
+        let Some((_, t, focus)) = self.map_apply_splice(old, s) else { return };
         let show = match reveal {
             Reveal::Keep => {
                 self.map_open_to(self.map_selected());
@@ -1616,17 +1580,16 @@ impl App {
     }
 
     /// Note `rel` changed outside the app from `old` (MAP-068): its map's folds and selection
-    /// follow their nodes into the new text, and its camera stays. A field naming a new node
-    /// keeps that node selected, and Esc goes back to where its anchor went.
-    pub(crate) fn map_reloaded(&mut self, rel: &str, old: &str) {
-        let Some(new) = self.note_text(rel).map(str::to_string) else { return };
+    /// follow their nodes into the new text, and its camera stays. Returns the new `Tree` when
+    /// the note had a live map view so downstream views can reconcile too.
+    pub(crate) fn map_reloaded(&mut self, rel: &str, old: &str) -> Option<Tree> {
+        let new = self.note_text(rel).map(str::to_string)?;
         if !self.map.views.contains_key(rel) {
-            return;
+            return None;
         }
         let tree = |text: &str| map::build(&crate::blocks::build(text), text, rel);
         let (was, now, s) = (tree(old), tree(&new), map::diff(old, &new));
-        self.board_reloaded(rel, &now);
-        let Some(v) = self.map.views.get_mut(rel) else { return };
+        let v = self.map.views.get_mut(rel)?;
         let picked = v.selected;
         // A selected node the change removed gives way to the nearest node at or above where
         // it stood, rather than to the section around it.
@@ -1641,6 +1604,7 @@ impl App {
             e.anchor = map::follow(&was, &now, &s, e.anchor).unwrap_or(v.selected);
             v.selected = picked;
         }
+        Some(now)
     }
 
     /// Node `i` is selected, the folds above it open, and the camera keeps it in view.
@@ -1772,17 +1736,7 @@ impl App {
             return;
         }
         let old = self.map_tree();
-        let before = self.active_text().to_string();
-        let e = self.cur_edit();
-        if redo {
-            e.redo();
-        } else {
-            e.undo();
-        }
-        self.after_edit();
-        if self.active_text() == before {
-            return;
-        }
+        let Some(before) = self.undo_note(redo) else { return };
         let s = map::diff(&before, self.active_text());
         let t = self.map_follow(&old, &s);
         let changed = t.nodes.iter().position(|n| !n.own.is_empty() && s.written().contains(&n.own.start));

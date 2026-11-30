@@ -1196,31 +1196,6 @@ impl App {
         }
         changed
     }
-
-    /// Writes the active hold's tilt state to `QUIRE_PROBE_STATE` during headless probe runs (B3).
-    pub(crate) fn write_probe_state(&self) {
-        if !rune::is_headless() {
-            return;
-        }
-        let Some(path) = std::env::var_os("QUIRE_PROBE_STATE") else { return };
-        let path = std::path::PathBuf::from(path);
-        let payload = match self.board.hold.tilt(self.now.get()) {
-            Some((key, lean)) => format!("{{\"tilt_key\":{},\"tilt\":{lean:.6}}}", serde_json::to_string(&key).unwrap_or_else(|_| "null".into())),
-            None => "{\"tilt_key\":null,\"tilt\":0.0}".to_string(),
-        };
-        thread_local! {
-            static LAST: std::cell::RefCell<Option<(std::path::PathBuf, String)>> = const { std::cell::RefCell::new(None) };
-        }
-        LAST.with(|last| {
-            let mut slot = last.borrow_mut();
-            if slot.as_ref().is_some_and(|(p, s)| *p == path && *s == payload) {
-                return;
-            }
-            if std::fs::write(&path, &payload).is_ok() {
-                *slot = Some((path, payload));
-            }
-        });
-    }
 }
 
 #[cfg(test)]

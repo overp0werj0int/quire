@@ -397,16 +397,7 @@ impl App {
             }
         }
         for (from, to) in &moved {
-            if let Some(u) = self.unlocked.remove(from) {
-                self.unlocked.insert(to.clone(), u);
-            }
-            if let Some(e) = self.edits.remove(from) {
-                self.edits.insert(to.clone(), e);
-            }
-            if self.dirty.remove(from) {
-                self.dirty.insert(to.clone());
-            }
-            self.drop_map(from);
+            self.remap_note_path(from, to);
         }
         for p in rewritten {
             let t = self.files().get(&p).cloned().unwrap_or_default();

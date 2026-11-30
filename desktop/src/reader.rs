@@ -77,6 +77,14 @@ pub struct Reader {
     pub block_aliases: HashMap<(u64, u32), String>,
 }
 
+impl Reader {
+    pub(crate) fn remap_position(&mut self, from: &str, to: &str) {
+        if let Some(y) = self.positions.remove(from) {
+            self.positions.insert(to.to_string(), y);
+        }
+    }
+}
+
 impl Default for Reader {
     fn default() -> Self {
         Reader {
@@ -1499,7 +1507,7 @@ impl App {
     /// Esc in the reader (RD-85): dismiss the notice, else close find, else clear the
     /// selection, else Quire's Esc.
     pub fn reader_escape(&mut self, tx: &mut Tx) -> bool {
-        if self.notice.take().is_some() {
+        if self.dismiss_notice() {
             return true;
         }
         if self.reader.find.open {
@@ -1591,15 +1599,7 @@ impl App {
         if self.mode != Mode::Preview || self.active.is_none() || self.active_locked() {
             return;
         }
-        let before = self.active_text().to_string();
-        let e = self.cur_edit();
-        if redo {
-            e.redo();
-        } else {
-            e.undo();
-        }
-        self.after_edit();
-        if self.active_text() == before {
+        if self.undo_note(redo).is_none() {
             return;
         }
         self.flush_notes();

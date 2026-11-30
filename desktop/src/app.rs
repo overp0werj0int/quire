@@ -1082,37 +1082,17 @@ impl App {
             if self.dirty.contains(&rel) || self.files().get(&rel) == Some(&text) {
                 continue;
             }
-            self.note_reloaded(&rel);
-            if self.unlocked.contains_key(&rel) {
-                self.outside_locked_text(&rel, text);
-                any = true;
-                continue;
-            }
-            let old = self.files().get(&rel).cloned();
-            if let Some(e) = self.edits.get_mut(&rel) {
-                let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
-                e.replace_text(text.clone());
-                e.set_selection(a, b);
-            }
-            if let Some(v) = &mut self.vault {
-                if old.is_none() {
-                    v.born.insert(rel.clone(), now_ns());
-                }
-                v.put(rel.clone(), text);
-            }
-            if let Some(old) = old {
-                self.map_reloaded(&rel, &old);
-            }
+            self.ingest_external_note(&rel, text, false);
             any = true;
         }
         for rel in c.removed {
             if self.dirty.contains(&rel) {
                 continue;
             }
-            if let Some(v) = &mut self.vault {
-                if v.take(&rel).is_some() {
-                    any = true;
-                }
+            if let Some(v) = &mut self.vault
+                && v.take(&rel).is_some()
+            {
+                any = true;
             }
             if self.tabs.contains(&rel) {
                 self.close_tab(&rel);
@@ -1124,6 +1104,145 @@ impl App {
             self.board_enforce_kanban(None);
         }
         any
+    }
+
+    /// Unified external-change note ingestion shared by the folder watcher (`apply_outside_changes`)
+    /// and sync (`sync/app.rs::apply_sync`): updates locked/unlocked state, clamps editor selection,
+    /// updates `vault`, and reconciles both Map and Board views.
+    pub(crate) fn ingest_external_note(&mut self, rel: &str, text: String, ensure_folders: bool) {
+        self.note_reloaded(rel);
+        if self.unlocked.contains_key(rel) {
+            self.outside_locked_text(rel, text);
+            return;
+        }
+        let old = self.files().get(rel).cloned();
+        if let Some(e) = self.edits.get_mut(rel) {
+            let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
+            e.replace_text(text.clone());
+            e.set_selection(a, b);
+        }
+        if let Some(v) = &mut self.vault {
+            if old.is_none() {
+                v.born.insert(rel.to_string(), now_ns());
+                if ensure_folders {
+                    let mut d = md::dir(rel).to_string();
+                    while !d.is_empty() {
+                        if !v.folders.contains(&d) {
+                            v.folders.push(d.clone());
+                        }
+                        d = md::dir(&d).to_string();
+                    }
+                    v.folders.sort();
+                }
+            }
+            v.put(rel.to_string(), text);
+        }
+        if let Some(old) = old
+            && let Some(now) = self.map_reloaded(rel, &old)
+        {
+            self.board_reloaded(rel, &now);
+        }
+    }
+
+    /// Remaps all per-note state keyed by relative path when a note or folder is renamed.
+    pub(crate) fn remap_note_path(&mut self, from: &str, to: &str) {
+        if let Some(u) = self.unlocked.remove(from) {
+            self.unlocked.insert(to.to_string(), u);
+        }
+        if let Some(e) = self.edits.remove(from) {
+            self.edits.insert(to.to_string(), e);
+        }
+        if self.dirty.remove(from) {
+            self.dirty.insert(to.to_string());
+        }
+        self.reader.remap_position(from, to);
+        self.drop_map(from);
+        self.board_remap_path(from, to);
+    }
+
+    /// Dismisses any visible notice banner and clears its open-conflict link.
+    pub(crate) fn dismiss_notice(&mut self) -> bool {
+        if self.notice.take().is_some() {
+            self.notice_open = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Linear mode (`Source` or `Preview`) to remember when entering Map from any mode.
+    pub(crate) fn linear_back_mode(&self) -> Mode {
+        match self.mode {
+            Mode::Board => self.board.back,
+            m => m,
+        }
+    }
+
+    /// Current 0-based source line across all four modes.
+    pub(crate) fn current_source_line(&self) -> usize {
+        match self.mode {
+            Mode::Source => {
+                let text = self.active_text();
+                let caret = self.active.as_deref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(text.len()));
+                md::line_col(text, caret).0
+            }
+            Mode::Preview => self.doc().blocks.get(self.top()).map_or(0, |b| b.lines.start),
+            Mode::Map | Mode::Board => {
+                let t = self.map_tree();
+                t.nodes[self.map_selected()].own.start
+            }
+        }
+    }
+
+    /// Focuses Preview and lands on the block containing 0-based source `line`.
+    pub(crate) fn land_preview_at_line(&mut self, line: usize, tx: &mut Tx) {
+        let doc = self.doc();
+        let block = doc.blocks.iter().rposition(|b| b.lines.start <= line).unwrap_or(0);
+        self.keys_to_note(tx);
+        if block == 0 {
+            tx.scroll_to_instant(crate::reader::SCROLL, 0.0, 0.0);
+        } else {
+            self.land(block, false, tx);
+        }
+    }
+
+    /// Runs one shared `TextEdit` undo or redo step on the active note; returns the pre-step text
+    /// when the note actually changed.
+    pub(crate) fn undo_note(&mut self, redo: bool) -> Option<String> {
+        let before = self.active_text().to_string();
+        let e = self.cur_edit();
+        if redo {
+            e.redo();
+        } else {
+            e.undo();
+        }
+        self.after_edit();
+        (self.active_text() != before).then_some(before)
+    }
+
+    /// Writes the active hold's tilt state to `QUIRE_PROBE_STATE` during headless probe runs (B3).
+    pub(crate) fn write_probe_state(&self) {
+        if !rune::is_headless() {
+            return;
+        }
+        let Some(path) = std::env::var_os("QUIRE_PROBE_STATE") else { return };
+        let path = std::path::PathBuf::from(path);
+        let payload = match self.board.hold.tilt(self.now.get()) {
+            Some((key, lean)) => format!("{{\"tilt_key\":{},\"tilt\":{lean:.6}}}", serde_json::to_string(&key).unwrap_or_else(|_| "null".into())),
+            None => "{\"tilt_key\":null,\"tilt\":0.0}".to_string(),
+        };
+        thread_local! {
+            static LAST: std::cell::RefCell<Option<(std::path::PathBuf, String)>> = const { std::cell::RefCell::new(None) };
+        }
+        LAST.with(|last| {
+            let mut slot = last.borrow_mut();
+            if slot.as_ref().is_some_and(|(p, s)| *p == path && *s == payload) {
+                return;
+            }
+            if std::fs::write(&path, &payload).is_ok() {
+                *slot = Some((path, payload));
+            }
+        });
     }
 
     /// A text field gives no click event, so a click shows as a caret move or fresh `on_edit`
@@ -2983,8 +3102,7 @@ impl App {
         if self.mode == Mode::Board && self.board_escape_hold(tx) {
             return true;
         }
-        if self.notice.take().is_some() {
-            self.notice_open = None;
+        if self.dismiss_notice() {
             return true;
         }
         if self.escape_prompts(tx) {

@@ -380,13 +380,9 @@ impl App {
                     return;
                 };
                 let focus_line = splice.focus.unwrap_or(splice.lines.start);
-                self.map_apply(&old_tree, &splice, tx);
+                self.board_apply(&old_tree, &splice, tx);
                 self.flush_notes();
-                let new_text = self.active_text().to_string();
                 let new_tree = self.map_tree();
-                let diff = crate::map::diff(&old_text, &new_text);
-                self.board_follow_expanded(&rel, &old_tree, &new_tree, &diff);
-                self.board_enforce_kanban(Some(tx));
                 self.toast("Saved", tx);
                 let at = new_tree.at_line(focus_line);
                 if crate::board::is_task(&new_tree, at) {
@@ -398,13 +394,17 @@ impl App {
             }
             let old_tree = self.map_tree();
             let old_text = self.active_text().to_string();
-            self.map_replace(lines.clone(), &with, tx);
+            let splice = crate::map::Splice {
+                focus: Some(lines.start),
+                lines: lines.clone(),
+                with: with.split('\n').map(str::to_string).collect(),
+                moved: None,
+            };
+            self.board_apply(&old_tree, &splice, tx);
             self.flush_notes();
             let new_text = self.active_text().to_string();
             let new_tree = self.map_tree();
             let diff = crate::map::diff(&old_text, &new_text);
-            self.board_follow_expanded(&rel, &old_tree, &new_tree, &diff);
-            self.board_enforce_kanban(Some(tx));
             self.toast("Saved", tx);
             if self.mode != Mode::Board {
                 self.close_layer(tx);

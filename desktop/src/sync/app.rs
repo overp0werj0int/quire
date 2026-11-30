@@ -309,36 +309,8 @@ impl App {
                 pl.path
             };
             let text = pl.text;
-            let old = self.files().get(&path).cloned();
             self.writer.send(Op::Write { root: root.clone(), rel: path.clone(), text: text.clone() });
-            // An unlocked note opens the new sealed text with its key, or locks again.
-            if self.unlocked.contains_key(&path) {
-                self.outside_locked_text(&path, text);
-                any = true;
-                continue;
-            }
-            if let Some(e) = self.edits.get_mut(&path) {
-                let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
-                e.replace_text(text.clone());
-                e.set_selection(a, b);
-            }
-            if let Some(v) = &mut self.vault {
-                if !v.files().contains_key(&path) {
-                    v.born.insert(path.clone(), crate::app::now_ns());
-                    let mut d = crate::md::dir(&path).to_string();
-                    while !d.is_empty() {
-                        if !v.folders.contains(&d) {
-                            v.folders.push(d.clone());
-                        }
-                        d = crate::md::dir(&d).to_string();
-                    }
-                    v.folders.sort();
-                }
-                v.put(path.clone(), text);
-            }
-            if let Some(old) = old {
-                self.map_reloaded(&path, &old);
-            }
+            self.ingest_external_note(&path, text, true);
             any = true;
         }
         for (p, seen) in out.removes {
@@ -412,6 +384,7 @@ impl App {
         }
         if any {
             self.rebuild_names_pub();
+            self.board_enforce_kanban(None);
         }
         conflicts.len()
     }

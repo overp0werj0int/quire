@@ -181,8 +181,8 @@ pub fn edit_chord(ev: &KeyEvent) -> bool {
 /// The actions that show and hide a pane.
 fn toggles(pane: Pane, id: &str) -> bool {
     match pane {
-        Pane::Sidebar => matches!(id, "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar"),
-        Pane::Outline => matches!(id, "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline"),
+        Pane::Sidebar => matches!(id, "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" | "board.toggle-sidebar"),
+        Pane::Outline => matches!(id, "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" | "board.toggle-outline"),
         Pane::Note => false,
     }
 }
