@@ -18,7 +18,7 @@ pub mod selection_glass;
 pub mod switch;
 pub mod tooltip;
 
-pub use badge::{count_pill, error_line, progress_dot, status_dot, subtask_progress, tag_badge};
+pub use badge::{count_pill, count_pill_on, error_line, progress_dot, status_dot, subtask_progress, tag_badge};
 pub use button::{Button, ButtonVariant};
 pub use choice::{checkbox_box, choice_card, choice_pill};
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};

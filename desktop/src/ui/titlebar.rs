@@ -59,7 +59,7 @@ pub(super) fn act(f: fn(&mut App, &mut Tx)) -> impl Fn(&mut App, &mut Tx) + 'sta
 /// The corner's leading padding, gap after the window dots (when shown), and total width.
 const CORNER_PL: f32 = if DOTS_W > 0.0 { 14.0 } else { 8.0 };
 const CORNER_GAP: f32 = if DOTS_W > 0.0 { 10.0 } else { 0.0 };
-const CORNER_W: f32 = CORNER_PL + DOTS_W + CORNER_GAP + BUTTON + 8.0;
+pub(super) const CORNER_W: f32 = CORNER_PL + DOTS_W + CORNER_GAP + BUTTON + 8.0;
 
 /// The window's top-left corner: the window dots and the sidebar toggle. It lies over the
 /// window, outside the sidebar, which leaves room for it at its top, as the title bar does when

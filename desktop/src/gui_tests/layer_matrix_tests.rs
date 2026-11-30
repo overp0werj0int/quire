@@ -1587,7 +1587,7 @@ fn the_handle_moves_the_split() {
     let rect = |rt: &Runtime<App>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).map(|e| e.rect);
     let handle = rect(&rt, "handle").expect("the handle");
     let shelf = rect(&rt, "shelf").expect("the shelf");
-    assert_eq!(handle[3], 9.0, "the handle is 9 pt tall");
+    assert_eq!(handle[3], 16.0, "the handle is 16 pt tall");
     assert!((handle[1] - (shelf[1] + shelf[3])).abs() < 0.5, "the handle sits under the shelf: {handle:?} {shelf:?}");
     let drag = |rt: &mut Runtime<App>, dy: f32| {
         let h = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("handle")).unwrap().rect;
@@ -2437,8 +2437,8 @@ fn two_levels(dir: &std::path::Path) -> Runtime<App> {
     rt
 }
 
-/// SB-49, SB-50: each level steps in 21 pt from the rows' text edge. A folder's icon is
-/// 14 pt with its name 7 pt after it; a note's name starts where a folder's icon starts at
+/// SB-49, SB-50: each level steps in 16 pt from the rows' text edge. A folder's icon is
+/// 14 pt with its name 6 pt after it; a note's name starts where a folder's icon starts at
 /// its level. An open folder's guide is 1 pt at its icon's centre and runs from under its
 /// row to its last row, through the gaps between rows.
 #[test]
@@ -2449,12 +2449,12 @@ fn the_tree_steps_in_a_level_at_a_time() {
     let x = |row: &str, k: &str| rect_in(&rt, row, k).unwrap_or_else(|| panic!("no {k} in {row}"));
     let text_x = |row: &str| rt.elements().into_iter().find(|e| e.text.is_some() && e.key.is_none() && e.path.split('/').any(|s| s == row)).unwrap_or_else(|| panic!("no name in {row}")).rect[0];
     assert_eq!(x("dir:Box", "folder-open"), [16.0, x("dir:Box", "folder-open")[1], 14.0, 14.0], "a root folder's icon at the rows' text edge");
-    assert_eq!(x("dir:Box|Inner", "folder-open")[0], 37.0, "one level in: 21 pt");
-    assert_eq!(text_x("dir:Box"), 37.0, "a folder's name 7 pt after its icon");
-    assert_eq!(text_x("dir:Box|Inner"), 58.0);
+    assert_eq!(x("dir:Box|Inner", "folder-open")[0], 32.0, "one level in: 16 pt");
+    assert_eq!(text_x("dir:Box"), 36.0, "a folder's name 6 pt after its icon");
+    assert_eq!(text_x("dir:Box|Inner"), 52.0);
     assert_eq!(text_x("file:note.md"), 16.0, "a note at the root starts at the text edge");
-    assert_eq!(text_x("file:Box|a.md"), 37.0, "a note in Box where Inner's icon starts");
-    assert_eq!(text_x("file:Box|Inner|c.md"), 58.0, "two levels in");
+    assert_eq!(text_x("file:Box|a.md"), 32.0, "a note in Box where Inner's icon starts");
+    assert_eq!(text_x("file:Box|Inner|c.md"), 48.0, "two levels in");
     let row = |k: &str| rect_of(&rt, k);
     assert!(guides_in(&rt, "dir:Box").is_empty() && guides_in(&rt, "file:note.md").is_empty(), "root rows have no guide");
     let inner = guides_in(&rt, "dir:Box|Inner");
@@ -2462,7 +2462,7 @@ fn the_tree_steps_in_a_level_at_a_time() {
     assert_eq!(inner[0][0], 22.0, "Box's guide at its icon's centre");
     assert_eq!((inner[0][1], inner[0][1] + inner[0][3]), (row("dir:Box|Inner")[1], row("file:Box|Inner|c.md")[1]), "through the gap to the next row");
     let c = guides_in(&rt, "file:Box|Inner|c.md");
-    assert_eq!(c.iter().map(|g| g[0]).collect::<Vec<_>>(), [22.0, 43.0], "a row two levels in has both guides");
+    assert_eq!(c.iter().map(|g| g[0]).collect::<Vec<_>>(), [22.0, 38.0], "a row two levels in has both guides");
     assert_eq!(c[1][1] + c[1][3], row("file:Box|Inner|c.md")[1] + crate::ui::tokens::size::CONTROL_PANEL, "Inner's guide ends with its last row");
     let b = guides_in(&rt, "file:Box|b.md");
     assert_eq!((b.len(), b[0][1] + b[0][3]), (1, row("file:Box|b.md")[1] + crate::ui::tokens::size::CONTROL_PANEL), "Box's guide ends with its last row");
@@ -2850,6 +2850,9 @@ fn a_note_dropped_on_the_label_goes_to_the_root() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tree-root-drop-{}", std::process::id()));
     let mut rt = garden(&dir, Mode::Preview);
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
     let label = rect_of(&rt, "label-vault");
     let over = (label[0] + 80.0, label[1] + label[3] / 2.0);
     drag_row(&mut rt, "file:Box|a.md", over, false);

@@ -19,16 +19,17 @@ const SHELF_TOP: f32 = 8.0;
 /// The room above the vault's label: 5 pt clears the focus ring below the handle and puts the
 /// 10 pt label text 12 pt below the handle, matching `.body 8 + .lab 4`.
 const VAULT_TOP: f32 = 5.0;
-/// The handle: 9 pt, its two lines inside (SB-33).
-const HANDLE: f32 = 9.0;
+/// The handle: 16 pt vertical hit-apron with a subtle centered 24 × 2 pt grip pill (SB-33).
+const HANDLE: f32 = 16.0;
 /// The room under the shelf's last row, matching `.shelf`'s 8 pt bottom padding.
 const SHELF_END: f32 = 8.0;
 
-/// The height the shelf and the vault share: the window less its corner, the top bar and the
+/// The height the shelf and the vault share: the window less its header, the search bar and the
 /// footer.
 fn room(v: V) -> f32 {
-    let bars = 2.0 * (BUTTON + 1.0) + 2.0 * BAR_PAD + 2.0 * 6.0;
-    (v.vh - super::super::titlebar::BAR_H - bars).max(0.0)
+    let top_bar = BUTTON + BAR_PAD + 1.0;
+    let foot_bar = BUTTON + 12.0 + 1.0;
+    (v.vh - super::super::titlebar::BAR_H - top_bar - foot_bar).max(0.0)
 }
 
 /// The shelf's height for rows `rows` tall.
@@ -78,7 +79,11 @@ fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
     let head = label(v, Section::Shelf, "Open", count, folds.then_some(folded));
     let out = col().key("shelf").w_full().min_h(0.0).fill(c.shelf).pt(SHELF_TOP).child(head);
     if folded {
-        return out.pb(SHELF_END).border_sides([0.0, 0.0, 1.0, 0.0], p.line).border_layout().child(col().w_full().pt(GAP).child(shelf::rows(v, true)));
+        return out
+            .pb(SHELF_END)
+            .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
+            .border_layout()
+            .child(col().w_full().pt(panel::RING_ROOM).child(shelf::rows(v, true)));
     }
     let rows = col()
         .key("shelf-scroll")
@@ -111,7 +116,7 @@ fn vault_el(v: V, folds: bool, folded: bool) -> El {
     }
     let out = col().key("vault").w_full().pt(VAULT_TOP).child(head);
     if folded {
-        return out.pb(VAULT_TOP).border_sides([1.0, 0.0, 0.0, 0.0], v.p.line).border_layout();
+        return out.pb(VAULT_TOP).border_sides([1.0, 0.0, 0.0, 0.0], Roles::panel(v.p).hairline).border_layout();
     }
     out.grow(1.0).min_h(0.0).child(super::scroll("side-scroll", tree::tree(v)))
 }
@@ -156,8 +161,9 @@ fn handle(v: V, h: f32, lo: f32, hi: f32) -> El {
         .w_full()
         .h(HANDLE)
         .center()
-        .border_sides([1.0, 0.0, 1.0, 0.0], p.line)
+        .border_sides([1.0, 0.0, 1.0, 0.0], c.hairline)
         .border_layout()
+        .hover(c.hover)
         .cursor(rune::Cursor::ResizeRow)
         .on_drag(move |s: &mut App, d: &mut rune::Drag, _| {
             if d.cancelled() {
@@ -179,5 +185,5 @@ fn handle(v: V, h: f32, lo: f32, hi: f32) -> El {
                 }
             }
         })
-        .child(el().key("grip").size(22.0, 2.0).radius(1.0).fill(c.faint))
+        .child(el().key("grip").size(24.0, 2.0).radius(1.0).fill(c.faint))
 }

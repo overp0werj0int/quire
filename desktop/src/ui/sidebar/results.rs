@@ -5,15 +5,15 @@
 //! keyboard, else the first. The rows come from `App::results`, worked out when the query or
 //! the notes change, not here.
 
-use rune::{El, Span, col, icon, rich, row, text};
+use rune::{El, Span, col, el, icon, rich, row, text};
 
 use super::super::V;
 use super::super::lists;
 use super::super::panel;
-use super::super::styles::nav;
-use super::super::icons::TAG;
-use super::super::components::name_tip;
-use super::parts::{COUNT_TEXT, GAP, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TAB_TITLE_LH, TEXT_X, caption_style, section_label, two_rows};
+use super::super::styles::{medium, nav};
+use super::super::icons::{SEARCH, TAG};
+use super::super::components::{Button, name_tip};
+use super::parts::{COUNT_TEXT, GAP, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TAB_TITLE_LH, caption_style, section_label, two_rows};
 use super::tree::last_part;
 use super::kbd;
 use crate::app::App;
@@ -43,7 +43,36 @@ fn list(v: V, r: &Results) -> El {
     let c = Roles::panel(v.p);
     let mut out = lists::list(col().key("results").w_full().gap(GAP), "list");
     let Some(first) = r.first() else {
-        return out.child(text("No matches").font(nav(panel::BODY_SMALL, false)).color(c.faint).py(6.0).pl(TEXT_X).pr(TEXT_X));
+        let is_tag_only = r.query.trim() == "#";
+        let title = if is_tag_only { "No tags yet" } else { "No matches" };
+        let sub = if is_tag_only {
+            "Add #tag inside any note to group ideas."
+        } else {
+            "Try another term or press Esc to return."
+        };
+        let clear = Button::outline(v.p, "empty-clear-search", "Clear search")
+            .sm()
+            .focus_stop()
+            .on_press(|s: &mut App, tx| {
+                s.query = rune::TextEdit::new("");
+                s.res_focus = None;
+                tx.focus("search", false);
+            })
+            .border(1.0, c.hairline)
+            .border_layout();
+        return out.child(
+            col()
+                .key("empty-search")
+                .w_full()
+                .px(16.0)
+                .py(28.0)
+                .gap(8.0)
+                .center()
+                .child(row().size(32.0, 32.0).center().radius(8.0).fill(c.hover).child(icon(if is_tag_only { &TAG } else { &SEARCH }, 15.0).color(c.faint)))
+                .child(text(title).font(medium(ROW_TEXT)).color(c.text))
+                .child(text(sub).font(nav(panel::BODY_SMALL, false)).color(c.faint))
+                .child(el().pt(4.0).child(clear)),
+        );
     };
     let first_key = first.key();
     let filled = v.s.res_focus.clone().filter(|k| r.rows().any(|row| row.key() == *k)).unwrap_or(first_key.clone());
@@ -141,14 +170,14 @@ fn note_row(v: V, key: &str, path: &str, (name, marks): (String, Vec<Span>), lin
     let s = v.s;
     let c = Roles::panel(v.p);
     let small = caption_style();
-    let title_text = rich(name, marks).font(nav(ROW_TEXT, false).lh(TAB_TITLE_LH)).color(if on { c.text } else { c.dim }).truncate().help_when_truncated(name_tip(path));
-    let title = match count.filter(|&n| n > 0) {
+    let title_text = rich(name, marks).font(nav(ROW_TEXT, on).lh(TAB_TITLE_LH)).color(if on { c.text } else { c.dim }).truncate().help_when_truncated(name_tip(path));
+    let title = match count.filter(|&n| n > 1) {
         Some(n) => row()
             .w_full()
             .gap(6.0)
             .center_y()
             .child(title_text.grow(1.0).shrink().min_w(0.0))
-            .child(super::super::components::count_pill(v.p, format!("search-count:{}", path.replace('/', "|")), n)),
+            .child(super::super::components::count_pill_on(v.p, format!("search-count:{}", path.replace('/', "|")), n, on)),
         None => title_text.w_full(),
     };
     let open = s.tabs.iter().any(|t| t == path);

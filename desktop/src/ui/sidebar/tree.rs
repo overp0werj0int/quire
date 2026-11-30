@@ -7,8 +7,8 @@ use super::super::V;
 use super::super::lists::{self, Branch};
 use super::super::panel;
 use super::super::styles::{medium, nav};
-use super::super::icons::{FOLDER, FOLDER_OPEN, LOCK, PLUS, WARNING};
-use super::super::components::{input_focus_ring, label, name_tip, popup_frame};
+use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, LOCK, PLUS, WARNING};
+use super::super::components::{Button, input_focus_ring, label, name_tip, popup_frame};
 use super::parts::{COUNT_TEXT, GAP, INNER_RADIUS, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TEXT_X};
 use super::{BUTTON_END, ICON};
 use crate::app::App;
@@ -59,16 +59,35 @@ pub(super) fn tree(v: V) -> El {
 
 fn build_tree(v: V, keyed: bool) -> El {
     let p = v.p;
+    let c_roles = Roles::panel(p);
     let s = v.s;
     let Some(root) = s.vault_tree() else { return col() };
     let mut rows = Vec::new();
-    walk(v, &root, 0, &mut rows);
+    let mut ancestors = Vec::new();
+    walk(v, &root, 0, &mut ancestors, &mut rows);
     let rows = guides(v, rows);
     let base = if keyed { col().key("tree") } else { col() };
     let mut c = lists::list(base.w_full().gap(GAP), "tree")
         .on_secondary_press(|s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Root), (at.x, at.y), tx));
-    if root.count == 0 && s.new_folder.is_none() {
-        c = c.child(text("No notes yet.").font(nav(panel::BODY_SMALL, false)).color(Roles::panel(p).faint).py(6.0).pl(TEXT_X));
+    if root.count == 0 && root.folders.is_empty() && s.new_folder.is_none() {
+        let new_btn = Button::outline(p, "empty-new-note", "New note")
+            .sm()
+            .focus_stop()
+            .on_press(|s: &mut App, tx| s.new_note(None, tx))
+            .border(1.0, c_roles.hairline)
+            .border_layout();
+        let empty = col()
+            .key("empty-vault")
+            .w_full()
+            .px(16.0)
+            .py(28.0)
+            .gap(8.0)
+            .center()
+            .child(row().size(32.0, 32.0).center().radius(8.0).fill(c_roles.hover).child(icon(&FILE_TEXT, 16.0).color(c_roles.faint)))
+            .child(text("No notes yet").font(medium(ROW_TEXT)).color(c_roles.text))
+            .child(text("Create a note to start writing.").font(nav(panel::BODY_SMALL, false)).color(c_roles.faint))
+            .child(el().pt(4.0).child(new_btn));
+        c = c.child(empty);
     }
     c.children(rows)
 }
@@ -81,19 +100,20 @@ fn first_row(f: &Folder) -> Option<String> {
     }
 }
 
-/// The rows of `n`'s folders and notes, each with its depth, the open folders' rows under them.
-fn walk(v: V, n: &Folder, depth: usize, rows: &mut Vec<(usize, El)>) {
+/// The rows of `n`'s folders and notes, each with its depth, ancestor paths, active flag, and
+/// row element, the open folders' rows under them.
+fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut Vec<(usize, Vec<String>, bool, El)>) {
     let s = v.s;
     if let Some(nf) = &s.new_folder
         && nf.parent == n.path
     {
-        rows.push((depth, new_folder_row(v, depth, &nf.edit)));
+        rows.push((depth, ancestors.clone(), false, new_folder_row(v, depth, &nf.edit)));
     }
     let parent = (!n.path.is_empty()).then(|| row_key("dir", &n.path));
     for f in &n.folders {
         let open = s.expanded.contains(&f.path);
         if let Some(rf) = s.renaming_folder.as_ref().filter(|rf| rf.path == f.path) {
-            rows.push((depth, rename_folder_row(v, depth, open, &rf.edit)));
+            rows.push((depth, ancestors.clone(), false, rename_folder_row(v, depth, open, &rf.edit)));
         } else {
             let path = f.path.clone();
             let menu_path = f.path.clone();
@@ -101,12 +121,16 @@ fn walk(v: V, n: &Folder, depth: usize, rows: &mut Vec<(usize, El)>) {
             let r = lists::item(folder_row(v, f, depth, open), v.p, false, move |s: &mut App, _| s.toggle_folder(&path));
             rows.push((
                 depth,
+                ancestors.clone(),
+                false,
                 lists::tree_arrows(r, branch, parent.clone())
                     .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Folder(menu_path.clone())), (at.x, at.y), tx)),
             ));
         }
         if open {
-            walk(v, f, depth + 1, rows);
+            ancestors.push(f.path.clone());
+            walk(v, f, depth + 1, ancestors, rows);
+            ancestors.pop();
         }
     }
     for f in &n.notes {
@@ -118,6 +142,8 @@ fn walk(v: V, n: &Folder, depth: usize, rows: &mut Vec<(usize, El)>) {
         let r = lists::opener(note_row(v, f, depth, on), v.p, on, move |s: &mut App, tx| s.open_file(&path, None, tx));
         rows.push((
             depth,
+            ancestors.clone(),
+            on,
             lists::tree_arrows(r, Branch::Note { path: rename_path }, parent.clone())
                 .on_drag(move |s: &mut App, d: &mut rune::Drag, tx| s.drag_note(&drag_path, d, tx))
                 .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Note(menu_path.clone())), (at.x, at.y), tx)),
@@ -134,13 +160,13 @@ pub(super) fn last_part(dir: &str, style: rune::TextStyle) -> f32 {
     }
 }
 
-/// One level's indent: an icon and the gap after it (SB-50).
-const STEP: f32 = 21.0;
-/// Deepest indented level: past depth 5 (121 pt left edge in the 248 pt sidebar), deeper rows
+/// One level's indent: tighter 16 pt step so deep hierarchies keep readable room (SB-50).
+const STEP: f32 = 16.0;
+/// Deepest indented level: past depth 5 (96 pt left edge in the 248 pt sidebar), deeper rows
 /// stay at this indent so folder and note names always keep readable room (SB-129).
 const MAX_DEPTH: usize = 5;
 /// Room between a folder's 14 pt icon and its name.
-const ICON_GAP: f32 = STEP - ICON;
+const ICON_GAP: f32 = 6.0;
 
 /// The left edge of a row's first icon or name at `depth`: the rows' text edge at the root,
 /// one step in for each level up to `MAX_DEPTH` (SB-50, SB-129).
@@ -156,27 +182,33 @@ fn shade(v: V, key: &str) -> El {
 }
 
 /// Each row's guide lines: one for each folder above it, at the centre of that folder's icon,
-/// 1 pt wide over the row's height and the gap under it, so the line of an open folder runs
-/// from under its own row down to its last row (SB-50, SB-129).
-fn guides(v: V, rows: Vec<(usize, El)>) -> Vec<El> {
-    let line = v.p.line;
-    let depths: Vec<usize> = rows.iter().map(|(d, _)| *d).collect();
+/// 1 pt wide over the row's height and the gap under it, drawn in panel-derived `c.guide`
+/// (or `c.guide_active` on the exact branch down to the active note, SB-50, SB-129).
+fn guides(v: V, rows: Vec<(usize, Vec<String>, bool, El)>) -> Vec<El> {
+    let c = Roles::panel(v.p);
+    let depths: Vec<usize> = rows.iter().map(|(d, _, _, _)| *d).collect();
+    let active_idx = rows.iter().position(|(_, _, on, _)| *on);
+    let active_ancestors: Vec<String> = active_idx.map(|i| rows[i].1.clone()).unwrap_or_default();
     rows.into_iter()
         .enumerate()
-        .map(|(i, (depth, r))| {
+        .map(|(i, (depth, anc, _, r))| {
             let next = depths.get(i + 1).copied().unwrap_or(0);
             r.children((0..depth.min(MAX_DEPTH)).map(|k| {
-                // 14 pt in from the parent row's left padding edge, left of the icon's centre.
+                // At the parent folder icon's horizontal centre.
                 let x = lead(k) + ICON / 2.0 - 1.0 - INSET;
-                el().key(format!("guide-{k}")).pin(Some(x), Some(0.0), None, Some(if next > k { -GAP } else { 0.0 })).w(1.0).fill(line).inert()
+                let on_active = active_idx.is_some_and(|ai| i <= ai)
+                    && anc.get(k).is_some()
+                    && anc.get(k) == active_ancestors.get(k);
+                let stroke = if on_active { c.guide_active } else { c.guide };
+                el().key(format!("guide-{k}")).pin(Some(x), Some(0.0), None, Some(if next > k { -GAP } else { 0.0 })).w(1.0).fill(stroke).inert()
             }))
         })
         .collect()
 }
 
-/// A folder's row: its icon in the accent, open or closed, and its name in strong at weight
-/// 500 (SB-49, SB-55). The indented icon and name live in a clipped flex box so deep levels
-/// cut the name cleanly and never push or overlap the count (SB-129).
+/// A folder's row: a neutral folder icon (reserving accent strictly for "you are here"), open or
+/// closed, and its name in strong at medium weight 510 (SB-49, SB-55). The indented icon and name
+/// live in a clipped flex box so deep levels cut cleanly and never overlap the count (SB-129).
 fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
     let p = v.p;
     let c = Roles::panel(p);
@@ -196,14 +228,14 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
         .center_y()
         .clip_rounded(0.0)
         .child(el().w(lead(depth) - INSET))
-        .child(icon(glyph, ICON).key(icon_key).color(p.acc))
+        .child(icon(glyph, ICON).key(icon_key).color(if open { c.dim } else { c.faint }))
         .child(name(f.name(), &f.path, medium(ROW_TEXT), c.text).ml(ICON_GAP));
     r.child(head).child(count_or_add(v, f))
 }
 
-/// A folder's count, at the row's right in faint, and the "+" that takes its place while the
-/// pointer is over the row: a 24 pt target that makes a note in the folder and leaves the
-/// folder as it was (SB-51, SB-53, SB-08). The count's last digit and the "+" end together.
+/// A folder's count, at the row's right in faint (hidden when zero to keep empty folders quiet),
+/// and the "+" that takes its place while the pointer is over the row: a 24 pt target that makes
+/// a note in the folder and leaves the folder as it was (SB-51, SB-53, SB-08).
 fn count_or_add(v: V, f: &Folder) -> El {
     let c = Roles::panel(v.p);
     let path = f.path.clone();
@@ -221,16 +253,29 @@ fn count_or_add(v: V, f: &Folder) -> El {
         .group_opacity(0.0, 1.0)
         .on_press_tx(move |s: &mut App, tx| s.new_note_in(Some(&path), None, tx))
         .child(icon(&PLUS, ICON).color(c.dim));
-    let count = text(f.count.to_string()).key("count").font(nav(COUNT_TEXT, false)).color(c.faint).group_opacity(1.0, 0.0);
+    let count_lbl = if f.count > 0 { f.count.to_string() } else { String::new() };
+    let count = text(count_lbl).key("count").font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_TNUM)).color(c.faint).group_opacity(1.0, 0.0);
     row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count).child(add)
 }
 
 /// A note's row: its name, where a folder's icon starts at its level, in Text. The active
-/// tab's note is bold and in strong, with no fill: the tab is the one filled row (SB-03, SB-55).
+/// tab's note is semibold in strong with a 2 pt left accent tick and no background fill: the
+/// tab remains the one filled row (SB-03, SB-55).
 fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
     let c = Roles::panel(v.p);
     let key = row_key("file", path);
     let mut r = shade(v, &key).role("treeitem").label(md::base(path).to_string());
+    if on {
+        r = r.child(
+            el()
+                .key("active-tree-bar")
+                .pin(Some(0.0), Some(6.0), None, Some(6.0))
+                .w(2.0)
+                .radius(1.0)
+                .fill(v.p.acc)
+                .inert(),
+        );
+    }
     if v.s.dragging.as_ref().is_some_and(|d| d.active && d.path == path) {
         r = r.opacity(0.5);
     }
@@ -290,7 +335,7 @@ fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
     shade(v, "new-folder-row")
         .pl(lead(depth) - INSET)
         .gap(ICON_GAP - FIELD_PAD)
-        .child(icon(&FOLDER, ICON).color(p.acc))
+        .child(icon(&FOLDER, ICON).color(c.dim))
         .child(
             input_focus_ring(
                 el().key("new-folder-box").grow(1.0).min_w(0.0).px(FIELD_PAD).py(1.0).radius(INNER_RADIUS).fill(c.hover),
@@ -342,7 +387,7 @@ fn rename_folder_row(v: V, depth: usize, open: bool, edit: &rune::TextEdit) -> E
     shade(v, "rename-folder-row")
         .pl(lead(depth) - INSET)
         .gap(ICON_GAP - FIELD_PAD)
-        .child(icon(glyph, ICON).color(p.acc))
+        .child(icon(glyph, ICON).color(c.dim))
         .child(
             input_focus_ring(
                 el().key("rename-folder-box").grow(1.0).min_w(0.0).px(FIELD_PAD).py(1.0).radius(INNER_RADIUS).fill(c.hover),

@@ -41,6 +41,13 @@ impl InputSize {
 /// Shared bordered frame for single-line text inputs with scoped `FocusRing::Input` (`SB-95`).
 pub fn input_frame(p: &Pal, key: impl Into<String>, sz: InputSize, bad: bool, focused: bool) -> El {
     let rad = sz.radius();
+    let edge = if bad {
+        p.err
+    } else if matches!(sz, InputSize::Panel) {
+        crate::roles::Roles::panel(p).hairline
+    } else {
+        p.line
+    };
     FocusRing::Input.apply_when(
         row()
             .key(key.into())
@@ -49,7 +56,7 @@ pub fn input_frame(p: &Pal, key: impl Into<String>, sz: InputSize, bad: bool, fo
             .center_y()
             .radius(rad)
             .fill(p.bg)
-            .border(1.0, if bad { p.err } else { p.line })
+            .border(1.0, edge)
             .border_layout()
             .clip_rounded(rad),
         p,

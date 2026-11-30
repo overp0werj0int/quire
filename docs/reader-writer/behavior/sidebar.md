@@ -22,9 +22,9 @@ All items are `adapted: 0013`, or `dropped` for what goes. Sizes are in points a
 
 ## Regions and design rules
 
-- **SB-01** [adapted: 0013] [verify: geometry] The sidebar is one column 248 pt wide, docked or in its drawer. It runs the window's full height with a 1 pt line (`Pal::line`) on its right edge. Top to bottom it holds the window corner's room (`titlebar::corner_room`), the top bar, the Open shelf, the handle, the vault section and the footer (spec: What it is; kept: width and edge, decision 0007).
+- **SB-01** [adapted: 0013] [verify: geometry] The sidebar is one column 248 pt wide, docked or in its drawer. It runs the window's full height with a 1 pt panel-derived hairline (`Roles::panel(p).hairline`) on its right edge. Top to bottom it holds the 40 pt header (`side-head`: window corner room, Vault Switcher and "+"), the full-width search bar (`side-top`), the Open shelf, the 16 pt handle, the vault section and the footer (spec: What it is; kept: width and edge, decision 0007).
 - **SB-02** [adapted: 0013] [verify: golden, unit] Two surfaces. The shelf sits on the shelf surface, which is darker than the panel surface under the top bar, the vault and the footer, in both themes. The two lists cannot be mistaken for each other (spec: design rules).
-- **SB-03** [adapted: 0013] [verify: state, golden] One filled row. Only the active tab has the selected fill, and in search only the row Enter would open (SB-61). The active note in the vault is marked by bold, strong text alone: no fill and no accent. A hover fill under the pointer is not a mark (spec: design rules, S1).
+- **SB-03** [adapted: 0013] [verify: state, golden] One filled row. Only the active tab has the selected fill (with a 2 pt left accent bar), and in search only the row Enter would open (SB-61). The active note in the vault is marked by semibold strong text and a 2 pt left accent tick (with active-branch guide highlight) and no background fill. A hover fill under the pointer is not a mark (spec: design rules, S1).
 - **SB-04** [adapted: 0013] [verify: geometry] Five controls show at rest in Folder mode: the search field, the "+" button, the tags button, the trash button and the settings button (plus the sync status button when sync is configured). Every other control shows on hover or is a row of a list (spec: design rules; kept: trash and sync).
 - **SB-05** [adapted: 0013] [verify: geometry] Both section labels, Open and the vault's, have one style: small capitals, a chevron on the left, a count on the right. Search's section labels (Titles, Text, Tags) take the same style with no chevron (spec: design rules, S3).
 
@@ -66,8 +66,8 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 
 ## Top bar
 
-- **SB-09** [adapted: 0013] [verify: geometry] The top bar holds the search field, which takes the row's width, and the "+" button at its right, 6 pt apart, with 8 pt padding and a 1 pt divider under it (spec: S1, sizes).
-- **SB-10** [adapted: 0013] [verify: geometry, state] The field shows a magnifier, then "Search notes" in faint while empty. With text, the text is in strong and a "×" clear button (`24 × 24` mini `IconButton`, `12 pt` icon, `4 px` radius) shows at the right. Focusing the field shows `FocusRing::Input` (a `1.5 pt` inset ring in faint) over its `1 pt` `Pal::line` border (spec: S1, S3).
+- **SB-09** [adapted: 0013] [verify: geometry] The unified 40 pt header holds the window corner's toggle, the clickable Vault Switcher (`vault-switcher`), and the "+" (`new-note`) button at its right; the search bar below spans the full sidebar width with 8 pt horizontal/bottom padding and a 1 pt panel hairline under it (spec: S1, sizes).
+- **SB-10** [adapted: 0013] [verify: geometry, state] The field shows a magnifier, "Search notes" in faint, and its shortcut keycap while empty and unfocused. With text, the text is in strong and a "×" clear button (`24 × 24` mini `IconButton`, `12 pt` icon, `4 px` radius) shows at the right. Focusing the field shows `FocusRing::Input` (a `1.5 pt` inset ring in faint) over its `1 pt` border (spec: S1, S3).
 - **SB-11** [adapted: 0013] [verify: script] A click in the field, or Ctrl+/, puts the keyboard in it, in both modes. Ctrl+Shift+G (omarky preset) and Ctrl+Shift+F (quire preset) do the same. A key that focuses it selects the text already there. A hidden sidebar shows first, docked or as the drawer. Ctrl+P and Ctrl+F keep their meanings (user; spec: S1; kept: `App::open_search`).
 - **SB-12** [adapted: 0013] [verify: script] The "+" button and Ctrl+N make a note in the active tab's folder, or at the vault root with no tab. It opens in a new tab at the end of the shelf, and the note's name field opens in the title bar, as New note does today. Its tooltip is "New note" with its key (spec: S1, interactions; kept: `folders::new_note_in`).
 - **SB-13** [dropped] [verify: -] Settings' new notes folder. "+" and Ctrl+N follow the open note (SB-12), so the setting goes, with its row in Settings. A settings file that still names a folder loads, and the folder is ignored (user).
@@ -99,7 +99,7 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 
 ## Handle and split
 
-- **SB-33** [adapted: 0013] [verify: geometry] The handle sits between the shelf and the vault: 9 pt tall, a 1 pt line above and below, a 22 × 2 pt grip at its centre. Over it the pointer is the row-resize cursor (spec: S1, sizes).
+- **SB-33** [adapted: 0013] [verify: geometry] The handle sits between the shelf and the vault: 16 pt tall hit-apron, a 1 pt panel hairline above and below, a 24 × 2 pt grip pill at its centre, subtle hover tint, and the row-resize cursor (spec: S1, sizes).
 - **SB-34** [adapted: 0013] [verify: script] Dragging the handle moves the split. The shelf takes the height above it and the vault the rest (spec: interactions).
 - **SB-35** [adapted: 0013] [verify: geometry] [proposed] Until the handle is first dragged, the shelf is as tall as its tabs and outline, up to half the room between the top bar and the footer. After a drag the shelf keeps the dragged height. The other choice was a fixed share of the room.
 - **SB-36** [adapted: 0013] [verify: geometry] [proposed] The shelf keeps at least its label and one tab, and the vault at least its label and two rows. A drag stops at those limits. The other choice was to fold a section when the drag passes its limit.
@@ -121,9 +121,9 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 ## Vault
 
 - **SB-48** [adapted: 0013] [verify: state] The vault's label is its name, in the label style, with its total note count on the right (spec: S1).
-- **SB-49** [adapted: 0013] [verify: script] A folder row has a folder icon in the accent, closed or open, and no chevron. A click on the row opens or closes the folder, and the icon changes (spec: S1, interactions).
-- **SB-50** [adapted: 0013] [verify: geometry] Each level is indented 21 pt. Root rows start at the list's left padding edge. A 1 pt guide line drops from the centre of an open folder's icon beside its rows (spec: S1, sizes).
-- **SB-51** [adapted: 0013] [verify: state] A folder row shows its note count on the right in faint (spec: S1).
+- **SB-49** [adapted: 0013] [verify: script] A folder row has a neutral folder icon (`Roles::panel(p).faint` closed, `dim` open — reserving accent strictly for active "you are here" indicators), and no chevron. A click on the row opens or closes the folder, and the icon changes (spec: S1, interactions).
+- **SB-50** [adapted: 0013] [verify: geometry] Each level is indented 16 pt (capped at 5 levels). Root rows start at the list's left padding edge. A 1 pt panel-derived guide line (`Roles::panel(p).guide`, or `guide_active` on the branch down to the active note) drops from the centre of an open folder's icon beside its rows (spec: S1, sizes).
+- **SB-51** [adapted: 0013] [verify: state] A non-empty folder row shows its note count on the right in faint tabular numerals; empty folders hide a redundant zero (spec: S1).
 - **SB-52** [adapted: 0013] [verify: unit] [proposed] A folder's count includes the notes in its subfolders. The other choice was the folder's own notes only (spec's suggestion, taken by the orchestrator).
 - **SB-53** [adapted: 0013] [verify: script] While the pointer is over a folder row, a "+" replaces its count. A click on it makes a note in that folder, opened in a new tab at the end, with its name field as SB-12 (spec: S1, interactions).
 - **SB-54** [adapted: 0013] [verify: state] In a folder, subfolders come first, then notes, each in today's order: by name, ignoring case. Notes have no icon. The root follows the same rule (spec: S1; kept: `natural`).

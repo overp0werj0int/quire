@@ -217,6 +217,7 @@ impl<'a> IconButton<'a> {
             );
         }
 
+        let edge = if matches!(self.zone, Zone::Panel) { c.hairline } else { p.line };
         let (icon_el, count_ink) = match self.toggle {
             ToggleKind::Button => {
                 e = e.role("button");
@@ -224,7 +225,7 @@ impl<'a> IconButton<'a> {
                     e = e
                         .fill(hover_bg)
                         .hover(self.zone.selected(p))
-                        .border(1.0, p.line)
+                        .border(1.0, edge)
                         .border_layout();
                     (icon(self.glyph, glyph_sz).color(hot_ink), c.faint)
                 } else {
@@ -235,7 +236,7 @@ impl<'a> IconButton<'a> {
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
                 if on {
-                    e = e.fill(hover_bg).border(1.0, p.line);
+                    e = e.fill(hover_bg).border(1.0, edge);
                     (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink)
                 } else {
                     e = e.hover(hover_bg).hover_group();

@@ -11,8 +11,9 @@ use rune::color::{srgb_decode, srgb_encode};
 
 use crate::theme::{Pal, contrast};
 
-/// The least contrast of the side panels' faintest text against the panel.
-pub const PANEL_FAINT: f32 = 4.5;
+/// The least contrast of the side panels' faintest text against the panel (4.75 nominal so
+/// 8-bit sRGB quantization and subpixel rasterization stay comfortably above WCAG AA 4.5:1).
+pub const PANEL_FAINT: f32 = 4.75;
 /// How much more contrast the panels' rows (dim) have than their faintest text, on every fill:
 /// 1.4, and a little over so 8-bit colour keeps it.
 pub const PANEL_STEP: f32 = 1.43;
@@ -72,6 +73,11 @@ pub struct Roles {
     pub accent_text: Color,
     pub hairline: Color,
     pub hairline_soft: Color,
+    /// Panel-surface-derived guide stroke (tree and inline outline guides) guaranteed visible
+    /// over `p.side` and `c.shelf` in every light and dark theme (fixes 1.01–1.02:1 light guides).
+    pub guide: Color,
+    /// Active-branch guide stroke tinted with the theme accent and readable over `p.side`.
+    pub guide_active: Color,
     pub selection: Color,
     pub chip_fill: Color,
     pub chip_edge: Color,
@@ -209,6 +215,8 @@ impl Roles {
             accent_text: accent,
             hairline: fg.alpha(ld(0.14, 0.12)),
             hairline_soft: fg.alpha(ld(0.09, 0.075)),
+            guide: fg.alpha(ld(0.18, 0.14)),
+            guide_active: accent.alpha(ld(0.45, 0.50)),
             selection: accent.alpha(ld(0.22, 0.3)),
             chip_fill: fg.alpha(ld(0.07, 0.085)),
             chip_edge: fg.alpha(ld(0.07, 0.06)),
@@ -260,10 +268,31 @@ impl Roles {
     fn compute_panel(p: &Pal) -> Roles {
         let mut r = Roles::new(p);
         // The sidebar's four surface steps (shelf, panel, hover, selected) stay clearly apart in
-        // every theme so only the active tab or filled result reads as filled (SB-02, SB-03).
+        // every theme so only the active tab or filled result reads as filled (SB-02, SB-03) while
+        // hover remains perceptibly legible (>= 1.13:1 on every light and dark theme).
         r.shelf = if p.dark { mix(p.side, Color::BLACK, 0.32) } else { mix(p.side, p.ink, 0.045) };
-        r.hover = p.ink.alpha(if p.dark { 0.045 } else { 0.04 });
-        r.selected = p.ink.alpha(if p.dark { 0.13 } else { 0.11 });
+        let over = |under: Color, a: f32| mix(under, p.ink, a);
+        let mut hov_a = if p.dark { 0.072 } else { 0.068 };
+        while (contrast(over(p.side, hov_a), p.side) < 1.13 || contrast(over(r.shelf, hov_a), r.shelf) < 1.13) && hov_a < 0.14 {
+            hov_a += 0.006;
+        }
+        r.hover = p.ink.alpha(hov_a);
+        r.selected = p.ink.alpha((hov_a * 2.25).max(if p.dark { 0.15 } else { 0.135 }).min(0.24));
+        // Derive panel structural hairlines and tree/outline guides directly from `p.side` so light
+        // themes never inherit `p.line` (which can measure 1.01–1.02:1 against `p.side`).
+        let panel_stroke = |min_cr: f32, base_t: f32| {
+            let mut t = base_t;
+            let mut out = mix(p.side, p.ink, t);
+            while (contrast(out, p.side) < min_cr || contrast(out, r.shelf) < min_cr * 0.92) && t < 0.6 {
+                t += 0.015;
+                out = mix(p.side, p.ink, t);
+            }
+            out
+        };
+        r.hairline = panel_stroke(if p.dark { 1.32 } else { 1.28 }, if p.dark { 0.11 } else { 0.12 });
+        r.hairline_soft = panel_stroke(if p.dark { 1.20 } else { 1.18 }, if p.dark { 0.08 } else { 0.085 });
+        r.guide = panel_stroke(if p.dark { 1.55 } else { 1.52 }, if p.dark { 0.16 } else { 0.18 });
+        r.guide_active = mix(p.side, r.accent, if p.dark { 0.55 } else { 0.48 });
         let fills = r.panel_fills(p);
         let lift = |c: Color, toward: Color, min: &dyn Fn(Color) -> f32| {
             let mut out = c;
@@ -274,10 +303,11 @@ impl Roles {
             }
             out
         };
+        let extreme = if p.dark { Color::WHITE } else { Color::BLACK };
         r.faint = lift(r.faint, r.text, &|_| PANEL_FAINT);
+        r.faint = lift(r.faint, extreme, &|_| PANEL_FAINT);
         r.ghost = r.faint;
         let faint = r.faint;
-        let extreme = if p.dark { Color::WHITE } else { Color::BLACK };
         r.text = lift(r.text, extreme, &|f| contrast(faint, f) * PANEL_STEP * PANEL_TEXT);
         r.dim = lift(r.dim, r.text, &|f| contrast(faint, f) * PANEL_STEP);
         let dim = r.dim;
@@ -595,5 +625,30 @@ mod tests {
         assert!(ne.r > ne.g && ne.r > ne.b, "Nord No matches stays red: {}", hx(ne));
         let sd = Roles::new(theme_pal("solarized-dark", true));
         assert!(contrast(quant(sd.readable_red()), quant(sd.panel)) >= 4.7, "Solarized Dark -N clears >= 4.7 after 8-bit quantization");
+    }
+
+    /// Sidebar panel guides, hairlines, hover steps, and quantized faint captions stay legible
+    /// across all 15 built-in and Omarchy themes.
+    #[test]
+    fn panel_guides_hover_and_selected_count_pills_read_in_every_theme() {
+        let quant = |c: Color| hex(&hx(c));
+        let over = |under: Color, c: Color| mix(under, Color { a: 1.0, ..c }, c.a);
+        let omarchy = omarchy_pal("background = \"#282828\"\nforeground = \"#d4be98\"\naccent = \"#7daea3\"").unwrap();
+        let mut pals: Vec<(&str, &Pal)> = crate::theme::THEMES.iter().map(|t| (t.id, theme_pal(t.id, t.dark))).collect();
+        pals.push(("omarchy", &omarchy));
+        for (id, p) in pals {
+            let r = Roles::panel(p);
+            assert!(contrast(r.guide, p.side) >= 1.50, "{id}: guide {:.2}:1 on side", contrast(r.guide, p.side));
+            assert!(contrast(r.hairline, p.side) >= 1.25, "{id}: hairline {:.2}:1 on side", contrast(r.hairline, p.side));
+            assert!(contrast(over(p.side, r.hover), p.side) >= 1.12, "{id}: side hover {:.2}:1", contrast(over(p.side, r.hover), p.side));
+            assert!(contrast(over(r.shelf, r.hover), r.shelf) >= 1.12, "{id}: shelf hover {:.2}:1", contrast(over(r.shelf, r.hover), r.shelf));
+            for fill in r.panel_fills(p) {
+                let qf = contrast(quant(r.faint), quant(fill));
+                assert!(qf >= 4.6, "{id}: quantized faint {qf:.2}:1 on {}", hx(fill));
+            }
+            let sel_pill_bg = over(over(p.side, r.selected), p.ink.alpha(if p.dark { 0.14 } else { 0.10 }));
+            let sel_pill_ink = Roles::readable_on(r.dim, sel_pill_bg, 5.0);
+            assert!(contrast(quant(sel_pill_ink), quant(sel_pill_bg)) >= 4.8, "{id}: selected count_pill {:.2}:1", contrast(quant(sel_pill_ink), quant(sel_pill_bg)));
+        }
     }
 }

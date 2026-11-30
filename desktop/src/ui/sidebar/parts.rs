@@ -17,9 +17,8 @@ pub(super) const TEXT_X: f32 = INSET + ROW_PX;
 pub(super) const GAP: f32 = super::super::tokens::space::GAP_MICRO;
 /// A single-line row's height, aligned with the outline panel (`SZ-05`, `CONTROL_PANEL`).
 pub(super) const ROW_H: f32 = super::super::tokens::size::CONTROL_PANEL;
-/// A two-row row's height: 12 pt title and 10 pt caption at ~1.15 leading plus 4 pt top and
-/// bottom (SB-07).
-pub(super) const TWO_ROWS_H: f32 = 35.0;
+/// A two-row row's height: 12 pt title and 10 pt caption with generous breathing room (SB-07).
+pub(super) const TWO_ROWS_H: f32 = 38.0;
 /// A row's corners.
 pub(super) const RADIUS: f32 = super::super::tokens::radius::CONTROL;
 /// An inner control's corners inside a `RADIUS` row or field (`TYPOPOLISH`).

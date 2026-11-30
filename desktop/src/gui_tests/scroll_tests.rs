@@ -333,11 +333,12 @@ fn long_names_stay_in_their_room() {
     }
     rt.update(|s, tx| s.open_search(tx));
     settle(&mut rt);
-    let (field, new) = (rect(&rt, "search-box"), rect(&rt, "new-note"));
+    let (field, new, switcher) = (rect(&rt, "search-box"), rect(&rt, "new-note"), rect(&rt, "vault-switcher"));
     if let Some(kbd) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("kbd")).map(|e| e.rect) {
         assert!(kbd[0] > field[0] && kbd[0] + kbd[2] <= field[0] + field[2] - 2.0, "the key hint {kbd:?} ends inside the field {field:?}");
     }
-    assert!(field[0] + field[2] + 6.0 <= new[0] + 0.5, "the field {field:?} ends 6 pt before \"+\" {new:?}");
+    assert!(switcher[0] + switcher[2] + 4.0 <= new[0] + 0.5, "the vault switcher {switcher:?} ends clear before \"+\" {new:?}");
+    assert!((field[0] + field[2] - (new[0] + new[2])).abs() <= 0.5, "full-width search {field:?} aligns with \"+\" right edge {new:?}");
     assert!(rect(&rt, "search")[2] >= 80.0, "the field keeps room to type: {:?}", rect(&rt, "search"));
     let side = rect(&rt, "sidebar-over");
     for (t, r) in texts(&rt, "open-notes") {
@@ -379,7 +380,7 @@ fn sidebar_targets_are_large_enough() {
             assert_eq!(e.rect[3], crate::ui::tokens::size::CONTROL_PANEL, "{k} keeps its height");
         }
         if k.starts_with("tab:") {
-            assert_eq!(e.rect[3], 35.0, "{k}, a tab of two rows, keeps its height");
+            assert_eq!(e.rect[3], 38.0, "{k}, a tab of two rows, keeps its height");
         }
     }
     assert_eq!(seen.len(), 7, "every kind was measured: {seen:?}");

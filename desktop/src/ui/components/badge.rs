@@ -10,15 +10,26 @@ use crate::ui::tokens::{radius, space};
 
 /// Unified numeric count pill (11 pt panel font, `SZ-09`).
 pub fn count_pill(p: &Pal, key: impl Into<String>, count: usize) -> El {
+    count_pill_on(p, key, count, false)
+}
+
+/// Numeric count pill aware of whether it sits on a selected row (`selected = true`), lifting its
+/// ink to maintain `>= 4.8:1` WCAG AA contrast on dark and light selected rows alike.
+pub fn count_pill_on(p: &Pal, key: impl Into<String>, count: usize, selected: bool) -> El {
     let c = Roles::panel(p);
+    let over = |under: Color, fg: Color| crate::roles::mix(under, Color { a: 1.0, ..fg }, fg.a);
+    let base = if selected { over(p.side, c.selected) } else { p.side };
+    let fill = if selected { p.ink.alpha(if p.dark { 0.14 } else { 0.10 }) } else { c.hover };
+    let pill_bg = over(base, fill);
+    let ink = if selected { Roles::readable_on(c.dim, pill_bg, 5.0) } else { Roles::readable_on(c.faint, pill_bg, 4.8) };
     row()
         .key(key.into())
         .h(16.0)
         .px(space::PX_6)
         .center()
         .radius(radius::PILL)
-        .fill(c.hover)
-        .child(text(count.to_string()).font(nav(styles::scale::SMALL, false).features(styles::INTER_FEATURES_TNUM)).color(c.faint))
+        .fill(fill)
+        .child(text(count.to_string()).font(nav(styles::scale::SMALL, false).features(styles::INTER_FEATURES_TNUM)).color(ink))
 }
 
 /// Accent-tinted tag badge (`radius::INNER`, `p.soft` fill, `p.acc` medium ink), used for palette

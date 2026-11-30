@@ -164,17 +164,31 @@ impl Index {
     fn search(&mut self, q: &str, from: From) -> Results {
         let mut out = Results { query: q.to_string(), ..Results::default() };
         if let Some(rest) = q.strip_prefix('#') {
-            let tag_terms: Vec<String> = q
-                .split_whitespace()
-                .filter_map(|w| w.strip_prefix('#').map(|t| t.trim().to_lowercase()))
-                .filter(|t| !t.is_empty())
-                .collect();
-            if tag_terms.len() > 1 {
-                // Multi-tag AND search (`#design #roadmap`): require ALL listed tags to match.
+            let mut tag_terms: Vec<String> = Vec::new();
+            let mut text_terms: Vec<String> = Vec::new();
+            for w in q.split_whitespace() {
+                if let Some(t) = w.strip_prefix('#') {
+                    let t = t.trim().to_lowercase();
+                    if !t.is_empty() {
+                        tag_terms.push(t);
+                    }
+                } else {
+                    let w = w.trim().to_lowercase();
+                    if !w.is_empty() {
+                        text_terms.push(w);
+                    }
+                }
+            }
+            if tag_terms.len() > 1 || !text_terms.is_empty() {
+                // Multi-tag AND (`#design #roadmap`) and mixed `#tag text` queries: require ALL
+                // listed tags AND all plain text terms (in title or body) to match strictly.
                 out.tagged = self
                     .notes
                     .iter()
-                    .filter(|(_, e)| tag_terms.iter().all(|want| e.tags.iter().any(|t| t == want)))
+                    .filter(|(_, e)| {
+                        tag_terms.iter().all(|want| e.tags.iter().any(|t| t == want))
+                            && text_terms.iter().all(|w| e.name.contains(w.as_str()) || e.hits(w.as_str()).is_some())
+                    })
                     .map(|(p, _)| p.clone())
                     .collect();
                 out.tagged.sort_by(|a, b| tree_cmp(a, b));
@@ -550,6 +564,11 @@ mod tests {
         assert_eq!(mt.tagged, vec!["Alpha.md".to_string()]);
         let mt_none = c.results(&v, "#design #missing");
         assert!(mt_none.tagged.is_empty());
+        // Mixed #tag + text filters strictly by both the tag AND text term.
+        let mixed = c.results(&v, "#roadmap original");
+        assert_eq!(mixed.tagged, vec!["Alpha.md".to_string()]);
+        let mixed_none = c.results(&v, "#design nonexistent");
+        assert!(mixed_none.tagged.is_empty());
     }
 
     /// SB-76: "#" alone lists every tag; "#" and letters the tags that hold them, and no

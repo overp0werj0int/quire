@@ -16,8 +16,8 @@ use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
 
 use super::V;
 use super::panel;
-use super::styles::nav;
-use super::icons::{CLOSE, GEAR, PLUS, SEARCH, TAG, TRASH};
+use super::styles::{medium, nav};
+use super::icons::{CHEVRON_DOWN, CLOSE, GEAR, PLUS, SEARCH, TAG, TRASH};
 use super::components::Control;
 use crate::app::App;
 use crate::roles::Roles;
@@ -38,17 +38,18 @@ pub(super) const ICON: f32 = 14.0;
 
 pub fn sidebar(v: V) -> El {
     let p = v.p;
+    let c = Roles::panel(p);
     let s = v.s;
-    // The sidebar runs the window's full height, its edge a line from top to bottom.
+    // The sidebar runs the window's full height, its edge a visible panel-derived line from top to bottom.
     let side = super::focus::pane(col(), crate::focus::Pane::Sidebar)
         .key("sidebar")
         .w(W)
         .h_full()
         .min_h(0.0)
         .fill(p.side)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.line)
+        .border_sides([0.0, 1.0, 0.0, 0.0], c.hairline)
         .border_layout()
-        .child(super::titlebar::corner_room());
+        .child(header(v));
     if s.note_mode() {
         // Note mode has no folder: no search, "+", vault or tags.
         return side.child(sections::lists(v)).child(foot(v));
@@ -60,6 +61,69 @@ pub fn sidebar(v: V) -> El {
         None => sections::lists(v),
     };
     side.child(top_bar(v)).child(middle).child(foot(v))
+}
+
+/// The unified 40 pt sidebar header: reserves `corner-room` for the window corner's toggle,
+/// shows a clickable Vault Switcher (`vault-switcher`) opening `MenuOf::Folder`, and hosts the
+/// primary "+" (`new-note`) action at its trailing edge so the search bar spans full width below.
+fn header(v: V) -> El {
+    let p = v.p;
+    let c = Roles::panel(p);
+    let s = v.s;
+    let (rw, rg, rc) = super::focus_ring(p);
+    let mut head = row()
+        .key("side-head")
+        .w_full()
+        .h(super::titlebar::BAR_H)
+        .pr(BAR_PAD)
+        .gap(4.0)
+        .center_y()
+        .child(super::titlebar::corner_room().w(super::titlebar::CORNER_W));
+    if s.note_mode() {
+        return head.child(
+            text("Notes")
+                .font(medium(parts::ROW_TEXT))
+                .color(c.dim)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        );
+    }
+    let vault_name = s.vault.as_ref().map_or_else(|| "Folder".to_string(), |x| x.name.clone());
+    let menu_open = matches!(s.layer(), Some(crate::layer::Layer::Menu(m)) if matches!(m.of, crate::layer::MenuOf::Folder));
+    let switcher = super::focus::stop(row())
+        .key("vault-switcher")
+        .h(BUTTON)
+        .px(6.0)
+        .gap(4.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .center_y()
+        .radius(parts::RADIUS)
+        .hover(c.hover)
+        .role("button")
+        .expanded(menu_open)
+        .label(format!("{vault_name} folder menu"))
+        .help("Switch folder or create subfolder")
+        .focus_ring(rw, rg, rc)
+        .keeps_text_selection()
+        .control(|s: &mut App, tx| {
+            s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, super::titlebar::BAR_H), tx);
+        })
+        .child(text(vault_name).font(medium(parts::ROW_TEXT)).color(c.text).truncate().shrink().min_w(0.0))
+        .child(icon(&CHEVRON_DOWN, 10.0).color(c.faint));
+    let new_note = super::components::IconButton::new(p, "new-note", &PLUS, s.keymap.tip("New note", "app.new-note"))
+        .size(super::components::IconButtonSize::Panel)
+        .zone(super::tokens::Zone::Panel)
+        .outlined()
+        .aria_label("New note")
+        .focus_stop()
+        .keeps_text_selection()
+        .on_press(|s: &mut App, tx| s.new_note(None, tx));
+    head = head.child(switcher).child(new_note);
+    head
 }
 
 /// Subtle scroll-edge fade shared by sidebar lists (`side-scroll`, `results-scroll`,
@@ -83,27 +147,18 @@ pub(super) fn scroll(key: &str, body: El) -> El {
         .child(col().w_full().pt(panel::RING_ROOM).pb(12.0).child(body))
 }
 
-/// The top bar: the search field and the "+" button (SB-09).
+/// The search bar below the header: spans full sidebar width with a subtle bottom hairline.
 fn top_bar(v: V) -> El {
-    let p = v.p;
-    let new_note = super::components::IconButton::new(p, "new-note", &PLUS, v.s.keymap.tip("New note", "app.new-note"))
-        .size(super::components::IconButtonSize::Panel)
-        .zone(super::tokens::Zone::Panel)
-        .outlined()
-        .aria_label("New note")
-        .focus_stop()
-        .keeps_text_selection()
-        .on_press(|s: &mut App, tx| s.new_note(None, tx));
+    let c = Roles::panel(v.p);
     row()
         .key("side-top")
         .w_full()
-        .padding(BAR_PAD)
-        .gap(6.0)
+        .px(BAR_PAD)
+        .pb(BAR_PAD)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
         .border_layout()
         .child(search_field(v))
-        .child(new_note)
 }
 
 /// The search field: a magnifier, the field, and a clear button while it holds text (SB-10).
@@ -155,19 +210,26 @@ fn search_field(v: V) -> El {
             }
             true
         });
-    let end = (!s.query.text.is_empty()).then(|| {
-        super::components::IconButton::new(p, "search-clear", &CLOSE, "Clear search")
-            .size(super::components::IconButtonSize::Mini)
-            .zone(super::tokens::Zone::Panel)
-            .tint(c.faint, c.text)
-            .ring(super::tokens::FocusRing::Inset)
-            .focus_stop()
-            .on_press(|s: &mut App, tx| {
-                s.query = rune::TextEdit::new("");
-                s.query.focused = true;
-                tx.focus("search", false);
-            })
-    });
+    let end = if !s.query.text.is_empty() {
+        Some(
+            super::components::IconButton::new(p, "search-clear", &CLOSE, "Clear search")
+                .size(super::components::IconButtonSize::Mini)
+                .zone(super::tokens::Zone::Panel)
+                .tint(c.faint, c.text)
+                .ring(super::tokens::FocusRing::Inset)
+                .focus_stop()
+                .on_press(|s: &mut App, tx| {
+                    s.query = rune::TextEdit::new("");
+                    s.query.focused = true;
+                    tx.focus("search", false);
+                }),
+        )
+    } else if !s.query.focused {
+        let hint = s.keymap.label("app.search-notes");
+        (!hint.is_empty()).then(|| kbd(v, hint))
+    } else {
+        None
+    };
     super::components::input_frame(p, "search-box", super::components::InputSize::Panel, false, s.query.focused)
         .grow(1.0)
         .min_w(0.0)
@@ -228,18 +290,19 @@ fn foot(v: V) -> El {
             } else {
                 "Open sync settings".to_string()
             };
-            let sync = super::focus::stop(row())
+            let sync_text = if failed { "Sync failed · Retry".to_string() } else { lbl.clone() };
+            let mut sync = super::focus::stop(row())
                 .key("side-sync")
-                .h(BUTTON)
+                .h(if failed { 24.0 } else { BUTTON })
                 .px(8.0)
                 .gap(6.0)
                 .center_y()
                 .shrink()
                 .min_w(0.0)
-                .radius(6.0)
-                .hover(c.hover)
+                .radius(if failed { super::tokens::radius::PILL } else { 6.0 })
+                .hover(if failed { p.err.alpha(if p.dark { 0.22 } else { 0.16 }) } else { c.hover })
                 .role("button")
-                .label(lbl.clone())
+                .label(sync_text.clone())
                 .help(tip)
                 .focus_ring(rw, rg, rc)
                 .keeps_text_selection()
@@ -252,7 +315,10 @@ fn foot(v: V) -> El {
                     }
                 })
                 .child(super::components::status_dot(dot))
-                .child(text(lbl).font(nav(panel::BODY_SMALL, false)).color(if failed { super::styles::error_ink(p) } else { c.faint }).truncate().shrink().min_w(0.0));
+                .child(text(sync_text).font(nav(panel::BODY_SMALL, failed)).color(if failed { super::styles::error_ink(p) } else { c.faint }).truncate().shrink().min_w(0.0));
+            if failed {
+                sync = sync.fill(p.err.alpha(if p.dark { 0.14 } else { 0.10 })).border(1.0, p.err.alpha(0.32)).border_layout();
+            }
             row().grow(1.0).shrink().min_w(0.0).justify_center().center_y().child(sync)
         }
         None => el().grow(1.0),
@@ -272,7 +338,7 @@ fn foot(v: V) -> El {
         .py(6.0)
         .gap(4.0)
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .border_sides([1.0, 0.0, 0.0, 0.0], c.hairline)
         .border_layout()
         .children(tags)
         .children(trash)

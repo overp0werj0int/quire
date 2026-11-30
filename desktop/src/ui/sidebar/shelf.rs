@@ -5,7 +5,7 @@
 //! Alt+Up and Alt+Down move the focused one, Delete and Backspace close it. In Folder mode a
 //! tab per open note, in Note mode one per note opened as a file.
 
-use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerButton, Spring, Tx, col, icon, row, text};
+use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerButton, Spring, Tx, col, el, icon, row, text};
 
 use super::super::V;
 use super::super::lists;
@@ -158,7 +158,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
         Shelved::File(_) if on => s.active.as_deref().filter(|a| md::conflict_origin(a).is_some()).map(str::to_string),
         _ => None,
     };
-    let title_text = text(title.clone()).font(nav(ROW_TEXT, false).lh(TAB_TITLE_LH)).color(if on { c.text } else { c.dim }).truncate().help_when_truncated(name_tip(&tip));
+    let title_text = text(title.clone()).font(nav(ROW_TEXT, on).lh(TAB_TITLE_LH)).color(if on { c.text } else { c.dim }).truncate().help_when_truncated(name_tip(&tip));
     let title_el = if lock_state.is_some() || conflict_path.is_some() {
         let mut r = row().w_full().gap(4.0).center_y().child(title_text.shrink().min_w(0.0));
         if let Some(cp) = conflict_path {
@@ -219,7 +219,19 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
     if sections > 0 {
         el = el.expanded(out);
     }
-    el = if on { el.fill(c.selected) } else { el.hover(c.hover) };
+    el = if on {
+        el.fill(c.selected).child(
+            rune::el()
+                .key("active-tab-bar")
+                .pin(Some(0.0), Some(11.0), None, Some(11.0))
+                .w(2.0)
+                .radius(1.0)
+                .fill(v.p.acc)
+                .inert(),
+        )
+    } else {
+        el.hover(c.hover)
+    };
     let (key_t, press_t, menu_t) = (t.clone(), t.clone(), t.clone());
     let el = lists::item(el, v.p, on, move |s: &mut App, tx| {
         if tx.button() == PointerButton::Middle {
@@ -311,18 +323,18 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
     } else {
         None
     };
-    let mut out = col().key("toc").ml(INSET + GUIDE_X).mr(INSET).gap(GAP).border_sides([0.0, 0.0, 0.0, 1.0], v.p.line).border_layout();
+    let mut out = col().key("toc").ml(INSET + GUIDE_X).mr(INSET).gap(GAP).border_sides([0.0, 0.0, 0.0, 1.0], c.guide).border_layout();
     for (n, h) in heads.iter().enumerate() {
         let on = cur == Some(n);
         let ink = |on: bool| if on { c.accent_text } else { c.faint };
-        let mut name = text(h.text.clone()).key(format!("shelf-h:{n}")).font(nav(OUT_TEXT, false)).color(ink(on)).truncate().shrink().min_w(0.0).help_when_truncated(h.text.clone());
+        let mut name = text(h.text.clone()).key(format!("shelf-h:{n}")).font(nav(OUT_TEXT, on)).color(ink(on)).truncate().shrink().min_w(0.0).help_when_truncated(h.text.clone());
         if live {
             // The ink alone: an entry is never filled (SB-30).
             let mark = crate::reader::Mark { on: [Color::TRANSPARENT, ink(true)], off: [Color::TRANSPARENT, ink(false)], fill: Live::new(Color::TRANSPARENT), ink: Live::new(ink(on)) };
             name = name.live_text_color(&mark.ink);
             map.shelf.marks.push(mark);
         }
-        out = out.child(entry(v, t, n, h, name));
+        out = out.child(entry(v, t, n, h, name, on));
     }
     out
 }
@@ -330,12 +342,33 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
 /// Entry `n` of tab `t`'s outline, for heading `h`, its text `name`. A row of the shelf's list:
 /// a click scrolls the note to its heading, as the outline panel's rows do, and Enter or Space
 /// does too and gives the note the keyboard (SB-28, SB-83). Left moves the keyboard to its tab
-/// (SB-84). It has no hover mark (SB-31).
-fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El) -> El {
+/// (SB-84). Subtle background hover keeps the live accent ink legible.
+fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, on: bool) -> El {
+    let c = Roles::panel(v.p);
     let line = h.line;
-    let el = row().key(format!("toc:{n}")).h(ENTRY_H).ml(ENTRY_IN).px(ENTRY_PAD).center_y().radius(RADIUS).role("listitem").label(h.text.clone());
+    let mut row_el = row()
+        .key(format!("toc:{n}"))
+        .h(ENTRY_H)
+        .ml(ENTRY_IN)
+        .px(ENTRY_PAD)
+        .center_y()
+        .radius(RADIUS)
+        .hover(c.hover)
+        .role("listitem")
+        .label(h.text.clone());
+    if on {
+        row_el = row_el.child(
+            el()
+                .key("toc-active-mark")
+                .pin(Some(-ENTRY_IN - 1.5), Some(5.0), None, Some(5.0))
+                .w(2.0)
+                .radius(1.0)
+                .fill(v.p.acc)
+                .inert(),
+        );
+    }
     let tab = t.key();
-    lists::item(el, v.p, false, move |s: &mut App, tx| {
+    lists::item(row_el, v.p, false, move |s: &mut App, tx| {
         s.jump(line, tx);
         if s.drawer() == Some(crate::app::Drawer::Sidebar) || tx.by_keys() {
             s.close_drawer(tx);
