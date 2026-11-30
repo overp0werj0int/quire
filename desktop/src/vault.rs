@@ -487,16 +487,17 @@ fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, 
             if ft.is_dir() {
                 folders.push(child.clone());
                 stack.push((entry.path(), child));
-            } else if ft.is_file() && name.to_lowercase().ends_with(".md") {
-                if let Ok(t) = std::fs::read_to_string(entry.path()) {
-                    let ns = entry
-                        .metadata()
-                        .ok()
-                        .and_then(|m| m.created().or_else(|_| m.modified()).ok())
-                        .and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map_or(0, |d| d.as_nanos());
-                    files.push((child, t.replace("\r\n", "\n"), ns));
-                }
+            } else if ft.is_file()
+                && name.to_lowercase().ends_with(".md")
+                && let Ok(t) = std::fs::read_to_string(entry.path())
+            {
+                let ns = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.created().or_else(|_| m.modified()).ok())
+                    .and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                files.push((child, t.replace("\r\n", "\n"), ns));
             }
         }
     }

@@ -732,7 +732,7 @@ fn image(link_type: LinkType, dest: &str, alt: &str) -> Option<Img> {
 
 /// The number an ordered item's marker shows, from the source at the item's start.
 fn own_number(s: &str) -> Option<u64> {
-    let s = s.trim_start_matches(|c: char| c == ' ' || c == '\t' || c == '>');
+    let s = s.trim_start_matches([' ', '\t', '>']);
     let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
 }
@@ -845,11 +845,13 @@ fn apply_highlights(items: Vec<(Run, bool)>) -> Vec<Run> {
 fn finish(runs: Vec<Run>) -> Vec<Run> {
     let mut merged: Vec<Run> = Vec::new();
     for r in runs {
-        if let Some(last) = merged.last_mut() {
-            if last.plain() && r.plain() && last.same_style(&r) {
-                last.t.push_str(&r.t);
-                continue;
-            }
+        if let Some(last) = merged.last_mut()
+            && last.plain()
+            && r.plain()
+            && last.same_style(&r)
+        {
+            last.t.push_str(&r.t);
+            continue;
         }
         merged.push(r);
     }
@@ -1026,7 +1028,7 @@ fn trim_parens(u: &str) -> &str {
 // ---------- Block rules ----------
 
 /// `[ ]`, `[x]` or `[X]` and a space at the start of an item makes it a task (BLK-28).
-fn task_of(blocks: &mut Vec<Block>) -> Task {
+fn task_of(blocks: &mut [Block]) -> Task {
     let Some(Block { kind: Kind::Paragraph { runs }, .. }) = blocks.first_mut() else { return Task::None };
     let Some(r) = runs.first_mut() else { return Task::None };
     if r.code || r.raw || r.link.is_some() {

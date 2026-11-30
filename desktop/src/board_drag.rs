@@ -115,6 +115,15 @@ pub enum Hold {
     },
 }
 
+struct SettleSpec {
+    what: Held,
+    from: [f32; 2],
+    to: [f32; 2],
+    size: [f32; 2],
+    grab: [f32; 2],
+    from_lean: f32,
+}
+
 impl Hold {
     pub fn active(&self) -> bool {
         matches!(self, Hold::Held { .. })
@@ -354,7 +363,7 @@ impl App {
                 let release_pt = if d.cancelled() { at } else { pt };
                 let from = [release_pt[0] - grab[0], release_pt[1] - grab[1]];
                 if d.cancelled() {
-                    self.start_settle(Held::Card(cid), from, origin_pos, size, grab, lean, tx);
+                    self.start_settle(SettleSpec { what: Held::Card(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
                     return;
                 }
                 let t = self.map_tree();
@@ -410,7 +419,7 @@ impl App {
                             }
                             Err(Some(why)) => {
                                 self.toast(why, tx);
-                                self.start_settle(Held::Card(cid), from, origin_pos, size, grab, lean, tx);
+                                self.start_settle(SettleSpec { what: Held::Card(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
                                 return;
                             }
                             Err(None) => {}
@@ -441,18 +450,18 @@ impl App {
                             }
                         }
                     }
-                    self.start_settle(Held::Card(final_id), from, target_to, size, grab, lean, tx);
+                    self.start_settle(SettleSpec { what: Held::Card(final_id), from, to: target_to, size, grab, from_lean: lean }, tx);
                 } else {
                     if let Some(reason) = refused {
                         self.toast(reason, tx);
                     }
-                    self.start_settle(Held::Card(cid), from, origin_pos, size, grab, lean, tx);
+                    self.start_settle(SettleSpec { what: Held::Card(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
                 }
             }
         }
     }
 
-    fn start_settle(&mut self, what: Held, from: [f32; 2], to: [f32; 2], size: [f32; 2], grab: [f32; 2], from_lean: f32, tx: &mut Tx) {
+    fn start_settle(&mut self, spec: SettleSpec, tx: &mut Tx) {
         {
             let mut l = self.board.layout.borrow_mut();
             l.card_slot = None;
@@ -468,6 +477,7 @@ impl App {
             return;
         }
         let origin = self.active_text_key().to_owned();
+        let SettleSpec { what, from, to, size, grab, from_lean } = spec;
         self.board.hold = Hold::Settling {
             what,
             origin,
@@ -515,7 +525,7 @@ impl App {
         match hold {
             Hold::Held { what, grab, at, size, origin_pos, lean, .. } => {
                 let from = [at[0] - grab[0], at[1] - grab[1]];
-                self.start_settle(what, from, origin_pos, size, grab, lean, tx);
+                self.start_settle(SettleSpec { what, from, to: origin_pos, size, grab, from_lean: lean }, tx);
                 true
             }
             Hold::Pressed { .. } => true,
@@ -839,7 +849,7 @@ impl App {
                 let release_pt = if d.cancelled() { at } else { pt };
                 let from = [release_pt[0] - grab[0], release_pt[1] - grab[1]];
                 if d.cancelled() {
-                    self.start_settle(Held::Column(cid), from, origin_pos, size, grab, lean, tx);
+                    self.start_settle(SettleSpec { what: Held::Column(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
                     return;
                 }
                 let t = self.map_tree();
@@ -861,18 +871,18 @@ impl App {
                             }
                             Err(Some(why)) => {
                                 self.toast(why, tx);
-                                self.start_settle(Held::Column(cid), from, origin_pos, size, grab, lean, tx);
+                                self.start_settle(SettleSpec { what: Held::Column(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
                                 return;
                             }
                             Err(None) => {}
                         }
                     }
-                    self.start_settle(Held::Column(final_id), from, target_to, size, grab, lean, tx);
+                    self.start_settle(SettleSpec { what: Held::Column(final_id), from, to: target_to, size, grab, from_lean: lean }, tx);
                 } else {
                     if let Some(reason) = refused {
                         self.toast(reason, tx);
                     }
-                    self.start_settle(Held::Column(cid), from, origin_pos, size, grab, lean, tx);
+                    self.start_settle(SettleSpec { what: Held::Column(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
                 }
             }
         }

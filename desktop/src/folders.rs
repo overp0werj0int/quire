@@ -197,7 +197,7 @@ impl App {
             Some(n) if n.contains('/') => {
                 let (d, b) = split_path(n);
                 // A path from the root wins over the open note's folder.
-                base_folder = String::new();
+                base_folder.clear();
                 (d, b)
             }
             Some(n) => (String::new(), md::clean_name(n)),
@@ -532,12 +532,11 @@ impl App {
                 }
             }
             Phase::Up => {
-                if let Some(dn) = self.dragging.take() {
-                    if dn.active {
-                        if let Some(t) = dn.target {
-                            self.move_note(&dn.path, &t, tx);
-                        }
-                    }
+                if let Some(dn) = self.dragging.take()
+                    && dn.active
+                    && let Some(t) = dn.target
+                {
+                    self.move_note(&dn.path, &t, tx);
                 }
             }
         }

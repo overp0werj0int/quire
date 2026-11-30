@@ -189,7 +189,8 @@ fn conflict_banner(v: V) -> Option<El> {
     let c = Roles::new(p);
     let bg = crate::roles::mix(p.bg, p.err, if p.dark { 0.14 } else { 0.08 });
     let edge = p.err.alpha(if p.dark { 0.35 } else { 0.28 });
-    let act_btn = |key: &'static str, text_: &'static str, variant: super::components::ButtonVariant, run: Box<dyn Fn(&mut App, &mut Tx)>| {
+    type BannerAction = Box<dyn Fn(&mut App, &mut Tx)>;
+    let act_btn = |key: &'static str, text_: &'static str, variant: super::components::ButtonVariant, run: BannerAction| {
         super::components::Button::new(p, key, text_)
             .variant(variant)
             .sm()
@@ -346,8 +347,8 @@ fn conflict_diff_view(v: V) -> Option<El> {
         .child(text(format!("- Local ({orig})")).font(literal(11.5)).color(c.readable_red()).truncate().shrink().min_w(0.0))
         .child(text(format!("+ Conflict ({device})")).font(literal(11.5)).color(c.readable_green()).truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
-        .child(label(&format!("+{added}"), literal(11.5), c.readable_green()))
-        .child(label(&format!("-{removed}"), literal(11.5), c.readable_red()));
+        .child(label(format!("+{added}"), literal(11.5), c.readable_green()))
+        .child(label(format!("-{removed}"), literal(11.5), c.readable_red()));
     card = card.child(header);
 
     let rem_bg = crate::roles::mix(c.panel, c.red, if p.dark { 0.16 } else { 0.10 });

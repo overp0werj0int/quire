@@ -2,19 +2,31 @@ use super::*;
 use super::column::{card_tree_el, column_header, held_card_host};
 use super::drag::col_slot_space_el;
 
+pub(super) struct SwimlaneDrag {
+    pub(super) held_col: Option<NodeId>,
+    pub(super) settling_col: Option<NodeId>,
+    pub(super) col_drag_slot: Option<usize>,
+}
+
+pub(super) struct SwimlaneMetrics {
+    pub(super) col_w: f32,
+    pub(super) col_gap: f32,
+    pub(super) outer_pad: f32,
+    pub(super) top_pad: f32,
+}
+
+/// Cross-board horizontal swimlanes layout: sticky top column headers aligned above a vertically
+/// scrollable stack of H2-headed horizontal tag swimlanes splitting every open column.
 pub(super) fn swimlanes_board_row(
     rc: &RenderCtx,
     model: &board::Board,
     lanes: &[Swimlane],
     folded_cols: &HashSet<NodeId>,
-    held_col: Option<NodeId>,
-    settling_col: Option<NodeId>,
-    col_drag_slot: Option<usize>,
-    col_w: f32,
-    col_gap: f32,
-    outer_pad: f32,
-    top_pad: f32,
+    drag: SwimlaneDrag,
+    metrics: SwimlaneMetrics,
 ) -> El {
+    let SwimlaneDrag { held_col, settling_col, col_drag_slot } = drag;
+    let SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad } = metrics;
     let c = &rc.cx.look.c;
     let t = rc.t;
     let panel_surf = c.on_page(c.panel);

@@ -130,7 +130,7 @@ impl Folds {
         };
         let was = (self.whole(id), self.side);
         if !fold {
-            let half = Some(other).filter(|_| self.whole.remove(&id));
+            let half = self.whole.remove(&id).then_some(other);
             self.side = half.or(self.side.filter(|&s| s != d));
         } else if self.side == Some(other) {
             self.side = None;

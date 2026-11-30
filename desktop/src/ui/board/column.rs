@@ -273,7 +273,7 @@ pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch:
     let settling = rc.settling_card == Some(id);
     let has_subs = !card.subtasks.is_empty();
     let is_expanded = has_subs && rc.expanded.contains(&id);
-    let card_ui = card_el(rc, card, col_id, col_branch, selected, settling, is_expanded, depth);
+    let card_ui = card_el(rc, card, CardView { col_id, col_branch, selected, settling, is_expanded, depth });
 
     if !has_subs {
         return card_ui;
@@ -436,8 +436,18 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .child(head_row)
 }
 
+struct CardView {
+    col_id: u64,
+    col_branch: usize,
+    selected: bool,
+    settling: bool,
+    is_expanded: bool,
+    depth: usize,
+}
+
 /// One task card on the board (top-level or nested sub-card). Keyed by `NodeId`.
-fn card_el(rc: &RenderCtx, card_data: &Card, col_id: u64, col_branch: usize, selected: bool, settling: bool, is_expanded: bool, depth: usize) -> El {
+fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
+    let CardView { col_id, col_branch, selected, settling, is_expanded, depth } = view;
     let c = &rc.cx.look.c;
     let n = &rc.t.nodes[card_data.node];
     let id = n.id;
@@ -570,7 +580,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .filter_map(|sp| {
                 let s = sp.start as usize;
                 let e = (sp.end as usize).min(end);
-                (s < e).then(|| rune::Span { start: s as u32, end: e as u32, ..*sp })
+                (s < e).then_some(rune::Span { start: s as u32, end: e as u32, ..*sp })
             })
             .collect();
         let pre_h = if end == 0 {

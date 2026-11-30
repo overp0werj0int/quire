@@ -335,9 +335,9 @@ fn line_raw(ln: &str, first: bool, st: State, e: f32, ink: &Ink, resolves: &dyn 
         return (out, next(Block::Fence(ch, len)));
     }
     let t = ln.trim_start();
-    if t.starts_with("<!--") {
+    if let Some(rest) = t.strip_prefix("<!--") {
         out.spans.push(colored(0, n, ink.faint));
-        let open = !t[4..].contains("-->");
+        let open = !rest.contains("-->");
         return (out, next(if open { Block::Comment } else { Block::None }));
     }
     if let Some((level, mark, close)) = atx(ln) {
@@ -892,14 +892,15 @@ pub fn active_formats(text: &str, caret: usize) -> ActiveFormats {
     // Mark link destination parens `(url)` taken so `_` inside URLs does not trigger italic.
     let mut i = from;
     while i < to {
-        if b[i] == b']' && !taken[i] && b.get(i + 1) == Some(&b'(') {
-            if let Some(p) = ln[i + 2..to].find(')').map(|k| i + 2 + k)
-                && free(&taken, i, p + 1)
-            {
-                taken[i..p + 1].fill(true);
-                i = p + 1;
-                continue;
-            }
+        if b[i] == b']'
+            && !taken[i]
+            && b.get(i + 1) == Some(&b'(')
+            && let Some(p) = ln[i + 2..to].find(')').map(|k| i + 2 + k)
+            && free(&taken, i, p + 1)
+        {
+            taken[i..p + 1].fill(true);
+            i = p + 1;
+            continue;
         }
         i += 1;
     }
@@ -1382,12 +1383,13 @@ pub(crate) fn count_words_line(ln: &str) -> usize {
     let mut i = 0;
     while i < ln.len() {
         let ch = b[i];
-        if ch == b']' && b.get(i + 1) == Some(&b'(') {
-            if let Some(k) = ln[i..].find(')') {
-                feed_sep(&mut in_word, &mut pending_joiner);
-                i += k + 1;
-                continue;
-            }
+        if ch == b']'
+            && b.get(i + 1) == Some(&b'(')
+            && let Some(k) = ln[i..].find(')')
+        {
+            feed_sep(&mut in_word, &mut pending_joiner);
+            i += k + 1;
+            continue;
         }
         if ch == b'<' {
             let rest = &ln[i..];

@@ -159,7 +159,18 @@ pub(in crate::ui) fn count_style(cx: &Cx) -> TextStyle {
     TextStyle::new(bs, 700.0).family(cx.look.mono).lh(line(bs, 1.3))
 }
 
-pub(super) fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], added: usize, removed: usize, pid: Option<usize>, at: usize) -> El {
+pub(super) struct DiffBlock<'a> {
+    pub(super) lang: &'a str,
+    pub(super) src: &'a str,
+    pub(super) lines: &'a [DiffLine],
+    pub(super) added: usize,
+    pub(super) removed: usize,
+    pub(super) pid: Option<usize>,
+    pub(super) at: usize,
+}
+
+pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
+    let DiffBlock { lang, src, lines, added, removed, pid, at } = d;
     let look = cx.look;
     let c = &look.c;
     let b = look.b;

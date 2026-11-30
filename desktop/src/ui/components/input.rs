@@ -145,6 +145,7 @@ pub fn password_field(
 
 /// Settings literal text field (32 pt, radius 8) backed by `App::fields`, with optional secret
 /// masking and `show` / `hide` button.
+#[allow(clippy::too_many_arguments)]
 pub fn literal_field(
     v: V,
     fk: &str,

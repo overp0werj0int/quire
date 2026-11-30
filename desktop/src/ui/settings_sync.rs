@@ -248,7 +248,7 @@ pub fn sync(v: V) -> El {
     let fields = spec(s, &pid);
     let half = (w - 12.0) / 2.0;
     for fd in &fields {
-        let fe = field(v, &pid, fd, missing.contains(&fd.key.to_string()));
+        let fe = field(v, &pid, fd, missing.iter().any(|k| k == fd.key));
         if fd.wide {
             if !pending.is_empty() {
                 form = form.child(row().w_full().gap(12.0).children(pending.drain(..)));

@@ -269,25 +269,26 @@ fn token_at(s: &str, i: usize) -> Option<(Tok, usize)> {
         }
     }
     // *italic*
-    if c == b'*' {
-        if let Some(n) = at(i + 1) {
-            if n != b'*' && !(n as char).is_whitespace() {
-                let j = scan(b, i + 2, |x| x != b'*' && x != b'\n');
-                if at(j) == Some(b'*') {
-                    return Some((Tok::Italic, j + 1));
-                }
-            }
+    if c == b'*'
+        && let Some(n) = at(i + 1)
+        && n != b'*'
+        && !(n as char).is_whitespace()
+    {
+        let j = scan(b, i + 2, |x| x != b'*' && x != b'\n');
+        if at(j) == Some(b'*') {
+            return Some((Tok::Italic, j + 1));
         }
     }
     // _italic_ with no word character on either side
-    if c == b'_' && !prev_char(s, i).is_some_and(is_word) {
-        if let Some(n) = at(i + 1) {
-            if n != b'_' && !(n as char).is_whitespace() {
-                let j = scan(b, i + 2, |x| x != b'_' && x != b'\n');
-                if at(j) == Some(b'_') && !s[j + 1..].chars().next().is_some_and(is_word) {
-                    return Some((Tok::Italic, j + 1));
-                }
-            }
+    if c == b'_'
+        && !prev_char(s, i).is_some_and(is_word)
+        && let Some(n) = at(i + 1)
+        && n != b'_'
+        && !(n as char).is_whitespace()
+    {
+        let j = scan(b, i + 2, |x| x != b'_' && x != b'\n');
+        if at(j) == Some(b'_') && !s[j + 1..].chars().next().is_some_and(is_word) {
+            return Some((Tok::Italic, j + 1));
         }
     }
     // ~~strike~~
@@ -308,11 +309,12 @@ fn token_at(s: &str, i: usize) -> Option<(Tok, usize)> {
         }
     }
     // #tag
-    if c == b'#' && !prev_char(s, i).is_some_and(|p| is_word(p) || p == '#' || p == '&' || p == '/') {
-        if at(i + 1).is_some_and(|x| x.is_ascii_alphabetic()) {
-            let j = scan(b, i + 2, |x| x.is_ascii_alphanumeric() || x == b'_' || x == b'/' || x == b'-');
-            return Some((Tok::Tag, j));
-        }
+    if c == b'#'
+        && !prev_char(s, i).is_some_and(|p| is_word(p) || p == '#' || p == '&' || p == '/')
+        && at(i + 1).is_some_and(|x| x.is_ascii_alphabetic())
+    {
+        let j = scan(b, i + 2, |x| x.is_ascii_alphanumeric() || x == b'_' || x == b'/' || x == b'-');
+        return Some((Tok::Tag, j));
     }
     None
 }
@@ -375,17 +377,15 @@ pub fn list_line(ln: &str) -> Option<ListLine> {
     let after = i + sp;
     let mut task = None;
     let mut done = false;
-    if b.get(after) == Some(&b'[') && b.get(after + 2) == Some(&b']') {
-        if let Some(&m) = b.get(after + 1) {
-            if matches!(m, b' ' | b'x' | b'X') {
-                if let Some(c) = ln[after + 3..].chars().next() {
-                    if c.is_whitespace() {
-                        task = Some(after..after + 3 + c.len_utf8());
-                        done = m != b' ';
-                    }
-                }
-            }
-        }
+    if b.get(after) == Some(&b'[')
+        && b.get(after + 2) == Some(&b']')
+        && let Some(&m) = b.get(after + 1)
+        && matches!(m, b' ' | b'x' | b'X')
+        && let Some(c) = ln[after + 3..].chars().next()
+        && c.is_whitespace()
+    {
+        task = Some(after..after + 3 + c.len_utf8());
+        done = m != b' ';
     }
     Some(ListLine { indent, marker, after, task, done, number })
 }
@@ -540,7 +540,7 @@ pub fn wiki_links(text: &str) -> Vec<&str> {
     let mut off = 0;
     while let Some(a) = rest.find("[[") {
         let after = &rest[a + 2..];
-        let end = after.find(|c| c == ']' || c == '\n');
+        let end = after.find([']', '\n']);
         match end {
             Some(e) if e > 0 && after[e..].starts_with("]]") => {
                 out.push(&text[off + a + 2..off + a + 2 + e]);

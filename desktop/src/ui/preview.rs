@@ -563,7 +563,10 @@ impl Cx<'_> {
             Kind::Quote { blocks } => self.quote(blocks, tone),
             Kind::Alert { kind, blocks } => self.alert(*kind, blocks, tone),
             Kind::Code { lang, text: t } => code::code(self, lang, t, bl.pid, bl.lines.start),
-            Kind::Diff { lang, text: t, lines, added, removed } => code::diff(self, lang, t, lines, *added, *removed, bl.pid, bl.lines.start),
+            Kind::Diff { lang, text: t, lines, added, removed } => code::diff(
+                self,
+                code::DiffBlock { lang, src: t, lines, added: *added, removed: *removed, pid: bl.pid, at: bl.lines.start },
+            ),
             Kind::Table(t) => table::table(self, t, tone),
             Kind::Rule => self.rule(),
             Kind::Image { img, .. } => self.image(img, bl.lines.clone()),

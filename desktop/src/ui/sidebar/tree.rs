@@ -84,10 +84,10 @@ fn first_row(f: &Folder) -> Option<String> {
 /// The rows of `n`'s folders and notes, each with its depth, the open folders' rows under them.
 fn walk(v: V, n: &Folder, depth: usize, rows: &mut Vec<(usize, El)>) {
     let s = v.s;
-    if let Some(nf) = &s.new_folder {
-        if nf.parent == n.path {
-            rows.push((depth, new_folder_row(v, depth, &nf.edit)));
-        }
+    if let Some(nf) = &s.new_folder
+        && nf.parent == n.path
+    {
+        rows.push((depth, new_folder_row(v, depth, &nf.edit)));
     }
     let parent = (!n.path.is_empty()).then(|| row_key("dir", &n.path));
     for f in &n.folders {

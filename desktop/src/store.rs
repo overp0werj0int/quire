@@ -316,14 +316,14 @@ pub fn save(p: &Persist) -> std::io::Result<()> {
 /// `~/Documents`, or the XDG documents folder on Linux.
 pub fn documents_dir() -> PathBuf {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
-    if cfg!(target_os = "linux") {
-        if let Ok(conf) = std::fs::read_to_string(home.join(".config/user-dirs.dirs")) {
-            for line in conf.lines() {
-                if let Some(v) = line.strip_prefix("XDG_DOCUMENTS_DIR=") {
-                    let v = v.trim_matches('"').replace("$HOME", &home.to_string_lossy());
-                    if !v.is_empty() {
-                        return PathBuf::from(v);
-                    }
+    if cfg!(target_os = "linux")
+        && let Ok(conf) = std::fs::read_to_string(home.join(".config/user-dirs.dirs"))
+    {
+        for line in conf.lines() {
+            if let Some(v) = line.strip_prefix("XDG_DOCUMENTS_DIR=") {
+                let v = v.trim_matches('"').replace("$HOME", &home.to_string_lossy());
+                if !v.is_empty() {
+                    return PathBuf::from(v);
                 }
             }
         }

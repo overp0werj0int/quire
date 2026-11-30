@@ -526,7 +526,7 @@ fn tapered_on(shape: Shape, segs: &[crate::map_geom::BranchSeg], lw: f32, color:
     // Single-cubic horizontal Béziers keep the classic gradual taper over the full first half;
     // multi-segment vertical branches cap taper length so wide crossbars reach full stroke weight
     // near the fold ring.
-    let taper_len = if segs.len() == 1 { (total * 0.5).max(1e-3) } else { (total * 0.5).min(TAPER_MAX_LEN).max(1e-3) };
+    let taper_len = if segs.len() == 1 { (total * 0.5).max(1e-3) } else { (total * 0.5).clamp(1e-3, TAPER_MAX_LEN) };
     let width = |s: f32| {
         let e = (s / taper_len).min(1.0);
         1.0 + (lw - 1.0).max(0.0) * e * e * (3.0 - 2.0 * e)

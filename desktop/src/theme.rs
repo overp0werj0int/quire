@@ -202,7 +202,7 @@ pub struct Named {
 
 /// A built-in theme's named colours (PAGE-41).
 fn named(t: &ThemeDef) -> Named {
-    let [green, red, yellow, blue, magenta, cyan, orange] = t.named.map(|h| rune::color::hex(h));
+    let [green, red, yellow, blue, magenta, cyan, orange] = t.named.map(rune::color::hex);
     Named { green, red, yellow, blue, magenta, cyan, orange: orange.or(yellow), strong: None, panel: None }
 }
 

@@ -164,8 +164,9 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
         .focus_group()
         .children(head);
 
+    type DigitRun = (char, std::rc::Rc<dyn Fn(&mut App, &mut rune::Tx)>);
     let mut item_idx = 0usize;
-    let mut digit_runs: Vec<(char, std::rc::Rc<dyn Fn(&mut App, &mut rune::Tx)>)> = Vec::new();
+    let mut digit_runs: Vec<DigitRun> = Vec::new();
     for entry in entries {
         match entry {
             Entry::Sep => {
@@ -709,39 +710,39 @@ fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let c = crate::roles::Roles::new(p);
     let (t, model) = v.s.board_model();
     let mut entries = Vec::new();
-    if let Some(i) = t.find(id) {
-        if model.card(i).is_some() {
-            let cur_col = model.find_card_column(i);
-            let mut slot_num = 1usize;
-            for (ci, col_data) in model.columns.iter().enumerate() {
-                if Some(ci) == cur_col
-                    && model.find_card_slot(i).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci))
-                {
-                    continue;
-                }
-                let target_slot = crate::board::Slot {
-                    parent: crate::board::SlotParent::Column(ci),
-                    index: col_data.cards.len(),
-                };
-                let allowed = crate::board::nearest_allowed(&model, &t, i, target_slot).is_some();
-                let target_key = col_data.key_id(&t);
-                let col_name = t.nodes[col_data.heading].label.clone();
-                let branch = t.nodes[col_data.heading].branch;
-                let bar_col = crate::roles::Roles::readable_on(super::map::branch_color(&c, branch), c.bg, 3.1);
-                let shortcut = (slot_num <= 9).then(|| slot_num.to_string());
-                slot_num += 1;
-                entries.push(entry(Item {
-                    dyn_key: Some(format!("board-move-col-{target_key}")),
-                    dot: Some(bar_col),
-                    keys: shortcut,
-                    enabled: allowed,
-                    ..item(
-                        &icons::ARROW_RIGHT,
-                        col_name,
-                        Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
-                    )
-                }));
+    if let Some(i) = t.find(id)
+        && model.card(i).is_some()
+    {
+        let cur_col = model.find_card_column(i);
+        let mut slot_num = 1usize;
+        for (ci, col_data) in model.columns.iter().enumerate() {
+            if Some(ci) == cur_col
+                && model.find_card_slot(i).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci))
+            {
+                continue;
             }
+            let target_slot = crate::board::Slot {
+                parent: crate::board::SlotParent::Column(ci),
+                index: col_data.cards.len(),
+            };
+            let allowed = crate::board::nearest_allowed(&model, &t, i, target_slot).is_some();
+            let target_key = col_data.key_id(&t);
+            let col_name = t.nodes[col_data.heading].label.clone();
+            let branch = t.nodes[col_data.heading].branch;
+            let bar_col = crate::roles::Roles::readable_on(super::map::branch_color(&c, branch), c.bg, 3.1);
+            let shortcut = (slot_num <= 9).then(|| slot_num.to_string());
+            slot_num += 1;
+            entries.push(entry(Item {
+                dyn_key: Some(format!("board-move-col-{target_key}")),
+                dot: Some(bar_col),
+                keys: shortcut,
+                enabled: allowed,
+                ..item(
+                    &icons::ARROW_RIGHT,
+                    col_name,
+                    Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
+                )
+            }));
         }
     }
     let (head, head_h) = picker_head("Move to column", p);

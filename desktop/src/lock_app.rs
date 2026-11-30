@@ -74,7 +74,7 @@ impl App {
         if u.text == text {
             return;
         }
-        let old_text = std::mem::replace(&mut u.text, String::new());
+        let old_text = std::mem::take(&mut u.text);
         u.set_text(text);
         let sealed = lock::seal(&u.key, &u.text);
         if let Some(v) = &mut self.vault {

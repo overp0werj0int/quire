@@ -36,11 +36,11 @@ impl Hasher for FxHasher {
     fn write(&mut self, bytes: &[u8]) {
         const K: u64 = 0x517c_c1b7_2722_0a95;
         let mut h = self.0;
-        let mut chunks = bytes.chunks_exact(8);
-        for c in &mut chunks {
-            h = (h.rotate_left(5) ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(K);
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for c in chunks {
+            h = (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(K);
         }
-        for &b in chunks.remainder() {
+        for &b in remainder {
             h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
         }
         self.0 = h;
@@ -153,6 +153,8 @@ fn ink_bits(i: &Ink) -> [u32; 40] {
 
 /// Spans, strike lines and each line's hanging mark (`Styled::hang`) for a whole text.
 pub type Spans = (Vec<Span>, Vec<(usize, usize, Option<Color>)>, Vec<(usize, usize)>);
+/// Spans, strike lines and laid-out paragraph styles for a whole source note.
+pub type SourceSpans = (Vec<Span>, Vec<(usize, usize, Option<Color>)>, Vec<ParagraphStyle>);
 
 /// Full indexed assembly: spans, strikes, hangs, plus per-line byte/span/strike starts and end
 /// states for O(1)-line incremental patching on typing (`COLDPACE`).
@@ -268,7 +270,7 @@ impl App {
     /// frames (`LIVEPACE`).
     fn ensure_assembled(&self, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) {
         let text_key = self.active_text_key();
-        let with = (e.to_bits(), ink_bits(ink), self.names_gen as u64);
+        let with = (e.to_bits(), ink_bits(ink), self.names_gen);
         let gutter_bits = gutter.to_bits();
         let mut assembled = self.wstate.assembled.borrow_mut();
         if let Some(a) = assembled.as_mut()
@@ -356,7 +358,7 @@ impl App {
         // Incrementally patch `wstate.assembled` for this one line if block state holds.
         let mut assembled = self.wstate.assembled.borrow_mut();
         let Some(a) = assembled.as_mut() else { return };
-        if a.text_key != old_key || a.with.2 != self.names_gen as u64 {
+        if a.text_key != old_key || a.with.2 != self.names_gen {
             return;
         }
         let line_idx = a.line_starts.partition_point(|&s| s <= pref).saturating_sub(1);
@@ -449,7 +451,7 @@ impl App {
 
     /// The source's spans, strike lines, and paragraph styles for the whole note, cached while
     /// the note text and styling inputs are unchanged (`LIVEPACE`).
-    pub fn source_spans_and_styles(&self, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) -> (Vec<Span>, Vec<(usize, usize, Option<Color>)>, Vec<ParagraphStyle>) {
+    pub fn source_spans_and_styles(&self, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) -> SourceSpans {
         self.ensure_assembled(e, ink, focus, gutter);
         let a = self.wstate.assembled.borrow();
         let a = a.as_ref().expect("just assembled");

@@ -1377,10 +1377,10 @@ impl App {
         self.writer.wait(Duration::from_secs(5));
         if let Some(v) = &self.vault {
             for rel in std::mem::take(&mut self.dirty) {
-                if let Some(text) = v.files().get(&rel) {
-                    if let Err(e) = vault::write_note(&v.path, &rel, text) {
-                        eprintln!("quire: could not save {rel}: {e}");
-                    }
+                if let Some(text) = v.files().get(&rel)
+                    && let Err(e) = vault::write_note(&v.path, &rel, text)
+                {
+                    eprintln!("quire: could not save {rel}: {e}");
                 }
             }
         }
@@ -1416,12 +1416,12 @@ impl App {
             self.store_unlocked(rel, text);
             return;
         }
-        if let Some(e) = self.edits.get_mut(rel) {
-            if e.text != text {
-                let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
-                e.replace_text(text.clone());
-                e.set_selection(a, b);
-            }
+        if let Some(e) = self.edits.get_mut(rel)
+            && e.text != text
+        {
+            let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
+            e.replace_text(text.clone());
+            e.set_selection(a, b);
         }
         if let Some(v) = &mut self.vault {
             v.put(rel.to_string(), text);
@@ -1796,10 +1796,10 @@ impl App {
         self.renaming = None;
         self.ensure_edit();
         self.sync_mode_for_active_note(false, has_saved || self.persist.loaded_from_disk, None);
-        if self.mode == Mode::Source {
-            if let Some(e) = self.cur_edit_opt() {
-                e.focused = true;
-            }
+        if self.mode == Mode::Source
+            && let Some(e) = self.cur_edit_opt()
+        {
+            e.focused = true;
         }
         self.want_editor_focus = self.mode == Mode::Source || (matches!(self.mode, Mode::Map | Mode::Board) && self.active_locked());
         self.persist_later();

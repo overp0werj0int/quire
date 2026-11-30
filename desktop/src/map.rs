@@ -1889,8 +1889,8 @@ pub fn convert_kind(src: &str, t: &Tree, i: usize, to: NewKind) -> Result<Splice
     let after = need_blank && n.own.end < real && !blank(old[n.own.end]);
     let mut new: Vec<String> = old.iter().map(|l| l.to_string()).collect();
     if delta_col != 0 && n.own.end < n.span.end {
-        for l in n.own.end..n.span.end {
-            new[l] = shift(&new[l], delta_col);
+        for line in &mut new[n.own.end..n.span.end] {
+            *line = shift(line, delta_col);
         }
     }
     let mut ins = Vec::with_capacity(body.len() + 2);

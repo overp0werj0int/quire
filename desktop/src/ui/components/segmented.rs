@@ -10,11 +10,14 @@ use crate::ui::V;
 use crate::ui::styles::{self, literal, sans};
 use crate::ui::tokens::{Elevation, radius, size, space};
 
+/// Callback invoked when a segmented control or pill item is activated.
+pub type SegAction = Box<dyn Fn(&mut App, &mut Tx)>;
+
 /// One button of a segmented control or pill group.
 pub struct Seg {
     pub label: String,
     pub on: bool,
-    pub run: Box<dyn Fn(&mut App, &mut Tx)>,
+    pub run: SegAction,
 }
 
 pub fn seg(label: impl Into<String>, on: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> Seg {
@@ -75,10 +78,10 @@ pub struct PillItem {
     pub label: &'static str,
     pub aria_label: String,
     pub on: bool,
-    pub run: Box<dyn Fn(&mut App, &mut Tx)>,
+    pub run: SegAction,
     /// Optional follow-up action run after `run` when the user presses Enter on the pill
     /// (for example, dropping focus from the mode selector into the search field).
-    pub on_enter: Option<Box<dyn Fn(&mut App, &mut Tx)>>,
+    pub on_enter: Option<SegAction>,
 }
 
 pub fn pill_group(p: &Pal, key: &str, aria_label: &str, items: Vec<PillItem>) -> El {

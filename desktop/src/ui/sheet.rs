@@ -574,10 +574,15 @@ fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let m = ev.mods;
-    if !m.ctrl && !m.cmd && !m.alt && !m.shift && !m.logo && matches!(ev.key, Key::PageUp | Key::PageDown) {
-        if s.scroll_sheet(ev.key.clone(), true, tx) {
-            return true;
-        }
+    if !m.ctrl
+        && !m.cmd
+        && !m.alt
+        && !m.shift
+        && !m.logo
+        && matches!(ev.key, Key::PageUp | Key::PageDown)
+        && s.scroll_sheet(ev.key.clone(), true, tx)
+    {
+        return true;
     }
     if (m.cmd || m.ctrl) && !m.alt && !m.shift && !m.logo && matches!(ev.key, Key::Home | Key::End) {
         if let Some(sh) = s.sheet_mut() {

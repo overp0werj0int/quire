@@ -176,8 +176,8 @@ pub fn retag_line(line: &str, old_tag: Option<&str>, new_tag: Option<&str>) -> S
                 let after = &line[b..];
                 if before.ends_with(' ') && (after.is_empty() || after.starts_with(' ')) {
                     format!("{}{}", &before[..before.len() - 1], after)
-                } else if after.starts_with(' ') {
-                    format!("{before}{}", &after[1..])
+                } else if let Some(rest) = after.strip_prefix(' ') {
+                    format!("{before}{rest}")
                 } else {
                     format!("{before}{after}")
                 }
@@ -579,7 +579,7 @@ pub fn build(t: &Tree) -> Board {
 /// Returns `(h1_block_index, preamble_blocks)` for a board with a root `H1` header: all Markdown
 /// blocks strictly between the `H1` and the closest `H2` (or first column heading when there is no
 /// `H2`), excluding `FrontMatter` and `Footnotes`.
-pub fn header_preamble<'a>(doc: &'a Doc, t: &Tree, board: &Board) -> Option<(usize, Vec<crate::blocks::Block>)> {
+pub fn header_preamble(doc: &Doc, t: &Tree, board: &Board) -> Option<(usize, Vec<crate::blocks::Block>)> {
     let h = board.header?;
     let h1_line = t.nodes[h].own.start;
     let h1_idx = doc

@@ -53,10 +53,12 @@ pub fn style(token: &str) -> Style {
 }
 
 type Spans = Rc<[(Range<usize>, Style)]>;
+type CacheMap = HashMap<&'static str, HashMap<String, Spans>>;
+type Cache = (usize, CacheMap);
 
 thread_local! {
     static LEXER: RefCell<Highlighter> = RefCell::new(Highlighter::new());
-    static CACHE: RefCell<(usize, HashMap<&'static str, HashMap<String, Spans>>)> = RefCell::new((0, HashMap::new()));
+    static CACHE: RefCell<Cache> = RefCell::new((0, HashMap::new()));
 }
 
 /// The styled ranges of `code` in fence language `name`, or none when no lexer knows it

@@ -16,7 +16,7 @@ mod tags;
 use column::{column_el, folded_column_el};
 use drag::{col_slot_el, col_slot_space_el, hold_overlay, slot_el};
 use header::board_header_el;
-use swimlanes::swimlanes_board_row;
+use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
 use tags::{board_controls_el, tags_dropdown_els};
 
 use super::components::{
@@ -186,7 +186,7 @@ pub(super) fn board(v: V) -> El {
         v,
         cx: &cx,
         t: &t,
-        expanded: &expanded,
+        expanded,
         sel,
         holding,
         held_card,
@@ -219,14 +219,9 @@ pub(super) fn board(v: V) -> El {
             &rc,
             &model,
             lanes,
-            &folded_cols,
-            held_col,
-            settling_col,
-            col_drag_slot,
-            col_w,
-            col_gap,
-            outer_pad,
-            top_pad,
+            folded_cols,
+            SwimlaneDrag { held_col, settling_col, col_drag_slot },
+            SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad },
         )
     } else {
         let mut cols_row = row()
@@ -300,7 +295,7 @@ pub(super) fn board(v: V) -> El {
         && let Some(sid) = sel
         && settling_card != Some(sid)
         && settling_col != Some(sid)
-        && let Some((glass_r, glass_rad, anchor, alpha)) = selection_glass_rect(s, sid, &folded_cols, reduced)
+        && let Some((glass_r, glass_rad, anchor, alpha)) = selection_glass_rect(s, sid, folded_cols, reduced)
     {
         s.board.sel_col_anchor.set(anchor);
         s.board.sel_scroll_opacity.set(alpha);
@@ -540,10 +535,6 @@ fn selection_glass_rect(
     }
     None
 }
-
-/// Cross-board horizontal swimlanes layout: sticky top column headers aligned above a vertically
-/// scrollable stack of H2-headed horizontal tag swimlanes splitting every open column.
-#[allow(clippy::too_many_arguments)]
 
 /// Quiet empty-board hint when a kanban note has no column headings yet (BRD-006).
 fn empty_hint(v: V, pad: f32) -> El {

@@ -483,7 +483,7 @@ pub(super) fn help_sheet(v: V) -> Card {
         }
     }
     let live = v.s.reader.help_scroll.clone();
-    let scroll_h = (v.vh - space::DIALOG_MARGIN_BOTH - header_h - search_h - footer_h).min(620.0).max(80.0);
+    let scroll_h = (v.vh - space::DIALOG_MARGIN_BOTH - header_h - search_h - footer_h).clamp(80.0, 620.0);
     // Fixed-size card (2 columns + padding on wide windows, 24 px clear of edges on shorter ones)
     // so switching between Source / Preview / Map / Board never resizes the modal.
     let scroll = col()

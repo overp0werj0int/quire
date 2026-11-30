@@ -82,10 +82,10 @@ pub fn start(root: PathBuf, only: Option<Vec<String>>, waker: Option<rune::Waker
             }
             let mut c = Changes::default();
             for (rel, meta) in &now {
-                if last.get(rel) != Some(meta) {
-                    if let Ok(t) = std::fs::read_to_string(root.join(rel)) {
-                        c.changed.push((rel.clone(), t.replace("\r\n", "\n")));
-                    }
+                if last.get(rel) != Some(meta)
+                    && let Ok(t) = std::fs::read_to_string(root.join(rel))
+                {
+                    c.changed.push((rel.clone(), t.replace("\r\n", "\n")));
                 }
             }
             c.removed = last.keys().filter(|k| !now.contains_key(*k)).cloned().collect();
