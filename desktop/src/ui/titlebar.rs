@@ -51,7 +51,7 @@ pub(super) fn act(f: fn(&mut App, &mut Tx)) -> impl Fn(&mut App, &mut Tx) + 'sta
     move |s, tx| {
         s.close_layers(tx);
         s.board.tags_menu_open = false;
-        s.board.tag_drag = None;
+        s.board_clear_tag_drag();
         f(s, tx);
     }
 }

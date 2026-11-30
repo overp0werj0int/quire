@@ -115,6 +115,7 @@ pub(super) struct RenderCtx<'a> {
     card_inner_w: f32,
     filters: board::BoardFilters<'a>,
     target_lane: Option<Option<String>>,
+    fold_anim: Option<(NodeId, bool)>,
 }
 
 impl RenderCtx<'_> {
@@ -136,15 +137,19 @@ impl RenderCtx<'_> {
     }
 
     fn sub_transition(&self) -> Transition {
-        if self.reduced {
-            Transition::none()
-        } else {
-            let s = motion::layout_glide_spring();
-            let mut t = Transition::move_edge(rune::Edge::Top).springs(SpringPair::new(s, s));
-            t.insertion.opacity = 0.0;
-            t.removal.opacity = 0.0;
-            t
-        }
+        motion::slide_reversible(motion::Travel::Down, self.glide_spring(), true)
+    }
+
+    /// Folded-column dock and tiles: drop in from above (`Travel::Down`) on fold and lift upward
+    /// toward the open board (`Travel::Up`) on unfold.
+    fn folded_col_transition(&self) -> Transition {
+        motion::slide_reversible(motion::Travel::Down, self.glide_spring(), true)
+    }
+
+    /// Open column leaving for or returning from the bottom folded dock: opens from below
+    /// (`Travel::Up`) on unfold and drops downward (`Travel::Down`) on fold.
+    fn open_col_transition(&self) -> Transition {
+        motion::slide_reversible(motion::Travel::Up, self.glide_spring(), true)
     }
 }
 
@@ -182,6 +187,10 @@ pub(super) fn board(v: V) -> El {
         _ => 40.0,
     };
     let reduced = crate::motion::reduced();
+    let fold_anim = s.board.fold_anim;
+    if fold_anim.is_some() {
+        s.board.fold_anim_shown.set(true);
+    }
     let rc = RenderCtx {
         v,
         cx: &cx,
@@ -198,6 +207,7 @@ pub(super) fn board(v: V) -> El {
         card_inner_w,
         filters,
         target_lane,
+        fold_anim,
     };
 
     let header_el = board_header_el(&rc, &doc, &model, col_w, col_gap, outer_pad);
@@ -206,11 +216,16 @@ pub(super) fn board(v: V) -> El {
         .then(|| model.swimlanes(&t, filters, &ordered_tags))
         .filter(|l| !l.is_empty());
 
+    let folded_count = model.columns.iter().filter(|c| folded_cols.contains(&c.key_id(&t))).count();
     let mut folded_els: Vec<El> = Vec::new();
     for (ci, col_data) in model.columns.iter().enumerate() {
         let hid = col_data.key_id(&t);
         if folded_cols.contains(&hid) {
-            folded_els.push(folded_column_el(&rc, ci, col_data, col_w));
+            let mut tile = folded_column_el(&rc, ci, col_data, col_w);
+            if folded_count > 1 && fold_anim == Some((hid, true)) {
+                tile = tile.transition(rc.folded_col_transition());
+            }
+            folded_els.push(tile);
         }
     }
 
@@ -224,6 +239,11 @@ pub(super) fn board(v: V) -> El {
             SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad },
         )
     } else {
+        let row_exit = if fold_anim.is_some_and(|(_, folded)| folded) {
+            rc.open_col_transition()
+        } else {
+            Transition::none()
+        };
         let mut cols_row = row()
             .key("board-row")
             .items_start()
@@ -233,7 +253,7 @@ pub(super) fn board(v: V) -> El {
             .px(outer_pad)
             .h_full()
             .motion(rc.glide_spring())
-            .child_exit(Transition::none())
+            .child_exit(row_exit)
             .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx));
 
         let mut col_slot_placed = false;
@@ -358,16 +378,13 @@ pub(super) fn board(v: V) -> El {
         })
         .child(cols_row);
 
+    let folded_t = rc.folded_col_transition();
+    let dock_exit = if fold_anim.is_some_and(|(_, folded)| !folded) {
+        folded_t
+    } else {
+        Transition::none()
+    };
     let folded_dock = (!folded_els.is_empty()).then(|| {
-        let dock_t = if rc.reduced {
-            Transition::none()
-        } else {
-            let s = motion::layout_glide_spring();
-            let mut tr = Transition::move_edge(rune::Edge::Bottom).springs(SpringPair::new(s, s));
-            tr.insertion.opacity = 0.0;
-            tr.removal.opacity = 0.0;
-            tr
-        };
         let mut dock_row = row()
             .key("board-folded-row")
             .px(outer_pad)
@@ -376,16 +393,16 @@ pub(super) fn board(v: V) -> El {
             .gap(col_gap)
             .items_end()
             .motion(rc.glide_spring())
-            .child_exit(dock_t)
+            .child_exit(dock_exit)
             .on_layout_tx(|s: &mut App, r, tx| s.board_folded_row_laid_out(r, tx));
         for f_el in folded_els {
             dock_row = dock_row.child(f_el);
         }
-        el().key("board-folded-dock")
+        let mut dock = el()
+            .key("board-folded-dock")
             .w_full()
             .scroll_x()
             .scroll_margin(outer_pad)
-            .transition(dock_t)
             .on_layout_tx(|s: &mut App, r, tx| s.board_folded_dock_laid_out(r, tx))
             .on_scroll_offset({
                 let dsx = s.board.dock_scroll_x.clone();
@@ -401,9 +418,12 @@ pub(super) fn board(v: V) -> El {
                     }
                 }
             })
-            .child(dock_row)
+            .child(dock_row);
+        if fold_anim.is_some_and(|(_, folded)| folded) {
+            dock = dock.transition(folded_t);
+        }
+        dock
     });
-
     let overlay = hold_overlay(&rc, &model, hold);
     let tags_popup = (s.board.tags_menu_open && !ordered_tags.is_empty())
         .then(|| tags_dropdown_els(&rc, &model, &ordered_tags, outer_pad));
@@ -418,7 +438,7 @@ pub(super) fn board(v: V) -> El {
         .fill(c.bg)
         .clip_soft(0.0)
         .transition(if s.mode_swapped { super::swap() } else { Transition::none() })
-        .child_exit(Transition::none())
+        .child_exit(dock_exit)
         .role("region")
         .label("Board")
         .on_layout_tx(|s: &mut App, r, tx| s.board_view_laid_out(r, tx))

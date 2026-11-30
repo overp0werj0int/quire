@@ -302,6 +302,11 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.dismiss(tx);
             return true;
         }
+        // Inside the palette, modes switch via Left/Right arrows and the top mode selector
+        // rather than re-triggering quick-switcher from the footer shortcut.
+        if kind == Kind::Palette && a.id == "app.quick-switcher" && !s.note_mode() {
+            return true;
+        }
         let Some(run) = handler(a.id) else { continue };
         if crate::layer::toggles(a.id) != Some(kind) {
             s.close_layers(tx);

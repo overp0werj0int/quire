@@ -122,6 +122,8 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
 
     if col_settling {
         column = column.opacity(0.0);
+    } else if rc.fold_anim == Some((key_id, false)) {
+        column = column.transition(rc.open_col_transition());
     }
     column
 }

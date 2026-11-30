@@ -960,6 +960,9 @@ impl App {
     /// Per-frame board animation step: settle glide, edge auto-scroll (BRD-018), and velocity
     /// tilt relaxation when the hand pauses (BRD-015).
     pub(crate) fn poll_board(&mut self, now: f64, tx: &mut Tx) -> bool {
+        if self.board.fold_anim_shown.take() || self.mode != Mode::Board {
+            self.board.fold_anim = None;
+        }
         if self.board_hold_stale() {
             self.board_cancel_hold();
             return true;

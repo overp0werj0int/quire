@@ -241,13 +241,8 @@ pub fn pal_data(s: &App, dark: bool) -> Option<PalData> {
 }
 
 /// Builds palette items for a given mode, query, and index (shared with idle pre-warming).
-pub fn pal_data_for(s: &App, dark: bool, mut mode: PalMode, raw_q: &str, raw_idx: usize, move_path: Option<&str>) -> PalData {
-    let mut q = raw_q;
-    if mode == PalMode::Files && q.starts_with('>') {
-        mode = PalMode::Commands;
-        q = &q[1..];
-    }
-    let q = q.trim();
+pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: usize, move_path: Option<&str>) -> PalData {
+    let q = raw_q.trim();
     let mut items = Vec::new();
     let total;
     if mode == PalMode::MoveFolder {

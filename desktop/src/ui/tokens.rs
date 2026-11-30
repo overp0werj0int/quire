@@ -4,7 +4,7 @@
 //! Every component under `ui/components/` reads its geometry and interaction style from here so
 //! a change in one place updates every screen.
 
-use rune::{Anim, Color, Curve, El, Shadow, Spring};
+use rune::{Anim, Color, Curve, Edge, Effect, El, Shadow, Spring, SpringPair, Transition};
 
 use crate::roles::Roles;
 use crate::theme::{Pal, rgba};
@@ -183,6 +183,72 @@ pub mod motion {
 
     pub fn zen_spring() -> Spring {
         Spring::new(ZEN_REVEAL_SPRING, 0.0)
+    }
+
+    /// Physical direction an element travels on screen during a sliding transition.
+    ///
+    /// Design-system rule (`design/system/DESIGN.md`, Motion -> Directional continuity):
+    /// every sliding animation must move in the direction of the underlying state change.
+    /// Naming the travel direction rather than a raw `Edge` prevents inverted slides (such as a
+    /// bottom-docked folded column entering from below instead of dropping from above).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Travel {
+        Up,
+        Down,
+        Left,
+        Right,
+    }
+
+    impl Travel {
+        /// Edge the element starts outside when entering while moving in `self`.
+        pub const fn enter_edge(self) -> Edge {
+            match self {
+                Travel::Up => Edge::Bottom,
+                Travel::Down => Edge::Top,
+                Travel::Left => Edge::Trailing,
+                Travel::Right => Edge::Leading,
+            }
+        }
+
+        /// Edge the element leaves through when exiting while moving in `self`.
+        pub const fn exit_edge(self) -> Edge {
+            match self {
+                Travel::Up => Edge::Top,
+                Travel::Down => Edge::Bottom,
+                Travel::Left => Edge::Leading,
+                Travel::Right => Edge::Trailing,
+            }
+        }
+    }
+
+    /// Reversible directional slide: enters moving in `enter_travel`, and exits moving back in
+    /// `enter_travel.opposite()` (for drawers, disclosures, and items moving between two regions).
+    pub fn slide_reversible(enter_travel: Travel, spring: Spring, fade: bool) -> Transition {
+        if spring == Spring::NONE {
+            return Transition::none();
+        }
+        let mut t = Transition::move_edge(enter_travel.enter_edge()).springs(SpringPair::new(spring, spring));
+        if fade {
+            t.insertion.opacity = 0.0;
+            t.removal.opacity = 0.0;
+        }
+        t
+    }
+
+    /// Continuous directional swap pair: the incoming view enters moving in `travel` while the
+    /// outgoing view exits in the same `travel` direction (for tabs, palette modes, and settings
+    /// pages).
+    pub fn slide_pair(travel: Travel, spring: Spring) -> (Transition, Transition) {
+        if spring == Spring::NONE {
+            return (Transition::none(), Transition::none());
+        }
+        let enter_edge = travel.enter_edge();
+        let exit_edge = travel.exit_edge();
+        let springs = SpringPair::new(spring, spring);
+        let mut enter = Transition::move_edge(enter_edge).springs(springs);
+        enter.removal = Effect { offset_fraction: exit_edge.direction(), ..Effect::IDENTITY };
+        let exit = Transition::move_edge(exit_edge).springs(springs);
+        (enter, exit)
     }
 }
 
@@ -548,5 +614,77 @@ mod tests {
             let src = std::fs::read_to_string(ui_dir.join(rel)).unwrap();
             assert!(!src.contains("SelectionGlass"), "{rel} must use regular flat highlight, not SelectionGlass");
         }
+    }
+
+    /// Guardrail (`design/system/DESIGN.md`, Motion -> Directional continuity):
+    /// every sliding animation outside `tokens.rs` must construct its transition through
+    /// `tokens::motion::slide_reversible` or `tokens::motion::slide_pair` with an explicit
+    /// `Travel` direction rather than raw `Transition::move_edge`/`push`/`roll`/`slide`.
+    #[test]
+    fn directional_transitions_use_motion_helpers() {
+        let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut files = Vec::new();
+        walk_rs(&ui_dir, &mut files);
+        let mut hits = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&ui_dir).unwrap().to_string_lossy().replace('\\', "/");
+            if rel == "tokens.rs" {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("").trim();
+                for raw in ["Transition::move_edge(", "Transition::push(", "Transition::roll(", "Transition::slide("] {
+                    if code.contains(raw) {
+                        hits.push(format!("{rel}:{}: raw `{raw}` bypasses directional motion gate: {code}", i + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "directional transitions must use ui::tokens::motion::slide_reversible / slide_pair with motion::Travel:\n{}",
+            hits.join("\n")
+        );
+    }
+
+    /// Proves every `motion::Travel` direction produces the exact start/end offset vectors
+    /// matching physical movement along that vector (e.g. `Travel::Down` enters from above `y < 0`
+    /// and `Travel::Up` enters from below `y > 0`).
+    #[test]
+    fn directional_motion_vectors_match_travel_direction() {
+        let s = motion::layout_glide_spring();
+        let cases = [
+            (motion::Travel::Down, (0.0, -1.0), (0.0, 1.0)),
+            (motion::Travel::Up, (0.0, 1.0), (0.0, -1.0)),
+            (motion::Travel::Right, (-1.0, 0.0), (1.0, 0.0)),
+            (motion::Travel::Left, (1.0, 0.0), (-1.0, 0.0)),
+        ];
+        for (dir, want_enter, want_exit) in cases {
+            let rev = motion::slide_reversible(dir, s, true);
+            assert_eq!(
+                (rev.insertion.offset_fraction.x, rev.insertion.offset_fraction.y),
+                want_enter,
+                "{dir:?} slide_reversible insertion should start opposite travel vector",
+            );
+            assert_eq!(
+                (rev.removal.offset_fraction.x, rev.removal.offset_fraction.y),
+                want_enter,
+                "{dir:?} slide_reversible removal should return back to its origin edge",
+            );
+            let (enter, exit) = motion::slide_pair(dir, s);
+            assert_eq!(
+                (enter.insertion.offset_fraction.x, enter.insertion.offset_fraction.y),
+                want_enter,
+                "{dir:?} slide_pair incoming should enter from opposite travel vector",
+            );
+            assert_eq!(
+                (exit.removal.offset_fraction.x, exit.removal.offset_fraction.y),
+                want_exit,
+                "{dir:?} slide_pair outgoing should exit along travel vector",
+            );
+        }
+        assert_eq!(motion::slide_reversible(motion::Travel::Down, Spring::NONE, true), Transition::none());
+        assert_eq!(motion::slide_pair(motion::Travel::Left, Spring::NONE), (Transition::none(), Transition::none()));
     }
 }

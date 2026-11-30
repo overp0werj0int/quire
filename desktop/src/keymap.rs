@@ -194,7 +194,7 @@ pub const TABLE: &[Action] = &[
     a(81, "palette.next", "Next row", &[Palette], Quire, &["Down"]),
     a(82, "palette.previous", "Previous row", &[Palette], Quire, &["Up"]),
     a(83, "palette.run", "Open or run", &[Palette], Quire, &["Enter"]),
-    a(84, "palette.back-to-notes", "Back to notes", &[Palette], Quire, &["Backspace"]),
+    a(84, "palette.back-to-notes", "Back to notes", &[Palette], Dropped, &[]),
     a(85, "palette.close", "Close the palette", &[Palette], Quire, &["Esc"]),
     // Field.
     a(86, "field.submit", "Submit", &[Field], Quire, &["Enter"]),
@@ -899,14 +899,14 @@ mod tests {
     }
 
     /// Checks: the writer, sheet, map edit, find, palette and field contexts leave the text-field
-    /// keys to Rune (KEY-06), apart from the palette's Up, Down and Backspace.
+    /// keys to Rune (KEY-06), apart from the palette's Up and Down.
     #[test]
     fn text_field_keys_stay_with_the_field() {
         for a in TABLE.iter().filter(|a| live(a)) {
             for &ctx in a.ctx {
                 for &s in a.chords {
                     if is_reserved_field_key(ctx, s) {
-                        assert!(matches!(a.id, "palette.next" | "palette.previous" | "palette.back-to-notes"), "{} takes a field key {s}", a.id);
+                        assert!(matches!(a.id, "palette.next" | "palette.previous"), "{} takes a field key {s}", a.id);
                     }
                 }
             }

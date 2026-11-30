@@ -165,10 +165,9 @@ pub fn body(v: V) -> El {
         .children(conflict_diff_view(v))
         .child(main_area);
     let mut inner = row().key("sheet-row").grow(1.0).min_h(0.0).w_full().child(area);
-    // The outline slides in from the right and out to it over 160 ms (WR-99).
+    // The outline slides in from the right (moving left) and out to the right over 160 ms (WR-99).
     let ds = super::tokens::motion::drawer_spring();
-    let slide = rune::SpringPair::new(ds, ds);
-    let t = rune::Transition::move_edge(rune::Edge::Trailing).springs(slide);
+    let t = super::tokens::motion::slide_reversible(super::tokens::motion::Travel::Left, ds, false);
     if v.right_visible() {
         // Docked, its slot closes as it leaves.
         inner = inner.child(outline::outline(v).transition(t.hold_layout()));

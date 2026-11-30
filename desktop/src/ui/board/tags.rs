@@ -84,19 +84,82 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         );
     }
 
-    let mut list = col()
-        .key("board-tags-list")
+    let active_drag = s.board.tag_drag.as_ref().filter(|td| td.moved);
+    let dragging_any = active_drag.is_some();
+
+    let mut order_list = col()
+        .key("board-tags-order")
         .w_full()
-        .gap(space::GAP_MICRO);
+        .gap(space::GAP_MICRO)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none())
+        .on_layout_tx(|s: &mut App, r, tx| s.board_tags_list_laid_out(r, tx));
+
+    let tag_slot_space = |h: f32| {
+        el().key("board-tag-slot-space")
+            .w_full()
+            .h(h.max(size::MENU_ROW))
+            .on_layout_tx(|s: &mut App, r, tx| s.board_tag_slot_laid_out(r, tx))
+            .inert()
+    };
 
     let n_tags = ordered_tags.len();
+    let mut slot_placed = false;
+    let mut rest_k = 0usize;
+    let mut held_overlay: Option<El> = None;
+
     for (idx, tag) in ordered_tags.iter().enumerate() {
         let checked = s.board_tag_is_visible(tag);
         let card_n = model.tag_card_count(rc.t, Some(tag), rc.filters.hide_done);
-        let dragging = s.board.tag_drag.as_ref().is_some_and(|td| td.moved && td.tag.eq_ignore_ascii_case(tag));
+        let is_held = active_drag.is_some_and(|td| td.tag.eq_ignore_ascii_case(tag));
+        let tg_drag = tag.clone();
+
+        if is_held {
+            let td = active_drag.expect("checked above");
+            // Keep drag capture alive out of flow while the row lifts into the floating overlay.
+            order_list = order_list.child(
+                el().key(format!("board-tag-host:{tag}"))
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .size(0.0, 0.0)
+                    .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx)),
+            );
+
+            let origin_y = s.board.layout.borrow().tag_list_origin[1];
+            let base_y = td.start_y - td.grab_y - origin_y;
+            let lifted = row()
+                .key("board-tag-held")
+                .pin(Some(0.0), Some(base_y), None, None)
+                .w(td.row_w.max(120.0))
+                .h(td.row_h.max(size::MENU_ROW))
+                .px(space::PX_6)
+                .gap(space::PX_6)
+                .center_y()
+                .radius(radius::CONTROL)
+                .fill(p.bg)
+                .border(1.5, c.accent)
+                .border_layout()
+                .live_offset(&s.board.tag_drag_offset)
+                .paint_order(20)
+                .inert()
+                .child(icon(&icons::GRIP, 12.0).color(c.accent))
+                .child(checkbox_box(p, checked))
+                .child(tag_badge(p, tag.clone()))
+                .child(el().grow(1.0))
+                .child(text(card_n.to_string()).font(styles::small()).color(c.faint));
+            held_overlay = Some(Elevation::Popup.apply(lifted, p, 1.0));
+            continue;
+        }
+
+        if let Some(td) = active_drag
+            && td.target_idx == rest_k
+        {
+            order_list = order_list.child(tag_slot_space(td.row_h));
+            slot_placed = true;
+        }
+        rest_k += 1;
+
         let tg_toggle = tag.clone();
         let tg_layout = tag.clone();
-        let tg_drag = tag.clone();
         let tg_up = tag.clone();
         let tg_dn = tag.clone();
 
@@ -112,7 +175,6 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .role("checkbox")
             .checked(checked)
             .label(format!("Toggle {tag} tag"))
-            .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_visible(&tg_toggle, tx))
             .child(checkbox_box(p, checked))
             .child(tag_badge(p, tag.clone()))
             .child(el().grow(1.0))
@@ -138,7 +200,6 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .h_full()
             .center_y()
             .gap(space::PX_6)
-            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx))
             .child(
                 el().key(format!("board-tag-grip:{tag}"))
                     .cursor(rune::Cursor::Grab)
@@ -154,17 +215,51 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .gap(space::PX_6)
             .center_y()
             .radius(radius::CONTROL)
-            .hover(p.hover)
-            .hover_motion(hover_anim, hover_anim)
             .on_layout_tx(move |s: &mut App, r, tx| s.board_tag_row_laid_out(&tg_layout, r, tx))
             .child(drag_area)
             .child(row().center_y().gap(space::GAP_MICRO).child(up_btn).child(dn_btn));
 
-        if dragging {
-            row_el = row_el.fill(p.soft);
+        if !dragging_any {
+            row_el = row_el.hover(p.hover).hover_motion(hover_anim, hover_anim);
         }
-        list = list.child(row_el);
+        let host = el()
+            .key(format!("board-tag-host:{tag}"))
+            .w_full()
+            .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_visible(&tg_toggle, tx))
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx))
+            .child(row_el);
+        order_list = order_list.child(host);
     }
+
+    if let Some(td) = active_drag {
+        if !slot_placed {
+            order_list = order_list.child(tag_slot_space(td.row_h));
+        }
+        if let Some(sr) = s.board.layout.borrow().tag_slot_rel {
+            order_list = order_list.child(
+                el().key("board-tag-slot")
+                    .pin(Some(sr[0]), Some(sr[1]), None, None)
+                    .size(sr[2], sr[3].max(size::MENU_ROW))
+                    .live_rect(s.board.tag_slot_live.smooth(rc.glide_spring()))
+                    .radius(radius::CONTROL)
+                    .fill(c.accent.alpha(0.10))
+                    .border(1.5, c.accent.alpha(0.55))
+                    .border_dash(6.0, 4.0)
+                    .transition(rc.slot_transition())
+                    .paint_order(6)
+                    .inert(),
+            );
+        }
+        if let Some(held) = held_overlay {
+            order_list = order_list.child(held);
+        }
+    }
+
+    let mut list = col()
+        .key("board-tags-list")
+        .w_full()
+        .gap(space::GAP_MICRO)
+        .child(order_list);
 
     if model.has_untagged(rc.t) {
         let untagged_checked = s.board_untagged_is_visible();

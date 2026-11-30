@@ -1236,5 +1236,230 @@ mod note_mode_tests {
         saved_by_itself(&mut rt, &loose.join("n.md"), "note edited");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Directional motion gate (runtime): folding a board column drops it into the bottom dock
+    /// from above (`rect[1] < target[1]`), and unfolding it lifts the dock tile upward and opens
+    /// the column into the board from below (`rect[1] > target[1]`).
+    #[test]
+    fn board_column_fold_unfold_animates_in_direction_of_move() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-fold-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = "---\nkanban-plugin: board\n---\n\n# Sprint\n\n## Todo\n\n- [ ] Alpha #ui\n\n## Doing\n\n- [ ] Beta #docs\n\n## Done\n\n- [x] Gamma #ux\n";
+        std::fs::write(dir.join("board.md"), note).unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
+        rt.on_key = Some(crate::keys::on_key);
+        let d = dir.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(d, tx);
+            s.open_file("board.md", None, tx);
+            s.persist.right_open = false;
+        });
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+
+        let (doing_id, done_id) = {
+            let (t, m) = rt.state.board_model();
+            (m.columns[1].key_id(&t), m.columns[2].key_id(&t))
+        };
+
+        // 1. First fold (0 -> 1): folded column enters from above (rect.y < target.y),
+        //    exiting open column moves downward (rect.y > target.y).
+        rt.update(|s, tx| {
+            s.board_select(doing_id);
+            s.board_toggle_fold_column(doing_id, tx);
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        let elems = rt.elements();
+        let dock_tile = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("board-folded-col:{doing_id}")) && !e.exiting)
+            .expect("folded tile mounted");
+        assert!(
+            dock_tile.rect[1] < dock_tile.target[1] - 2.0,
+            "first fold must drop from above (rect.y < target.y), got rect={:?} target={:?}",
+            dock_tile.rect,
+            dock_tile.target,
+        );
+        let exiting_open = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("board-col-host:{doing_id}")) && e.exiting)
+            .expect("exiting open column present mid-fold");
+        assert!(
+            exiting_open.rect[1] > exiting_open.target[1] + 2.0,
+            "folding open column must exit downward (rect.y > target.y), got rect={:?} target={:?}",
+            exiting_open.rect,
+            exiting_open.target,
+        );
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+
+        // 2. Second fold (1 -> 2): new folded tile also drops from above (rect.y < target.y).
+        rt.update(|s, tx| {
+            s.board_select(done_id);
+            s.board_toggle_fold_column(done_id, tx);
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        let elems = rt.elements();
+        let tile2 = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("board-folded-col:{done_id}")) && !e.exiting)
+            .expect("second folded tile mounted");
+        assert!(
+            tile2.rect[1] < tile2.target[1] - 2.0,
+            "second fold must drop from above (rect.y < target.y), got rect={:?} target={:?}",
+            tile2.rect,
+            tile2.target,
+        );
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+
+        // 3. Unfold second column (2 -> 1): open column enters from below (rect.y > target.y),
+        //    exiting dock tile lifts upward (rect.y < target.y).
+        rt.update(|s, tx| s.board_toggle_fold_column(done_id, tx));
+        rt.frame(DT);
+        rt.frame(DT);
+        let elems = rt.elements();
+        let reopened2 = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("board-col-host:{done_id}")) && !e.exiting)
+            .expect("unfolded open column mounted");
+        assert!(
+            reopened2.rect[1] > reopened2.target[1] + 2.0,
+            "unfolding column (2->1) must open from below (rect.y > target.y), got rect={:?} target={:?}",
+            reopened2.rect,
+            reopened2.target,
+        );
+        let exiting_tile2 = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("board-folded-col:{done_id}")) && e.exiting)
+            .expect("exiting folded tile present mid-unfold");
+        assert!(
+            exiting_tile2.rect[1] < exiting_tile2.target[1] - 2.0,
+            "unfolding folded tile must lift upward (rect.y < target.y), got rect={:?} target={:?}",
+            exiting_tile2.rect,
+            exiting_tile2.target,
+        );
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+
+        // 4. Unfold last column (1 -> 0): open column enters from below, dock exits upward.
+        rt.update(|s, tx| s.board_toggle_fold_column(doing_id, tx));
+        rt.frame(DT);
+        rt.frame(DT);
+        let elems = rt.elements();
+        let reopened1 = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("board-col-host:{doing_id}")) && !e.exiting)
+            .expect("last unfolded open column mounted");
+        assert!(
+            reopened1.rect[1] > reopened1.target[1] + 2.0,
+            "unfolding last column (1->0) must open from below (rect.y > target.y), got rect={:?} target={:?}",
+            reopened1.rect,
+            reopened1.target,
+        );
+        let exiting_dock = elems
+            .iter()
+            .find(|e| e.key.as_deref() == Some("board-folded-dock") && e.exiting)
+            .expect("exiting folded dock present mid-unfold");
+        assert!(
+            exiting_dock.rect[1] < exiting_dock.target[1] - 2.0,
+            "unfolding last column must lift dock upward (rect.y < target.y), got rect={:?} target={:?}",
+            exiting_dock.rect,
+            exiting_dock.target,
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Dragging a tag row in the Kanban Tags dropdown shows an animated sliding dashed dropzone
+    /// (`board-tag-slot`) and lifted row overlay (`board-tag-held`), and commits the new order
+    /// on release.
+    #[test]
+    fn board_tags_dropdown_drag_animates_sliding_dropzone() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-tag-dropzone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = "---\nkanban-plugin: board\n---\n\n# Sprint\n\n## Todo\n\n- [ ] One #ui\n- [ ] Two #docs\n- [ ] Three #ux\n";
+        std::fs::write(dir.join("board.md"), note).unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
+        let d = dir.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(d, tx);
+            s.open_file("board.md", None, tx);
+            s.board_toggle_tags_menu(tx);
+        });
+        for _ in 0..20 {
+            rt.frame(DT);
+        }
+
+        let rect_of = |rt: &Runtime<crate::app::App>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect)
+        };
+        let ui_r = rect_of(&rt, "board-tag-row:ui").expect("ui row laid out");
+        let ux_r = rect_of(&rt, "board-tag-row:ux").expect("ux row laid out");
+        let cx = ui_r[0] + 24.0;
+        let start_y = ui_r[1] + ui_r[3] * 0.5;
+        let end_y = ux_r[1] + ux_r[3] * 0.85;
+
+        // Begin dragging `#ui` slightly to activate the dropzone at index 0.
+        rt.pointer_move(cx, start_y);
+        rt.pointer_down(cx, start_y);
+        rt.frame(DT);
+        rt.pointer_move(cx, start_y + 8.0);
+        rt.frame(DT);
+        rt.frame(DT);
+        let slot_start = rect_of(&rt, "board-tag-slot").expect("board-tag-slot visible during drag");
+        assert!(rect_of(&rt, "board-tag-held").is_some(), "lifted tag overlay visible during drag");
+
+        // Drag down past `#ux`: the dropzone slides down toward the bottom slot.
+        rt.pointer_move(cx, end_y);
+        for _ in 0..25 {
+            rt.frame(DT);
+        }
+        let slot_end = rect_of(&rt, "board-tag-slot").expect("board-tag-slot stays mounted");
+        assert!(
+            slot_end[1] > slot_start[1] + 40.0,
+            "dropzone should slide down to target slot: start={slot_start:?} end={slot_end:?}",
+        );
+
+        // Release commits the reorder and clears the dropzone overlay.
+        rt.pointer_up(cx, end_y);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        assert!(rect_of(&rt, "board-tag-slot").is_none(), "dropzone clears on release");
+        assert!(rect_of(&rt, "board-tag-held").is_none(), "lifted row clears on release");
+        let (t, m) = rt.state.board_model();
+        let ordered = rt.state.board_ordered_tags(&t, &m);
+        assert_eq!(ordered, vec!["docs".to_string(), "ux".to_string(), "ui".to_string()]);
+        assert!(rt.state.board_tag_is_visible("ui"), "dragging a tag must not toggle its checkbox");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 

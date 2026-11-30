@@ -45,13 +45,18 @@ pub(super) fn swimlanes_board_row(
     };
 
     // 1. Sticky top column headers row matching the exact open-column header grammar.
+    let head_exit = if rc.fold_anim.is_some_and(|(_, folded)| folded) {
+        rc.open_col_transition()
+    } else {
+        Transition::none()
+    };
     let mut headers_row = row()
         .key("board-lane-headers")
         .w(row_inner_w)
         .gap(col_gap)
         .pb(space::PX_8)
         .motion(rc.glide_spring())
-        .child_exit(Transition::none());
+        .child_exit(head_exit);
     let mut col_slot_placed = false;
     let mut heading_k = 0usize;
     for (ci, col_data) in model.columns.iter().enumerate() {
@@ -89,6 +94,8 @@ pub(super) fn swimlanes_board_row(
             .child(el().w_full().px(space::PX_4).child(header));
         if col_settling {
             head_box = head_box.opacity(0.0);
+        } else if rc.fold_anim == Some((hid, false)) {
+            head_box = head_box.transition(rc.open_col_transition());
         }
         headers_row = headers_row.child(head_box);
         let _ = ci;

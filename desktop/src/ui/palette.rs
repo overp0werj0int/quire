@@ -300,15 +300,8 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             label(format!("Showing 50 of {}", d.total), sans(11.5, 400.0), p.mute)
         } else if searching && d.total > 0 {
             label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), sans(11.5, 400.0), p.mute)
-        } else if cmds {
-            hint(km.label("app.quick-switcher"), "for notes")
         } else {
-            row()
-                .gap(5.0)
-                .center_y()
-                .child(label("type", sans(11.5, 400.0), p.mute))
-                .child(kbd(p, ">", true).key("kbd"))
-                .child(label("for commands", sans(11.5, 400.0), p.mute))
+            el()
         });
 
     let mode_picker = (!moving && pal.mode_picker_open).then(|| {
@@ -434,18 +427,6 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 }
                 return true;
             }
-            "palette.back-to-notes" => {
-                let Some(p) = s.pal_mut() else { return false };
-                if p.q.text.is_empty() && p.mode == PalMode::Commands {
-                    p.mode = PalMode::Files;
-                    p.slide_dir = -1;
-                    p.mode_gen = p.mode_gen.wrapping_add(1);
-                    p.idx = 0;
-                    p.mode_picker_open = false;
-                    return true;
-                }
-                return false;
-            }
             "palette.close" => {
                 if let Some(p) = s.pal_mut()
                     && p.mode_picker_open
@@ -536,6 +517,71 @@ mod tests {
         assert_eq!(rt.state.pal().unwrap().idx, 0, "clearing query resets selection to 0");
         rt.update(|s, tx| assert!(on_pal_key(s, &esc, tx)));
         assert!(rt.state.pal().is_none(), "second Esc closes the palette");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn palette_has_no_footer_mode_shortcuts_or_legacy_mode_bindings() {
+        let dir = std::env::temp_dir().join(format!("quire-pal-modes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Alpha.md"), "# Alpha\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        let d = dir.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(d, tx);
+            s.open_palette(PalMode::Commands, tx);
+        });
+        rt.frame(1.0 / 60.0);
+
+        let foot_text = |rt: &rune::Runtime<App>| -> String {
+            rt.elements()
+                .into_iter()
+                .filter(|e| e.path.contains("pal-foot") && !e.exiting)
+                .filter_map(|e| e.text)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+
+        // Commands mode footer has no "for notes" shortcut hint.
+        let cmd_foot = foot_text(&rt);
+        assert!(!cmd_foot.contains("for notes"), "commands footer must not advertise quick-switcher: {cmd_foot:?}");
+
+        // Backspace on an empty Commands query must not switch to Notes.
+        let bs = KeyEvent { key: Key::Backspace, mods: rune::Mods::default() };
+        rt.update(|s, tx| {
+            let _ = on_pal_key(s, &bs, tx);
+        });
+        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Commands, "Backspace must not switch palette mode");
+
+        // Ctrl+Shift+O inside the palette must not switch to Notes.
+        let ctrl_shift_o = KeyEvent {
+            key: Key::Command('o'),
+            mods: rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), shift: true, ..rune::Mods::default() },
+        };
+        rt.update(|s, tx| {
+            let _ = crate::keys::on_key(s, &ctrl_shift_o, tx);
+        });
+        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Commands, "Ctrl+Shift+O inside palette must not switch mode");
+
+        // Switch to Notes via Left arrow; footer has no "for commands" hint and typing '>' stays in Notes.
+        let left = KeyEvent { key: Key::Left, mods: rune::Mods::default() };
+        rt.update(|s, tx| assert!(on_pal_key(s, &left, tx)));
+        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Files);
+        rt.frame(1.0 / 60.0);
+        let notes_foot = foot_text(&rt);
+        assert!(!notes_foot.contains("for commands"), "notes footer must not advertise '>' for commands: {notes_foot:?}");
+
+        rt.update(|s, _| {
+            if let Some(p) = s.pal_mut() {
+                p.q = rune::TextEdit::new(">new");
+            }
+        });
+        let data = pal_data(&rt.state, false).expect("palette data");
+        assert_eq!(data.mode, PalMode::Files, "typing '>' in Notes mode must stay in Notes mode");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

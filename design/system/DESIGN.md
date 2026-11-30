@@ -82,6 +82,23 @@ board layouts glide over 0.18, zen bar reveals over 0.25.
 Under reduced motion everything jumps. A toast stays 1.6 s, Undo 6 s, and armed destructive
 buttons lapse after 2 s in both the edit sheet and Trash.
 
+- **Directional continuity**: every sliding transition must animate in the direction of the
+  underlying move — entering from where the item came from and exiting toward where it goes.
+  - Edge-anchored drawers and disclosures travel away from their anchor on enter and return into
+    it on exit (left sidebar enters moving `Right`, right outline enters moving `Left`, subtasks
+    and header notes unfold moving `Down`).
+  - Sequential views sweep along one continuous vector (`slide_pair`: next tab/palette mode moves
+    `Left`, previous moves `Right`; next vertical Settings page moves `Up`, previous moves `Down`).
+  - Items moving between two regions travel along the line connecting them: folding a board column
+    to the bottom dock drops into the dock from above (`Travel::Down`) and leaves the open row
+    downward; unfolding it lifts out of the dock upward and opens into the board from below
+    (`Travel::Up`).
+  - **Verification gate**: every sliding transition under `desktop/src/ui/` must be built through
+    `tokens::motion::slide_reversible` or `tokens::motion::slide_pair` using `tokens::motion::Travel`
+    (enforced by `directional_transitions_use_motion_helpers` and
+    `directional_motion_vectors_match_travel_direction` in `ui/tokens.rs`, plus runtime frame-level
+    direction checks when adding or changing animations).
+
 ## Components
 
 - One module per component in `desktop/src/ui/components/`: `button.rs` (`Primary`, `Outline`,
@@ -123,7 +140,8 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   Linear-style open-tasks icon), `Swimlanes` (`icons::ROWS`), and `Tags` (`icons::TAG`), leaving
   the board header clean with only the H1 title and right-aligned task progress counter. Clicking
   `Tags` opens a 1-column `popup_frame` dropdown (`board-tags-menu`, `size::MENU_ROW` rows, flat
-  `p.hover`, drag-to-reorder + up/down chevrons) anchored below the top bar whose tag order locks
+  `p.hover`, drag-to-reorder with an animated sliding dashed dropzone `board-tag-slot` + up/down
+  chevrons) anchored below the top bar whose tag order locks
   on first show so card moves never reshuffle swimlanes; toggling tags controls visible cards and
   swimlanes. In swimlane mode, sticky column headers (`board-lane-headers`) sit above a
   height-capped vertically scrollable stack (`board-lanes-scroll`) of cross-board tag swimlanes

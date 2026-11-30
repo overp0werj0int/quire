@@ -71,15 +71,24 @@ pub struct BoardLayout {
     pub lane_cells: Vec<(usize, Option<String>, [f32; 4])>,
     /// Laid-out window rect of the top-bar Tags dropdown trigger (`board-tags-btn`).
     pub tags_btn: [f32; 4],
+    /// Origin `[x, y]` of `board-tags-list` in window points when laid out.
+    pub tag_list_origin: [f32; 2],
     /// Laid-out window rects of tag rows inside `board-tags-menu`, keyed by lowercased tag name.
     pub tag_rows: HashMap<String, [f32; 4]>,
+    /// `board-tags-list`-local rect of the active tag drop slot spacer for smooth dropzone glide.
+    pub tag_slot_rel: Option<[f32; 4]>,
 }
 
 /// Active pointer drag state for reordering a tag row inside the Tags dropdown.
 #[derive(Clone, Debug)]
 pub struct TagDrag {
     pub tag: String,
+    pub from_idx: usize,
+    pub target_idx: usize,
     pub start_y: f32,
+    pub grab_y: f32,
+    pub row_w: f32,
+    pub row_h: f32,
     pub moved: bool,
 }
 
@@ -127,6 +136,10 @@ pub struct BoardState {
     pub expanded: HashMap<String, HashSet<NodeId>>,
     /// Folded columns docked to the bottom-left corner per note path (ephemeral, default open).
     pub folded_cols: HashMap<String, HashSet<NodeId>>,
+    /// One-frame directional fold/unfold animation hint: `Some((col_id, now_folded))`.
+    pub fold_anim: Option<(NodeId, bool)>,
+    /// Set by `ui::board::board` once `fold_anim` has rendered for one frame; cleared in `poll_board`.
+    pub fold_anim_shown: Cell<bool>,
     /// Notes whose H1 board header preamble is currently unfolded (default folded).
     pub header_expanded: HashSet<String>,
     /// Explicit per-note mode chosen by the user in this session/vault. A kanban note without
@@ -153,6 +166,11 @@ pub struct BoardState {
     pub tags_menu_open: bool,
     /// Active drag-to-reorder state for a row inside the Tags dropdown.
     pub tag_drag: Option<TagDrag>,
+    /// Live `board-tags-list`-local rect of the active tag drop slot (`board-tag-slot`), smoothed
+    /// on `layout_glide_spring`.
+    pub tag_slot_live: Live<[f32; 4]>,
+    /// Live `[dx, dy]` pointer offset for the lifted tag row while dragging (zero view commits).
+    pub tag_drag_offset: Live<[f32; 2]>,
     /// Notes currently grouped into cross-board horizontal swimlanes by `#tag` (ephemeral, default off).
     pub swimlanes: HashSet<String>,
     /// Last applied temporary in-card Find scroll `(card_id, match_k, query)` so stepping matches
@@ -180,6 +198,8 @@ impl Default for BoardState {
             sel_col_anchor: Rc::new(Cell::new(None)),
             expanded: HashMap::new(),
             folded_cols: HashMap::new(),
+            fold_anim: None,
+            fold_anim_shown: Cell::new(false),
             header_expanded: HashSet::new(),
             note_modes: HashMap::new(),
             pending_reveal: None,
@@ -192,6 +212,8 @@ impl Default for BoardState {
             hide_untagged: HashSet::new(),
             tags_menu_open: false,
             tag_drag: None,
+            tag_slot_live: Live::new([0.0; 4]),
+            tag_drag_offset: Live::new([0.0, 0.0]),
             swimlanes: HashSet::new(),
             find_card_scrolled: RefCell::new(None),
             board_cache: RefCell::new(None),
@@ -287,6 +309,8 @@ impl App {
             self.board.pending_reveal = Some(id);
             tx.wake_after(std::time::Duration::ZERO);
         }
+        self.board.fold_anim = Some((id, now_folded));
+        self.board.fold_anim_shown.set(false);
         self.keys_to_note(tx);
     }
 
@@ -402,13 +426,20 @@ impl App {
         self.active.as_deref().is_some_and(|rel| self.board.swimlanes.contains(rel))
     }
 
+    /// Clears any in-progress tag row drag and its sliding dropzone rect.
+    pub(crate) fn board_clear_tag_drag(&mut self) {
+        self.board.tag_drag = None;
+        self.board.tag_drag_offset.set([0.0, 0.0]);
+        self.board.layout.borrow_mut().tag_slot_rel = None;
+    }
+
     /// Toggles the top-bar Tags dropdown open or closed.
     pub fn board_toggle_tags_menu(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         self.board.tags_menu_open = !self.board.tags_menu_open;
-        self.board.tag_drag = None;
+        self.board_clear_tag_drag();
         if !self.board.tags_menu_open {
             self.board.layout.borrow_mut().tag_rows.clear();
         }
@@ -419,7 +450,7 @@ impl App {
     pub fn board_close_tags_menu(&mut self, tx: &mut Tx) {
         if self.board.tags_menu_open {
             self.board.tags_menu_open = false;
-            self.board.tag_drag = None;
+            self.board_clear_tag_drag();
             self.board.layout.borrow_mut().tag_rows.clear();
             self.keys_to_note(tx);
         }
@@ -435,9 +466,26 @@ impl App {
         }
     }
 
+    /// Records the reorderable tag rows container's window origin for local drop-slot coordinates.
+    pub fn board_tags_list_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        self.board.layout.borrow_mut().tag_list_origin = [r[0], r[1]];
+        tx.live_only();
+    }
+
     /// Records a tag row's window rect inside `board-tags-menu` for drag-to-reorder.
     pub fn board_tag_row_laid_out(&self, tag: &str, r: [f32; 4], tx: &mut Tx) {
         self.board.layout.borrow_mut().tag_rows.insert(tag.to_ascii_lowercase(), r);
+        tx.live_only();
+    }
+
+    /// Records the active tag drop slot spacer's list-local rect, updating the smoothed `Live`
+    /// rect with zero view commits so `board-tag-slot` glides smoothly between tag positions.
+    pub fn board_tag_slot_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        let mut l = self.board.layout.borrow_mut();
+        let rel = [r[0] - l.tag_list_origin[0], r[1] - l.tag_list_origin[1], r[2], r[3]];
+        l.tag_slot_rel = Some(rel);
+        drop(l);
+        self.board.tag_slot_live.set(rel);
         tx.live_only();
     }
 
@@ -561,7 +609,8 @@ impl App {
         self.keys_to_note(tx);
     }
 
-    /// Vertical drag-to-reorder handler on a tag row inside `board-tags-menu`.
+    /// Vertical drag-to-reorder handler on a tag row inside `board-tags-menu`, driving an animated
+    /// sliding dropzone (`board-tag-slot`) and lifted row overlay while sibling rows glide clear.
     pub fn board_tag_row_drag(&mut self, tag: &str, d: &Drag, tx: &mut Tx) {
         if !self.board_editable() || !self.board.tags_menu_open {
             return;
@@ -569,7 +618,31 @@ impl App {
         let wy = d.window_point()[1];
         match d.phase {
             Phase::Down => {
-                self.board.tag_drag = Some(TagDrag { tag: tag.to_string(), start_y: wy, moved: false });
+                let (t, model) = self.board_model();
+                let ordered = self.board_ordered_tags(&t, &model);
+                let Some(from_idx) = ordered.iter().position(|x| x.eq_ignore_ascii_case(tag)) else {
+                    tx.live_only();
+                    return;
+                };
+                let (grab_y, row_w, row_h) = {
+                    let l = self.board.layout.borrow();
+                    if let Some(&r) = l.tag_rows.get(&tag.to_ascii_lowercase()) {
+                        ((wy - r[1]).clamp(0.0, r[3]), r[2], r[3])
+                    } else {
+                        (15.0, 244.0, 30.0)
+                    }
+                };
+                self.board.tag_drag = Some(TagDrag {
+                    tag: tag.to_string(),
+                    from_idx,
+                    target_idx: from_idx,
+                    start_y: wy,
+                    grab_y,
+                    row_w,
+                    row_h,
+                    moved: false,
+                });
+                self.board.tag_drag_offset.set([0.0, 0.0]);
                 tx.live_only();
             }
             Phase::Move => {
@@ -577,42 +650,69 @@ impl App {
                 if !td.tag.eq_ignore_ascii_case(tag) {
                     return;
                 }
-                if !td.moved && (wy - td.start_y).abs() <= 4.0 {
-                    tx.live_only();
-                    return;
-                }
-                td.moved = true;
+                let just_started = if !td.moved {
+                    if (wy - td.start_y).abs() <= 4.0 {
+                        tx.live_only();
+                        return;
+                    }
+                    td.moved = true;
+                    true
+                } else {
+                    false
+                };
+                let start_y = td.start_y;
+                let prev_target = td.target_idx;
+                let row_w = td.row_w;
+                let row_h = td.row_h;
+                let grab_y = td.grab_y;
                 let (t, model) = self.board_model();
                 let ordered = self.board_ordered_tags(&t, &model);
-                let Some(cur_idx) = ordered.iter().position(|x| x.eq_ignore_ascii_case(tag)) else {
-                    tx.live_only();
-                    return;
-                };
-                let target_idx = {
-                    let l = self.board.layout.borrow();
-                    let mut idx = cur_idx;
-                    for (k, tg) in ordered.iter().enumerate() {
+                let rest: Vec<&String> = ordered.iter().filter(|x| !x.eq_ignore_ascii_case(tag)).collect();
+                let (next_idx, list_origin, total_h) = {
+                    let mut l = self.board.layout.borrow_mut();
+                    let origin = l.tag_list_origin;
+                    if just_started {
+                        let seed = l
+                            .tag_rows
+                            .get(&tag.to_ascii_lowercase())
+                            .map(|r| [r[0] - origin[0], r[1] - origin[1], r[2], r[3]])
+                            .unwrap_or([0.0, (start_y - grab_y - origin[1]).max(0.0), row_w, row_h]);
+                        l.tag_slot_rel = Some(seed);
+                        self.board.tag_slot_live.set(seed);
+                    }
+                    let mut idx = 0usize;
+                    for (k, tg) in rest.iter().enumerate() {
                         if let Some(&r) = l.tag_rows.get(&tg.to_ascii_lowercase()) {
                             let mid = r[1] + r[3] * 0.5;
-                            if k < cur_idx && wy < mid {
-                                idx = k;
-                                break;
-                            }
-                            if k > cur_idx && wy > mid {
-                                idx = k;
+                            if wy > mid {
+                                idx = k + 1;
                             }
                         }
                     }
-                    idx
+                    let max_y = (ordered.len() as f32) * (row_h + 1.0);
+                    (idx.min(rest.len()), origin, max_y)
                 };
-                if target_idx != cur_idx {
-                    self.board_reorder_tag_to(tag, target_idx, tx);
-                } else {
+                let base_y = start_y - grab_y - list_origin[1];
+                let min_dy = -base_y;
+                let max_dy = (total_h - row_h - base_y).max(min_dy);
+                self.board.tag_drag_offset.set([0.0, (wy - start_y).clamp(min_dy, max_dy)]);
+                if let Some(ref mut td) = self.board.tag_drag {
+                    td.target_idx = next_idx;
+                }
+                if !(just_started || next_idx != prev_target) {
                     tx.live_only();
                 }
             }
             Phase::Up => {
-                self.board.tag_drag = None;
+                let finished = self.board.tag_drag.take();
+                self.board.tag_drag_offset.set([0.0, 0.0]);
+                self.board.layout.borrow_mut().tag_slot_rel = None;
+                if let Some(td) = finished
+                    && td.moved
+                    && td.target_idx != td.from_idx
+                {
+                    self.board_reorder_tag_to(&td.tag, td.target_idx, tx);
+                }
             }
         }
     }
@@ -746,7 +846,7 @@ impl App {
             self.board_cancel_hold();
             self.board.pan_drag = None;
             self.board.tags_menu_open = false;
-            self.board.tag_drag = None;
+            self.board_clear_tag_drag();
             let back = match self.board.back {
                 Mode::Preview => Mode::Preview,
                 _ => Mode::Source,
@@ -872,7 +972,7 @@ impl App {
         self.board_cancel_hold();
         self.board.pan_drag = None;
         self.board.tags_menu_open = false;
-        self.board.tag_drag = None;
+        self.board_clear_tag_drag();
         let line = if self.active_locked() {
             0
         } else {

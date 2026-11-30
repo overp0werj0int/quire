@@ -681,7 +681,7 @@ impl App {
         };
         if let Some(act) = crate::keymap::action(edit.action_id)
             && act.ctx.iter().any(|&c| crate::keymap::is_reserved_field_key(c, &spec))
-            && !matches!(act.id, "palette.next" | "palette.previous" | "palette.back-to-notes")
+            && !matches!(act.id, "palette.next" | "palette.previous")
         {
             self.key_edit = Some(KeyEdit { action_id: edit.action_id, error: Some(format!("{} is reserved for text editing", crate::keymap::label_of(&spec))) });
             return true;

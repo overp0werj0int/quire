@@ -123,31 +123,18 @@ pub(crate) fn tab_transition(dir: i8) -> (rune::Transition, rune::Transition) {
     if dir == 0 {
         return (rune::Transition::none(), rune::Transition::none());
     }
-    let enter_edge = if dir > 0 { rune::Edge::Trailing } else { rune::Edge::Leading };
-    let exit_edge = enter_edge.opposite();
-    let spring = tokens::motion::tab_spring();
-    let springs = rune::SpringPair::new(spring, spring);
-    let mut enter = rune::Transition::move_edge(enter_edge).springs(springs);
-    enter.removal = rune::Effect { offset_fraction: exit_edge.direction(), ..rune::Effect::IDENTITY };
-    let exit = rune::Transition::move_edge(exit_edge).springs(springs);
-    (enter, exit)
+    let travel = if dir > 0 { tokens::motion::Travel::Left } else { tokens::motion::Travel::Right };
+    tokens::motion::slide_pair(travel, tokens::motion::tab_spring())
 }
 
 /// Fast, directional vertical slide transition for switching stacked tabs such as Settings
-/// sections (`dir > 0` enters from the bottom edge while the previous page exits through the top
-/// edge; `dir < 0` reverses it).
+/// sections (`dir > 0` moves upward: enters from bottom, exits through top; `dir < 0` reverses it).
 pub(crate) fn slide_transition_v(dir: i8) -> (rune::Transition, rune::Transition) {
     if dir == 0 {
         return (rune::Transition::none(), rune::Transition::none());
     }
-    let enter_edge = if dir > 0 { rune::Edge::Bottom } else { rune::Edge::Top };
-    let exit_edge = enter_edge.opposite();
-    let spring = tokens::motion::tab_spring();
-    let springs = rune::SpringPair::new(spring, spring);
-    let mut enter = rune::Transition::move_edge(enter_edge).springs(springs);
-    enter.removal = rune::Effect { offset_fraction: exit_edge.direction(), ..rune::Effect::IDENTITY };
-    let exit = rune::Transition::move_edge(exit_edge).springs(springs);
-    (enter, exit)
+    let travel = if dir > 0 { tokens::motion::Travel::Up } else { tokens::motion::Travel::Down };
+    tokens::motion::slide_pair(travel, tokens::motion::tab_spring())
 }
 
 /// Where a text's baseline sits below its box top, for CSS `align-items: baseline` rows.
@@ -226,8 +213,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             // mode's bar spans the window from the frame it shows, so its pill never rides the
             // page's widening as the sidebar goes.
             let slide = tokens::motion::drawer_spring();
-            let slide_pair = rune::SpringPair::new(slide, slide);
-            let side = v.left_visible().then(|| sidebar::sidebar(v).transition(rune::Transition::move_edge(rune::Edge::Leading).springs(slide_pair)));
+            let side = v.left_visible().then(|| sidebar::sidebar(v).transition(tokens::motion::slide_reversible(tokens::motion::Travel::Right, slide, false)));
             let bar = if focus { el().key("titlebar-room").h(titlebar::BAR_H) } else { titlebar::titlebar(v) };
             let main = col().key("main").grow(1.0).min_w(0.0).h_full().motion(slide).child(bar).child(editor::body(v));
             let frame = row().key("frame").w_full().h_full().children(side).child(main);
@@ -285,19 +271,19 @@ pub(crate) fn prepare_cold(s: &App, cx: &mut Cx<App>) -> El {
 /// to the pointer: their buttons close the drawer and act (`titlebar`), so both drawers answer
 /// them by one rule.
 fn drawer(v: V) -> Option<layer::Card> {
-    let slide = rune::SpringPair::new(tokens::motion::drawer_spring(), tokens::motion::drawer_spring());
+    let slide = tokens::motion::drawer_spring();
     let shadow = |x: f32| tokens::drawer_shadow(v.p, x);
-    let (panel, edge) = if v.left_over() {
+    let (panel, travel) = if v.left_over() {
         let panel = el().key("sidebar-over").pin(Some(0.0), Some(0.0), None, Some(0.0)).fill(v.p.side).box_shadow(shadow(6.0)).label("Sidebar").child(sidebar::sidebar(v));
-        (panel, rune::Edge::Leading)
+        (panel, tokens::motion::Travel::Right)
     } else if v.right_over() {
         // Under the title bar and the page's top border, where the docked outline sits.
         let panel = el().key("outline-over").pin(None, Some(titlebar::BAR_H + 1.0), Some(0.0), Some(0.0)).fill(v.p.bg).box_shadow(shadow(-6.0)).label("Outline").child(outline::outline(v));
-        (panel, rune::Edge::Trailing)
+        (panel, tokens::motion::Travel::Left)
     } else {
         return None;
     };
-    let panel = panel.role("dialog").transition(rune::Transition::move_edge(edge).springs(slide));
+    let panel = panel.role("dialog").transition(tokens::motion::slide_reversible(travel, slide, false));
     Some(layer::Card { el: panel, plane: None })
 }
 
