@@ -5,6 +5,8 @@
 
 mod app;
 #[cfg(test)]
+mod arch_tests;
+#[cfg(test)]
 mod bench;
 mod blocks;
 mod board;
