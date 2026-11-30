@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use crate::map::{Add, Layout, Options, Tree, ROOT};
-use crate::map_fold::Folds;
+use crate::map_fold::{Folds, Side, Sides, root_dir, sides};
 pub use crate::map_geom::Place;
 use crate::map_geom::{line_room, line_width, Arrow, Branch, Dir, FOLD_DOT_GAP, FOLD_DOT_R, FOLD_HIT_BACK, Rel};
 use crate::page::r;
@@ -83,55 +83,6 @@ pub struct Laid {
     pub metrics: Metrics,
     pub layout: Layout,
     pub sides: Sides,
-}
-
-/// What node leaves one side of a node: the way its branches grow and the nodes they hold, all
-/// the way down.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Side {
-    pub dir: Dir,
-    pub nodes: Range<usize>,
-}
-
-/// The root's sides, folded or not. Only Both's root has a second, and only when it has branches
-/// for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sides {
-    pub first: Side,
-    pub second: Option<Side>,
-}
-
-impl Sides {
-    fn each(&self) -> impl Iterator<Item = &Side> {
-        std::iter::once(&self.first).chain(&self.second)
-    }
-
-    /// The way node `i`'s side of the root grows, None for the root.
-    pub fn way(&self, i: usize) -> Option<Dir> {
-        self.each().find(|s| s.nodes.contains(&i)).map(|s| s.dir)
-    }
-
-    /// Nodes `a` and `b` grow the same way: neither is across Both's root from the other.
-    pub fn same(&self, a: usize, b: usize) -> bool {
-        self.way(a) == self.way(b)
-    }
-
-    /// The side across the root from `d`.
-    pub fn other(&self, d: Dir) -> Option<Dir> {
-        self.second.as_ref()?;
-        self.each().map(|s| s.dir).find(|&s| s != d)
-    }
-}
-
-/// The sides of `t`'s root in the layout its note names. Both's root grows its first children
-/// right and the rest left.
-pub fn sides(t: &Tree) -> Sides {
-    let all = Side { dir: root_dir(t.opts.layout), nodes: 1..t.nodes.len() };
-    let left = (t.opts.layout == Layout::Both).then(|| both_split(t)).and_then(|k| t.nodes[ROOT].children.get(k));
-    match left {
-        Some(&k) => Sides { first: Side { nodes: 1..k, ..all.clone() }, second: Some(Side { dir: Dir::Left, nodes: k..all.nodes.end }) },
-        None => Sides { first: all, second: None },
-    }
 }
 
 /// A node's fold ring, or its `+N` pill when folded.
@@ -293,15 +244,6 @@ pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, mut size: impl FnMut(usize
 }
 
 /// The way the root's first branches grow in layout `l`.
-fn root_dir(l: Layout) -> Dir {
-    match l {
-        Layout::Right | Layout::Both => Dir::Right,
-        Layout::Left => Dir::Left,
-        Layout::Down => Dir::Down,
-        Layout::Up => Dir::Up,
-    }
-}
-
 /// A node's corner in the world, from its corner `[main, cross]` in the local frame: `own` is
 /// its width and its length along main, `root` the root's. The root's corner stays at the
 /// origin whichever way the map grows.
@@ -309,26 +251,6 @@ fn to_world(dir: Dir, root: [f32; 2], [main, cross]: [f32; 2], own: [f32; 2]) ->
     let (k, fwd) = dir.axis();
     let main = if fwd { main } else { root[k] - main - own[k] };
     if k == 0 { [main, cross] } else { [cross, main] }
-}
-
-/// How many of the root's children grow right in Both; the rest grow left. The split that
-/// best balances the leaves either side, counted in the whole tree so that a fold never moves
-/// a branch across the root. A tie puts the extra branch on the right.
-fn both_split(t: &Tree) -> usize {
-    let kids = &t.nodes[ROOT].children;
-    let leaves = |c: usize| t.nodes[c..t.nodes[c].end].iter().filter(|n| n.children.is_empty()).count() as i64;
-    let weights: Vec<i64> = kids.iter().map(|&c| leaves(c)).collect();
-    let total: i64 = weights.iter().sum();
-    let mut before = 0;
-    let mut best = (i64::MAX, 0);
-    for k in 0..=kids.len() {
-        let off = (2 * before - total).abs();
-        if off <= best.0 {
-            best = (off, k);
-        }
-        before += weights.get(k).copied().unwrap_or(0);
-    }
-    best.1
 }
 
 /// Each shown node's hit cell: `half` past its ends along its branches, and half way to the

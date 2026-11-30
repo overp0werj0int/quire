@@ -2096,7 +2096,7 @@ impl App {
         let mut visit = |i: usize| {
             let n = &t.nodes[i];
             if let Some(text) = crate::map_find::label_text(n) {
-                out.extend((0..crate::writer_app::find_in(&text, q).len()).map(|k| crate::map_find::Hit { node: i, pid: None, k }));
+                out.extend((0..crate::md::find_in(&text, q).len()).map(|k| crate::map_find::Hit { node: i, pid: None, k }));
             }
         };
         for col in &model.columns {

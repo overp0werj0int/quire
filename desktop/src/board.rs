@@ -16,6 +16,7 @@ fn is_kanban_entry(key: &str, value: &str) -> bool {
 
 /// True when `doc` declares `kanban-plugin` in its front matter (and does not explicitly disable
 /// it with `false`, `no`, or `off`).
+#[cfg(test)]
 pub fn is_kanban(doc: &Doc) -> bool {
     doc.blocks.iter().any(|bl| match &bl.kind {
         Kind::FrontMatter { fields, .. } => fields.iter().any(|f| is_kanban_entry(&f.key, &f.value)),
@@ -26,8 +27,8 @@ pub fn is_kanban(doc: &Doc) -> bool {
 /// Fast front-matter check directly on raw Markdown source (avoids parsing the entire note with
 /// `pulldown-cmark` on every Source keystroke).
 pub fn is_kanban_text(src: &str) -> bool {
-    let Some(raw) = crate::blocks::front_matter::raw(src) else { return false };
-    crate::blocks::front_matter::parse(&raw).iter().any(|f| is_kanban_entry(&f.key, &f.value))
+    let Some(raw) = crate::front_matter::raw(src) else { return false };
+    crate::front_matter::parse(&raw).iter().any(|f| is_kanban_entry(&f.key, &f.value))
 }
 
 /// True when tree node `i` is a task list item (`- [ ]` or `- [x]`).

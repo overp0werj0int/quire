@@ -666,7 +666,7 @@ struct State<'a> {
 fn label_marks(c: &Roles, text: &str, f: Found) -> Vec<TextHighlight> {
     let cur = f.cur.filter(|(pid, _)| pid.is_none()).map(|(_, k)| k);
     let mark = |(k, r)| if Some(k) == cur { TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR) } else { TextHighlight::new(r, c.find) };
-    crate::writer_app::find_in(text, f.q).into_iter().enumerate().map(mark).collect()
+    crate::md::find_in(text, f.q).into_iter().enumerate().map(mark).collect()
 }
 
 fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {

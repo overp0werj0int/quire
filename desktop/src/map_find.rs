@@ -6,7 +6,7 @@ use rune::Tx;
 use crate::app::App;
 use crate::blocks::plain;
 use crate::map::{Body, Node, NodeKind, Tree};
-use crate::writer_app::find_in;
+use crate::md::find_in;
 
 /// A match on the map: its node, the card piece it is in (None for the node's label), and which
 /// match in that text it is.

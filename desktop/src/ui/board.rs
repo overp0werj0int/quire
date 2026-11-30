@@ -73,7 +73,7 @@ struct BoardFind<'a> {
 
 fn find_marks(c: &Roles, text: &str, f: BoardFind, node: usize) -> Vec<TextHighlight> {
     let cur_k = f.cur.filter(|h| h.node == node && h.pid.is_none()).map(|h| h.k);
-    crate::writer_app::find_in(text, f.q)
+    crate::md::find_in(text, f.q)
         .into_iter()
         .enumerate()
         .map(|(k, r)| {
@@ -2094,7 +2094,7 @@ fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: b
     let cur_scroll_target = if overflows && has_find_hit && interactive
         && let Some(f) = rc.find
         && let Some(cur) = f.cur.filter(|h| h.node == i && h.pid.is_none())
-        && let Some(r) = crate::writer_app::find_in(&rich.text, f.q).get(cur.k)
+        && let Some(r) = crate::md::find_in(&rich.text, f.q).get(cur.k)
     {
         let end = r.end.min(rich.text.len());
         let pre_spans: Vec<rune::Span> = rich

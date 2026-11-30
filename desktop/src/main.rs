@@ -15,6 +15,7 @@ mod commands;
 mod focus;
 mod folders;
 mod format;
+mod front_matter;
 mod help;
 mod images;
 mod keymap;

@@ -151,54 +151,6 @@ fn ink_bits(i: &Ink) -> [u32; 40] {
     out
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// Literal, non-overlapping matches of `q` in `text`, at most 10000, with optional case-sensitive
-/// and whole-word filtering (WR-116).
-pub fn find_in_opts(text: &str, q: &str, case_sensitive: bool, whole_word: bool) -> Vec<Range<usize>> {
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let lower = if case_sensitive { String::new() } else { text.to_lowercase() };
-    let ql = if case_sensitive { String::new() } else { q.to_lowercase() };
-    // Lowercasing keeps byte offsets for nearly all text; where it would not, match ASCII case
-    // only, on the text itself.
-    let (hay, needle, ascii) = if case_sensitive {
-        (text, q, false)
-    } else if lower.len() == text.len() {
-        (lower.as_str(), ql.as_str(), false)
-    } else {
-        (text, q, true)
-    };
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at + needle.len() <= hay.len() && out.len() < 10_000 {
-        let hit = if ascii { hay.get(at..at + needle.len()).is_some_and(|w| w.eq_ignore_ascii_case(needle)) } else { hay[at..].starts_with(needle) };
-        if hit && text.is_char_boundary(at) && text.is_char_boundary(at + needle.len()) {
-            let end = at + needle.len();
-            let word_ok = !whole_word
-                || (!text[..at].chars().next_back().is_some_and(is_word_char)
-                    && !text[end..].chars().next().is_some_and(is_word_char));
-            if word_ok {
-                out.push(at..end);
-                at = end;
-            } else {
-                at += hay[at..].chars().next().map_or(1, char::len_utf8);
-            }
-        } else {
-            at += hay[at..].chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    out
-}
-
-/// Literal, case-insensitive, non-overlapping matches of `q` in `text`, at most 10000 (WR-116).
-pub fn find_in(text: &str, q: &str) -> Vec<Range<usize>> {
-    find_in_opts(text, q, false, false)
-}
-
 /// Spans, strike lines and each line's hanging mark (`Styled::hang`) for a whole text.
 pub type Spans = (Vec<Span>, Vec<(usize, usize, Option<Color>)>, Vec<(usize, usize)>);
 
@@ -737,7 +689,7 @@ impl App {
     // ---------- Find in the source (WR-115 to WR-123) ----------
 
     pub fn source_matches(&self) -> Vec<Range<usize>> {
-        self.find_query().map_or_else(Vec::new, |q| find_in_opts(self.active_text(), q, self.reader.find.case_sensitive, self.reader.find.whole_word))
+        self.find_query().map_or_else(Vec::new, |q| crate::md::find_in_opts(self.active_text(), q, self.reader.find.case_sensitive, self.reader.find.whole_word))
     }
 
     pub fn toggle_find_case(&mut self) {
@@ -1249,7 +1201,7 @@ fn omit_span(text: &str, span: std::ops::Range<usize>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::find_in;
+    use crate::md::find_in;
 
     #[test]
     fn frontmatter_tags_parses_inline_and_block_lists() {
@@ -1304,7 +1256,7 @@ mod tests {
 
     #[test]
     fn find_in_opts_respects_case_sensitive_and_whole_word() {
-        use super::find_in_opts;
+        use crate::md::find_in_opts;
         let text = "Cat cat caterpillar CAT";
         assert_eq!(find_in_opts(text, "cat", false, false).len(), 4);
         assert_eq!(find_in_opts(text, "cat", true, false), vec![4..7, 8..11]);

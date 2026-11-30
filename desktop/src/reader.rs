@@ -1664,7 +1664,7 @@ impl App {
         let t = self.map_tree();
         if let Some(v) = self.map_view_mut() {
             let fold = !v.folds.whole(t.nodes[n].id);
-            v.folds.set(&t, &crate::map_layout::sides(&t), n, None, fold);
+            v.folds.set(&t, &crate::map_fold::sides(&t), n, None, fold);
             v.fold_ver += 1;
         }
     }

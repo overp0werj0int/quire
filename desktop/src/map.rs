@@ -640,7 +640,7 @@ pub fn layout_splice(src: &str, layout: Layout) -> Result<Splice, Refused> {
     }
     let (fenced, bare) = {
         let lines: Vec<&str> = new.iter().map(|l| l.trim_end_matches('\r')).collect();
-        (front_end(&lines), crate::blocks::front_matter::bare_len(&lines).unwrap_or(0))
+        (front_end(&lines), crate::front_matter::bare_len(&lines).unwrap_or(0))
     };
     let fe = if fenced == 0 {
         new.insert(bare, format!("---{eol}"));

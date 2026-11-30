@@ -357,7 +357,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             }
         } else {
             node_idx
-                .and_then(|i| super::preview::item_content_blocks(&doc.blocks, tree.nodes[i].own.start))
+                .and_then(|i| crate::blocks::item_content_blocks(&doc.blocks, tree.nodes[i].own.start))
                 .unwrap_or(&[])
         };
         let content = if blocks.is_empty() {

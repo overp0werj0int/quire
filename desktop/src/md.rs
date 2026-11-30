@@ -494,11 +494,11 @@ pub fn note_tags(text: &str) -> Vec<String> {
 /// Lowercased, deduplicated tag names from YAML front matter `tags:` / `tag:` fields
 /// (inline `[a, b]`, comma-separated, single value, or bulleted list; leading `#` stripped).
 pub fn frontmatter_tags(text: &str) -> Vec<String> {
-    let Some(split) = crate::blocks::front_matter::split(text) else {
+    let Some(raw) = crate::front_matter::raw(text) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for f in crate::blocks::front_matter::parse(&split.raw) {
+    for f in crate::front_matter::parse(&raw) {
         if !matches!(f.key.to_ascii_lowercase().as_str(), "tags" | "tag") {
             continue;
         }
@@ -669,6 +669,54 @@ pub struct SearchResult {
     pub path: String,
     pub hits: Vec<Hit>,
     pub name_hit: bool,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Literal, non-overlapping matches of `q` in `text`, at most 10000, with optional case-sensitive
+/// and whole-word filtering (WR-116).
+pub fn find_in_opts(text: &str, q: &str, case_sensitive: bool, whole_word: bool) -> Vec<std::ops::Range<usize>> {
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let lower = if case_sensitive { String::new() } else { text.to_lowercase() };
+    let ql = if case_sensitive { String::new() } else { q.to_lowercase() };
+    // Lowercasing keeps byte offsets for nearly all text; where it would not, match ASCII case
+    // only, on the text itself.
+    let (hay, needle, ascii) = if case_sensitive {
+        (text, q, false)
+    } else if lower.len() == text.len() {
+        (lower.as_str(), ql.as_str(), false)
+    } else {
+        (text, q, true)
+    };
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= hay.len() && out.len() < 10_000 {
+        let hit = if ascii { hay.get(at..at + needle.len()).is_some_and(|w| w.eq_ignore_ascii_case(needle)) } else { hay[at..].starts_with(needle) };
+        if hit && text.is_char_boundary(at) && text.is_char_boundary(at + needle.len()) {
+            let end = at + needle.len();
+            let word_ok = !whole_word
+                || (!text[..at].chars().next_back().is_some_and(is_word_char)
+                    && !text[end..].chars().next().is_some_and(is_word_char));
+            if word_ok {
+                out.push(at..end);
+                at = end;
+            } else {
+                at += hay[at..].chars().next().map_or(1, char::len_utf8);
+            }
+        } else {
+            at += hay[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    out
+}
+
+/// Literal, case-insensitive, non-overlapping matches of `q` in `text`, at most 10000 (WR-116).
+pub fn find_in(text: &str, q: &str) -> Vec<std::ops::Range<usize>> {
+    find_in_opts(text, q, false, false)
 }
 
 /// Case-insensitive full-text search, sorted as the prototype sorts.
