@@ -78,8 +78,12 @@ async function captureWithCDP(port, jobs) {
 
   let msgId = 1;
   const pending = new Map();
+  let loadResolver = null;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
+    if (msg.method === "Page.loadEventFired" && loadResolver) {
+      const r = loadResolver; loadResolver = null; r();
+    }
     if (msg.id && pending.has(msg.id)) {
       const { res, rej } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -105,8 +109,9 @@ async function captureWithCDP(port, jobs) {
       mobile: false,
     });
     const url = `http://127.0.0.1:${port}/design/sidebar-lab/index.html${job.query}`;
+    const loaded = new Promise(res => { loadResolver = res; setTimeout(res, 5000); });
     await send("Page.navigate", { url });
-    await new Promise(r => setTimeout(r, 250));
+    await loaded;
     await send("Runtime.evaluate", { expression: "document.fonts.ready", awaitPromise: true });
     await new Promise(r => setTimeout(r, 80));
 
