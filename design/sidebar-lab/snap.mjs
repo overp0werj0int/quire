@@ -164,7 +164,7 @@ async function captureWithCDP(port, jobs) {
 
   ws.close();
   chrome.kill();
-  fs.rmSync(userData, { recursive: true, force: true });
+  try { fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   return results;
 }
 
@@ -185,8 +185,12 @@ async function main() {
       { name: "dark-search", query: "?shot=1&theme=ink&preset=search", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "dark-search.png") },
       { name: "light-deep", query: "?shot=1&theme=paper&preset=deep", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-deep.png") },
       { name: "narrow-drawer", query: "?shot=1&theme=paper&preset=drawer", width: 640, height: 680, scale: 2, measure: true, out: path.join(outDir, "narrow-drawer.png") },
-      { name: "light-tagged", query: "?shot=1&theme=ink&preset=tagged", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-tagged.png") },
+      { name: "light-tagged", query: "?shot=1&theme=paper&preset=tagged", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-tagged.png") },
       { name: "light-sync-trash", query: "?shot=1&theme=paper&preset=sync-failed", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-sync-trash.png") },
+      { name: "light-empty", query: "?shot=1&theme=paper&preset=empty", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-empty.png") },
+      { name: "light-search-empty", query: "?shot=1&theme=paper&preset=search-empty", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-search-empty.png") },
+      { name: "light-new-folder-err", query: "?shot=1&theme=paper&preset=new-folder-err", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-new-folder-err.png") },
+      { name: "short-420", query: "?shot=1&theme=paper&preset=short", width: 760, height: 420, scale: 2, measure: true, out: path.join(outDir, "short-420.png") },
     );
   }
 

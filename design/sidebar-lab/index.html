@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Quire — Left Sidebar Lab (Cycle 2 · v2)</title>
+<title>Quire — Left Sidebar Lab (Cycle 3 · v3)</title>
 <script type="importmap">
 {
   "imports": {
@@ -163,6 +163,52 @@
   .app-window.narrow { width: 640px; height: 680px; }
   .app-window.short { width: 960px; height: 420px; }
 
+  /* Persistent Sidebar Host (real CSS transitions for docked collapse & narrow drawer!) */
+  .sidebar-host {
+    position: relative;
+    height: 100%;
+    flex-shrink: 0;
+    display: flex;
+    width: var(--q-sidebar-w, 248px);
+    transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out;
+    overflow: visible;
+  }
+  .sidebar-host.collapsed {
+    width: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sidebar-host.as-drawer {
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    z-index: 30;
+    box-shadow: 8px 0 28px rgba(0,0,0,0.22);
+    transform: translateX(-100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sidebar-host.as-drawer.open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Full-height Persistent Drawer Scrim */
+  .drawer-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--q-scrim);
+    z-index: 20;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .drawer-scrim.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
   /* Editor Page Context */
   .page-pane {
     flex: 1;
@@ -175,7 +221,7 @@
   }
   .page-titlebar {
     height: 40px;
-    padding: 0 16px 0 20px;
+    padding: 0 16px 0 12px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -183,52 +229,43 @@
     color: var(--q-ink2);
     flex-shrink: 0;
   }
-  .page-crumb { color: var(--q-ink); font-weight: 510; }
-  .page-body { flex: 1; overflow: auto; padding: 36px 56px; max-width: 660px; }
+  .q-bar-btn.page-reveal-btn { display: none; }
+  .q-bar-btn.page-reveal-btn.visible { display: inline-flex; }
+  .page-crumb { color: var(--q-ink); font-weight: 510; padding-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .page-body { flex: 1; overflow: auto; padding: 36px 56px; max-width: 660px; outline: none; }
   .page-body h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.015em; color: var(--q-ink); margin: 0 0 10px; padding-top: 8px; }
   .page-body h2.active-sec { color: var(--q-acc); }
   .page-body p { font-size: 13px; line-height: 1.65; color: var(--q-ink2); margin-bottom: 18px; }
   .page-body .hash { color: var(--q-acc); }
+  .locked-card {
+    margin: 40px auto;
+    max-width: 340px;
+    padding: 28px 24px;
+    border-radius: 10px;
+    background: var(--q-side);
+    border: 1px solid var(--q-p-line);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .locked-card-icon {
+    width: 36px; height: 36px; border-radius: 8px;
+    background: var(--q-p-hover); color: var(--q-icon-rest);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .locked-card h3 { font-size: 14px; font-weight: 590; color: var(--q-p-text); }
+  .locked-card p { font-size: 12px; color: var(--q-p-faint); margin: 0; }
   .board-frame .page-pane { width: 42px; flex: 1; }
   .board-frame .page-body { padding: 36px 14px; overflow: hidden; }
   .board-frame .page-body h2 { font-size: 15px; white-space: nowrap; }
   .board-frame .page-body p { font-size: 11px; white-space: nowrap; }
 
-  /* Full-height Drawer Scrim (C2-07) */
-  .drawer-scrim {
-    position: absolute;
-    inset: 0;
-    background: var(--q-scrim);
-    z-index: 20;
-    animation: qFadeIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .sidebar-host {
-    position: relative;
-    height: 100%;
-    flex-shrink: 0;
-    display: flex;
-  }
-  .sidebar-host.as-drawer {
-    position: absolute;
-    top: 0; left: 0; bottom: 0;
-    z-index: 30;
-    box-shadow: 8px 0 28px rgba(0,0,0,0.22);
-    animation: qSlideInLeft 160ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  @keyframes qFadeIn { from { opacity: 0; } to { opacity: 1; } }
-  @keyframes qSlideInLeft { from { transform: translateX(-18px); opacity: 0.7; } to { transform: translateX(0); opacity: 1; } }
-  @keyframes qPopIn { from { opacity: 0; transform: translateY(-4px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
-  @keyframes qOutlineReveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
-
   /* =====================================================================
-     QUIRE LEFT SIDEBAR COMPONENT — CYCLE 2 (v2)
-     - Strict x=16 left rail & x=232 right numeric column
-     - Integer strokes (1px/2px), radii (4/6/8), type scale (13/12/11/10)
-     - Accent reserved strictly for "you are here" (neutral folder icons!)
-     - Compact single-child folder chains (no depth-cap collapse)
-     - Inline #tag chip inside search box (>=24px targets)
-     - Keyed updates preserving focus, scrollTop, and real CSS transitions
+     QUIRE LEFT SIDEBAR COMPONENT — CYCLE 3 (v3)
+     Persistent-shell DOM · Smooth enter/exit transitions · Strict x=16/232
+     Accent = "you are here" only · Middle-elided chains · Multi-tag chips
      ===================================================================== */
   .q-sidebar {
     width: var(--q-sidebar-w, 248px);
@@ -246,7 +283,7 @@
     overflow: hidden;
   }
 
-  /* Right-edge sidebar width resize rail (220–360px, dblclick resets to 248px) */
+  /* Keyboard-accessible Right-Edge Sidebar Width Resizer (220–360px) */
   .q-width-resizer {
     position: absolute;
     top: 0; right: 0; bottom: 0;
@@ -255,9 +292,12 @@
     z-index: 15;
     background: transparent;
     transition: background 120ms ease-out;
+    outline: none;
   }
-  .q-width-resizer:hover, .q-width-resizer.dragging {
-    background: var(--q-acc-30);
+  .q-width-resizer:hover,
+  .q-width-resizer:focus-visible,
+  .q-width-resizer.dragging {
+    background: var(--q-acc-45);
   }
 
   /* Unified Top Chrome: 40px Header + Full-width Search */
@@ -269,13 +309,13 @@
   }
   .q-corner {
     height: 40px;
-    padding: 0 8px;
+    padding: 0 8px 0 9px;
     display: flex;
     align-items: center;
     gap: 2px;
     flex-shrink: 0;
   }
-  /* Optically lock toggle icon so 14px glyph sits on x=16 rail: left=8 + pad 8 = 16 -> button at x=9 (28px w, icon at +7 = 16) */
+  /* 28px button at x=9 puts 14px icon left edge at exact x=16! */
   .q-bar-btn {
     width: 28px;
     height: 28px;
@@ -292,7 +332,6 @@
   }
   .q-bar-btn:hover { background: var(--q-p-hover); color: var(--q-p-text); }
 
-  /* Vault Switcher Trigger */
   .q-vault-switcher {
     flex: 1;
     min-width: 0;
@@ -345,24 +384,20 @@
   }
   .q-new-btn:hover { background: var(--q-p-selected); border-color: var(--q-p-faint); }
 
-  /* Full-Width Search Box with Inline #tag Chip */
-  .q-topbar {
-    padding: 0 8px 8px;
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-  }
+  /* Full-Width Search Box with Inline Multi-Tag Chips */
+  .q-topbar { padding: 0 8px 8px; display: flex; align-items: center; flex-shrink: 0; }
   .q-search-box {
     flex: 1;
     min-width: 0;
-    height: 28px;
+    min-height: 28px;
     border-radius: 6px;
     background: var(--q-p-shelf);
     border: 1px solid var(--q-p-control-line);
     padding: 0 2px 0 8px;
     display: flex;
     align-items: center;
-    gap: 5px;
+    flex-wrap: nowrap;
+    gap: 4px;
     position: relative;
     transition: border-color 100ms ease-out, box-shadow 100ms ease-out;
   }
@@ -371,9 +406,11 @@
     box-shadow: inset 0 0 0 1px var(--q-p-text);
   }
   .q-search-icon { color: var(--q-p-faint); flex-shrink: 0; display: inline-flex; }
+  .q-chips-slot { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 1; min-width: 0; overflow: hidden; }
   .q-search-input {
     flex: 1;
-    min-width: 24px;
+    min-width: 28px;
+    height: 26px;
     border: none;
     outline: none;
     background: transparent;
@@ -412,7 +449,7 @@
   }
   .q-search-clear:hover { background: var(--q-p-hover); color: var(--q-p-text); }
 
-  /* Inline Applied #tag Chip inside Search Box (C2-05, >=24px close target!) */
+  /* Inline #tag Chip (>=24x24 remove target) */
   .q-tag-chip {
     display: inline-flex;
     align-items: center;
@@ -426,13 +463,9 @@
     font-size: 11px;
     font-weight: 510;
     flex-shrink: 0;
-    max-width: 144px;
+    max-width: 118px;
   }
-  .q-tag-chip-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .q-tag-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .q-tag-chip-x {
     width: 24px;
     height: 24px;
@@ -449,7 +482,7 @@
   }
   .q-tag-chip-x:hover { background: var(--q-p-hover); }
 
-  /* Middle area */
+  /* Persistent Middle Container */
   .q-middle {
     flex: 1;
     min-height: 0;
@@ -457,8 +490,21 @@
     flex-direction: column;
     position: relative;
   }
+  .q-lists-pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .q-lists-pane.hidden, .q-results-pane.hidden { display: none; }
+  .q-results-pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
 
-  /* Section Headers — exact x=16 left rail & x=232 right count rail! */
+  /* Section Headers — exact x=16 left rail & x=232 right count rail */
   .q-label-wrap {
     margin: 0 8px;
     position: relative;
@@ -466,6 +512,7 @@
     align-items: center;
     flex-shrink: 0;
   }
+  .q-label-wrap.hidden { display: none; }
   .q-label-row {
     flex: 1;
     min-width: 0;
@@ -510,7 +557,6 @@
     flex-shrink: 0;
     transition: opacity 100ms ease-out;
   }
-  /* Hover/focus swaps FILES count to crisp full-contrast +Folder button on the EXACT x=232 rail! */
   .q-section-action {
     position: absolute;
     right: 2px;
@@ -534,7 +580,7 @@
   .q-label-wrap.has-action:focus-within .q-section-action { opacity: 1; }
   .q-section-action:hover { background: var(--q-p-hover); color: var(--q-p-text); }
 
-  /* Open Shelf */
+  /* Persistent Open Shelf */
   .q-shelf {
     background: var(--q-p-shelf);
     padding-top: 8px;
@@ -543,8 +589,10 @@
     min-height: 0;
     flex-shrink: 0;
     max-height: 54%;
-    transition: max-height 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: height 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+  .q-shelf.hidden { display: none; }
+  .q-shelf.dragging { transition: none; }
   .q-shelf.grow { flex: 1; max-height: none; }
   .q-shelf.folded {
     padding-bottom: 8px;
@@ -552,7 +600,7 @@
     max-height: 55%;
   }
 
-  /* Scroll Containers with Conditional 14px Scroll-Edge Fades (never fades row 1 at rest!) */
+  /* Scroll Containers with Conditional 14px Scroll-Edge Fades */
   .q-scroll {
     flex: 1;
     min-height: 0;
@@ -576,7 +624,7 @@
   }
   .q-list { display: flex; flex-direction: column; gap: 1px; }
 
-  /* Open Tabs — Uniform Rhythm (32px single-line, 40px two-line), x=16 text axis */
+  /* Open Tabs — Uniform Rhythm, Zero Negative-Margin Overlap */
   .q-tab {
     height: 32px;
     padding: 0 4px 0 8px;
@@ -590,10 +638,10 @@
     transition: background 100ms ease-out;
   }
   .q-tab.two-line { height: 40px; }
+  .q-tab.with-toggle { height: 44px; padding-top: 3px; padding-bottom: 2px; }
   .q-tab:hover { background: var(--q-p-hover); }
   .q-tab.active { background: var(--q-p-selected); }
 
-  /* Integer 2px left accent bar for "you are here" */
   .q-active-bar {
     position: absolute;
     left: 0;
@@ -611,14 +659,9 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 0;
   }
-  .q-tab-title-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-  }
+  .q-tab-title-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .q-tab-title {
     font-size: 12px;
     line-height: 16px;
@@ -628,10 +671,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .q-tab.active .q-tab-title {
-    font-weight: 590;
-    color: var(--q-p-text);
-  }
+  .q-tab.active .q-tab-title { font-weight: 590; color: var(--q-p-text); }
   .q-tab-cap {
     display: flex;
     align-items: center;
@@ -639,23 +679,17 @@
     min-width: 0;
     font-size: 10px;
     line-height: 14px;
-    font-weight: 400;
     color: var(--q-p-faint);
   }
-  .q-tab-folder {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  /* Clean 24px disclosure button with ZERO negative-margin overlap & symmetric spacing */
+  .q-tab-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  /* Clean 24px disclosure button with ZERO overlap into title text! */
   .q-outline-toggle {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     height: 24px;
     padding: 0 4px;
-    margin: -5px 0 -5px -4px;
+    margin: 0 0 0 -4px;
     border-radius: 4px;
     border: none;
     background: transparent;
@@ -695,7 +729,18 @@
   .q-tab:hover .q-tab-close, .q-tab:focus-within .q-tab-close { opacity: 1; }
   .q-tab-close:hover { background: var(--q-p-hover); color: var(--q-p-text); }
 
-  /* Inline Outline (animated reveal, 2px active rail tick, hoverable rows) */
+  /* Inline Outline with smooth CSS grid-row collapse/expand */
+  .q-toc-anim {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease-out;
+  }
+  .q-toc-anim.open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .q-toc-inner { overflow: hidden; }
   .q-toc {
     margin: 2px 8px 4px 16px;
     border-left: 1px solid var(--q-p-guide);
@@ -703,7 +748,6 @@
     flex-direction: column;
     gap: 1px;
     position: relative;
-    animation: qOutlineReveal 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .q-toc-entry {
     height: 24px;
@@ -728,14 +772,14 @@
     top: 50%;
     transform: translateY(-50%);
     width: 2px;
-    height: 12px;
+    height: 14px;
     border-radius: 999px;
-    background: var(--q-p-accent-text);
+    background: var(--q-acc);
     pointer-events: none;
   }
   .q-toc-entry span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* Ergonomic 16px Hit-Apron Splitter (never collides with scroll text!) */
+  /* Persistent 16px Hit-Apron Splitter (pill focus ring on grip, never ugly double full-width border!) */
   .q-handle {
     height: 16px;
     margin: -7px 0 -8px;
@@ -748,6 +792,7 @@
     z-index: 5;
     outline: none;
   }
+  .q-handle.hidden { display: none; }
   .q-handle::before {
     content: "";
     position: absolute;
@@ -765,20 +810,23 @@
     opacity: 0.45;
     position: relative;
     z-index: 1;
-    transition: opacity 120ms ease-out, width 120ms ease-out, background 120ms ease-out;
+    transition: opacity 120ms ease-out, width 120ms ease-out, background 120ms ease-out, box-shadow 120ms ease-out;
   }
   .q-handle:hover .q-grip,
   .q-handle:focus-visible .q-grip,
   .q-handle.dragging .q-grip {
     opacity: 1;
     width: 36px;
-    background: var(--q-p-accent-text);
+    background: var(--q-acc);
+  }
+  .q-handle:focus-visible .q-grip {
+    box-shadow: 0 0 0 2px var(--q-side), 0 0 0 4px var(--q-p-text);
   }
   .q-handle:hover::before,
   .q-handle:focus-visible::before,
   .q-handle.dragging::before { background: var(--q-acc-45); }
 
-  /* Vault Section */
+  /* Persistent Vault Section */
   .q-vault {
     flex: 1;
     min-height: 0;
@@ -791,8 +839,9 @@
     padding: 6px 0;
     border-top: 1px solid var(--q-p-line);
   }
+  .q-vault.folded .q-tree-scroll { display: none; }
 
-  /* Tree Rows — Neutral Folder Icons, Left 2px Accent Tick on Active Note, x=232 Counts */
+  /* Tree Rows */
   .q-row {
     height: 28px;
     margin: 0 8px;
@@ -806,14 +855,7 @@
   }
   .q-row:hover, .q-row.sim-hover { background: var(--q-p-hover); }
   .q-row.folder { padding-right: 2px; gap: 4px; }
-  .q-row-head {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    overflow: hidden;
-  }
+  .q-row-head { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; overflow: hidden; }
   .q-folder-icon {
     color: var(--q-icon-rest);
     display: inline-flex;
@@ -832,11 +874,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .q-chain-sep {
-    color: var(--q-p-faint);
-    font-weight: 400;
-    padding: 0 2px;
-  }
+  .q-chain-sep { color: var(--q-p-faint); font-weight: 400; padding: 0 2px; }
   .q-note-name {
     font-size: 12px;
     line-height: 16px;
@@ -846,10 +884,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .q-note-name.active {
-    font-weight: 590;
-    color: var(--q-p-text);
-  }
+  .q-note-name.active { font-weight: 590; color: var(--q-p-text); }
   .q-active-tree-bar {
     position: absolute;
     left: 0;
@@ -860,6 +895,10 @@
     border-radius: 999px;
     background: var(--q-acc);
     pointer-events: none;
+  }
+  .q-active-tree-bar.contained {
+    height: 8px;
+    opacity: 0.65;
   }
   .q-folder-right {
     min-width: 24px;
@@ -911,72 +950,25 @@
     background: var(--q-p-guide);
     pointer-events: none;
   }
-  .q-guide.active-branch {
-    background: var(--q-p-guide-active);
-    width: 2px;
-  }
-  .q-badges {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    margin-left: 6px;
-    flex-shrink: 0;
-  }
+  .q-guide.active-branch { background: var(--q-p-guide-active); width: 2px; }
+  .q-badges { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; flex-shrink: 0; }
 
-  /* Inline New/Rename Folder Input with Inline Error Recovery */
-  .q-inline-folder-wrap {
-    margin: 2px 8px 4px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .q-inline-folder-row {
-    height: 28px;
-    padding-left: 8px;
-    padding-right: 4px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+  /* Inline New Folder Input */
+  .q-inline-folder-wrap { margin: 2px 8px 4px; display: flex; flex-direction: column; gap: 3px; }
+  .q-inline-folder-row { height: 28px; padding-left: 8px; padding-right: 4px; display: flex; align-items: center; gap: 6px; }
   .q-inline-input-box {
-    flex: 1;
-    min-width: 0;
-    height: 24px;
-    padding: 0 6px;
-    border-radius: 4px;
+    flex: 1; min-width: 0; height: 24px; padding: 0 6px; border-radius: 4px;
     background: var(--q-p-shelf);
     border: 1px solid var(--q-p-text);
     box-shadow: inset 0 0 0 1px var(--q-p-text);
-    display: flex;
-    align-items: center;
+    display: flex; align-items: center;
   }
-  .q-inline-input-box.err {
-    border-color: var(--q-err-ink);
-    box-shadow: inset 0 0 0 1px var(--q-err-ink);
-  }
-  .q-inline-input {
-    width: 100%;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--q-p-text);
-    font: 510 12px/16px "Inter Variable", sans-serif;
-  }
-  .q-inline-err {
-    font-size: 11px;
-    line-height: 14px;
-    color: var(--q-err-ink);
-    padding-left: 28px;
-  }
+  .q-inline-input-box.err { border-color: var(--q-err-ink); box-shadow: inset 0 0 0 1px var(--q-err-ink); }
+  .q-inline-input { width: 100%; border: none; outline: none; background: transparent; color: var(--q-p-text); font: 510 12px/16px "Inter Variable", sans-serif; }
+  .q-inline-err { font-size: 11px; line-height: 14px; color: var(--q-err-ink); padding-left: 28px; }
 
-  /* Search & Tags Results (no dead right gutter on unselected rows!) */
-  .q-sec-label {
-    margin: 0 8px;
-    padding: 8px 8px 4px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
+  /* Search & Tags Results */
+  .q-sec-label { margin: 0 8px; padding: 8px 8px 4px; display: flex; align-items: center; gap: 6px; }
   .q-all-tags-btn {
     height: 24px;
     padding: 0 6px;
@@ -992,127 +984,74 @@
     transition: background 100ms ease-out, color 100ms ease-out;
   }
   .q-all-tags-btn:hover { background: var(--q-p-hover); color: var(--q-p-text); }
+  .q-sec-dot { color: var(--q-p-faint); font-size: 10px; opacity: 0.7; }
 
   .q-res-note {
-    min-height: 40px;
-    margin: 0 8px;
-    padding: 4px 8px;
-    border-radius: 6px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    overflow: hidden;
-    transition: background 100ms ease-out;
-  }
-  .q-res-note:hover { background: var(--q-p-hover); }
-  .q-res-note.filled { background: var(--q-p-selected); }
-  .q-res-title-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .q-count-pill {
-    font-size: 10px;
-    line-height: 15px;
-    font-weight: 510;
-    padding: 0 5px;
-    border-radius: 999px;
-    background: var(--q-p-pill-bg);
-    color: var(--q-p-pill-ink);
-    font-feature-settings: "tnum" 1, "zero" 0;
-    flex-shrink: 0;
-  }
-  .q-kbd {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
-    line-height: 14px;
-    padding: 2px 4px;
-    border-radius: 4px;
-    background: var(--q-p-pill-bg);
-    border: 1px solid var(--q-p-control-line);
-    color: var(--q-p-pill-ink);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .q-open-badge {
-    font-size: 10px;
-    line-height: 12px;
-    font-weight: 510;
-    padding: 1px 4px;
-    border-radius: 4px;
-    background: var(--q-p-raised);
-    border: 1px solid var(--q-p-line);
-    color: var(--q-p-faint);
-    flex-shrink: 0;
-  }
-  .q-res-tag {
-    height: 28px;
+    height: 32px;
     margin: 0 8px;
     padding: 0 8px;
     border-radius: 6px;
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     cursor: pointer;
     overflow: hidden;
     transition: background 100ms ease-out;
   }
+  .q-res-note.two-line { height: 40px; }
+  .q-res-note:hover { background: var(--q-p-hover); }
+  .q-res-note.filled { background: var(--q-p-selected); }
+  .q-res-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .q-count-pill {
+    font-size: 10px; line-height: 15px; font-weight: 510; padding: 0 5px;
+    border-radius: 999px; background: var(--q-p-pill-bg); color: var(--q-p-pill-ink);
+    font-feature-settings: "tnum" 1, "zero" 0; flex-shrink: 0;
+  }
+  .q-kbd {
+    font-family: "JetBrains Mono", monospace; font-size: 10px; line-height: 14px;
+    padding: 2px 4px; border-radius: 4px; background: var(--q-p-pill-bg);
+    border: 1px solid var(--q-p-control-line); color: var(--q-p-pill-ink);
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .q-open-badge {
+    font-size: 10px; line-height: 12px; font-weight: 510; padding: 1px 4px;
+    border-radius: 4px; background: var(--q-p-raised); border: 1px solid var(--q-p-line);
+    color: var(--q-p-faint); flex-shrink: 0;
+  }
+  .q-res-tag {
+    height: 28px; margin: 0 8px; padding: 0 8px; border-radius: 6px;
+    display: flex; align-items: center; gap: 7px; cursor: pointer; overflow: hidden;
+    transition: background 100ms ease-out;
+  }
   .q-res-tag:hover { background: var(--q-p-hover); }
   .q-res-tag.filled { background: var(--q-p-selected); }
-  .q-tag-count {
-    font-size: 11px;
-    font-feature-settings: "tnum" 1, "zero" 0;
-    color: var(--q-p-faint);
-    flex-shrink: 0;
-  }
+  .q-tag-count { font-size: 11px; font-feature-settings: "tnum" 1, "zero" 0; color: var(--q-p-faint); flex-shrink: 0; }
   .q-match { color: var(--q-p-accent-text); font-weight: 590; }
+  .q-more-cap { font-size: 11px; color: var(--q-p-faint); padding: 8px 16px; text-align: center; }
 
   /* Purposeful Empty States */
   .q-empty-card {
-    padding: 32px 16px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 8px;
+    padding: 32px 16px; display: flex; flex-direction: column;
+    align-items: center; text-align: center; gap: 8px;
   }
   .q-empty-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    background: var(--q-p-hover);
-    color: var(--q-icon-rest);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 32px; height: 32px; border-radius: 8px; background: var(--q-p-hover);
+    color: var(--q-icon-rest); display: flex; align-items: center; justify-content: center;
   }
   .q-empty-title { font-size: 12px; font-weight: 590; color: var(--q-p-text); }
   .q-empty-sub { font-size: 11px; line-height: 15px; color: var(--q-p-faint); max-width: 192px; }
   .q-empty-btn {
-    margin-top: 4px;
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--q-p-control-line);
-    background: var(--q-p-raised);
-    color: var(--q-p-text);
-    font: 510 12px/1 "Inter Variable", sans-serif;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    transition: background 100ms ease-out;
+    margin-top: 4px; height: 28px; padding: 0 10px; border-radius: 6px;
+    border: 1px solid var(--q-p-control-line); background: var(--q-p-raised); color: var(--q-p-text);
+    font: 510 12px/1 "Inter Variable", sans-serif; display: inline-flex; align-items: center; gap: 6px;
+    cursor: pointer; transition: background 100ms ease-out;
   }
   .q-empty-btn:hover { background: var(--q-p-selected); }
 
-  /* Footer (FOOTER_H = 41) */
+  /* Footer (exact x=16 left glyph rail, x=232 right glyph rail) */
   .q-foot {
     height: 41px;
-    padding: 6px 8px;
+    padding: 6px 8px 6px 9px;
     border-top: 1px solid var(--q-p-line);
     display: flex;
     align-items: center;
@@ -1120,18 +1059,9 @@
     flex-shrink: 0;
   }
   .q-foot-btn {
-    min-width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    color: var(--q-icon-rest);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    cursor: pointer;
-    transition: background 100ms ease-out, color 100ms ease-out;
+    min-width: 28px; height: 28px; border-radius: 6px; border: none; background: transparent;
+    color: var(--q-icon-rest); display: inline-flex; align-items: center; justify-content: center;
+    gap: 4px; cursor: pointer; transition: background 100ms ease-out, color 100ms ease-out;
   }
   .q-foot-btn.with-count { padding: 0 6px; }
   .q-foot-btn:hover { background: var(--q-p-hover); color: var(--q-p-text); }
@@ -1139,17 +1069,9 @@
   .q-foot-count { font-size: 11px; font-feature-settings: "tnum" 1, "zero" 0; color: var(--q-p-faint); }
   .q-foot-mid { flex: 1; min-width: 0; display: flex; justify-content: center; align-items: center; }
   .q-sync-btn {
-    height: 24px;
-    padding: 0 6px;
-    border-radius: 999px;
-    border: 1px solid transparent;
-    background: transparent;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    cursor: pointer;
-    min-width: 0;
-    max-width: 100%;
+    height: 24px; padding: 0 6px; border-radius: 999px; border: 1px solid transparent;
+    background: transparent; display: inline-flex; align-items: center; gap: 5px;
+    cursor: pointer; min-width: 0; max-width: 100%;
     transition: background 100ms ease-out, border-color 100ms ease-out;
   }
   .q-sync-btn:hover { background: var(--q-p-hover); }
@@ -1158,18 +1080,18 @@
   .q-sync-label { font-size: 11px; color: var(--q-p-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .q-sync-btn.failed .q-sync-label { color: var(--q-err-ink); font-weight: 510; }
 
-  /* Unified Flat Focus Ring (integer 2px) */
+  /* Unified Flat Focus Ring (integer 2px, excluding separator grip which rings its own pill) */
   .sim-focus,
-  .q-sidebar :focus-visible {
+  .q-sidebar :focus-visible:not(.q-handle):not(.q-width-resizer):not(.q-search-input):not(.q-inline-input) {
     outline: 2px solid var(--q-p-text);
     outline-offset: 1px;
   }
-  .q-search-input:focus-visible,
-  .q-inline-input:focus-visible { outline: none; }
 
-  /* Vault Popover Menu */
+  /* Persistent Vault Popover Menu (real CSS enter & exit transitions!) */
   .q-menu {
     position: absolute;
+    left: 8px;
+    top: 38px;
     min-width: 212px;
     padding: 4px;
     border-radius: 8px;
@@ -1180,51 +1102,38 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    animation: qPopIn 100ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+    pointer-events: none;
+    visibility: hidden;
+    transition: opacity 100ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0ms linear 100ms;
   }
-  .q-menu-head {
-    padding: 5px 8px 3px;
-    font-size: 10px;
-    font-weight: 590;
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-    color: var(--q-p-faint);
+  .q-menu.open {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+    visibility: visible;
+    transition: opacity 100ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0ms linear 0ms;
   }
+  .q-menu-head { padding: 5px 8px 3px; font-size: 10px; font-weight: 590; letter-spacing: 0.8px; text-transform: uppercase; color: var(--q-p-faint); }
   .q-menu-item {
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 6px;
-    border: none;
-    background: transparent;
-    width: 100%;
-    text-align: left;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font: 400 12px/16px "Inter Variable", sans-serif;
-    color: var(--q-ink);
-    cursor: pointer;
+    height: 30px; padding: 0 8px; border-radius: 6px; border: none; background: transparent;
+    width: 100%; text-align: left; display: flex; align-items: center; gap: 8px;
+    font: 400 12px/16px "Inter Variable", sans-serif; color: var(--q-ink); cursor: pointer;
     transition: background 100ms ease-out;
   }
   .q-menu-item:hover, .q-menu-item:focus-visible { background: var(--q-hover); outline: none; }
-  .q-menu-item.danger { color: var(--q-err-ink); }
   .q-menu-sep { height: 1px; background: var(--q-p-line); margin: 4px 6px; }
   .q-menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .q-menu-check { color: var(--q-acc); display: inline-flex; flex-shrink: 0; }
 
-  /* Reduced Motion (honors system & studio toggle) */
+  /* Reduced Motion */
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: 0.001ms !important;
-      transition-duration: 0.001ms !important;
-    }
+    *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
   }
   [data-reduced-motion="true"] *,
   [data-reduced-motion="true"] *::before,
-  [data-reduced-motion="true"] *::after {
-    animation-duration: 0.001ms !important;
-    transition-duration: 0.001ms !important;
-  }
+  [data-reduced-motion="true"] *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 
   svg.ic { display: block; flex-shrink: 0; }
 </style>
@@ -1232,7 +1141,7 @@
 <body>
   <div class="studio-bar" id="studio-bar">
     <span class="studio-title">Quire Left Sidebar Lab</span>
-    <span class="studio-badge" id="version-badge">Cycle 2 · v2 (@ui-sdk/core)</span>
+    <span class="studio-badge" id="version-badge">Cycle 3 · v3 (Persistent Shell)</span>
     <div class="studio-sep"></div>
     <select class="studio-select" id="theme-select" title="Theme">
       <option value="paper">Paper (Light)</option>
@@ -1251,6 +1160,7 @@
     <button class="studio-btn" data-preset="short">Short 420px</button>
     <button class="studio-btn" data-preset="sync-failed">Sync Failed</button>
     <button class="studio-btn" data-preset="empty">Empty</button>
+    <button class="studio-btn" data-preset="stress-1000">1k Notes</button>
     <div class="studio-sep"></div>
     <button class="studio-btn" id="toggle-motion">Reduced Motion</button>
     <button class="studio-btn" id="toggle-board">Board View</button>
@@ -1269,7 +1179,7 @@ import {
 window.__UI_SDK_ACTIVE = true;
 
 // =========================================================================
-// 1. PANEL-SURFACE-DERIVED THEME & CONTRAST SYSTEM
+// 1. PANEL-SURFACE-DERIVED THEME & CONTRAST SYSTEM (>= 1.13:1 hover, >= 4.85:1 text)
 // =========================================================================
 const THEMES = {
   "paper":            { dark: false, bg: "#f8f5ef", side: "#efebe3", ink: "#2a2723", ink2: "#5b554d", mute: "#776f64", mark: "#b2a999", acc: "#7a4fba", err: "#b0432f" },
@@ -1279,38 +1189,23 @@ const THEMES = {
   "catppuccin-mocha": { dark: true,  bg: "#1e1e2e", side: "#181825", ink: "#cdd6f4", ink2: "#bac2de", mute: "#9399b2", mark: "#585b70", acc: "#cba6f7", err: "#f38ba8" },
 };
 
-function hexToRgb(h) {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function rgbToHex([r, g, b]) {
-  return "#" + [r, g, b].map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
-}
-function rgbaCss([r, g, b], a) {
-  return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${a})`;
-}
-function mixSrgb(a, b, t) {
-  return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t);
-}
+function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function rgbToHex([r, g, b]) { return "#" + [r, g, b].map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join(""); }
+function rgbaCss([r, g, b], a) { return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${a})`; }
+function mixSrgb(a, b, t) { return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t); }
 function lum([r, g, b]) {
-  const lin = [r, g, b].map(v => {
-    const s = v / 255;
-    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  });
+  const lin = [r, g, b].map(v => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); });
   return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
 }
-function contrast(a, b) {
-  const la = lum(a) + 0.05, lb = lum(b) + 0.05;
-  return Math.max(la, lb) / Math.min(la, lb);
-}
+function contrast(a, b) { const la = lum(a) + 0.05, lb = lum(b) + 0.05; return Math.max(la, lb) / Math.min(la, lb); }
 
 function buildThemeVars(themeId) {
   const t = THEMES[themeId] || THEMES.paper;
   const bg = hexToRgb(t.bg), side = hexToRgb(t.side), ink = hexToRgb(t.ink), acc = hexToRgb(t.acc), err = hexToRgb(t.err);
   const shelf = t.dark ? mixSrgb(side, [0, 0, 0], 0.30) : mixSrgb(side, ink, 0.042);
-  // Ensure hover has clear >= 1.12:1 visual lift on both light & dark themes
-  const hoverA = t.dark ? 0.075 : 0.06;
-  const selA = t.dark ? 0.14 : 0.11;
+  // Guarantee >= 1.13:1 hover lift across Paper, Gruvbox Light, Ink, Nord, Catppuccin!
+  const hoverA = t.dark ? 0.085 : 0.078;
+  const selA = t.dark ? 0.145 : 0.12;
   const over = (u, c, a) => mixSrgb(u, c, a);
 
   const liftSingle = (start, toward, surface, minCr) => {
@@ -1322,11 +1217,11 @@ function buildThemeVars(themeId) {
     return out;
   };
 
-  const pLine = mixSrgb(side, ink, t.dark ? 0.12 : 0.11);
-  const pControlLine = liftSingle(mixSrgb(side, ink, t.dark ? 0.20 : 0.18), ink, side, 1.55);
+  const pLine = mixSrgb(side, ink, t.dark ? 0.13 : 0.12);
+  const pControlLine = liftSingle(mixSrgb(side, ink, t.dark ? 0.24 : 0.22), ink, side, 1.95);
   const pGuide = liftSingle(mixSrgb(side, ink, t.dark ? 0.18 : 0.16), ink, side, 1.65);
-  const pGuideActive = liftSingle(mixSrgb(side, acc, 0.52), acc, side, 2.3);
-  const pillBgOnSel = t.dark ? mixSrgb(side, ink, 0.22) : mixSrgb(side, [255, 255, 255], 0.62);
+  const pGuideActive = liftSingle(mixSrgb(side, acc, 0.54), acc, side, 2.35);
+  const pillBgOnSel = t.dark ? mixSrgb(side, ink, 0.22) : mixSrgb(side, [255, 255, 255], 0.65);
 
   const fills = [bg, side, shelf, over(shelf, ink, selA), over(side, ink, selA), pillBgOnSel];
   const lift = (c, toward, minFn) => {
@@ -1369,8 +1264,8 @@ function buildThemeVars(themeId) {
     "--q-p-guide": rgbToHex(pGuide),
     "--q-p-guide-active": rgbToHex(pGuideActive),
     "--q-soft": rgbToHex(soft),
-    "--q-hover": rgbaCss(ink, t.dark ? 0.08 : 0.06),
-    "--q-act": rgbaCss(ink, t.dark ? 0.11 : 0.10),
+    "--q-hover": rgbaCss(ink, t.dark ? 0.085 : 0.075),
+    "--q-act": rgbaCss(ink, t.dark ? 0.12 : 0.11),
     "--q-scrim": rgbaCss(scrimRgb, t.dark ? 0.58 : 0.38),
     "--q-p-shelf": rgbToHex(shelf),
     "--q-p-hover": rgbaCss(ink, hoverA),
@@ -1407,16 +1302,31 @@ const ICONS = {
   KEY_ENTER: "M200,32V176a8,8,0,0,1-8,8H67.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48a8,8,0,0,1,11.32,11.32L67.31,168H184V32a8,8,0,0,1,16,0Z",
   FILE_TEXT: "M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z",
 };
-
 function svgIcon(name, size = 14) {
   return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 256 256" aria-hidden="true"><path d="${ICONS[name]}" fill="currentColor"/></svg>`;
 }
 
 // =========================================================================
-// 3. MULTI-VAULT FIXTURES (Real Switching + Real Full-Text Dynamic Search!)
+// 3. VAULTS (including genuinely empty vault + 1,000-note stress vault!)
 // =========================================================================
-function cloneVaults() {
-  return {
+function buildStressVault() {
+  const notes = [];
+  const tagsPool = ["design", "architecture", "rust", "work", "reading", "sync"];
+  for (let i = 1; i <= 1000; i++) {
+    const folder = i <= 40 ? "" : `Area-${String((i % 25) + 1).padStart(2, "0")}/`;
+    const tag = tagsPool[i % tagsPool.length];
+    notes.push({
+      path: `${folder}Note ${String(i).padStart(4, "0")}.md`,
+      headings: ["Overview", "Details"],
+      tags: [tag],
+      body: `Structured engineering note ${i} covering #${tag} systems and sidebar latency benchmarks.`,
+    });
+  }
+  return { name: "Large Vault (1k)", trashCount: 0, notes, emptyFolders: [] };
+}
+
+function cloneVaults(includeStress = false) {
+  const v = {
     "Field Notes": {
       name: "Field Notes",
       trashCount: 2,
@@ -1446,25 +1356,20 @@ function cloneVaults() {
       ],
       emptyFolders: [],
     },
+    "New Workspace": {
+      name: "New Workspace",
+      trashCount: 0,
+      notes: [],
+      emptyFolders: [],
+    },
   };
+  if (includeStress) v["Large Vault (1k)"] = buildStressVault();
+  return v;
 }
 
 function baseName(p) { return p.split("/").pop().replace(/\.md$/, ""); }
 function dirName(p) { const i = p.lastIndexOf("/"); return i < 0 ? "" : p.slice(0, i); }
-function ancestorDirs(p) {
-  const dirs = new Set();
-  if (!p) return dirs;
-  const parts = p.split("/");
-  parts.pop();
-  let acc = "";
-  for (const part of parts) {
-    acc = acc ? acc + "/" + part : part;
-    dirs.add(acc);
-  }
-  return dirs;
-}
 
-// Build hierarchical tree WITH single-child empty-of-notes folder compaction (C2-04)!
 function buildTree(notes, emptyFolders) {
   const root = { path: "", name: "", segments: [], folders: new Map(), notes: [] };
   const ensure = (dir) => {
@@ -1472,9 +1377,7 @@ function buildTree(notes, emptyFolders) {
     let cur = root, acc = "";
     for (const part of dir.split("/")) {
       acc = acc ? acc + "/" + part : part;
-      if (!cur.folders.has(part)) {
-        cur.folders.set(part, { name: part, path: acc, segments: [part], folders: new Map(), notes: [] });
-      }
+      if (!cur.folders.has(part)) cur.folders.set(part, { name: part, path: acc, segments: [part], folders: new Map(), notes: [] });
       cur = cur.folders.get(part);
     }
     return cur;
@@ -1488,8 +1391,6 @@ function buildTree(notes, emptyFolders) {
       .map(f => finalize(f, false));
     const sortedNotes = [...node.notes].sort((a, b) => baseName(a.path).localeCompare(baseName(b.path), undefined, { sensitivity: "base" }));
     const count = sortedNotes.length + folders.reduce((s, f) => s + f.count, 0);
-
-    // Compact linear single-child folder chains (no direct notes, exactly 1 subfolder)
     if (!isRoot && sortedNotes.length === 0 && folders.length === 1) {
       const child = folders[0];
       return {
@@ -1505,26 +1406,31 @@ function buildTree(notes, emptyFolders) {
 }
 
 // =========================================================================
-// 4. UNICODE-SAFE HIGHLIGHTING & WORD-BOUNDARY SNIPPET ENGINE (C2-05)
+// 4. UNICODE & DIACRITIC-SAFE HIGHLIGHTING + WORD-BOUNDARY SNIPPETS
 // =========================================================================
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-// Character-indexed Unicode-safe lowercase search (handles Turkish İ -> i̇ cleanly!)
+function foldChar(ch) {
+  // Strip combining marks & fold Turkish dotted/dotless I and Greek final sigma cleanly
+  return ch.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/ς/g, "σ");
+}
+
 function findUnicodeRange(str, q) {
   if (!q) return null;
-  const qNorm = q.toLocaleLowerCase();
+  const qFold = [...q].map(foldChar).join("");
+  if (!qFold) return null;
   const chars = [...str];
-  const lowerParts = chars.map(ch => ch.toLocaleLowerCase());
-  const joined = lowerParts.join("");
-  const pos = joined.indexOf(qNorm);
+  const folded = chars.map(foldChar);
+  const joined = folded.join("");
+  const pos = joined.indexOf(qFold);
   if (pos < 0) return null;
   let acc = 0, startChar = 0, endChar = chars.length;
   for (let i = 0; i < chars.length; i++) {
-    const next = acc + lowerParts[i].length;
+    const next = acc + folded[i].length;
     if (acc <= pos && pos < next) startChar = i;
-    if (acc < pos + qNorm.length && pos + qNorm.length <= next) { endChar = i + 1; break; }
+    if (acc < pos + qFold.length && pos + qFold.length <= next) { endChar = i + 1; break; }
     acc = next;
   }
   return { start: startChar, end: endChar, chars };
@@ -1540,14 +1446,14 @@ function markMatch(str, q) {
 
 function countOccurrences(body, q) {
   if (!body || !q) return 0;
-  const hay = body.toLocaleLowerCase();
-  const needle = q.toLocaleLowerCase();
+  const hay = [...body].map(foldChar).join("");
+  const needle = [...q].map(foldChar).join("");
+  if (!needle) return 0;
   let c = 0, pos = 0;
   while ((pos = hay.indexOf(needle, pos)) !== -1) { c++; pos += needle.length; }
   return c;
 }
 
-// Word-boundary snippet extraction: NEVER slices mid-word!
 function wordSnippet(body, q, maxChars = 42) {
   if (!body) return "";
   const hit = findUnicodeRange(body, q);
@@ -1555,12 +1461,12 @@ function wordSnippet(body, q, maxChars = 42) {
   const chars = hit.chars;
   let start = Math.max(0, hit.start - 14);
   if (start > 0) {
-    // Snap forward to next word boundary so we never start mid-word (e.g. "…e edit" or "…eading")
     let snap = start;
     while (snap < hit.start && !/\s/.test(chars[snap - 1])) snap++;
     start = snap < hit.start ? snap : hit.start;
   }
-  let end = Math.min(chars.length, start + maxChars);
+  const budget = Math.max(maxChars, hit.end - hit.start + 8);
+  let end = Math.min(chars.length, start + budget);
   if (end < chars.length && end > hit.end) {
     let snap = end;
     while (snap > hit.end && !/\s/.test(chars[snap])) snap--;
@@ -1571,85 +1477,66 @@ function wordSnippet(body, q, maxChars = 42) {
 }
 
 // =========================================================================
-// 5. STATE FACTORY & SEARCH MODEL
+// 5. STATE & SEARCH MODEL
 // =========================================================================
 function createDefaultState(preset = "default") {
-  const vaults = cloneVaults();
+  const isStress = preset === "stress-1000";
+  const vaults = cloneVaults(isStress);
   const st = {
     vaults,
-    vaultName: "Field Notes",
-    tabs: [
-      "Field Guide.md",
-      "Design System Notes.md",
-      "Weekly Roadmap & Planning Specification for Q4 Release.md",
-      "Projects/Quire/Architecture.md",
-    ],
-    active: "Field Guide.md",
+    vaultName: isStress ? "Large Vault (1k)" : (preset === "empty" ? "New Workspace" : "Field Notes"),
+    tabs: isStress
+      ? ["Note 0001.md", "Note 0002.md", "Note 0003.md"]
+      : (preset === "empty"
+          ? []
+          : [
+              "Field Guide.md",
+              "Design System Notes.md",
+              "Weekly Roadmap & Planning Specification for Q4 Release.md",
+              "Projects/Quire/Architecture.md",
+            ]),
+    active: isStress ? "Note 0001.md" : (preset === "empty" ? null : "Field Guide.md"),
     activeHeading: 0,
     outlineOut: false,
     folded: null,
     shelfH: null,
     sidebarW: 248,
-    expanded: new Set(["Projects", "Projects/Quire"]),
+    dockedCollapsed: false,
+    expanded: isStress ? new Set() : new Set(["Projects", "Projects/Quire"]),
     query: "",
-    activeTag: null,
+    activeTags: [],
     searchFocused: false,
     resFocusIdx: 0,
     sync: null,
     simHoverFolder: null,
-    simFocusKey: null,
     vaultMenuOpen: false,
     newFolder: null,
     asDrawer: false,
     drawerOpen: true,
     windowMode: "normal",
-    emptyVault: false,
     reducedMotion: false,
     untitledCounter: 1,
+    _searchInteractive: [],
+    _treeCollection: null,
+    _lastRenderedPageKey: null,
   };
-  if (preset === "outline") {
-    st.outlineOut = true;
-  } else if (preset === "search") {
-    st.query = "design";
-    st.searchFocused = true;
-  } else if (preset === "search-empty") {
-    st.query = "zzzznonexistent";
-    st.searchFocused = true;
-  } else if (preset === "tags") {
-    st.query = "#";
-    st.searchFocused = true;
-  } else if (preset === "tagged") {
-    st.activeTag = "design";
-    st.query = "";
-    st.searchFocused = true;
-  } else if (preset === "deep") {
+  if (preset === "outline") st.outlineOut = true;
+  else if (preset === "search") { st.query = "design"; st.searchFocused = true; }
+  else if (preset === "search-empty") { st.query = "zzzznonexistent"; st.searchFocused = true; }
+  else if (preset === "tags") { st.query = "#"; st.searchFocused = true; }
+  else if (preset === "tagged") { st.activeTags = ["design"]; st.searchFocused = true; }
+  else if (preset === "deep") {
     st.tabs = ["Projects/Quire/Architecture.md"];
     st.active = "Projects/Quire/Architecture.md";
-    st.expanded = new Set([
-      "Projects", "Projects/Quire",
-      "Projects/Quire/Deep/Level3/Level4/Level5/Level6",
-    ]);
+    st.expanded = new Set(["Projects", "Projects/Quire", "Projects/Quire/Deep/Level3/Level4/Level5/Level6"]);
     st.simHoverFolder = "Projects/Quire";
-  } else if (preset === "drawer") {
-    st.asDrawer = true;
-    st.drawerOpen = true;
-    st.windowMode = "narrow";
-  } else if (preset === "sync") {
-    st.sync = { label: "Synced 2m ago", state: "idle" };
-  } else if (preset === "sync-failed") {
-    st.sync = { label: "Sync failed · Retry", state: "failed" };
-  } else if (preset === "short") {
-    st.outlineOut = true;
-    st.windowMode = "short";
-  } else if (preset === "empty") {
-    st.emptyVault = true;
-    st.tabs = [];
-    st.active = null;
-  } else if (preset === "vault-menu") {
-    st.vaultMenuOpen = true;
-  } else if (preset === "new-folder-err") {
-    st.newFolder = { text: "Projects", error: "A folder named “Projects” already exists" };
   }
+  else if (preset === "drawer") { st.asDrawer = true; st.drawerOpen = true; st.windowMode = "narrow"; }
+  else if (preset === "sync") st.sync = { label: "Synced 2m ago", state: "idle" };
+  else if (preset === "sync-failed") st.sync = { label: "Sync failed · Retry", state: "failed" };
+  else if (preset === "short") { st.outlineOut = true; st.windowMode = "short"; }
+  else if (preset === "vault-menu") st.vaultMenuOpen = true;
+  else if (preset === "new-folder-err") st.newFolder = { text: "Projects", error: "A folder named “Projects” already exists" };
   return st;
 }
 
@@ -1657,49 +1544,51 @@ function getVault(st) { return st.vaults[st.vaultName]; }
 
 function computeSearchModel(st) {
   const vault = getVault(st);
-  const notes = st.emptyVault ? [] : vault.notes;
+  const notes = vault.notes;
   const raw = st.query.trim();
-  const isHashQuery = raw.startsWith("#");
 
-  // Collect all tags across vault
   const tagMap = new Map();
-  for (const n of notes) {
-    for (const t of n.tags) tagMap.set(t, (tagMap.get(t) || 0) + 1);
-  }
+  for (const n of notes) for (const t of n.tags) tagMap.set(t, (tagMap.get(t) || 0) + 1);
 
-  // Multi-tag AND support: e.g. "#design #work" or activeTag + "#work"
-  const hashTokens = isHashQuery
-    ? raw.split(/\s+/).filter(tok => tok.startsWith("#")).map(tok => tok.slice(1).toLowerCase()).filter(Boolean)
-    : [];
-  const appliedTags = [];
-  if (st.activeTag) appliedTags.push(st.activeTag.toLowerCase());
+  // Split query into #tag tokens + plain text words so "#architecture nonexistent" filters BOTH!
+  const tokens = raw ? raw.split(/\s+/) : [];
+  const hashTokens = [];
+  const plainTokens = [];
+  for (const tok of tokens) {
+    if (tok.startsWith("#")) hashTokens.push(tok.slice(1).toLowerCase());
+    else plainTokens.push(tok);
+  }
+  const plainQuery = plainTokens.join(" ");
+  const hasLoneHash = raw === "#" || (hashTokens.length > 0 && hashTokens.some(ht => !tagMap.has(ht)));
+
+  // Applied exact tags = activeTags chips + any exact #tag tokens typed
+  const appliedTags = [...st.activeTags];
   for (const ht of hashTokens) {
-    if (tagMap.has(ht) && !appliedTags.includes(ht)) appliedTags.push(ht);
+    if (ht && tagMap.has(ht) && !appliedTags.includes(ht)) appliedTags.push(ht);
   }
 
-  // Case A: Exact applied tag(s) (either via activeTag chip or "#design #work")
-  if (appliedTags.length > 0 && (!isHashQuery || hashTokens.every(ht => tagMap.has(ht)))) {
-    const textFilter = isHashQuery ? "" : raw.toLowerCase();
-    const tagged = notes.filter(n =>
-      appliedTags.every(t => n.tags.includes(t)) &&
-      (!textFilter || baseName(n.path).toLowerCase().includes(textFilter) || n.body.toLowerCase().includes(textFilter))
-    );
-    const rows = tagged.length ? [{ sep: "Tagged", count: tagged.length, showAllTags: true }, ...tagged.map(n => ({ kind: "tagged", n, q: textFilter }))] : [];
-    return { mode: "tagged", appliedTags, rows, interactive: rows.filter(r => !r.sep), isTagEmpty: false };
-  }
-
-  // Case B: Browsing tags ("#" or partial "#de")
-  if (isHashQuery) {
-    const tagQ = raw.slice(1).trim().toLowerCase();
+  // Case A: Browsing tags ("#" or partial "#de" with no non-tag plain text)
+  if (hasLoneHash && !plainQuery && appliedTags.length === 0) {
+    const tagQ = hashTokens[hashTokens.length - 1] || "";
     const tags = [...tagMap.entries()]
       .filter(([t]) => !tagQ || t.toLowerCase().includes(tagQ))
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const rows = tags.length ? [{ sep: "Tags", count: tags.length }, ...tags.map(([t, c]) => ({ kind: "tag", t, c, q: tagQ }))] : [];
-    return { mode: "tags", appliedTags: [], rows, interactive: rows.filter(r => !r.sep), isTagEmpty: tagQ === "" && tags.length === 0 };
+    return { mode: "tags", rows, interactive: rows.filter(r => !r.sep), isTagEmpty: tagQ === "" && tags.length === 0, totalMore: 0 };
   }
 
-  // Case C: Plain text search
-  const ql = raw.toLowerCase();
+  // Case B: Applied tag(s) (with optional plain-text AND filter!)
+  if (appliedTags.length > 0) {
+    const matched = notes.filter(n =>
+      appliedTags.every(t => n.tags.includes(t)) &&
+      (!plainQuery || findUnicodeRange(baseName(n.path), plainQuery) !== null || (!n.locked && findUnicodeRange(n.body, plainQuery) !== null))
+    );
+    const capped = matched.slice(0, 80);
+    const rows = capped.length ? [{ sep: "Tagged", count: matched.length, showAllTags: true }, ...capped.map(n => ({ kind: "tagged", n, q: plainQuery }))] : [];
+    return { mode: "tagged", rows, interactive: rows.filter(r => !r.sep), isTagEmpty: false, totalMore: Math.max(0, matched.length - capped.length) };
+  }
+
+  // Case C: Plain text search across Titles, Text, and Tags
   const titles = notes.filter(n => findUnicodeRange(baseName(n.path), raw) !== null);
   const titleSet = new Set(titles.map(n => n.path));
   const textHits = notes
@@ -1707,140 +1596,458 @@ function computeSearchModel(st) {
     .map(n => ({ n, hits: countOccurrences(n.body, raw) }))
     .sort((a, b) => b.hits - a.hits || a.n.path.localeCompare(b.n.path));
   const tags = [...tagMap.entries()]
-    .filter(([t]) => t.toLowerCase().includes(ql))
+    .filter(([t]) => findUnicodeRange(t, raw) !== null)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   const rows = [];
+  let totalMore = 0;
   if (titles.length) {
+    const capT = titles.slice(0, 40);
+    totalMore += titles.length - capT.length;
     rows.push({ sep: "Titles", count: titles.length });
-    for (const n of titles) rows.push({ kind: "title", n, q: raw });
+    for (const n of capT) rows.push({ kind: "title", n, q: raw });
   }
   if (textHits.length) {
+    const capX = textHits.slice(0, 40);
+    totalMore += textHits.length - capX.length;
     rows.push({ sep: "Text", count: textHits.length });
-    for (const { n, hits } of textHits) rows.push({ kind: "text", n, hits, q: raw });
+    for (const { n, hits } of capX) rows.push({ kind: "text", n, hits, q: raw });
   }
   if (tags.length) {
     rows.push({ sep: "Tags", count: tags.length });
     for (const [t, c] of tags) rows.push({ kind: "tag", t, c, q: raw });
   }
-  return { mode: "search", appliedTags: [], rows, interactive: rows.filter(r => !r.sep), isTagEmpty: false };
+  return { mode: "search", rows, interactive: rows.filter(r => !r.sep), isTagEmpty: false, totalMore };
 }
 
 // =========================================================================
-// 6. SIDEBAR RENDERER (Cycle 2 · v2)
+// 6. PERSISTENT-SHELL HTML BUILDERS & SURGICAL PATCHER (ZERO TEARDOWN!)
 // =========================================================================
-function renderSidebarHtml(st) {
-  const vault = getVault(st);
-  const notes = st.emptyVault ? [] : vault.notes;
-  const emptyFolders = st.emptyVault ? [] : vault.emptyFolders;
-  const noteByPath = new Map(notes.map(n => [n.path, n]));
-  const inSearch = st.query.trim().length > 0 || Boolean(st.activeTag);
-  const tagsOn = Boolean(st.activeTag) || st.query.trimStart().startsWith("#");
+function buildShellHtml(themeId, st, compactPage = false) {
+  const vars = buildThemeVars(themeId);
+  const styleStr = Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(";");
+  const winCls = compactPage ? "board-frame" : `app-window${st.windowMode === "narrow" ? " narrow" : st.windowMode === "short" ? " short" : ""}`;
+  const hostCls = `sidebar-host${st.asDrawer ? " as-drawer" + (st.drawerOpen ? " open" : "") : (st.dockedCollapsed ? " collapsed" : "")}`;
+  const scrimCls = `drawer-scrim${st.asDrawer && st.drawerOpen ? " open" : ""}`;
 
-  // Count basenames across open tabs & vault for smart root-caption suppression
-  const tabBaseCounts = new Map();
-  for (const p of st.tabs) {
-    const b = baseName(p).toLowerCase();
-    tabBaseCounts.set(b, (tabBaseCounts.get(b) || 0) + 1);
-  }
-  const allBaseCounts = new Map();
-  for (const n of notes) {
-    const b = baseName(n.path).toLowerCase();
-    allBaseCounts.set(b, (allBaseCounts.get(b) || 0) + 1);
-  }
-
-  let middleHtml = "";
-  let activeDescId = "";
-  if (inSearch) {
-    const out = renderSearchResults(st, allBaseCounts);
-    middleHtml = out.html;
-    activeDescId = out.activeDescId;
-  } else {
-    const hasTabs = st.tabs.length > 0;
-    const shelfFolded = st.folded === "shelf";
-    const vaultFolded = st.folded === "vault";
-
-    let shelfHtml = "";
-    if (hasTabs) {
-      const shelfCount = shelfFolded ? `${st.tabs.length} ${st.tabs.length === 1 ? "tab" : "tabs"}` : String(st.tabs.length);
-      const visibleTabs = shelfFolded ? st.tabs.filter(t => t === st.active) : st.tabs;
-      const tabRows = visibleTabs.map((path, idx) => {
-        const on = path === st.active;
-        const note = noteByPath.get(path);
-        const dir = dirName(path);
-        const isDup = (tabBaseCounts.get(baseName(path).toLowerCase()) || 0) > 1;
-        const showDir = dir.length > 0 ? dir : (isDup ? vault.name : "");
-        const secN = on && note && !note.locked ? note.headings.length : 0;
-        const secLabel = secN === 1 ? "1 section" : `${secN} sections`;
-        const hasCaption = Boolean(showDir || secN > 0);
-        const focCls = st.simFocusKey === `tab:${path}` ? " sim-focus" : "";
-
-        let badges = "";
-        if (note?.conflict) badges += `<span style="color:var(--q-err-ink);display:inline-flex" title="Sync conflict copy">${svgIcon("WARNING", 12)}</span>`;
-        if (note?.locked) badges += `<span style="color:var(--q-icon-rest);display:inline-flex" title="Locked note">${svgIcon("LOCK", 12)}</span>`;
-
-        let outlineHtml = "";
-        if (on && st.outlineOut && secN > 0) {
-          outlineHtml = `<div class="q-toc" data-key="toc" role="group" aria-label="Document sections">` + note.headings.map((h, i) => `
-            <div class="q-toc-entry${i === st.activeHeading ? " current" : ""}" role="listitem" tabindex="-1" data-key="toc:${i}" data-action="jump-heading" data-idx="${i}">
-              ${i === st.activeHeading ? `<span class="q-toc-active-mark" data-key="toc-active-mark"></span>` : ""}
-              <span>${escapeHtml(h)}</span>
-            </div>`).join("") + `</div>`;
-        }
-
-        const capParts = [];
-        if (showDir) capParts.push(`<span class="q-tab-folder">${escapeHtml(showDir)}</span>`);
-        if (showDir && secN > 0) capParts.push(`<span class="q-cap-dot" aria-hidden="true">·</span>`);
-        if (secN > 0) {
-          capParts.push(`
-            <button class="q-outline-toggle${st.outlineOut ? " open" : ""}" tabindex="-1" data-key="outline-toggle" data-action="toggle-outline" data-path="${escapeHtml(path)}" aria-expanded="${st.outlineOut}">
-              <span>${secLabel}</span>
-              <span class="q-outline-chev">${svgIcon("CHEVRON_DOWN", 9)}</span>
-            </button>`);
-        }
-
-        return `
-          <div class="q-tab${on ? " active" : ""}${hasCaption ? " two-line" : ""}${focCls}" role="listitem" tabindex="${on ? "0" : "-1"}" data-key="tab:${escapeHtml(path)}" data-action="tab-click" data-path="${escapeHtml(path)}" aria-current="${on ? "page" : "false"}">
-            ${on ? `<span class="q-active-bar" data-key="active-tab-bar"></span>` : ""}
-            <div class="q-tab-text">
-              <div class="q-tab-title-row">
-                <span class="q-tab-title">${escapeHtml(baseName(path))}</span>
-                ${badges}
-              </div>
-              ${hasCaption ? `<div class="q-tab-cap">${capParts.join("")}</div>` : ""}
+  return `
+    <div class="${winCls}" style="${styleStr}" data-theme="${themeId}" data-reduced-motion="${st.reducedMotion}">
+      <div class="${hostCls}" style="--q-sidebar-w:${st.sidebarW}px">
+        <aside class="q-sidebar" data-key="sidebar" style="--q-sidebar-w:${st.sidebarW}px" aria-label="Left sidebar">
+          <div class="q-width-resizer" data-key="width-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar width" aria-valuemin="220" aria-valuemax="360" aria-valuenow="${st.sidebarW}" tabindex="0" title="Drag or use arrows to resize sidebar"></div>
+          <div class="q-top-chrome">
+            <div class="q-corner" data-key="corner-room">
+              <button class="q-bar-btn" data-key="toggle-left" data-action="toggle-sidebar" aria-label="Toggle sidebar">${svgIcon("SIDEBAR_LEFT", 14)}</button>
+              <button class="q-vault-switcher" data-key="vault-switcher" data-action="toggle-vault-menu" aria-haspopup="menu" aria-expanded="false">
+                <span class="q-vault-switcher-name"></span>
+                <span class="q-vault-switcher-chev">${svgIcon("CHEVRON_DOWN", 10)}</span>
+              </button>
+              <button class="q-new-btn" data-key="new-note" data-action="new-note" aria-label="New note" title="New note">${svgIcon("PLUS", 14)}</button>
             </div>
-            <button class="q-tab-close" tabindex="-1" data-action="tab-close" data-path="${escapeHtml(path)}" aria-label="Close ${escapeHtml(baseName(path))}">${svgIcon("CLOSE", 13)}</button>
+            <div class="q-topbar" data-key="side-top">
+              <div class="q-search-box" data-key="search-box">
+                <span class="q-search-icon">${svgIcon("SEARCH", 13)}</span>
+                <span class="q-chips-slot" data-key="chips-slot"></span>
+                <input class="q-search-input" data-key="search" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="q-results-list" placeholder="Search notes" aria-label="Search notes" />
+                <span class="q-search-kbd" data-key="search-kbd">⌃/</span>
+                <button class="q-search-clear" tabindex="-1" data-key="search-clear" data-action="clear-search" aria-label="Clear search" style="display:none">${svgIcon("CLOSE", 12)}</button>
+              </div>
+            </div>
           </div>
-          ${outlineHtml}`;
-      }).join("");
+          <div class="q-middle" data-key="lists">
+            <div class="q-lists-pane" data-key="lists-pane">
+              <div class="q-shelf" data-key="shelf" id="q-shelf-pane">
+                <div class="q-label-wrap">
+                  <button class="q-label-row" data-key="label-shelf" data-action="toggle-fold" data-section="shelf" aria-expanded="true">
+                    <span class="q-label-chev">${svgIcon("CHEVRON_DOWN", 10)}</span>
+                    <span class="q-label-name">OPEN</span>
+                    <span class="q-label-spacer"></span>
+                    <span class="q-label-count"></span>
+                  </button>
+                </div>
+                <div class="q-scroll" data-key="shelf-scroll">
+                  <div class="q-list" data-roving="shelf" role="list"></div>
+                </div>
+              </div>
+              <div class="q-handle" data-key="handle" role="separator" aria-orientation="horizontal" aria-label="Resize open shelf and files" aria-controls="q-shelf-pane" aria-valuemin="84" aria-valuemax="420" aria-valuenow="160" tabindex="0">
+                <div class="q-grip" data-key="grip"></div>
+              </div>
+              <div class="q-vault" data-key="vault">
+                <div class="q-label-wrap has-action" data-key="vault-header-wrap">
+                  <button class="q-label-row" data-key="label-vault" data-action="toggle-fold" data-section="vault" aria-expanded="true">
+                    <span class="q-label-chev">${svgIcon("CHEVRON_DOWN", 10)}</span>
+                    <span class="q-label-name">FILES</span>
+                    <span class="q-label-spacer"></span>
+                    <span class="q-label-count"></span>
+                  </button>
+                  <button class="q-section-action" tabindex="-1" data-key="vault-new-folder" data-action="start-new-folder" aria-label="New folder" title="New folder">${svgIcon("FOLDER_PLUS", 13)}</button>
+                </div>
+                <div class="q-scroll q-tree-scroll" data-key="side-scroll">
+                  <div class="q-list" data-roving="tree" role="tree"></div>
+                </div>
+              </div>
+            </div>
+            <div class="q-results-pane hidden" data-key="results-pane">
+              <div class="q-scroll" data-key="results-scroll">
+                <div class="q-list" id="q-results-list" data-roving="results" data-key="results" role="listbox"></div>
+              </div>
+            </div>
+          </div>
+          <div class="q-foot" data-key="side-foot">
+            <button class="q-foot-btn" data-key="foot-tags" data-action="toggle-tags" aria-label="Tags" title="Tags">${svgIcon("TAG", 14)}</button>
+            <button class="q-foot-btn" data-key="foot-trash" aria-label="Trash" title="Trash"></button>
+            <div class="q-foot-mid" data-key="foot-mid"></div>
+            <button class="q-foot-btn" data-key="foot-settings" aria-label="Settings" title="Settings">${svgIcon("GEAR", 14)}</button>
+          </div>
+          <div class="q-menu" data-key="vault-menu" role="menu"></div>
+        </aside>
+      </div>
+      <div class="${scrimCls}" data-action="dismiss-drawer"></div>
+      <div class="page-pane">
+        <div class="page-titlebar">
+          <button class="q-bar-btn page-reveal-btn" data-key="reveal-left" data-action="toggle-sidebar" aria-label="Show sidebar">${svgIcon("SIDEBAR_LEFT", 14)}</button>
+          <div class="page-crumb"></div>
+        </div>
+        <div class="page-body" tabindex="-1"></div>
+      </div>
+    </div>`;
+}
 
-      const shelfStyle = (!shelfFolded && !vaultFolded && st.shelfH != null) ? `style="height:${st.shelfH}px;max-height:none"` : "";
-      shelfHtml = `
-        <div class="q-shelf${vaultFolded ? " grow" : ""}${shelfFolded ? " folded" : ""}" data-key="shelf" id="q-shelf-pane" ${shelfStyle}>
-          <div class="q-label-wrap">
-            <button class="q-label-row" data-key="label-shelf" data-action="toggle-fold" data-section="shelf" aria-expanded="${!shelfFolded}">
-              <span class="q-label-chev${shelfFolded ? " folded" : ""}">${svgIcon("CHEVRON_DOWN", 10)}</span>
-              <span class="q-label-name">OPEN</span>
-              <span class="q-label-spacer"></span>
-              <span class="q-label-count">${shelfCount}</span>
-            </button>
-          </div>
-          <div class="q-scroll" data-key="shelf-scroll">
-            <div class="q-list" data-roving="shelf" role="list">${tabRows}</div>
-          </div>
-        </div>`;
+function updateScrollFades(root) {
+  root.querySelectorAll(".q-scroll").forEach(el => {
+    const canScroll = el.scrollHeight > el.clientHeight + 2;
+    el.classList.toggle("fade-top", canScroll && el.scrollTop > 4);
+    el.classList.toggle("fade-bottom", canScroll && el.scrollTop + el.clientHeight < el.scrollHeight - 4);
+  });
+}
+
+function clampAndSyncSplitter(root, st) {
+  const lists = root.querySelector('[data-key="lists"]');
+  const shelf = root.querySelector('[data-key="shelf"]');
+  const handle = root.querySelector('[data-key="handle"]');
+  if (!lists || !shelf || !handle) return;
+  const totalH = lists.getBoundingClientRect().height || 560;
+  const minShelf = 84;
+  const minVault = 96;
+  const maxShelf = Math.max(minShelf, Math.floor(totalH - minVault));
+  if (st.shelfH != null) {
+    st.shelfH = Math.round(Math.max(minShelf, Math.min(maxShelf, st.shelfH)));
+    shelf.style.height = `${st.shelfH}px`;
+    shelf.style.maxHeight = "none";
+  } else {
+    shelf.style.height = "";
+    shelf.style.maxHeight = "";
+  }
+  const actualH = Math.round(shelf.getBoundingClientRect().height || st.shelfH || minShelf);
+  handle.setAttribute("aria-valuemin", String(minShelf));
+  handle.setAttribute("aria-valuemax", String(maxShelf));
+  handle.setAttribute("aria-valuenow", String(Math.min(maxShelf, Math.max(minShelf, actualH))));
+}
+
+function patchFrame(root, st, opts = {}) {
+  const vault = getVault(st);
+  const notes = vault.notes;
+  const noteByPath = new Map(notes.map(n => [n.path, n]));
+  const inSearch = st.query.trim().length > 0 || st.activeTags.length > 0;
+  const tagsOn = st.activeTags.length > 0 || st.query.trimStart().startsWith("#");
+
+  // 1. Drawer / Docked visibility + width (NEVER remounts!)
+  const win = root.querySelector(".app-window, .board-frame");
+  if (win) win.dataset.reducedMotion = String(st.reducedMotion);
+  const host = root.querySelector(".sidebar-host");
+  const sb = root.querySelector('[data-key="sidebar"]');
+  const scrim = root.querySelector(".drawer-scrim");
+  const revealBtn = root.querySelector('[data-key="reveal-left"]');
+  if (host) {
+    host.style.setProperty("--q-sidebar-w", `${st.sidebarW}px`);
+    host.classList.toggle("as-drawer", st.asDrawer);
+    host.classList.toggle("open", st.asDrawer && st.drawerOpen);
+    host.classList.toggle("collapsed", !st.asDrawer && st.dockedCollapsed);
+  }
+  if (sb) sb.style.setProperty("--q-sidebar-w", `${st.sidebarW}px`);
+  if (scrim) scrim.classList.toggle("open", st.asDrawer && st.drawerOpen);
+  if (revealBtn) {
+    const showReveal = (st.asDrawer && !st.drawerOpen) || (!st.asDrawer && st.dockedCollapsed);
+    revealBtn.classList.toggle("visible", showReveal);
+    revealBtn.dataset.key = showReveal ? "toggle-left" : "reveal-left";
+    const sbToggle = sb?.querySelector('.q-corner .q-bar-btn');
+    if (sbToggle) sbToggle.dataset.key = showReveal ? "toggle-left-hidden" : "toggle-left";
+  }
+  const wr = root.querySelector('[data-key="width-resizer"]');
+  if (wr) wr.setAttribute("aria-valuenow", String(st.sidebarW));
+
+  // 2. Top chrome: Vault Switcher & Search Box (keeps <input> persistent!)
+  const sw = root.querySelector('[data-key="vault-switcher"]');
+  if (sw) {
+    sw.classList.toggle("open", st.vaultMenuOpen);
+    sw.setAttribute("aria-expanded", String(st.vaultMenuOpen));
+    const nm = sw.querySelector(".q-vault-switcher-name");
+    if (nm && nm.textContent !== vault.name) nm.textContent = vault.name;
+  }
+
+  const box = root.querySelector('[data-key="search-box"]');
+  const inp = root.querySelector('[data-key="search"]');
+  const chipsSlot = root.querySelector('[data-key="chips-slot"]');
+  const kbdHint = root.querySelector('[data-key="search-kbd"]');
+  const clrBtn = root.querySelector('[data-key="search-clear"]');
+  if (box) box.classList.toggle("focused", st.searchFocused);
+  if (chipsSlot) {
+    const chipsHtml = st.activeTags.map(tag => `
+      <span class="q-tag-chip" data-key="active-tag-chip" data-tag="${escapeHtml(tag)}">
+        ${svgIcon("TAG", 10)}
+        <span class="q-tag-chip-label">${escapeHtml(tag)}</span>
+        <button class="q-tag-chip-x" tabindex="-1" data-action="remove-tag" data-tag="${escapeHtml(tag)}" aria-label="Remove #${escapeHtml(tag)} filter">${svgIcon("CLOSE", 10)}</button>
+      </span>`).join("");
+    if (chipsSlot.innerHTML !== chipsHtml) chipsSlot.innerHTML = chipsHtml;
+  }
+  if (inp) {
+    if (inp.value !== st.query) inp.value = st.query;
+    inp.placeholder = st.activeTags.length ? "Filter notes…" : "Search notes";
+    inp.setAttribute("aria-expanded", String(inSearch));
+  }
+  if (kbdHint) kbdHint.style.display = inSearch ? "none" : "";
+  if (clrBtn) clrBtn.style.display = inSearch ? "inline-flex" : "none";
+
+  // 3. Vault Switcher Popover (persistent element toggling .open!)
+  const menu = root.querySelector('[data-key="vault-menu"]');
+  if (menu) {
+    const wasOpen = menu.classList.contains("open");
+    const vaultNames = Object.keys(st.vaults).filter(vn => vn !== "New Workspace" || st.vaultName === "New Workspace");
+    const menuHtml = `
+      <div class="q-menu-head">Vaults</div>
+      ${vaultNames.map(vn => {
+        const cur = vn === st.vaultName;
+        return `
+          <button class="q-menu-item" role="menuitemradio" aria-checked="${cur}" data-action="switch-vault" data-vault="${escapeHtml(vn)}">
+            <span style="color:var(--q-icon-rest);display:inline-flex">${svgIcon(cur ? "FOLDER_OPEN" : "FOLDER", 14)}</span>
+            <span class="q-menu-label" style="${cur ? "font-weight:590" : ""}">${escapeHtml(vn)}</span>
+            ${cur ? `<span class="q-menu-check" data-key="vault-check">${svgIcon("CHECK", 13)}</span>` : ""}
+          </button>`;
+      }).join("")}
+      <div class="q-menu-sep"></div>
+      <button class="q-menu-item" role="menuitem" data-action="start-new-folder">
+        <span style="color:var(--q-icon-rest);display:inline-flex">${svgIcon("FOLDER_PLUS", 14)}</span>
+        <span class="q-menu-label">New folder…</span>
+      </button>
+      <button class="q-menu-item" role="menuitem" data-action="switch-other-vault">
+        <span style="color:var(--q-icon-rest);display:inline-flex">${svgIcon("FOLDER", 14)}</span>
+        <span class="q-menu-label">Switch folder…</span>
+        <span class="q-kbd">⌃O</span>
+      </button>`;
+    if (menu.innerHTML !== menuHtml) menu.innerHTML = menuHtml;
+    menu.classList.toggle("open", st.vaultMenuOpen);
+    if (st.vaultMenuOpen && !wasOpen && opts.focusMenu) {
+      const checked = menu.querySelector('[aria-checked="true"]') || menu.querySelector('[role^="menuitem"]');
+      checked?.focus();
     }
+  }
 
-    const curSplitVal = Math.round(st.shelfH ?? 160);
-    const handleHtml = (hasTabs && !shelfFolded && !vaultFolded)
-      ? `<div class="q-handle" data-key="handle" role="separator" aria-orientation="horizontal" aria-label="Resize open shelf and files" aria-controls="q-shelf-pane" aria-valuemin="72" aria-valuemax="420" aria-valuenow="${curSplitVal}" tabindex="0"><div class="q-grip" data-key="grip"></div></div>`
-      : "";
+  // 4. Middle Area: Search Results vs Open Shelf + Files Tree
+  const listsPane = root.querySelector('[data-key="lists-pane"]');
+  const resultsPane = root.querySelector('[data-key="results-pane"]');
+  if (inSearch) {
+    listsPane?.classList.add("hidden");
+    resultsPane?.classList.remove("hidden");
+    patchSearchResults(root, st);
+  } else {
+    // CRITICAL: Clear stale search results immediately on exit (C3-02!)
+    st._searchInteractive = [];
+    if (inp) inp.removeAttribute("aria-activedescendant");
+    resultsPane?.classList.add("hidden");
+    listsPane?.classList.remove("hidden");
+    patchLists(root, st, noteByPath);
+  }
 
-    const vaultCount = vaultFolded ? `${notes.length} ${notes.length === 1 ? "note" : "notes"}` : String(notes.length);
-    const tree = buildTree(notes, emptyFolders);
-    const activeAncestors = ancestorDirs(st.active);
+  // 5. Footer
+  const tagsBtn = root.querySelector('[data-key="foot-tags"]');
+  if (tagsBtn) tagsBtn.classList.toggle("active", tagsOn);
+  const trashBtn = root.querySelector('[data-key="foot-trash"]');
+  if (trashBtn) {
+    const trashN = vault.trashCount;
+    trashBtn.classList.toggle("with-count", trashN > 0);
+    const th = `${svgIcon("TRASH", 14)}${trashN > 0 ? `<span class="q-foot-count">${trashN}</span>` : ""}`;
+    if (trashBtn.innerHTML !== th) trashBtn.innerHTML = th;
+  }
+  const footMid = root.querySelector('[data-key="foot-mid"]');
+  if (footMid) {
+    let sh = "";
+    if (st.sync) {
+      const compactLabel = (st.sync.state === "failed" && st.sidebarW < 236) ? "Retry sync" : st.sync.label;
+      sh = `
+        <button class="q-sync-btn${st.sync.state === "failed" ? " failed" : ""}" data-key="side-sync" data-action="sync-click">
+          <span class="q-sync-dot" style="background:${st.sync.state === "failed" ? "var(--q-err-ink)" : st.sync.state === "busy" ? "var(--q-acc)" : "var(--q-p-faint)"}"></span>
+          <span class="q-sync-label">${escapeHtml(compactLabel)}</span>
+        </button>`;
+    }
+    if (footMid.innerHTML !== sh) footMid.innerHTML = sh;
+  }
 
-    // Build flat rows & @ui-sdk/core TreeCollection for keyboard navigation
+  // 6. Editor Page Pane (ONLY update when active note / vault changes so .page-body.scrollTop NEVER resets!)
+  const pageKey = `${st.vaultName}|${st.active || ""}|${st.activeHeading}`;
+  const crumb = root.querySelector(".page-crumb");
+  const pageBody = root.querySelector(".page-body");
+  const activeNote = st.active ? noteByPath.get(st.active) : null;
+  if (crumb) crumb.textContent = st.active ? baseName(st.active) + ".md" : "";
+  if (pageBody && st._lastRenderedPageKey !== pageKey) {
+    const noteChanged = (st._lastRenderedPageKey || "").split("|").slice(0, 2).join("|") !== `${st.vaultName}|${st.active || ""}`;
+    st._lastRenderedPageKey = pageKey;
+    if (noteChanged) {
+      if (!activeNote) {
+        pageBody.innerHTML = `
+          <div class="locked-card" data-key="empty-page-view" style="opacity:0.72">
+            <div class="locked-card-icon">${svgIcon("FILE_TEXT", 18)}</div>
+            <h3>${escapeHtml(vault.name)}</h3>
+            <p>Select a note or create a new one from the sidebar to start writing.</p>
+          </div>`;
+      } else if (activeNote.locked) {
+        pageBody.innerHTML = `
+          <div class="locked-card" data-key="locked-note-view">
+            <div class="locked-card-icon">${svgIcon("LOCK", 18)}</div>
+            <h3>${escapeHtml(baseName(activeNote.path))}</h3>
+            <p>This note is encrypted with AES-256-GCM. Enter its password in Quire to unlock.</p>
+          </div>`;
+      } else {
+        const headings = activeNote?.headings?.length ? activeNote.headings : ["Overview", "Navigation & Structure", "Spatial Rhythm", "Keyboard Ergonomics"];
+        pageBody.innerHTML = headings.map((h, i) => `
+          <h2 data-sec-idx="${i}" class="${i === st.activeHeading ? "active-sec" : ""}"><span class="hash">#</span> ${escapeHtml(h)}</h2>
+          <p>${i === 0 ? escapeHtml(activeNote?.body || "Warm paper, crisp hierarchy, and quiet restraint keep the note loudest in the window.") : "Every transition and alignment sits on one disciplined grid so the note stays loudest."}</p>
+          <p>The persistent left rail preserves reading context, scroll position, and focus history while you fold sections, inspect outlines, or filter tags.</p>
+        `).join("");
+      }
+    } else {
+      // Only update active heading highlight & scroll into view without wiping .page-body!
+      pageBody.querySelectorAll("h2[data-sec-idx]").forEach(h => {
+        const isAct = Number(h.dataset.secIdx) === st.activeHeading;
+        h.classList.toggle("active-sec", isAct);
+        if (isAct && opts.scrollHeading) h.scrollIntoView({ block: "nearest", behavior: st.reducedMotion ? "auto" : "smooth" });
+      });
+    }
+  }
+
+  // 7. Dynamic splitter clamping + measured ARIA + scroll fades
+  if (!inSearch && st.tabs.length > 0 && !st.folded) clampAndSyncSplitter(root, st);
+  updateScrollFades(root);
+
+  // 8. Focus target if explicitly requested
+  if (opts.focusKey) {
+    const target = root.querySelector(`[data-key="${CSS.escape(opts.focusKey)}"]`);
+    if (target && typeof target.focus === "function") {
+      target.focus({ preventScroll: true });
+      if (opts.scrollFocusIntoView) target.scrollIntoView({ block: "nearest" });
+    }
+  }
+}
+
+function patchLists(root, st, noteByPath) {
+  const vault = getVault(st);
+  const notes = vault.notes;
+  const hasTabs = st.tabs.length > 0;
+  const shelfFolded = st.folded === "shelf";
+  const vaultFolded = st.folded === "vault";
+
+  // Shelf state & header (persistent chevron rotates smoothly!)
+  const shelf = root.querySelector('[data-key="shelf"]');
+  const handle = root.querySelector('[data-key="handle"]');
+  const shelfBtn = root.querySelector('[data-key="label-shelf"]');
+  const shelfList = root.querySelector('[data-roving="shelf"]');
+  if (shelf) {
+    shelf.classList.toggle("hidden", !hasTabs);
+    shelf.classList.toggle("grow", hasTabs && vaultFolded);
+    shelf.classList.toggle("folded", hasTabs && shelfFolded);
+  }
+  if (handle) handle.classList.toggle("hidden", !hasTabs || shelfFolded || vaultFolded);
+  if (shelfBtn && hasTabs) {
+    shelfBtn.setAttribute("aria-expanded", String(!shelfFolded));
+    shelfBtn.querySelector(".q-label-chev")?.classList.toggle("folded", shelfFolded);
+    const cnt = shelfBtn.querySelector(".q-label-count");
+    if (cnt) cnt.textContent = shelfFolded ? `${st.tabs.length} ${st.tabs.length === 1 ? "tab" : "tabs"}` : String(st.tabs.length);
+  }
+
+  if (shelfList && hasTabs) {
+    const tabBaseCounts = new Map();
+    for (const p of st.tabs) {
+      const b = baseName(p).toLowerCase();
+      tabBaseCounts.set(b, (tabBaseCounts.get(b) || 0) + 1);
+    }
+    const visibleTabs = shelfFolded ? st.tabs.filter(t => t === st.active) : st.tabs;
+    const html = visibleTabs.map(path => {
+      const on = path === st.active;
+      const note = noteByPath.get(path);
+      const dir = dirName(path);
+      const isDup = (tabBaseCounts.get(baseName(path).toLowerCase()) || 0) > 1;
+      const showDir = dir.length > 0 ? dir : (isDup ? vault.name : "");
+      const secN = on && note && !note.locked ? note.headings.length : 0;
+      const secLabel = secN === 1 ? "1 section" : `${secN} sections`;
+      const hasCaption = Boolean(showDir || secN > 0);
+
+      let badges = "";
+      if (note?.conflict) badges += `<span style="color:var(--q-err-ink);display:inline-flex" title="Sync conflict copy">${svgIcon("WARNING", 12)}</span>`;
+      if (note?.locked) badges += `<span style="color:var(--q-icon-rest);display:inline-flex" title="Locked note">${svgIcon("LOCK", 12)}</span>`;
+
+      const capParts = [];
+      if (showDir) capParts.push(`<span class="q-tab-folder">${escapeHtml(showDir)}</span>`);
+      if (showDir && secN > 0) capParts.push(`<span class="q-cap-dot" aria-hidden="true">·</span>`);
+      if (secN > 0) {
+        capParts.push(`
+          <button class="q-outline-toggle${st.outlineOut ? " open" : ""}" tabindex="-1" data-key="outline-toggle" data-action="toggle-outline" data-path="${escapeHtml(path)}" aria-expanded="${st.outlineOut}">
+            <span>${secLabel}</span>
+            <span class="q-outline-chev">${svgIcon("CHEVRON_DOWN", 9)}</span>
+          </button>`);
+      }
+
+      const outlineHtml = (on && secN > 0) ? `
+        <div class="q-toc-anim${st.outlineOut ? " open" : ""}">
+          <div class="q-toc-inner">
+            <div class="q-toc" data-key="toc" role="group" aria-label="Document sections">
+              ${note.headings.map((h, i) => `
+                <div class="q-toc-entry${i === st.activeHeading ? " current" : ""}" role="listitem" tabindex="-1" data-key="toc:${i}" data-action="jump-heading" data-idx="${i}" title="${escapeHtml(h)}">
+                  ${i === st.activeHeading ? `<span class="q-toc-active-mark" data-key="toc-active-mark"></span>` : ""}
+                  <span>${escapeHtml(h)}</span>
+                </div>`).join("")}
+            </div>
+          </div>
+        </div>` : "";
+
+      return `
+        <div class="q-tab${on ? " active" : ""}${secN > 0 ? " with-toggle" : (hasCaption ? " two-line" : "")}" role="listitem" tabindex="${on ? "0" : "-1"}" data-key="tab:${escapeHtml(path)}" data-action="tab-click" data-path="${escapeHtml(path)}" aria-current="${on ? "page" : "false"}">
+          ${on ? `<span class="q-active-bar" data-key="active-tab-bar"></span>` : ""}
+          <div class="q-tab-text">
+            <div class="q-tab-title-row">
+              <span class="q-tab-title">${escapeHtml(baseName(path))}</span>
+              ${badges}
+            </div>
+            ${hasCaption ? `<div class="q-tab-cap">${capParts.join("")}</div>` : ""}
+          </div>
+          <button class="q-tab-close" tabindex="-1" data-action="tab-close" data-path="${escapeHtml(path)}" aria-label="Close ${escapeHtml(baseName(path))}">${svgIcon("CLOSE", 13)}</button>
+        </div>
+        ${outlineHtml}`;
+    }).join("");
+    if (shelfList.innerHTML !== html) shelfList.innerHTML = html;
+  }
+
+  // Vault section & Tree
+  const vaultEl = root.querySelector('[data-key="vault"]');
+  const vaultWrap = root.querySelector('[data-key="vault-header-wrap"]');
+  const vaultBtn = root.querySelector('[data-key="label-vault"]');
+  const treeList = root.querySelector('[data-roving="tree"]');
+  const showFilesHeader = notes.length > 0 || Boolean(st.newFolder);
+
+  if (vaultEl) vaultEl.classList.toggle("folded", vaultFolded);
+  if (vaultWrap) vaultWrap.classList.toggle("hidden", !showFilesHeader);
+  if (vaultBtn && showFilesHeader) {
+    vaultBtn.classList.toggle("static", !hasTabs);
+    vaultBtn.setAttribute("aria-expanded", String(!vaultFolded));
+    const chev = vaultBtn.querySelector(".q-label-chev");
+    if (chev) {
+      chev.style.display = hasTabs ? "inline-flex" : "none";
+      chev.classList.toggle("folded", vaultFolded);
+    }
+    const cnt = vaultBtn.querySelector(".q-label-count");
+    if (cnt) cnt.textContent = vaultFolded ? `${notes.length} ${notes.length === 1 ? "note" : "notes"}` : String(notes.length);
+  }
+
+  if (treeList && !vaultFolded) {
+    const tree = buildTree(notes, vault.emptyFolders);
     const flatRows = [];
     const sdkNodes = [];
     (function walk(node, depth, ancestors, parentKey) {
@@ -1859,17 +2066,14 @@ function renderSidebarHtml(st) {
     })(tree, 0, [], null);
     st._treeCollection = createTreeCollection(sdkNodes);
 
-    // Find index of active note in tree so active-branch guide stops cleanly AT the active note (not coloring lower sibling subtrees!)
     const activeRowIdx = flatRows.findIndex(r => r.kind === "file" && r.note.path === st.active);
-    const activeTreeRow = flatRows[activeRowIdx];
-    const activeChainKeys = new Set(activeTreeRow ? activeTreeRow.ancestors : []);
-
+    const activeChainKeys = new Set(flatRows[activeRowIdx]?.ancestors || []);
     const STEP = 16, TEXT_X = 16, INSET = 8, ICON = 14;
     const lead = d => TEXT_X + Math.min(d, 5) * STEP + Math.max(0, d - 5) * 10;
 
-    let treeBody = "";
+    let treeHtml = "";
     if (st.newFolder) {
-      treeBody += `
+      treeHtml += `
         <div class="q-inline-folder-wrap" data-key="new-folder-wrap">
           <div class="q-inline-folder-row">
             <span class="q-folder-icon">${svgIcon("FOLDER", 14)}</span>
@@ -1882,7 +2086,7 @@ function renderSidebarHtml(st) {
     }
 
     if (notes.length === 0 && !st.newFolder) {
-      treeBody = `
+      treeHtml = `
         <div class="q-empty-card" data-key="empty-vault">
           <div class="q-empty-icon">${svgIcon("FILE_TEXT", 16)}</div>
           <div class="q-empty-title">No notes yet</div>
@@ -1894,17 +2098,16 @@ function renderSidebarHtml(st) {
           </button>
         </div>`;
     } else {
-      const activeTreeIdx = activeRowIdx >= 0 ? activeRowIdx : 0;
-      treeBody += flatRows.map((r, i) => {
-        const nextDepth = i + 1 < flatRows.length ? flatRows[i + 1].depth : 0;
+      // Cap initial rendered flat rows for 1,000-note stress vault to 120 for instant 60Hz render
+      const displayRows = flatRows.slice(0, 120);
+      const activeTreeIdx = activeRowIdx >= 0 && activeRowIdx < displayRows.length ? activeRowIdx : 0;
+      treeHtml += displayRows.map((r, i) => {
+        const nextDepth = i + 1 < displayRows.length ? displayRows[i + 1].depth : 0;
         const guides = Array.from({ length: Math.min(r.depth, 5) }, (_, k) => {
           const x = TEXT_X + k * STEP + ICON / 2 - INSET;
           const bottom = nextDepth > k ? -1 : 0;
           const ancPath = r.ancestors[k];
-          // Highlight ONLY along the path down to the active note (stops after activeRowIdx!)
-          const isActBranch = Boolean(
-            ancPath && activeChainKeys.has(ancPath) && activeRowIdx >= 0 && i <= activeRowIdx
-          );
+          const isActBranch = Boolean(ancPath && activeChainKeys.has(ancPath) && activeRowIdx >= 0 && i <= activeRowIdx);
           return `<div class="q-guide${isActBranch ? " active-branch" : ""}" style="left:${x}px;bottom:${bottom}px"></div>`;
         }).join("");
         const padLeft = lead(r.depth) - INSET;
@@ -1913,11 +2116,19 @@ function renderSidebarHtml(st) {
         if (r.kind === "dir") {
           const simH = st.simHoverFolder === r.node.path ? " sim-hover" : "";
           const showCount = r.node.count > 0;
-          const segHtml = r.node.segments.length > 1
-            ? r.node.segments.map(s => escapeHtml(s)).join(`<span class="q-chain-sep">/</span>`)
-            : escapeHtml(r.node.name);
+          const holdsActiveCollapsed = !r.open && st.active && st.active.startsWith(r.node.path + "/");
+          // Middle-elide compacted chains > 2 segments so leaf folder (Level6) ALWAYS stays readable!
+          let segHtml;
+          if (r.node.segments.length > 2) {
+            segHtml = `${escapeHtml(r.node.segments[0])}<span class="q-chain-sep">/</span><span class="q-chain-sep">…</span><span class="q-chain-sep">/</span>${escapeHtml(r.node.segments[r.node.segments.length - 1])}`;
+          } else if (r.node.segments.length === 2) {
+            segHtml = `${escapeHtml(r.node.segments[0])}<span class="q-chain-sep">/</span>${escapeHtml(r.node.segments[1])}`;
+          } else {
+            segHtml = escapeHtml(r.node.name);
+          }
           return `
-            <div class="q-row folder${simH}" role="treeitem" aria-expanded="${r.open}" tabindex="${tabStop}" data-key="${escapeHtml(r.key)}" data-parent="${escapeHtml(r.parentKey || "")}" data-action="toggle-dir" data-path="${escapeHtml(r.node.path)}" title="${escapeHtml(r.node.path)}">
+            <div class="q-row folder${simH}" role="treeitem" aria-expanded="${r.open}" tabindex="${tabStop}" data-key="${escapeHtml(r.key)}" data-parent="${escapeHtml(r.parentKey || "")}" data-action="toggle-dir" data-path="${escapeHtml(r.node.path)}" title="${escapeHtml(r.node.path)}" aria-label="${escapeHtml(r.node.path)}">
+              ${holdsActiveCollapsed ? `<span class="q-active-tree-bar contained" title="Contains open note"></span>` : ""}
               ${guides}
               <div class="q-row-head" style="padding-left:${padLeft}px">
                 <span class="q-folder-icon">${svgIcon(r.open ? "FOLDER_OPEN" : "FOLDER", 14)}</span>
@@ -1944,151 +2155,64 @@ function renderSidebarHtml(st) {
             </div>`;
         }
       }).join("");
+      if (flatRows.length > displayRows.length) {
+        treeHtml += `<div class="q-more-cap">Showing ${displayRows.length} of ${flatRows.length} items — search to filter</div>`;
+      }
     }
-
-    // Hide FILES 0 header in empty vault so centered empty state breathes cleanly (C2-07)
-    const showFilesHeader = notes.length > 0 || Boolean(st.newFolder);
-    const vaultHeaderHtml = showFilesHeader ? `
-      <div class="q-label-wrap has-action">
-        <button class="q-label-row${hasTabs ? "" : " static"}" data-key="label-vault" ${hasTabs ? `data-action="toggle-fold" data-section="vault" aria-expanded="${!vaultFolded}"` : ""}>
-          ${hasTabs ? `<span class="q-label-chev${vaultFolded ? " folded" : ""}">${svgIcon("CHEVRON_DOWN", 10)}</span>` : ""}
-          <span class="q-label-name">FILES</span>
-          <span class="q-label-spacer"></span>
-          <span class="q-label-count">${vaultCount}</span>
-        </button>
-        <button class="q-section-action" tabindex="-1" data-key="vault-new-folder" data-action="start-new-folder" aria-label="New folder" title="New folder">${svgIcon("FOLDER_PLUS", 13)}</button>
-      </div>` : "";
-
-    const vaultHtml = `
-      <div class="q-vault${vaultFolded ? " folded" : ""}" data-key="vault">
-        ${vaultHeaderHtml}
-        ${vaultFolded ? "" : `<div class="q-scroll q-tree-scroll" data-key="side-scroll"><div class="q-list" data-roving="tree" role="tree">${treeBody}</div></div>`}
-      </div>`;
-
-    middleHtml = shelfHtml + handleHtml + vaultHtml;
+    if (treeList.innerHTML !== treeHtml) treeList.innerHTML = treeHtml;
   }
-
-  // Footer
-  const trashN = st.emptyVault ? 0 : vault.trashCount;
-  const syncHtml = st.sync ? `
-    <button class="q-sync-btn${st.sync.state === "failed" ? " failed" : ""}" data-key="side-sync" data-action="sync-click">
-      <span class="q-sync-dot" style="background:${st.sync.state === "failed" ? "var(--q-err-ink)" : st.sync.state === "busy" ? "var(--q-acc)" : "var(--q-p-faint)"}"></span>
-      <span class="q-sync-label">${escapeHtml(st.sync.label)}</span>
-    </button>` : "";
-
-  const vaultNames = Object.keys(st.vaults);
-  const vaultMenuHtml = st.vaultMenuOpen ? `
-    <div class="q-menu" style="left:8px;top:38px" data-key="vault-menu" role="menu">
-      <div class="q-menu-head">Vaults</div>
-      ${vaultNames.map(vn => {
-        const cur = vn === st.vaultName;
-        return `
-          <button class="q-menu-item" role="menuitemradio" aria-checked="${cur}" data-action="switch-vault" data-vault="${escapeHtml(vn)}">
-            <span style="color:var(--q-icon-rest);display:inline-flex">${svgIcon(cur ? "FOLDER_OPEN" : "FOLDER", 14)}</span>
-            <span class="q-menu-label" style="${cur ? "font-weight:590" : ""}">${escapeHtml(vn)}</span>
-            ${cur ? `<span class="q-menu-check" data-key="vault-check">${svgIcon("CHECK", 13)}</span>` : ""}
-          </button>`;
-      }).join("")}
-      <div class="q-menu-sep"></div>
-      <button class="q-menu-item" role="menuitem" data-action="start-new-folder">
-        <span style="color:var(--q-icon-rest);display:inline-flex">${svgIcon("FOLDER_PLUS", 14)}</span>
-        <span class="q-menu-label">New folder…</span>
-      </button>
-      <button class="q-menu-item" role="menuitem" data-action="switch-other-vault">
-        <span style="color:var(--q-icon-rest);display:inline-flex">${svgIcon("FOLDER", 14)}</span>
-        <span class="q-menu-label">Switch folder…</span>
-        <span class="q-kbd">⌃O</span>
-      </button>
-    </div>` : "";
-
-  // Inline #tag chip directly inside search box (no duplicate filter bar!)
-  const tagChipHtml = st.activeTag ? `
-    <span class="q-tag-chip" data-key="active-tag-chip">
-      ${svgIcon("TAG", 10)}
-      <span class="q-tag-chip-label">${escapeHtml(st.activeTag)}</span>
-      <button class="q-tag-chip-x" tabindex="-1" data-action="clear-tag" aria-label="Remove #${escapeHtml(st.activeTag)} filter">${svgIcon("CLOSE", 10)}</button>
-    </span>` : "";
-
-  const searchPlaceholder = st.activeTag ? "Filter notes…" : "Search notes";
-
-  return `
-    <aside class="q-sidebar" data-key="sidebar" style="--q-sidebar-w:${st.sidebarW}px" aria-label="Left sidebar">
-      <div class="q-width-resizer" data-key="width-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
-      <div class="q-top-chrome">
-        <div class="q-corner" data-key="corner-room">
-          <button class="q-bar-btn" data-key="toggle-left" data-action="toggle-sidebar" aria-label="Toggle sidebar">${svgIcon("SIDEBAR_LEFT", 14)}</button>
-          <button class="q-vault-switcher${st.vaultMenuOpen ? " open" : ""}" data-key="vault-switcher" data-action="toggle-vault-menu" aria-haspopup="menu" aria-expanded="${st.vaultMenuOpen}">
-            <span class="q-vault-switcher-name">${escapeHtml(vault.name)}</span>
-            <span class="q-vault-switcher-chev">${svgIcon("CHEVRON_DOWN", 10)}</span>
-          </button>
-          <button class="q-new-btn" data-key="new-note" data-action="new-note" aria-label="New note" title="New note">${svgIcon("PLUS", 14)}</button>
-        </div>
-        <div class="q-topbar" data-key="side-top">
-          <div class="q-search-box${st.searchFocused ? " focused" : ""}" data-key="search-box">
-            <span class="q-search-icon">${svgIcon("SEARCH", 13)}</span>
-            ${tagChipHtml}
-            <input class="q-search-input" data-key="search" type="text" placeholder="${searchPlaceholder}" value="${escapeHtml(st.query)}" aria-label="Search notes" ${activeDescId ? `aria-activedescendant="${activeDescId}"` : ""} />
-            ${(st.query.length > 0 || st.activeTag)
-              ? `<button class="q-search-clear" tabindex="-1" data-key="search-clear" data-action="clear-search" aria-label="Clear search">${svgIcon("CLOSE", 12)}</button>`
-              : `<span class="q-search-kbd" data-key="search-kbd">⌃/</span>`}
-          </div>
-        </div>
-      </div>
-      <div class="q-middle" data-key="lists">${middleHtml}</div>
-      <div class="q-foot" data-key="side-foot">
-        <button class="q-foot-btn${tagsOn ? " active" : ""}" data-key="foot-tags" data-action="toggle-tags" aria-label="Tags" title="Tags">${svgIcon("TAG", 14)}</button>
-        <button class="q-foot-btn${trashN > 0 ? " with-count" : ""}" data-key="foot-trash" aria-label="Trash" title="Trash">
-          ${svgIcon("TRASH", 14)}
-          ${trashN > 0 ? `<span class="q-foot-count">${trashN}</span>` : ""}
-        </button>
-        <div class="q-foot-mid">${syncHtml}</div>
-        <button class="q-foot-btn" data-key="foot-settings" aria-label="Settings" title="Settings">${svgIcon("GEAR", 14)}</button>
-      </div>
-      ${vaultMenuHtml}
-    </aside>`;
 }
 
-function renderSearchResults(st, allBaseCounts) {
+function patchSearchResults(root, st) {
   const vault = getVault(st);
+  const listEl = root.querySelector('[data-key="results"]');
+  const inp = root.querySelector('[data-key="search"]');
+  if (!listEl) return;
+
+  const allBaseCounts = new Map();
+  for (const n of vault.notes) {
+    const b = baseName(n.path).toLowerCase();
+    allBaseCounts.set(b, (allBaseCounts.get(b) || 0) + 1);
+  }
   const model = computeSearchModel(st);
   st._searchInteractive = model.interactive;
 
   if (!model.interactive.length) {
-    const emptyTitle = model.isTagEmpty
-      ? "No tags yet"
-      : `No matches for “${st.activeTag ? "#" + st.activeTag + (st.query ? " " + st.query : "") : st.query.trim()}”`;
+    if (inp) inp.removeAttribute("aria-activedescendant");
+    const qDisp = [
+      ...st.activeTags.map(t => "#" + t),
+      st.query.trim(),
+    ].filter(Boolean).join(" ");
+    const emptyTitle = model.isTagEmpty ? "No tags yet" : `No matches for “${qDisp}”`;
     const emptySub = model.isTagEmpty
       ? "Type #tag inside any note to organize related ideas."
       : "Try another term or press Esc to return to your notes.";
-    return {
-      activeDescId: "",
-      html: `
-        <div class="q-scroll" data-key="results-scroll">
-          <div class="q-empty-card" data-key="empty-search">
-            <div class="q-empty-icon">${svgIcon(model.isTagEmpty ? "TAG" : "SEARCH", 15)}</div>
-            <div class="q-empty-title">${escapeHtml(emptyTitle)}</div>
-            <div class="q-empty-sub">${escapeHtml(emptySub)}</div>
-            <button class="q-empty-btn" data-key="empty-clear-search" data-action="clear-search">
-              <span>Clear search</span>
-              <span class="q-kbd">⎋</span>
-            </button>
-          </div>
-        </div>`,
-    };
+    listEl.innerHTML = `
+      <div class="q-empty-card" data-key="empty-search">
+        <div class="q-empty-icon">${svgIcon(model.isTagEmpty ? "TAG" : "SEARCH", 15)}</div>
+        <div class="q-empty-title">${escapeHtml(emptyTitle)}</div>
+        <div class="q-empty-sub">${escapeHtml(emptySub)}</div>
+        <button class="q-empty-btn" data-key="empty-clear-search" data-action="clear-search">
+          <span>Clear search</span>
+          <span class="q-kbd">⎋</span>
+        </button>
+      </div>`;
+    return;
   }
 
   const focusIdx = Math.max(0, Math.min(st.resFocusIdx, model.interactive.length - 1));
   st.resFocusIdx = focusIdx;
   const activeDescId = `q-res-opt-${focusIdx}`;
-  let iCursor = 0;
+  if (inp) inp.setAttribute("aria-activedescendant", activeDescId);
 
-  const html = model.rows.map(r => {
+  let iCursor = 0;
+  let html = model.rows.map(r => {
     if (r.sep) {
       return `
         <div class="q-sec-label">
           <span class="q-label-name">${r.sep}</span>
           <span class="q-label-spacer"></span>
-          ${r.showAllTags ? `<button class="q-all-tags-btn" data-action="all-tags">All tags</button>` : ""}
+          ${r.showAllTags ? `<button class="q-all-tags-btn" data-action="all-tags">All tags</button><span class="q-sec-dot" aria-hidden="true">·</span>` : ""}
           <span class="q-label-count">${r.count}</span>
         </div>`;
     }
@@ -2111,21 +2235,29 @@ function renderSearchResults(st, allBaseCounts) {
     const dir = dirName(n.path);
     const isDup = (allBaseCounts.get(baseName(n.path).toLowerCase()) || 0) > 1;
     const showDir = dir || (isDup ? vault.name : "");
-    const titleHtml = r.kind === "title" ? markMatch(baseName(n.path), r.q) : escapeHtml(baseName(n.path));
-    const capHtml = r.kind === "text" ? markMatch(wordSnippet(n.body, r.q), r.q) : escapeHtml(showDir);
-    const hasCap = Boolean(capHtml || isOpen);
+    const titleHtml = (r.kind === "title" || (r.kind === "tagged" && r.q))
+      ? markMatch(baseName(n.path), r.q)
+      : escapeHtml(baseName(n.path));
+    const capHtml = r.kind === "text"
+      ? markMatch(wordSnippet(n.body, r.q), r.q)
+      : (r.kind === "tagged" && r.q && !findUnicodeRange(baseName(n.path), r.q)
+          ? markMatch(wordSnippet(n.body, r.q), r.q)
+          : escapeHtml(showDir));
     const showMultiCount = r.kind === "text" && r.hits > 1;
+    // Inline [open] on single-line root TAGGED rows (no wasted 2nd line!)
+    const inlineOpen = isOpen && !capHtml;
 
     return `
-      <div class="q-res-note${on ? " filled" : ""}" id="${optId}" role="option" aria-selected="${on}" tabindex="${on ? "0" : "-1"}" data-res-idx="${idx}" data-action="open-note" data-path="${escapeHtml(n.path)}" aria-label="${escapeHtml(baseName(n.path))}${dir ? ` in ${escapeHtml(dir)}` : ""}">
+      <div class="q-res-note${capHtml ? " two-line" : ""}${on ? " filled" : ""}" id="${optId}" role="option" aria-selected="${on}" tabindex="${on ? "0" : "-1"}" data-res-idx="${idx}" data-action="open-note" data-path="${escapeHtml(n.path)}" aria-label="${escapeHtml(baseName(n.path))}${dir ? ` in ${escapeHtml(dir)}` : ""}">
         <div class="q-tab-text">
           <div class="q-res-title-row">
             <span class="q-tab-title" style="flex:1;font-weight:${on ? "590" : "400"};color:${on ? "var(--q-p-text)" : "var(--q-p-dim)"}">${titleHtml}</span>
             ${showMultiCount ? `<span class="q-count-pill">${r.hits}</span>` : ""}
+            ${inlineOpen ? `<span class="q-open-badge">open</span>` : ""}
           </div>
-          ${hasCap ? `
+          ${capHtml ? `
             <div class="q-tab-cap">
-              ${capHtml ? `<span class="q-tab-folder">${capHtml}</span>` : ""}
+              <span class="q-tab-folder">${capHtml}</span>
               ${isOpen ? `<span class="q-open-badge">open</span>` : ""}
             </div>` : ""}
         </div>
@@ -2133,44 +2265,16 @@ function renderSearchResults(st, allBaseCounts) {
       </div>`;
   }).join("");
 
-  return {
-    activeDescId,
-    html: `<div class="q-scroll" data-key="results-scroll"><div class="q-list" data-roving="results" data-key="results" role="listbox">${html}</div></div>`,
-  };
-}
+  if (model.totalMore > 0) html += `<div class="q-more-cap">+${model.totalMore} more matches</div>`;
+  listEl.innerHTML = html;
 
-function renderAppFrame(themeId, st, compactPage = false) {
-  const vars = buildThemeVars(themeId);
-  const styleStr = Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(";");
-  const vault = getVault(st);
-  const activeNote = vault.notes.find(n => n.path === st.active);
-  const activeTitle = st.active ? baseName(st.active) + ".md" : "";
-  const winCls = compactPage ? "board-frame" : `app-window${st.windowMode === "narrow" ? " narrow" : st.windowMode === "short" ? " short" : ""}`;
-  const showSidebar = !st.asDrawer || st.drawerOpen;
-  const showScrim = st.asDrawer && st.drawerOpen;
-  const headings = activeNote?.headings?.length ? activeNote.headings : ["Overview", "Navigation & Structure"];
-
-  return `
-    <div class="${winCls}" style="${styleStr}" data-theme="${themeId}" data-reduced-motion="${st.reducedMotion}">
-      ${showSidebar ? `<div class="sidebar-host${st.asDrawer ? " as-drawer" : ""}">${renderSidebarHtml(st)}</div>` : ""}
-      ${showScrim ? `<div class="drawer-scrim" data-action="dismiss-drawer"></div>` : ""}
-      <div class="page-pane">
-        <div class="page-titlebar">
-          ${!showSidebar ? `<button class="q-bar-btn" data-key="toggle-left" data-action="toggle-sidebar" aria-label="Show sidebar">${svgIcon("SIDEBAR_LEFT", 14)}</button>` : ""}
-          <div class="page-crumb">${escapeHtml(activeTitle)}</div>
-        </div>
-        <div class="page-body">
-          ${headings.slice(0, 4).map((h, i) => `
-            <h2 class="${i === st.activeHeading ? "active-sec" : ""}"><span class="hash">#</span> ${escapeHtml(h)}</h2>
-            <p>${i === 0 ? escapeHtml(activeNote?.body || "Warm paper, crisp hierarchy, and quiet restraint keep the note loudest in the window.") : "Every transition and alignment sits on one disciplined grid."}</p>
-          `).join("")}
-        </div>
-      </div>
-    </div>`;
+  // Scroll active search option into view cleanly at 420px!
+  const activeOpt = listEl.querySelector(`#${activeDescId}`);
+  activeOpt?.scrollIntoView({ block: "nearest" });
 }
 
 // =========================================================================
-// 7. PERSISTENT SINGLE-LISTENER INTERACTION CONTROLLER (ZERO DUPLICATION!)
+// 7. STUDIO CONTROLLER (MOUNT ONCE, PATCH SURGICALLY!)
 // =========================================================================
 const params = new URLSearchParams(location.search);
 let currentTheme = params.get("theme") || "paper";
@@ -2184,83 +2288,68 @@ const typeahead = createTypeahead();
 if (boardMode) document.body.classList.add("board-mode");
 if (shotMode) document.body.classList.add("shot-mode");
 
-function updateScrollFades(root) {
-  root.querySelectorAll(".q-scroll").forEach(el => {
-    const canScroll = el.scrollHeight > el.clientHeight + 2;
-    el.classList.toggle("fade-top", canScroll && el.scrollTop > 4);
-    el.classList.toggle("fade-bottom", canScroll && el.scrollTop + el.clientHeight < el.scrollHeight - 4);
-  });
-}
-
-function clampShelfHeight(requestedH) {
-  const lists = stage.querySelector('[data-key="lists"]');
-  const totalH = lists ? lists.getBoundingClientRect().height : 560;
-  const minShelf = 72;
-  const minVault = 96;
-  const maxShelf = Math.max(minShelf, totalH - minVault);
-  return Math.round(Math.max(minShelf, Math.min(maxShelf, requestedH)));
-}
-
-function render(opts = {}) {
+function mount() {
   if (boardMode) {
     const cards = [
       { title: "Light · Default", tag: "Neutral Folders · Accent Rail", theme: "paper", st: createDefaultState("default") },
       { title: "Dark · Default", tag: "Ink · Clean Hierarchy", theme: "ink", st: createDefaultState("default") },
-      { title: "Inline Outline", tag: "Active Tick + Hover Rail", theme: "paper", st: createDefaultState("outline") },
+      { title: "Inline Outline", tag: "Animated Grid · Active Tick", theme: "paper", st: createDefaultState("outline") },
       { title: "Search Results", tag: "Word Snippets · Full Width", theme: "paper", st: createDefaultState("search") },
-      { title: "Inline #design Chip", tag: "Chip in Search · Enter → Note", theme: "ink", st: createDefaultState("tagged") },
-      { title: "Compacted Deep Chain", tag: "Deep/…/Level6 · Active Path", theme: "paper", st: createDefaultState("deep") },
+      { title: "Inline #design Chip", tag: "Compact Root · Enter → Note", theme: "ink", st: createDefaultState("tagged") },
+      { title: "Deep Chain", tag: "Middle-Elided · Active Path", theme: "paper", st: createDefaultState("deep") },
       { title: "Vault Switcher + Retry", tag: "Checkmark · Error Pill", theme: "paper", st: (() => { const s = createDefaultState("vault-menu"); s.sync = { label: "Sync failed · Retry", state: "failed" }; return s; })() },
-      { title: "Nord · Drawer + Empty", tag: "Full Scrim · Clean Empty", theme: "nord", st: (() => { const s = createDefaultState("empty"); s.asDrawer = true; return s; })() },
+      { title: "Nord · Drawer + Empty", tag: "Full Scrim · True Empty", theme: "nord", st: (() => { const s = createDefaultState("empty"); s.asDrawer = true; return s; })() },
     ];
     stage.innerHTML = `
       <div class="board-header">
         <h1>Quire Left Sidebar — Experiment Canvas</h1>
-        <span class="sub" id="board-subtitle">Cycle 2 · v2 (Accent = You Are Here · Compacted Chains · Inline #tag Chip · Live Engine · x=16/232 Grid)</span>
+        <span class="sub" id="board-subtitle">Cycle 3 · v3 (Persistent Shell · Smooth Enter/Exit Motion · Middle-Elided Chains · Multi-Tag Chips · 1k-Note Ready)</span>
       </div>
       <div class="board-grid">
-        ${cards.map(c => `
-          <div class="board-card">
+        ${cards.map((c, idx) => `
+          <div class="board-card" data-board-idx="${idx}">
             <div class="board-card-label"><span>${c.title}</span><span class="tag">${c.tag}</span></div>
-            ${renderAppFrame(c.theme, c.st, true)}
+            ${buildShellHtml(c.theme, c.st, true)}
           </div>`).join("")}
       </div>`;
-    updateScrollFades(stage);
+    cards.forEach((c, idx) => {
+      const cardRoot = stage.querySelector(`[data-board-idx="${idx}"]`);
+      patchFrame(cardRoot, c.st);
+    });
     return;
   }
 
-  // Snapshot scroll positions & focused element key BEFORE patching DOM (C2-01!)
-  const scrolls = {};
-  stage.querySelectorAll(".q-scroll[data-key]").forEach(el => { scrolls[el.dataset.key] = el.scrollTop; });
-  const prevFocusedKey = opts.focusKey ?? document.activeElement?.dataset?.key ?? null;
-  const prevSel = document.activeElement?.matches('[data-key="search"], [data-key="new-folder"]')
-    ? [document.activeElement.selectionStart, document.activeElement.selectionEnd]
-    : null;
-
-  stage.innerHTML = renderAppFrame(currentTheme, liveState, false);
-
-  // Restore scroll positions synchronously
-  stage.querySelectorAll(".q-scroll[data-key]").forEach(el => {
-    if (scrolls[el.dataset.key] !== undefined) el.scrollTop = scrolls[el.dataset.key];
+  stage.innerHTML = buildShellHtml(currentTheme, liveState, false);
+  // Attach scroll fade listeners ONCE on persistent .q-scroll elements!
+  stage.querySelectorAll(".q-scroll").forEach(el => {
     el.addEventListener("scroll", () => updateScrollFades(stage), { passive: true });
   });
-  updateScrollFades(stage);
+  patchFrame(stage, liveState);
+}
 
-  // Restore keyed focus synchronously so clicks & keystrokes NEVER drop focus to BODY!
-  if (prevFocusedKey) {
-    const target = stage.querySelector(`[data-key="${CSS.escape(prevFocusedKey)}"]`);
-    if (target && typeof target.focus === "function") {
-      target.focus({ preventScroll: true });
-      if (prevSel && typeof target.setSelectionRange === "function") {
-        target.setSelectionRange(prevSel[0], prevSel[1]);
-      }
-    }
-  }
+function patch(opts = {}) {
+  if (boardMode) return;
+  patchFrame(stage, liveState, opts);
+}
+
+function switchVault(vn) {
+  if (!liveState.vaults[vn]) return;
+  liveState.vaultName = vn;
+  liveState.vaultMenuOpen = false;
+  liveState.query = "";
+  liveState.activeTags = [];
+  liveState.newFolder = null;
+  const v = getVault(liveState);
+  liveState.tabs = v.notes.slice(0, 2).map(n => n.path);
+  liveState.active = liveState.tabs[0] || null;
+  liveState.activeHeading = 0;
+  liveState.outlineOut = false;
+  liveState.expanded = new Set();
+  patch({ focusKey: "vault-switcher" });
 }
 
 function createNewNote(inDir = null) {
   const vault = getVault(liveState);
-  liveState.emptyVault = false;
   const name = `Untitled ${liveState.untitledCounter++}.md`;
   const path = inDir ? `${inDir}/${name}` : name;
   vault.notes.push({ path, headings: ["Notes"], tags: [], body: "Start writing…" });
@@ -2270,8 +2359,8 @@ function createNewNote(inDir = null) {
   liveState.activeHeading = 0;
   liveState.outlineOut = false;
   liveState.query = "";
-  liveState.activeTag = null;
-  render({ focusKey: `tab:${path}` });
+  liveState.activeTags = [];
+  patch({ focusKey: `tab:${path}`, scrollFocusIntoView: true });
 }
 
 function activateSearchResult(idx) {
@@ -2279,69 +2368,54 @@ function activateSearchResult(idx) {
   const item = list[idx];
   if (!item) return;
   if (item.kind === "tag") {
-    liveState.activeTag = item.t;
+    if (!liveState.activeTags.includes(item.t)) liveState.activeTags.push(item.t);
     liveState.query = "";
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
+    patch({ focusKey: "search" });
   } else {
     const p = item.n.path;
     if (!liveState.tabs.includes(p)) liveState.tabs.push(p);
     liveState.active = p;
     liveState.activeHeading = 0;
     liveState.outlineOut = false;
-    if (liveState.asDrawer) liveState.drawerOpen = false;
-    render({ focusKey: "search" });
+    if (liveState.asDrawer) {
+      liveState.drawerOpen = false;
+      patch({ focusKey: "toggle-left" });
+    } else {
+      patch({ focusKey: "search" });
+    }
   }
 }
 
 // =========================================================================
-// 8. BIND ALL EVENTS ONCE ON PERSISTENT #stage & window (NEVER DUPLICATED!)
+// 8. SINGLE DELEGATED EVENT LISTENERS (BOUND ONCE ON #stage & window!)
 // =========================================================================
 stage.addEventListener("click", (e) => {
   if (boardMode) return;
   const btn = e.target.closest("[data-action]");
-  if (!btn) {
-    if (liveState.vaultMenuOpen && !e.target.closest('[data-key="vault-menu"]')) {
-      liveState.vaultMenuOpen = false;
-      render({ focusKey: "vault-switcher" });
-    }
-    return;
+  if (liveState.vaultMenuOpen && !e.target.closest('[data-key="vault-menu"]') && !e.target.closest('[data-key="vault-switcher"]')) {
+    liveState.vaultMenuOpen = false;
+    if (!btn) { patch({ focusKey: "vault-switcher" }); return; }
   }
+  if (!btn) return;
   const act = btn.dataset.action;
+
   if (act === "toggle-sidebar") {
-    if (liveState.asDrawer) { liveState.drawerOpen = !liveState.drawerOpen; render({ focusKey: "toggle-left" }); }
+    if (liveState.asDrawer) liveState.drawerOpen = !liveState.drawerOpen;
+    else liveState.dockedCollapsed = !liveState.dockedCollapsed;
+    patch({ focusKey: "toggle-left" });
   } else if (act === "dismiss-drawer") {
     liveState.drawerOpen = false;
-    render({ focusKey: "toggle-left" });
+    patch({ focusKey: "toggle-left" });
   } else if (act === "toggle-vault-menu") {
     liveState.vaultMenuOpen = !liveState.vaultMenuOpen;
-    render({ focusKey: "vault-switcher" });
+    patch({ focusMenu: liveState.vaultMenuOpen, focusKey: liveState.vaultMenuOpen ? null : "vault-switcher" });
   } else if (act === "switch-vault") {
-    const vn = btn.dataset.vault;
-    if (liveState.vaults[vn]) {
-      liveState.vaultName = vn;
-      liveState.vaultMenuOpen = false;
-      liveState.emptyVault = false;
-      liveState.query = "";
-      liveState.activeTag = null;
-      const v = getVault(liveState);
-      liveState.tabs = v.notes.slice(0, 2).map(n => n.path);
-      liveState.active = liveState.tabs[0] || null;
-      liveState.outlineOut = false;
-      liveState.expanded = new Set();
-      render({ focusKey: "vault-switcher" });
-    }
+    switchVault(btn.dataset.vault);
   } else if (act === "switch-other-vault") {
-    const other = Object.keys(liveState.vaults).find(v => v !== liveState.vaultName);
-    if (other) {
-      liveState.vaultName = other;
-      liveState.vaultMenuOpen = false;
-      const v = getVault(liveState);
-      liveState.tabs = v.notes.slice(0, 2).map(n => n.path);
-      liveState.active = liveState.tabs[0] || null;
-      render({ focusKey: "vault-switcher" });
-    }
+    const other = Object.keys(liveState.vaults).find(v => v !== liveState.vaultName && v !== "New Workspace");
+    if (other) switchVault(other);
   } else if (act === "new-note") {
     createNewNote(dirName(liveState.active || "") || null);
   } else if (act === "new-in-dir") {
@@ -2350,87 +2424,94 @@ stage.addEventListener("click", (e) => {
   } else if (act === "start-new-folder") {
     e.stopPropagation();
     liveState.vaultMenuOpen = false;
+    liveState.query = "";
+    liveState.activeTags = [];
     liveState.folded = null;
     liveState.newFolder = { text: "", error: "" };
-    render({ focusKey: "new-folder" });
+    patch({ focusKey: "new-folder" });
   } else if (act === "toggle-outline") {
     e.stopPropagation();
     liveState.outlineOut = !liveState.outlineOut;
-    render({ focusKey: `tab:${liveState.active}` });
+    patch({ focusKey: `tab:${liveState.active}` });
   } else if (act === "tab-close") {
     e.stopPropagation();
     const p = btn.dataset.path;
     const i = liveState.tabs.indexOf(p);
     liveState.tabs = liveState.tabs.filter(x => x !== p);
     if (liveState.active === p) liveState.active = liveState.tabs[Math.max(0, i - 1)] || null;
-    render({ focusKey: liveState.active ? `tab:${liveState.active}` : "search" });
+    patch({ focusKey: liveState.active ? `tab:${liveState.active}` : "search" });
   } else if (act === "tab-click") {
     const p = btn.dataset.path;
     if (liveState.active === p) liveState.outlineOut = !liveState.outlineOut;
     else { liveState.active = p; liveState.outlineOut = false; liveState.activeHeading = 0; }
-    render({ focusKey: `tab:${p}` });
+    patch({ focusKey: `tab:${p}` });
   } else if (act === "jump-heading") {
     liveState.activeHeading = Number(btn.dataset.idx);
-    render({ focusKey: `toc:${liveState.activeHeading}` });
+    patch({ focusKey: `toc:${liveState.activeHeading}`, scrollHeading: true });
   } else if (act === "toggle-fold") {
     const sec = btn.dataset.section;
     liveState.folded = liveState.folded === sec ? null : sec;
-    render({ focusKey: btn.dataset.key });
+    patch({ focusKey: btn.dataset.key });
   } else if (act === "toggle-dir") {
     const p = btn.dataset.path;
     if (liveState.expanded.has(p)) liveState.expanded.delete(p);
     else liveState.expanded.add(p);
-    render({ focusKey: `dir:${p}` });
+    patch({ focusKey: `dir:${p}` });
   } else if (act === "open-note") {
     const p = btn.dataset.path;
     if (!liveState.tabs.includes(p)) liveState.tabs.push(p);
     liveState.active = p;
     liveState.outlineOut = false;
     liveState.activeHeading = 0;
-    if (liveState.asDrawer) liveState.drawerOpen = false;
-    render({ focusKey: btn.dataset.key || `file:${p}` });
-  } else if (act === "clear-tag") {
+    if (liveState.asDrawer) {
+      liveState.drawerOpen = false;
+      patch({ focusKey: "toggle-left" });
+    } else {
+      const targetKey = btn.closest('[data-roving="results"]') ? "search" : `file:${p}`;
+      patch({ focusKey: targetKey });
+    }
+  } else if (act === "remove-tag") {
     e.stopPropagation();
-    liveState.activeTag = null;
+    liveState.activeTags = liveState.activeTags.filter(t => t !== btn.dataset.tag);
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
+    patch({ focusKey: "search" });
   } else if (act === "clear-search") {
     liveState.query = "";
-    liveState.activeTag = null;
+    liveState.activeTags = [];
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
+    patch({ focusKey: "search" });
   } else if (act === "toggle-tags") {
-    if (liveState.activeTag || liveState.query.trimStart().startsWith("#")) {
-      liveState.activeTag = null;
+    if (liveState.activeTags.length || liveState.query.trimStart().startsWith("#")) {
+      liveState.activeTags = [];
       liveState.query = "";
     } else {
       liveState.query = "#";
     }
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
+    patch({ focusKey: "search" });
   } else if (act === "all-tags") {
-    liveState.activeTag = null;
+    liveState.activeTags = [];
     liveState.query = "#";
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
+    patch({ focusKey: "search" });
   } else if (act === "pick-tag") {
-    liveState.activeTag = btn.dataset.tag;
+    if (!liveState.activeTags.includes(btn.dataset.tag)) liveState.activeTags.push(btn.dataset.tag);
     liveState.query = "";
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
+    patch({ focusKey: "search" });
   } else if (act === "sync-click") {
     if (liveState.sync?.state === "failed") {
       liveState.sync = { label: "Syncing…", state: "busy" };
-      render({ focusKey: "side-sync" });
+      patch({ focusKey: "side-sync" });
       setTimeout(() => {
         if (liveState.sync?.state === "busy") {
           liveState.sync = { label: "Synced just now", state: "idle" };
-          render();
+          patch();
         }
       }, 650);
     }
@@ -2443,35 +2524,18 @@ stage.addEventListener("input", (e) => {
     liveState.query = e.target.value;
     liveState.resFocusIdx = 0;
     liveState.searchFocused = true;
-    // Patch ONLY .q-middle and search trailing control in place — NEVER recreate <input> while typing!
-    const middle = stage.querySelector('[data-key="lists"]');
-    const box = stage.querySelector('[data-key="search-box"]');
-    const vault = getVault(liveState);
-    const notes = liveState.emptyVault ? [] : vault.notes;
-    const allBaseCounts = new Map();
-    for (const n of notes) {
-      const b = baseName(n.path).toLowerCase();
-      allBaseCounts.set(b, (allBaseCounts.get(b) || 0) + 1);
-    }
-    const inSearch = liveState.query.trim().length > 0 || Boolean(liveState.activeTag);
-    if (middle && inSearch) {
-      const out = renderSearchResults(liveState, allBaseCounts);
-      middle.innerHTML = out.html;
-      if (out.activeDescId) e.target.setAttribute("aria-activedescendant", out.activeDescId);
-      else e.target.removeAttribute("aria-activedescendant");
-      // Swap ⌃/ hint <-> × clear button without touching <input>
-      const existingKbd = box?.querySelector('[data-key="search-kbd"]');
-      const existingClr = box?.querySelector('[data-key="search-clear"]');
-      if (existingKbd) existingKbd.remove();
-      if (box && !existingClr) {
-        box.insertAdjacentHTML("beforeend", `<button class="q-search-clear" tabindex="-1" data-key="search-clear" data-action="clear-search" aria-label="Clear search">${svgIcon("CLOSE", 12)}</button>`);
+    // Promote "#tag " (trailing space) cleanly into an inline chip when it's an exact known tag
+    const m = liveState.query.match(/^#([a-zA-Z0-9_-]+)\s$/);
+    if (m) {
+      const vault = getVault(liveState);
+      const known = new Set(vault.notes.flatMap(n => n.tags));
+      const tag = m[1].toLowerCase();
+      if (known.has(tag)) {
+        if (!liveState.activeTags.includes(tag)) liveState.activeTags.push(tag);
+        liveState.query = "";
       }
-      const tagsBtn = stage.querySelector('[data-key="foot-tags"]');
-      if (tagsBtn) tagsBtn.classList.toggle("active", Boolean(liveState.activeTag) || liveState.query.trimStart().startsWith("#"));
-      updateScrollFades(stage);
-    } else {
-      render({ focusKey: "search" });
     }
+    patch();
   } else if (e.target.matches('[data-key="new-folder"]')) {
     if (liveState.newFolder) liveState.newFolder.text = e.target.value;
   }
@@ -2494,46 +2558,55 @@ stage.addEventListener("keydown", (e) => {
   if (boardMode) return;
   const el = e.target;
 
-  // 1. Search Input Keyboard Contract (ArrowDown, ArrowUp, Enter, Backspace on chip, Escape)
-  if (el.matches('[data-key="search"]')) {
-    const items = liveState._searchInteractive || [];
-    if (e.key === "ArrowDown" && items.length) {
-      e.preventDefault();
-      liveState.resFocusIdx = Math.min(items.length - 1, liveState.resFocusIdx + (items.length > 1 ? 1 : 0));
-      render({ focusKey: "search" });
-    } else if (e.key === "ArrowUp" && items.length) {
-      e.preventDefault();
-      liveState.resFocusIdx = Math.max(0, liveState.resFocusIdx - 1);
-      render({ focusKey: "search" });
-    } else if (e.key === "Enter" && items.length) {
-      e.preventDefault();
-      activateSearchResult(liveState.resFocusIdx);
-    } else if (e.key === "Backspace" && el.value === "" && liveState.activeTag) {
-      e.preventDefault();
-      liveState.activeTag = null;
-      render({ focusKey: "search" });
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      if (liveState.query || liveState.activeTag) {
-        liveState.query = "";
-        liveState.activeTag = null;
-        liveState.resFocusIdx = 0;
-        render({ focusKey: "search" });
-      } else if (liveState.asDrawer && liveState.drawerOpen) {
-        liveState.drawerOpen = false;
-        render({ focusKey: "toggle-left" });
-      }
+  // Global Unified Escape Ladder from ANY stop inside sidebar!
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (liveState.vaultMenuOpen) {
+      liveState.vaultMenuOpen = false;
+      patch({ focusKey: "vault-switcher" });
+    } else if (liveState.newFolder) {
+      liveState.newFolder = null;
+      patch({ focusKey: "label-vault" });
+    } else if (liveState.query || liveState.activeTags.length) {
+      liveState.query = "";
+      liveState.activeTags = [];
+      liveState.resFocusIdx = 0;
+      patch({ focusKey: "search" });
+    } else if (liveState.asDrawer && liveState.drawerOpen) {
+      liveState.drawerOpen = false;
+      patch({ focusKey: "toggle-left" });
+    } else {
+      stage.querySelector(".page-body")?.focus();
     }
     return;
   }
 
-  // 2. Inline New Folder Validation & Submit
-  if (el.matches('[data-key="new-folder"]')) {
-    if (e.key === "Escape") {
+  // 1. Search Combobox Keyboard Contract
+  if (el.matches('[data-key="search"]')) {
+    const inSearch = liveState.query.trim().length > 0 || liveState.activeTags.length > 0;
+    const items = inSearch ? (liveState._searchInteractive || []) : [];
+    if (e.key === "ArrowDown" && items.length) {
       e.preventDefault();
-      liveState.newFolder = null;
-      render({ focusKey: "label-vault" });
-    } else if (e.key === "Enter") {
+      liveState.resFocusIdx = Math.min(items.length - 1, liveState.resFocusIdx + 1);
+      patch();
+    } else if (e.key === "ArrowUp" && items.length) {
+      e.preventDefault();
+      liveState.resFocusIdx = Math.max(0, liveState.resFocusIdx - 1);
+      patch();
+    } else if (e.key === "Enter" && items.length) {
+      e.preventDefault();
+      activateSearchResult(liveState.resFocusIdx);
+    } else if (e.key === "Backspace" && el.value === "" && liveState.activeTags.length) {
+      e.preventDefault();
+      liveState.activeTags.pop();
+      patch({ focusKey: "search" });
+    }
+    return;
+  }
+
+  // 2. Inline New Folder Validation (rejects empty, leading dot, slash, invalid chars, duplicates!)
+  if (el.matches('[data-key="new-folder"]')) {
+    if (e.key === "Enter") {
       e.preventDefault();
       const val = el.value.trim();
       const vault = getVault(liveState);
@@ -2543,50 +2616,51 @@ stage.addEventListener("keydown", (e) => {
       ]);
       if (!val || val.startsWith(".")) {
         liveState.newFolder = { text: el.value, error: "Enter a folder name without a leading dot" };
-        render({ focusKey: "new-folder" });
+        patch({ focusKey: "new-folder" });
+      } else if (/[\/\\:*?"<>|]/.test(val)) {
+        liveState.newFolder = { text: el.value, error: "Folder name cannot contain / \\ : * ? \" < > |" };
+        patch({ focusKey: "new-folder" });
       } else if (existing.has(val.toLowerCase())) {
         liveState.newFolder = { text: val, error: `A folder named “${val}” already exists` };
-        render({ focusKey: "new-folder" });
+        patch({ focusKey: "new-folder" });
       } else {
         vault.emptyFolders.push(val);
         liveState.newFolder = null;
-        render({ focusKey: `dir:${val}` });
+        patch({ focusKey: `dir:${val}`, scrollFocusIntoView: true });
       }
     }
     return;
   }
 
-  // 3. Keyboard Splitter (dynamically clamped to viewport height!)
+  // 3. Keyboard Vertical Splitter
   if (el.matches('[data-key="handle"]')) {
     const shelf = stage.querySelector('[data-key="shelf"]');
     const curH = liveState.shelfH ?? (shelf ? shelf.getBoundingClientRect().height : 160);
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      liveState.shelfH = clampShelfHeight(curH + 24);
-      render({ focusKey: "handle" });
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      liveState.shelfH = clampShelfHeight(curH - 24);
-      render({ focusKey: "handle" });
-    } else if (e.key === "Enter" || e.key === "0") {
-      e.preventDefault();
-      liveState.shelfH = null;
-      render({ focusKey: "handle" });
-    }
+    if (e.key === "ArrowDown") { e.preventDefault(); liveState.shelfH = curH + 24; patch({ focusKey: "handle" }); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); liveState.shelfH = curH - 24; patch({ focusKey: "handle" }); }
+    else if (e.key === "Enter" || e.key === "0") { e.preventDefault(); liveState.shelfH = null; patch({ focusKey: "handle" }); }
     return;
   }
 
-  // 4. Vault Menu Keyboard
+  // 4. Keyboard Horizontal Sidebar Width Resizer (220–360px)
+  if (el.matches('[data-key="width-resizer"]')) {
+    if (e.key === "ArrowRight") { e.preventDefault(); liveState.sidebarW = Math.min(360, liveState.sidebarW + 16); patch({ focusKey: "width-resizer" }); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); liveState.sidebarW = Math.max(220, liveState.sidebarW - 16); patch({ focusKey: "width-resizer" }); }
+    else if (e.key === "Enter" || e.key === "0") { e.preventDefault(); liveState.sidebarW = 248; patch({ focusKey: "width-resizer" }); }
+    return;
+  }
+
+  // 5. Vault Menu Keyboard Roving
   if (el.closest('[data-key="vault-menu"]')) {
     const items = [...stage.querySelectorAll('[data-key="vault-menu"] [role^="menuitem"]')];
     const idx = items.indexOf(el);
-    if (e.key === "Escape") { e.preventDefault(); liveState.vaultMenuOpen = false; render({ focusKey: "vault-switcher" }); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); items[(idx + 1) % items.length]?.focus(); }
+    if (e.key === "ArrowDown") { e.preventDefault(); items[(idx + 1) % items.length]?.focus(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); items[(idx - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === "Tab") { liveState.vaultMenuOpen = false; patch(); }
     return;
   }
 
-  // 5. Roving Lists (Shelf, Tree, Search Results) + @ui-sdk/core Typeahead
+  // 6. Roving Lists (Shelf, Tree powered by @ui-sdk/core TreeCollection, Results)
   const listEl = el.closest("[data-roving]");
   if (listEl) {
     const kind = listEl.dataset.roving;
@@ -2598,20 +2672,22 @@ stage.addEventListener("keydown", (e) => {
       const clamped = Math.max(0, Math.min(items.length - 1, nextIdx));
       if (kind === "results") {
         liveState.resFocusIdx = clamped;
-        render();
+        patch();
         const fresh = stage.querySelectorAll('[data-roving="results"] [role="option"]')[clamped];
         fresh?.focus();
+        fresh?.scrollIntoView({ block: "nearest" });
         return;
       }
       items.forEach(x => x.setAttribute("tabindex", "-1"));
       items[clamped].setAttribute("tabindex", "0");
       items[clamped].focus();
+      items[clamped].scrollIntoView({ block: "nearest" });
     };
 
     if (e.key === "ArrowDown") { e.preventDefault(); focusItem(idx + 1); }
     else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (kind === "results" && idx === 0) { liveState.searchFocused = true; render({ focusKey: "search" }); }
+      if (kind === "results" && idx === 0) { liveState.searchFocused = true; patch({ focusKey: "search" }); }
       else focusItem(idx - 1);
     }
     else if (e.key === "Home") { e.preventDefault(); focusItem(0); }
@@ -2623,23 +2699,43 @@ stage.addEventListener("keydown", (e) => {
     }
     else if (kind === "tree" && e.key === "ArrowRight") {
       e.preventDefault();
+      const key = el.dataset.key;
+      const tc = liveState._treeCollection;
       if (el.dataset.action === "toggle-dir") {
         const p = el.dataset.path;
-        if (!liveState.expanded.has(p)) { liveState.expanded.add(p); render({ focusKey: `dir:${p}` }); }
-        else if (idx + 1 < items.length) focusItem(idx + 1);
+        if (!liveState.expanded.has(p)) {
+          liveState.expanded.add(p);
+          patch({ focusKey: key });
+        } else if (tc) {
+          const kids = tc.children(key);
+          if (kids.length > 0) {
+            const firstKid = listEl.querySelector(`[data-key="${CSS.escape(kids[0])}"]`);
+            if (firstKid) {
+              items.forEach(x => x.setAttribute("tabindex", "-1"));
+              firstKid.setAttribute("tabindex", "0");
+              firstKid.focus();
+            }
+          }
+          // Empty folder: stay cleanly on the folder (never jump to sibling!)
+        }
       }
     }
     else if (kind === "tree" && e.key === "ArrowLeft") {
       e.preventDefault();
+      const key = el.dataset.key;
+      const tc = liveState._treeCollection;
       if (el.dataset.action === "toggle-dir" && liveState.expanded.has(el.dataset.path)) {
         liveState.expanded.delete(el.dataset.path);
-        render({ focusKey: `dir:${el.dataset.path}` });
-      } else if (el.dataset.parent) {
-        const parentEl = listEl.querySelector(`[data-key="${CSS.escape(el.dataset.parent)}"]`);
-        if (parentEl) {
-          items.forEach(x => x.setAttribute("tabindex", "-1"));
-          parentEl.setAttribute("tabindex", "0");
-          parentEl.focus();
+        patch({ focusKey: key });
+      } else {
+        const parentKey = tc ? tc.parent(key) : (el.dataset.parent || null);
+        if (parentKey) {
+          const parentEl = listEl.querySelector(`[data-key="${CSS.escape(parentKey)}"]`);
+          if (parentEl) {
+            items.forEach(x => x.setAttribute("tabindex", "-1"));
+            parentEl.setAttribute("tabindex", "0");
+            parentEl.focus();
+          }
         }
       }
     }
@@ -2647,19 +2743,14 @@ stage.addEventListener("keydown", (e) => {
       e.preventDefault();
       if (el.dataset.action === "tab-click" && el.dataset.path === liveState.active) {
         liveState.outlineOut = e.key === "ArrowRight";
-        render({ focusKey: `tab:${liveState.active}` });
+        patch({ focusKey: `tab:${liveState.active}` });
       } else if (el.dataset.action === "jump-heading" && e.key === "ArrowLeft") {
-        render({ focusKey: `tab:${liveState.active}` });
+        patch({ focusKey: `tab:${liveState.active}` });
       }
     }
     else if (kind === "shelf" && (e.key === "Delete" || e.key === "Backspace") && el.dataset.action === "tab-click") {
       e.preventDefault();
       el.querySelector(".q-tab-close")?.click();
-    }
-    else if (e.key === "Escape") {
-      e.preventDefault();
-      if (kind === "results") { liveState.query = ""; liveState.activeTag = null; render({ focusKey: "search" }); }
-      else if (liveState.asDrawer && liveState.drawerOpen) { liveState.drawerOpen = false; render({ focusKey: "toggle-left" }); }
     }
     else if (isTypeaheadKey(e)) {
       const labels = items.map(x => labelOf(x));
@@ -2669,7 +2760,7 @@ stage.addEventListener("keydown", (e) => {
   }
 });
 
-// Pointer drag for vertical splitter & right-edge width resizer (single delegated listener!)
+// Pointer drag for vertical splitter & width resizer
 stage.addEventListener("pointerdown", (e) => {
   if (boardMode) return;
   const handle = e.target.closest('[data-key="handle"]');
@@ -2679,14 +2770,15 @@ stage.addEventListener("pointerdown", (e) => {
     const startY = e.clientY;
     const startH = shelf ? shelf.getBoundingClientRect().height : 160;
     handle.classList.add("dragging");
+    shelf?.classList.add("dragging");
     const onMove = (ev) => {
-      liveState.shelfH = clampShelfHeight(startH + (ev.clientY - startY));
-      if (shelf) { shelf.style.height = `${liveState.shelfH}px`; shelf.style.maxHeight = "none"; }
-      handle.setAttribute("aria-valuenow", String(liveState.shelfH));
+      liveState.shelfH = startH + (ev.clientY - startY);
+      clampAndSyncSplitter(stage, liveState);
       updateScrollFades(stage);
     };
     const onUp = () => {
       handle.classList.remove("dragging");
+      shelf?.classList.remove("dragging");
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
@@ -2698,13 +2790,12 @@ stage.addEventListener("pointerdown", (e) => {
   const widthResizer = e.target.closest('[data-key="width-resizer"]');
   if (widthResizer) {
     e.preventDefault();
-    const sb = stage.querySelector('[data-key="sidebar"]');
     const startX = e.clientX;
     const startW = liveState.sidebarW;
     widthResizer.classList.add("dragging");
     const onMove = (ev) => {
       liveState.sidebarW = Math.round(Math.max(220, Math.min(360, startW + (ev.clientX - startX))));
-      if (sb) sb.style.setProperty("--q-sidebar-w", `${liveState.sidebarW}px`);
+      patch();
     };
     const onUp = () => {
       widthResizer.classList.remove("dragging");
@@ -2717,54 +2808,70 @@ stage.addEventListener("pointerdown", (e) => {
 });
 
 stage.addEventListener("dblclick", (e) => {
-  if (e.target.closest('[data-key="handle"]')) { liveState.shelfH = null; render({ focusKey: "handle" }); }
-  else if (e.target.closest('[data-key="width-resizer"]')) { liveState.sidebarW = 248; render(); }
+  if (e.target.closest('[data-key="handle"]')) { liveState.shelfH = null; patch({ focusKey: "handle" }); }
+  else if (e.target.closest('[data-key="width-resizer"]')) { liveState.sidebarW = 248; patch({ focusKey: "width-resizer" }); }
 });
 
-// Global shortcuts (Ctrl+/, Ctrl+N, Escape for drawer/popover)
+// Viewport resize dynamically re-clamps splitter (C3-04!)
+window.addEventListener("resize", () => {
+  if (!boardMode) {
+    clampAndSyncSplitter(stage, liveState);
+    updateScrollFades(stage);
+  }
+});
+
+// Global shortcuts (Ctrl+/, Ctrl+N, Ctrl+O, F6)
 window.addEventListener("keydown", (e) => {
   if (boardMode) return;
   if ((e.ctrlKey || e.metaKey) && e.key === "/") {
     e.preventDefault();
     if (liveState.asDrawer) liveState.drawerOpen = true;
+    liveState.dockedCollapsed = false;
     liveState.searchFocused = true;
-    render({ focusKey: "search" });
-    const inp = stage.querySelector('[data-key="search"]');
-    inp?.select();
+    patch({ focusKey: "search" });
+    stage.querySelector('[data-key="search"]')?.select();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
     e.preventDefault();
     createNewNote(dirName(liveState.active || "") || null);
-  } else if (e.key === "Escape" && liveState.vaultMenuOpen) {
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
     e.preventDefault();
-    liveState.vaultMenuOpen = false;
-    render({ focusKey: "vault-switcher" });
+    liveState.vaultMenuOpen = !liveState.vaultMenuOpen;
+    patch({ focusMenu: liveState.vaultMenuOpen, focusKey: liveState.vaultMenuOpen ? null : "vault-switcher" });
+  } else if (e.key === "F6") {
+    e.preventDefault();
+    const inSidebar = Boolean(document.activeElement?.closest(".q-sidebar"));
+    if (inSidebar) stage.querySelector(".page-body")?.focus();
+    else {
+      const stop = liveState.active ? `tab:${liveState.active}` : "search";
+      patch({ focusKey: stop });
+    }
   }
 });
 
 // Studio bar wiring
 document.getElementById("theme-select").value = currentTheme;
-document.getElementById("theme-select").addEventListener("change", (e) => { currentTheme = e.target.value; render(); });
+document.getElementById("theme-select").addEventListener("change", (e) => { currentTheme = e.target.value; mount(); });
 document.querySelectorAll(".studio-btn[data-preset]").forEach(b => {
   b.addEventListener("click", () => {
     document.querySelectorAll(".studio-btn[data-preset]").forEach(x => x.classList.remove("active"));
     b.classList.add("active");
     currentPreset = b.dataset.preset;
     liveState = createDefaultState(currentPreset);
-    render();
+    mount();
   });
 });
 document.getElementById("toggle-motion").addEventListener("click", (e) => {
   liveState.reducedMotion = !liveState.reducedMotion;
   e.currentTarget.classList.toggle("active", liveState.reducedMotion);
-  render();
+  patch();
 });
 document.getElementById("toggle-board").addEventListener("click", () => {
   boardMode = !boardMode;
   document.body.classList.toggle("board-mode", boardMode);
-  render();
+  mount();
 });
 
-render();
+mount();
 </script>
 </body>
 </html>
