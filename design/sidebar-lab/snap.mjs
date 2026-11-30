@@ -185,7 +185,8 @@ async function main() {
       { name: "dark-search", query: "?shot=1&theme=ink&preset=search", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "dark-search.png") },
       { name: "light-deep", query: "?shot=1&theme=paper&preset=deep", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-deep.png") },
       { name: "narrow-drawer", query: "?shot=1&theme=paper&preset=drawer", width: 640, height: 680, scale: 2, measure: true, out: path.join(outDir, "narrow-drawer.png") },
-      { name: "light-sync-trash", query: "?shot=1&theme=paper&preset=sync", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-sync-trash.png") },
+      { name: "light-tagged", query: "?shot=1&theme=ink&preset=tagged", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-tagged.png") },
+      { name: "light-sync-trash", query: "?shot=1&theme=paper&preset=sync-failed", width: 880, height: 740, scale: 2, measure: true, out: path.join(outDir, "light-sync-trash.png") },
     );
   }
 
