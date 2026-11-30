@@ -1570,6 +1570,35 @@ pub(crate) mod front_matter {
         pub body: String,
     }
 
+    /// Extracts only the raw front-matter text without allocating or scanning the note body.
+    pub fn raw(src: &str) -> Option<String> {
+        let mut lines = src.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
+        let first = lines.next()?;
+        let first = first.strip_prefix('\u{feff}').unwrap_or(first);
+        if first == "---" {
+            let mut out = Vec::new();
+            for l in lines {
+                if l == "---" || l == "..." {
+                    return Some(out.join("\n"));
+                }
+                out.push(l);
+            }
+            return None;
+        }
+        if !bare_key(first) {
+            return None;
+        }
+        let mut head = vec![first];
+        for l in lines {
+            if l.trim().is_empty() {
+                break;
+            }
+            head.push(l);
+        }
+        let n = bare_len(&head)?;
+        Some(head[..n].join("\n"))
+    }
+
     pub fn split(src: &str) -> Option<Split> {
         let mut lines: Vec<&str> = src.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
         if let Some(f) = lines.first_mut() {

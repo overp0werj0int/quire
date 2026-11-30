@@ -32,7 +32,7 @@ pub(super) fn results(v: V, r: &Results) -> El {
         &r.query,
         &s.res_focus,
         &s.tabs,
-        format!("{:?}", v.p),
+        v.p as *const _ as usize,
         &s.settings().panel_font,
     );
     rune::memo("results", version, || list(v, r))
@@ -52,7 +52,7 @@ fn list(v: V, r: &Results) -> El {
     let tag_q = ql.strip_prefix('#').map(|t| t.trim().to_string());
     let section = |key: &str, name: &str, n: usize| section_label(v.p, key, name, n.to_string());
     let vault = v.s.vault.as_ref();
-    let look = (format!("{:?}", v.p), &v.s.settings().panel_font, vault.map(|x| &x.name), &r.query);
+    let look = (v.p as *const _ as usize, &v.s.settings().panel_font, vault.map(|x| &x.name), &r.query);
     let mut last = None;
     for (idx, row) in r.rows().enumerate() {
         let kind = std::mem::discriminant(&row);

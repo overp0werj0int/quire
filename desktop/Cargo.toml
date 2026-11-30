@@ -80,10 +80,9 @@ opt-level = 1
 # Enough for a backtrace with file and line. Full debug info made the link and the binary bigger.
 debug = "line-tables-only"
 
-# Dependencies build at a low level and without debug info, so a debug build fits in a few
-# gigabytes of memory. Debug builds run slower than release builds; measure in release.
+# Dependencies compile once and stay fast for tests, crypto and layout without debug info.
 [profile.dev.package."*"]
-opt-level = 1
+opt-level = 2
 debug = false
 
 # The fast loop (`./dev`, see that script): the crate being edited is unoptimized and keeps
@@ -101,3 +100,4 @@ debug = false
 [profile.release]
 lto = "thin"
 codegen-units = 4
+strip = "symbols"

@@ -430,7 +430,10 @@ pub fn headings(text: &str) -> Vec<Heading> {
     out
 }
 
-fn strip_code(t: &str) -> String {
+fn strip_code(t: &str) -> std::borrow::Cow<'_, str> {
+    if !t.contains('`') {
+        return std::borrow::Cow::Borrowed(t);
+    }
     // Remove fenced blocks, then inline code spans.
     let mut out = String::with_capacity(t.len());
     let mut rest = t;
@@ -448,8 +451,7 @@ fn strip_code(t: &str) -> String {
     let mut res = String::with_capacity(out.len());
     for line in out.split_inclusive('\n') {
         let mut l = line;
-        loop {
-            let Some(a) = l.find('`') else { break };
+        while let Some(a) = l.find('`') {
             let Some(b) = l[a + 1..].find('`') else { break };
             if b == 0 {
                 res.push_str(&l[..a + 1]);
@@ -461,7 +463,7 @@ fn strip_code(t: &str) -> String {
         }
         res.push_str(l);
     }
-    res
+    std::borrow::Cow::Owned(res)
 }
 
 /// Every `#tag` in a note, lowercased and once each.
@@ -736,8 +738,21 @@ pub fn snippet(line: &str, col: usize, len: usize, before: usize, cols: usize, r
     // The match's own words always show.
     let first = starts.iter().rev().find(|&&a| a <= m0).copied().unwrap_or(0);
     let last = ends.iter().find(|&&b| b >= m1).copied().unwrap_or(plain.len());
-    let a = starts.iter().copied().filter(|&a| a <= first && plain[a..m0].chars().count() <= before && wrapped(&show(a, last), cols) <= rows).min().unwrap_or(first);
-    let b = ends.iter().copied().filter(|&b| b >= last && wrapped(&show(a, b), cols) <= rows).max().unwrap_or(last);
+    let a = starts
+        .iter()
+        .copied()
+        .rev()
+        .filter(|&a| a <= first)
+        .take_while(|&a| plain[a..m0].chars().count() <= before && wrapped(&show(a, last), cols) <= rows)
+        .last()
+        .unwrap_or(first);
+    let b = ends
+        .iter()
+        .copied()
+        .filter(|&b| b >= last)
+        .take_while(|&b| wrapped(&show(a, b), cols) <= rows)
+        .last()
+        .unwrap_or(last);
     let lead = if a > 0 { "…".len() } else { 0 };
     (show(a, b), m0 - a + lead..m1 - a + lead)
 }

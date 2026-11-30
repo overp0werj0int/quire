@@ -149,8 +149,8 @@ pub(super) fn board(v: V) -> El {
     let c = &look.c;
     let doc = s.doc();
     let (t, model) = s.board_model();
-    let expanded = s.board_expanded();
-    let folded_cols = s.board_folded_cols();
+    let expanded = s.board_expanded_ref();
+    let folded_cols = s.board_folded_cols_ref();
     let sel = s.board_selected();
     let filters = s.board_filters();
     let ordered_tags = s.board_ordered_tags(&t, &model);

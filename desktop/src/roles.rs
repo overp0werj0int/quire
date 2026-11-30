@@ -166,6 +166,24 @@ impl Roles {
     }
 
     pub fn new(p: &Pal) -> Roles {
+        thread_local! {
+            static CACHE: std::cell::RefCell<Vec<(Pal, Roles)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            if let Some((_, r)) = cache.iter().find(|(k, _)| k == p) {
+                return *r;
+            }
+            let r = Self::compute_new(p);
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push((*p, r));
+            r
+        })
+    }
+
+    fn compute_new(p: &Pal) -> Roles {
         let (fg, bg, accent, dark, n) = (p.ink, p.bg, p.acc, p.dark, p.named);
         let ld = |light: f32, dark_v: f32| if dark { dark_v } else { light };
         let flat = |c: Color, a: f32| mix(bg, c, a);
@@ -222,6 +240,24 @@ impl Roles {
     /// moves toward black or white. The panels have no fainter level: ghost is faint, so the
     /// title bar's "/" reads at 4.5:1 too.
     pub fn panel(p: &Pal) -> Roles {
+        thread_local! {
+            static CACHE: std::cell::RefCell<Vec<(Pal, Roles)>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            if let Some((_, r)) = cache.iter().find(|(k, _)| k == p) {
+                return *r;
+            }
+            let r = Self::compute_panel(p);
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push((*p, r));
+            r
+        })
+    }
+
+    fn compute_panel(p: &Pal) -> Roles {
         let mut r = Roles::new(p);
         // The sidebar's four surface steps (shelf, panel, hover, selected) stay clearly apart in
         // every theme so only the active tab or filled result reads as filled (SB-02, SB-03).

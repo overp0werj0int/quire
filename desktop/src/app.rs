@@ -335,6 +335,17 @@ pub struct App {
     pub trash_entries: Vec<crate::vault::TrashEntry>,
     /// Conflict copy path whose inline diff view is currently expanded under `conflict-banner`.
     pub conflict_diff: Option<String>,
+    /// Per-vault conflict lookup and inline diff cache so `ui/editor.rs` never scans every vault
+    /// key or runs O(N*M) LCS diff on every frame.
+    conflict_cache: std::cell::RefCell<ConflictCache>,
+}
+
+#[derive(Default)]
+struct ConflictCache {
+    copies_key: Option<(u64, u64, String)>,
+    copies: std::rc::Rc<Vec<(String, String)>>,
+    diff_key: Option<(u64, usize, u64, usize)>,
+    diff: std::rc::Rc<Vec<md::DiffLine>>,
 }
 
 /// Recording state for one action row in Settings → Shortcuts.
@@ -344,11 +355,32 @@ pub struct KeyEdit {
     pub error: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct SourcePrepareKey {
+    text: TextKey,
+    vw_bits: u32,
+    size: u32,
+    font: String,
+    wide: bool,
+    left_vis: bool,
+    right_vis: bool,
+    dark: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PalettePrepareKey {
+    dark: bool,
+    keymap_rev: u64,
+    note_mode: bool,
+    has_active: bool,
+    panel_font: String,
+}
+
 /// Inputs that determine whether Source and Command Palette text layouts are already pre-warmed.
 #[derive(Clone, PartialEq, Eq)]
 struct PrepareKey {
-    source: Option<(TextKey, u32, u32, String, bool, bool, bool, bool)>,
-    palette: (bool, u64, bool, bool, String),
+    source: Option<SourcePrepareKey>,
+    palette: PalettePrepareKey,
 }
 
 /// A locked note while it is open.
@@ -531,6 +563,7 @@ pub fn init() -> App {
         nav_jumping: false,
         trash_entries: Vec::new(),
         conflict_diff: None,
+        conflict_cache: Default::default(),
     };
     crate::theme::reload_omarchy();
     // The remote folder used to be one value for every notes folder. Each folder has its own now.
@@ -873,9 +906,9 @@ impl App {
         }
         self.poll_prepare(t, tx);
         changed |= self.search_due(t, tx);
-        let focused_now = tx.focused().map(str::to_string);
-        if focused_now != self.last_focused {
-            self.last_focused = focused_now;
+        let focused_now = tx.focused();
+        if focused_now != self.last_focused.as_deref() {
+            self.last_focused = focused_now.map(str::to_string);
             let res = self.last_focused.as_deref().filter(|k| k.starts_with("res-")).map(str::to_string);
             if res != self.res_focus {
                 self.res_focus = res;
@@ -885,14 +918,57 @@ impl App {
         if self.theme_changed.as_ref().is_some_and(|f| f.swap(false, std::sync::atomic::Ordering::SeqCst)) {
             changed |= crate::theme::reload_omarchy();
         }
-        if let Ok(mut e) = self.writer.errors.lock() {
-            if let Some(m) = e.pop() {
-                self.notice = Some(m);
-                e.clear();
-                changed = true;
-            }
+        if let Ok(mut e) = self.writer.errors.lock()
+            && let Some(m) = e.pop()
+        {
+            self.notice = Some(m);
+            e.clear();
+            changed = true;
         }
         changed
+    }
+
+    /// Cached sync conflict copies for `active`, invalidated only when the vault's write counter
+    /// or active note changes.
+    pub fn conflict_copies_for(&self, active: &str) -> std::rc::Rc<Vec<(String, String)>> {
+        let Some(v) = &self.vault else { return std::rc::Rc::new(Vec::new()) };
+        let (id, writes) = (v.id(), v.writes());
+        let mut cache = self.conflict_cache.borrow_mut();
+        if let Some((cid, cw, cpath)) = &cache.copies_key
+            && *cid == id
+            && *cw == writes
+            && cpath == active
+        {
+            return cache.copies.clone();
+        }
+        let copies: Vec<(String, String)> = v
+            .files()
+            .keys()
+            .filter_map(|path| md::conflict_origin(path).filter(|(orig, _)| orig == active).map(|(_, dev)| (path.clone(), dev)))
+            .collect();
+        let rc = std::rc::Rc::new(copies);
+        cache.copies_key = Some((id, writes, active.to_string()));
+        cache.copies = rc.clone();
+        rc
+    }
+
+    /// Cached line-by-line diff between original and conflict copy text.
+    pub fn conflict_line_diff(&self, orig: &str, conf: &str) -> std::rc::Rc<Vec<md::DiffLine>> {
+        use std::hash::{Hash, Hasher};
+        let hash = |s: &str| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            s.hash(&mut h);
+            h.finish()
+        };
+        let key = (hash(orig), orig.len(), hash(conf), conf.len());
+        let mut cache = self.conflict_cache.borrow_mut();
+        if cache.diff_key == Some(key) {
+            return cache.diff.clone();
+        }
+        let rc = std::rc::Rc::new(md::line_diff(orig, conf));
+        cache.diff_key = Some(key);
+        cache.diff = rc.clone();
+        rc
     }
 
     /// Schedules idle text pre-warming (`Tx::prepare_text(ui::prepare_cold)`) 250 ms after opening
@@ -903,20 +979,41 @@ impl App {
             return;
         }
         let vw = self.view_w.get();
+        let vw_bits = vw.to_bits();
         let dark = self.dark_mode(self.sys_dark.get());
         let set = self.settings();
         let left_vis = self.persist.left_open && !self.focus && vw >= SIDEBAR_DOCK_W;
         let right_vis = self.persist.right_open && !self.focus && self.active.is_some() && vw >= OUTLINE_DOCK_W;
-        let source = (matches!(self.mode, Mode::Preview | Mode::Map | Mode::Board) && self.active.is_some() && self.active_text().len() <= 2_000_000).then(|| {
-            (self.active_text_key().to_owned(), vw.to_bits(), set.size, set.font.clone(), self.wide(), left_vis, right_vis, dark)
+        let wide = self.wide();
+        let note_mode = self.note_mode();
+        let has_active = self.active.is_some();
+        let want_source = matches!(self.mode, Mode::Preview | Mode::Map | Mode::Board) && has_active && self.active_text().len() <= 2_000_000;
+        let palette_same = self.prepared_key.as_ref().is_some_and(|p| {
+            p.palette.dark == dark
+                && p.palette.keymap_rev == self.keymap.rev
+                && p.palette.note_mode == note_mode
+                && p.palette.has_active == has_active
+                && p.palette.panel_font == set.panel_font
         });
-        let palette = (dark, self.keymap.rev, self.note_mode(), self.active.is_some(), set.panel_font.clone());
-        let cur = PrepareKey { source, palette };
-        if self.prepared_key.as_ref() == Some(&cur)
-            || (cur.source.is_none() && self.prepared_key.as_ref().is_some_and(|p| p.palette == cur.palette))
-        {
-            self.prepare_due = None;
-            return;
+        if palette_same {
+            if !want_source {
+                self.prepare_due = None;
+                return;
+            }
+            let text_key = self.active_text_key();
+            if self.prepared_key.as_ref().and_then(|p| p.source.as_ref()).is_some_and(|s| {
+                s.text.matches(text_key)
+                    && s.vw_bits == vw_bits
+                    && s.size == set.size
+                    && s.font == set.font
+                    && s.wide == wide
+                    && s.left_vis == left_vis
+                    && s.right_vis == right_vis
+                    && s.dark == dark
+            }) {
+                self.prepare_due = None;
+                return;
+            }
         }
         if self.mode == Mode::Map && (self.map.glide.is_some() || self.map.relayout.is_some()) {
             return;
@@ -927,8 +1024,25 @@ impl App {
                 tx.wake_after(Duration::from_millis(250));
             }
             Some(due) if t >= due => {
+                let source = want_source.then(|| SourcePrepareKey {
+                    text: self.active_text_key().to_owned(),
+                    vw_bits,
+                    size: set.size,
+                    font: set.font.clone(),
+                    wide,
+                    left_vis,
+                    right_vis,
+                    dark,
+                });
+                let palette = PalettePrepareKey {
+                    dark,
+                    keymap_rev: self.keymap.rev,
+                    note_mode,
+                    has_active,
+                    panel_font: set.panel_font.clone(),
+                };
                 self.prepare_due = None;
-                self.prepared_key = Some(cur);
+                self.prepared_key = Some(PrepareKey { source, palette });
                 tx.prepare_text(crate::ui::prepare_cold, None);
             }
             Some(due) => {
@@ -1022,16 +1136,24 @@ impl App {
             self.last_caret = None;
             return false;
         }
-        let Some(a) = self.active.clone() else {
+        let Some(a) = self.active.as_deref() else {
             self.last_caret = None;
             return false;
         };
-        let Some(e) = self.edits.get(&a) else { return false };
-        let cur = (a.clone(), e.anchor, e.focus, e.text.len());
-        let same_doc = self.last_caret.as_ref().is_some_and(|l| l.0 == cur.0 && l.3 == cur.3);
-        let moved = same_doc && self.last_caret.as_ref().is_some_and(|l| (l.1, l.2) != (cur.1, cur.2));
-        let clicked = (moved || (same_doc && accessed)) && !key_moved && cur.1 == cur.2 && e.focused && tx.mods().cmd;
-        self.last_caret = Some(cur);
+        let Some(e) = self.edits.get(a) else { return false };
+        let (anchor, focus, len, focused) = (e.anchor, e.focus, e.text.len(), e.focused);
+        let same_doc = self.last_caret.as_ref().is_some_and(|l| l.0 == a && l.3 == len);
+        let moved = same_doc && self.last_caret.as_ref().is_some_and(|l| (l.1, l.2) != (anchor, focus));
+        let clicked = (moved || (same_doc && accessed)) && !key_moved && anchor == focus && focused && tx.mods().cmd;
+        if let Some(l) = &mut self.last_caret
+            && l.0 == a
+        {
+            l.1 = anchor;
+            l.2 = focus;
+            l.3 = len;
+        } else {
+            self.last_caret = Some((a.to_string(), anchor, focus, len));
+        }
         if clicked {
             crate::ui::follow_link_at_caret(self, tx);
             return true;
@@ -1063,17 +1185,14 @@ impl App {
             return had;
         }
         let port = port.unwrap_or(3917);
-        let cfg = crate::mcp::HttpCfg {
-            root: self.vault.as_ref().map(|v| v.path.clone()).unwrap_or_default(),
-            mcp: m.clone(),
-            update_links: self.persist.settings.update_links,
-        };
+        let root_ref = self.vault.as_ref().map(|v| v.path.as_path()).unwrap_or(std::path::Path::new(""));
+        let update_links = self.persist.settings.update_links;
         if let Some(srv) = &self.mcp_http {
             if srv.port == port {
-                if let Ok(mut c) = srv.cfg.lock() {
-                    if *c != cfg {
-                        *c = cfg;
-                    }
+                if let Ok(mut c) = srv.cfg.lock()
+                    && (c.root.as_path() != root_ref || c.mcp != *m || c.update_links != update_links)
+                {
+                    *c = crate::mcp::HttpCfg { root: root_ref.to_path_buf(), mcp: m.clone(), update_links };
                 }
                 let calls = srv.activity.calls.load(std::sync::atomic::Ordering::SeqCst);
                 if calls != self.mcp_seen_calls {
@@ -1089,6 +1208,11 @@ impl App {
             }
             self.mcp_http = None;
         }
+        let cfg = crate::mcp::HttpCfg {
+            root: root_ref.to_path_buf(),
+            mcp: m.clone(),
+            update_links,
+        };
         if self.mcp_http_error.is_some() && self.mcp_http_failed_port == Some(port) {
             return false;
         }

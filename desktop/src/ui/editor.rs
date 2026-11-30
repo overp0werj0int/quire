@@ -233,12 +233,7 @@ fn conflict_banner(v: V) -> Option<El> {
             ));
         (msg, buttons)
     } else {
-        let copies: Vec<(String, String)> = v
-            .s
-            .files()
-            .keys()
-            .filter_map(|path| md::conflict_origin(path).filter(|(orig, _)| orig == active).map(|(_, dev)| (path.clone(), dev)))
-            .collect();
+        let copies = v.s.conflict_copies_for(active);
         if copies.is_empty() {
             return None;
         }
@@ -336,7 +331,7 @@ fn conflict_diff_view(v: V) -> Option<El> {
 
     let orig_text = v.s.note_text(&orig).unwrap_or("");
     let conf_text = v.s.note_text(active).unwrap_or("");
-    let diff = md::line_diff(orig_text, conf_text);
+    let diff = v.s.conflict_line_diff(orig_text, conf_text);
     let added = diff.iter().filter(|l| l.kind == md::DiffKind::Added).count();
     let removed = diff.iter().filter(|l| l.kind == md::DiffKind::Removed).count();
 

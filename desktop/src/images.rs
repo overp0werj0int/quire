@@ -37,6 +37,7 @@ pub enum Remote {
 pub struct Images {
     pub cache: Option<Arc<rune::ImageCache>>,
     remote: Arc<Mutex<HashMap<String, Remote>>>,
+    remote_any: std::sync::atomic::AtomicBool,
     waker: Option<rune::Waker>,
     /// The image files in the open notes folder, for `![[name]]` embeds. Made on first use.
     index: std::cell::RefCell<Option<Vec<String>>>,
@@ -70,8 +71,13 @@ impl Images {
 
     /// True when an image loaded since the last call, so the view runs again with its size.
     pub fn poll(&self) -> bool {
-        let n = self.files.borrow().values().filter(|i| i.is_ready()).count()
-            + self.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().filter(|r| !matches!(r, Remote::Loading)).count();
+        let local = self.files.borrow().values().filter(|i| i.is_ready()).count();
+        let remote = if self.remote_any.load(std::sync::atomic::Ordering::Relaxed) {
+            self.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().filter(|r| !matches!(r, Remote::Loading)).count()
+        } else {
+            0
+        };
+        let n = local + remote;
         let changed = n != self.done.get();
         self.done.set(n);
         if changed {
@@ -93,6 +99,10 @@ impl Images {
             return r.clone();
         }
         let Some(cache) = self.cache.clone() else { return Remote::Failed("No image cache.".into()) };
+        if map.len() >= 128 {
+            map.retain(|_, v| matches!(v, Remote::Loading));
+        }
+        self.remote_any.store(true, std::sync::atomic::Ordering::Relaxed);
         map.insert(url.to_string(), Remote::Loading);
         let (slot, waker, url2) = (self.remote.clone(), self.waker.clone(), url.to_string());
         let _ = std::thread::Builder::new().name("quire-image".into()).spawn(move || {

@@ -250,13 +250,17 @@ fn manifest_key(keys: &Option<crypto::Keys>) -> &'static str {
     if keys.is_some() { ".quire/manifest.bin" } else { ".quire/manifest.json" }
 }
 
-fn read_manifest(store: &dyn Store, keys: &Option<crypto::Keys>) -> Result<Manifest, String> {
-    let Some(bytes) = store.get(manifest_key(keys))? else { return Ok(Manifest { version: 1, ..Default::default() }) };
+fn decode_manifest(bytes: Vec<u8>, keys: &Option<crypto::Keys>) -> Result<Manifest, String> {
     let plain = match keys {
         Some(k) => crypto::open(k, &bytes)?,
         None => bytes,
     };
     serde_json::from_slice(&plain).map_err(|_| "The remote manifest could not be read.".to_string())
+}
+
+fn read_manifest(store: &dyn Store, keys: &Option<crypto::Keys>) -> Result<Manifest, String> {
+    let Some(bytes) = store.get(manifest_key(keys))? else { return Ok(Manifest { version: 1, ..Default::default() }) };
+    decode_manifest(bytes, keys)
 }
 
 fn write_manifest(store: &dyn Store, keys: &Option<crypto::Keys>, m: &Manifest) -> Result<(), String> {
@@ -277,7 +281,7 @@ pub fn test(r: &Remote, local_notes: usize, synced_before: bool) -> Result<Strin
     let keys = open_format(store.as_ref(), r, false)?;
     let place = store.place();
     let files = match store.get(manifest_key(&keys))? {
-        Some(_) => read_manifest(store.as_ref(), &keys)?.files,
+        Some(bytes) => decode_manifest(bytes, &keys)?.files,
         None => BTreeMap::new(),
     };
     let notes = files.keys().filter(|p| !md::is_image(p)).count();

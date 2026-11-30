@@ -158,6 +158,9 @@ pub struct BoardState {
     /// Last applied temporary in-card Find scroll `(card_id, match_k, query)` so stepping matches
     /// scrolls once without fighting manual wheel scrolling inside a matched card.
     pub find_card_scrolled: RefCell<Option<(NodeId, usize, String)>>,
+    /// Cached `Board` projection paired with the `Rc<map::Tree>` it was built from (`Rc::ptr_eq`
+    /// stays immune to pointer reuse because the old tree is held until replaced).
+    pub(crate) board_cache: RefCell<Option<(Rc<map::Tree>, Rc<Board>)>>,
 }
 
 impl Default for BoardState {
@@ -191,6 +194,7 @@ impl Default for BoardState {
             tag_drag: None,
             swimlanes: HashSet::new(),
             find_card_scrolled: RefCell::new(None),
+            board_cache: RefCell::new(None),
         }
     }
 }
@@ -201,7 +205,7 @@ impl App {
         if self.screen != crate::app::Screen::Vault || self.active.is_none() || self.active_locked() {
             return false;
         }
-        board::is_kanban(&self.doc())
+        board::is_kanban_text(self.active_text())
     }
 
     /// True when Board mode shows an open, unlocked kanban note.
@@ -209,21 +213,23 @@ impl App {
         self.mode == Mode::Board && self.active_is_kanban()
     }
 
-    /// Expanded parent card `NodeId`s for the active note (default empty = all folded).
-    pub fn board_expanded(&self) -> HashSet<NodeId> {
+    /// Borrowed expanded parent card `NodeId`s for the active note (zero allocation on view frames).
+    pub fn board_expanded_ref(&self) -> &HashSet<NodeId> {
+        static EMPTY: std::sync::OnceLock<HashSet<NodeId>> = std::sync::OnceLock::new();
         self.active
             .as_deref()
             .and_then(|rel| self.board.expanded.get(rel))
-            .cloned()
-            .unwrap_or_default()
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
+
+    /// Expanded parent card `NodeId`s for the active note (default empty = all folded).
+    pub fn board_expanded(&self) -> HashSet<NodeId> {
+        self.board_expanded_ref().clone()
     }
 
     /// True when parent card `id` is currently unfolded on the active note's board.
     pub fn board_is_expanded(&self, id: NodeId) -> bool {
-        self.active
-            .as_deref()
-            .and_then(|rel| self.board.expanded.get(rel))
-            .is_some_and(|set| set.contains(&id))
+        self.board_expanded_ref().contains(&id)
     }
 
     /// True when the active board's H1 preamble Markdown is unfolded (default folded).
@@ -233,21 +239,23 @@ impl App {
             .is_some_and(|rel| self.board.header_expanded.contains(rel))
     }
 
-    /// Folded column heading `NodeId`s docked at the bottom-left corner for the active note.
-    pub fn board_folded_cols(&self) -> HashSet<NodeId> {
+    /// Borrowed folded column heading `NodeId`s for the active note (zero allocation on view frames).
+    pub fn board_folded_cols_ref(&self) -> &HashSet<NodeId> {
+        static EMPTY: std::sync::OnceLock<HashSet<NodeId>> = std::sync::OnceLock::new();
         self.active
             .as_deref()
             .and_then(|rel| self.board.folded_cols.get(rel))
-            .cloned()
-            .unwrap_or_default()
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
+
+    /// Folded column heading `NodeId`s docked at the bottom-left corner for the active note.
+    pub fn board_folded_cols(&self) -> HashSet<NodeId> {
+        self.board_folded_cols_ref().clone()
     }
 
     /// True when column heading `id` is currently folded to the bottom-left dock.
     pub fn board_is_col_folded(&self, id: NodeId) -> bool {
-        self.active
-            .as_deref()
-            .and_then(|rel| self.board.folded_cols.get(rel))
-            .is_some_and(|set| set.contains(&id))
+        self.board_folded_cols_ref().contains(&id)
     }
 
     /// Toggles folding column `id` into or out of the bottom-left folded-column dock.
@@ -711,10 +719,16 @@ impl App {
         tx.live_only();
     }
 
-    /// Builds the current task-only board projection from `map::Tree`.
-    pub fn board_model(&self) -> (Rc<map::Tree>, Board) {
+    /// Returns the cached task-only board projection for the current `map::Tree`.
+    pub fn board_model(&self) -> (Rc<map::Tree>, Rc<Board>) {
         let t = self.map_tree();
-        let b = board::build(&t);
+        if let Some((cached_t, cached_b)) = self.board.board_cache.borrow().as_ref()
+            && Rc::ptr_eq(cached_t, &t)
+        {
+            return (t, cached_b.clone());
+        }
+        let b = Rc::new(board::build(&t));
+        *self.board.board_cache.borrow_mut() = Some((t.clone(), b.clone()));
         (t, b)
     }
 

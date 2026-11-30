@@ -3,7 +3,7 @@
 //! thread.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -28,7 +28,7 @@ impl Drop for Watcher {
 }
 
 /// The time and size of each note under `root`, or of only the notes `only` names.
-fn snapshot(root: &PathBuf, only: Option<&[String]>) -> BTreeMap<String, (SystemTime, u64)> {
+fn snapshot(root: &Path, only: Option<&[String]>) -> BTreeMap<String, (SystemTime, u64)> {
     let mut out = BTreeMap::new();
     if let Some(only) = only {
         for rel in only {
@@ -38,7 +38,7 @@ fn snapshot(root: &PathBuf, only: Option<&[String]>) -> BTreeMap<String, (System
         }
         return out;
     }
-    let mut stack = vec![(root.clone(), String::new())];
+    let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
@@ -50,7 +50,7 @@ fn snapshot(root: &PathBuf, only: Option<&[String]>) -> BTreeMap<String, (System
             let Ok(m) = e.metadata() else { continue };
             if m.is_dir() {
                 stack.push((e.path(), child));
-            } else if name.to_lowercase().ends_with(".md") {
+            } else if name.len() >= 3 && name.as_bytes()[name.len() - 3..].eq_ignore_ascii_case(b".md") {
                 out.insert(child, (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
             }
         }
@@ -105,10 +105,13 @@ pub fn start(root: PathBuf, only: Option<Vec<String>>, waker: Option<rune::Waker
     Watcher { inbox, stop }
 }
 
-/// Watches the Omarchy theme for switches. The flag turns on, and the app wakes, when the
-/// theme's files change.
+/// Watches the Omarchy theme for switches when Omarchy is present on this desktop. The flag
+/// turns on, and the app wakes, when the theme's files change.
 pub fn watch_theme(waker: rune::Waker) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
+    if crate::theme::omarchy_dir().is_none() {
+        return flag;
+    }
     let f2 = flag.clone();
     let _ = std::thread::Builder::new().name("quire-theme".into()).spawn(move || {
         let stamp = || {

@@ -64,9 +64,81 @@ fn arg<'a>(a: &'a Value, k: &str) -> &'a str {
     a.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+fn read_single_note(ctx: &Ctx, raw_path: &str) -> Result<(String, String), Value> {
+    let p = clean_path(raw_path).map_err(fail)?;
+    if !visible(&ctx.mcp, &p) {
+        return Err(fail(format!("No note at {p}")));
+    }
+    let full = ctx.root.join(&p);
+    let Ok(meta) = std::fs::metadata(&full) else {
+        return Err(fail(format!("No note at {p}")));
+    };
+    if !meta.is_file() {
+        return Err(fail(format!("No note at {p}")));
+    }
+    let text = std::fs::read_to_string(&full).map_err(|e| fail(format!("Cannot read {p}: {e}")))?;
+    Ok((p, text.replace("\r\n", "\n")))
+}
+
 fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
     if !MCP_TOOLS.iter().any(|t| t.0 == name) || !ctx.mcp.allows(name) {
         return fail(format!("The tool {name} is turned off in Quire's settings."));
+    }
+    // Single-note tools read or write only the target path without scanning the entire vault.
+    match name {
+        "read_note" => {
+            return match read_single_note(ctx, arg(a, "path")) {
+                Ok((_, content)) => {
+                    if crate::lock::is_locked(&content) {
+                        return fail("Note is password-locked and cannot be read or modified via MCP");
+                    }
+                    text(content)
+                }
+                Err(e) => e,
+            };
+        }
+        "create_note" => {
+            let p = match clean_path(arg(a, "path")) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            if !visible(&ctx.mcp, &p) {
+                return fail(format!("Cannot create a note in a hidden folder: {p}"));
+            }
+            if ctx.root.join(&p).exists() {
+                return fail(format!("A note already exists at {p}"));
+            }
+            return write_file(&ctx.root, &p, arg(a, "content")).map_or_else(|e| fail(e.to_string()), |_| text(format!("Created {p}")));
+        }
+        "update_note" => {
+            return match read_single_note(ctx, arg(a, "path")) {
+                Ok((p, old)) => {
+                    if crate::lock::is_locked(&old) {
+                        return fail("Note is password-locked and cannot be read or modified via MCP");
+                    }
+                    let content = arg(a, "content");
+                    let new = if arg(a, "mode") == "append" {
+                        if old.is_empty() || old.ends_with('\n') { format!("{old}{content}") } else { format!("{old}\n{content}") }
+                    } else {
+                        content.to_string()
+                    };
+                    write_file(&ctx.root, &p, &new).map_or_else(|e| fail(e.to_string()), |_| text(format!("Updated {p}")))
+                }
+                Err(e) => e,
+            };
+        }
+        "delete_note" => {
+            return match read_single_note(ctx, arg(a, "path")) {
+                Ok((p, content)) => {
+                    if crate::lock::is_locked(&content) {
+                        return fail("Note is password-locked and cannot be deleted via MCP");
+                    }
+                    crate::vault::trash_file(&ctx.root, &p).map_or_else(|e| fail(e.to_string()), |_| text(format!("Moved {p} to the folder's .trash")))
+                }
+                Err(e) => e,
+            };
+        }
+        _ => {}
     }
     let vault = match crate::vault::load(&ctx.root) {
         Ok(v) => v,
@@ -83,15 +155,6 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             let list: Vec<&String> = files.keys().filter(|p| f.is_empty() || md::dir(p) == f || md::dir(p).starts_with(&format!("{f}/"))).collect();
             text(serde_json::to_string_pretty(&json!({ "notes": list, "folders": vault.folders.iter().filter(|d| visible(&ctx.mcp, &format!("{d}/x.md"))).collect::<Vec<_>>() })).unwrap_or_default())
         }
-        "read_note" => match get(arg(a, "path")) {
-            Ok(p) => {
-                if crate::lock::is_locked(&files[&p]) {
-                    return fail("Note is password-locked and cannot be read or modified via MCP");
-                }
-                text(files[&p].clone())
-            }
-            Err(e) => e,
-        },
         "search_notes" => {
             let q = arg(a, "query").trim();
             if q.is_empty() {
@@ -111,35 +174,6 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             Ok(p) => {
                 let b: Vec<String> = md::backlinks(&files, &p).into_iter().map(|(p, n)| format!("{p} ({n})")).collect();
                 text(if b.is_empty() { "No notes link here.".into() } else { b.join("\n") })
-            }
-            Err(e) => e,
-        },
-        "create_note" => {
-            let p = match clean_path(arg(a, "path")) {
-                Ok(p) => p,
-                Err(e) => return fail(e),
-            };
-            if !visible(&ctx.mcp, &p) {
-                return fail(format!("Cannot create a note in a hidden folder: {p}"));
-            }
-            if ctx.root.join(&p).exists() {
-                return fail(format!("A note already exists at {p}"));
-            }
-            write_file(&ctx.root, &p, arg(a, "content")).map_or_else(|e| fail(e.to_string()), |_| text(format!("Created {p}")))
-        }
-        "update_note" => match get(arg(a, "path")) {
-            Ok(p) => {
-                if crate::lock::is_locked(&files[&p]) {
-                    return fail("Note is password-locked and cannot be read or modified via MCP");
-                }
-                let content = arg(a, "content");
-                let new = if arg(a, "mode") == "append" {
-                    let old = &files[&p];
-                    if old.is_empty() || old.ends_with('\n') { format!("{old}{content}") } else { format!("{old}\n{content}") }
-                } else {
-                    content.to_string()
-                };
-                write_file(&ctx.root, &p, &new).map_or_else(|e| fail(e.to_string()), |_| text(format!("Updated {p}")))
             }
             Err(e) => e,
         },
@@ -178,15 +212,6 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                     }
                 }
                 text(format!("Renamed {p} to {np}. Updated links in {changed} notes."))
-            }
-            Err(e) => e,
-        },
-        "delete_note" => match get(arg(a, "path")) {
-            Ok(p) => {
-                if crate::lock::is_locked(&files[&p]) {
-                    return fail("Note is password-locked and cannot be deleted via MCP");
-                }
-                crate::vault::trash_file(&ctx.root, &p).map_or_else(|e| fail(e.to_string()), |_| text(format!("Moved {p} to the folder's .trash")))
             }
             Err(e) => e,
         },
@@ -313,6 +338,8 @@ pub struct HttpServer {
 impl Drop for HttpServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Unblock the listener's blocking `accept()` immediately.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
 }
 
@@ -320,7 +347,6 @@ impl Drop for HttpServer {
 pub fn serve_http(port: u16, cfg: HttpCfg, waker: Option<rune::Waker>) -> std::io::Result<HttpServer> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let port = listener.local_addr()?.port();
-    listener.set_nonblocking(true)?;
     let cfg = Arc::new(Mutex::new(cfg));
     let activity = Arc::new(Activity::default());
     if let Ok(mut g) = activity.waker.lock() {
@@ -332,6 +358,9 @@ pub fn serve_http(port: u16, cfg: HttpCfg, waker: Option<rune::Waker>) -> std::i
         while !s2.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    if s2.load(Ordering::SeqCst) {
+                        break;
+                    }
                     let c = c2.lock().map(|g| g.clone()).ok();
                     let a = a2.clone();
                     if let Some(c) = c {
@@ -340,8 +369,8 @@ pub fn serve_http(port: u16, cfg: HttpCfg, waker: Option<rune::Waker>) -> std::i
                         });
                     }
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(150)),
-                Err(_) => std::thread::sleep(Duration::from_millis(150)),
+                Err(_) if s2.load(Ordering::SeqCst) => break,
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }
     })?;

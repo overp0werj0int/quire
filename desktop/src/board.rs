@@ -9,16 +9,25 @@ use std::collections::{HashMap, HashSet};
 use crate::blocks::{Doc, Kind, Task};
 use crate::map::{self, Add, NodeId, NodeKind, ROOT, Refused, Tree};
 
+fn is_kanban_entry(key: &str, value: &str) -> bool {
+    key.eq_ignore_ascii_case("kanban-plugin")
+        && !matches!(value.trim().to_ascii_lowercase().as_str(), "false" | "no" | "off")
+}
+
 /// True when `doc` declares `kanban-plugin` in its front matter (and does not explicitly disable
 /// it with `false`, `no`, or `off`).
 pub fn is_kanban(doc: &Doc) -> bool {
     doc.blocks.iter().any(|bl| match &bl.kind {
-        Kind::FrontMatter { fields, .. } => fields.iter().any(|f| {
-            f.key.eq_ignore_ascii_case("kanban-plugin")
-                && !matches!(f.value.trim().to_ascii_lowercase().as_str(), "false" | "no" | "off")
-        }),
+        Kind::FrontMatter { fields, .. } => fields.iter().any(|f| is_kanban_entry(&f.key, &f.value)),
         _ => false,
     })
+}
+
+/// Fast front-matter check directly on raw Markdown source (avoids parsing the entire note with
+/// `pulldown-cmark` on every Source keystroke).
+pub fn is_kanban_text(src: &str) -> bool {
+    let Some(raw) = crate::blocks::front_matter::raw(src) else { return false };
+    crate::blocks::front_matter::parse(&raw).iter().any(|f| is_kanban_entry(&f.key, &f.value))
 }
 
 /// True when tree node `i` is a task list item (`- [ ]` or `- [x]`).

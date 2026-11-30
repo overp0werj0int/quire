@@ -56,25 +56,27 @@ type Spans = Rc<[(Range<usize>, Style)]>;
 
 thread_local! {
     static LEXER: RefCell<Highlighter> = RefCell::new(Highlighter::new());
-    static CACHE: RefCell<HashMap<(String, String), Spans>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<(usize, HashMap<&'static str, HashMap<String, Spans>>)> = RefCell::new((0, HashMap::new()));
 }
 
 /// The styled ranges of `code` in fence language `name`, or none when no lexer knows it
 /// (PAGE-53): such code is plain text in the text colour.
 pub fn highlight(name: &str, code: &str) -> Spans {
     let Some(l) = lang(name) else { return Rc::from(Vec::new()) };
-    let key = (l.name().to_string(), code.to_string());
-    if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+    let lname = l.name();
+    if let Some(hit) = CACHE.with(|c| c.borrow().1.get(lname).and_then(|m| m.get(code)).cloned()) {
         return hit;
     }
     let out: Spans = LEXER.with(|h| h.borrow_mut().highlight(l, code)).into_iter().filter(|(_, t)| *t != Token::NONE).map(|(r, t)| (r, style(t.name()))).collect();
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         // Notes come and go; a bounded cache is enough to keep redraws free.
-        if c.len() > 512 {
-            c.clear();
+        if c.0 > 512 {
+            c.1.clear();
+            c.0 = 0;
         }
-        c.insert(key, out.clone());
+        c.1.entry(lname).or_default().insert(code.to_string(), out.clone());
+        c.0 += 1;
     });
     out
 }

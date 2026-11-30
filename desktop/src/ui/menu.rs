@@ -612,9 +612,8 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
 
 /// A board card's menu (BRD-028): View & Edit, Copy, Move to <Column>, and Delete.
 fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
-    let t = v.s.map_tree();
+    let (t, model) = v.s.board_model();
     let Some(i) = t.find(id) else { return Vec::new() };
-    let model = crate::board::build(&t);
     let Some(card) = model.card(i) else { return Vec::new() };
     let cur_col = model.find_card_column(i);
     let key_of = |act: &str| Some(v.s.keymap.label(act)).filter(|k| !k.is_empty());
@@ -708,10 +707,9 @@ fn picker_head(title: &str, p: &crate::theme::Pal) -> (Option<El>, f32) {
 fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
     let c = crate::roles::Roles::new(p);
-    let t = v.s.map_tree();
+    let (t, model) = v.s.board_model();
     let mut entries = Vec::new();
     if let Some(i) = t.find(id) {
-        let model = crate::board::build(&t);
         if model.card(i).is_some() {
             let cur_col = model.find_card_column(i);
             let mut slot_num = 1usize;

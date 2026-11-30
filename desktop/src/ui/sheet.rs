@@ -183,8 +183,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let measure = (inner - 2.0 * gutter).min(r(avg * e * 66.0)).max(0.0);
 
     let doc = s.doc();
-    let tree = s.map_tree();
-    let model = board::build(&tree);
+    let (tree, model) = s.board_model();
     let is_new = card.new_in_column.is_some();
     let node_idx = (!is_new).then(|| tree.find(card.node)).flatten();
     let is_col = node_idx.is_some_and(|i| !board::is_task(&tree, i) && board::is_heading(&tree, i));

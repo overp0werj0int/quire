@@ -381,7 +381,61 @@ pub struct Cache {
     last: Option<((u64, u64), Rc<Results>)>,
 }
 
+/// Indexed results for `PalMode::Search` (reuses `Index` so typing or stepping in the palette
+/// never re-scans or re-lowercases the vault on every frame).
+pub struct PaletteSearch {
+    pub tags: Vec<(String, usize)>,
+    pub tagged_notes: Vec<(String, String)>,
+    pub text_hits: Vec<(usize, String, usize, String)>,
+}
+
 impl Cache {
+    /// Palette Search query over the incremental vault index.
+    pub fn palette_search(&mut self, vault: &Vault, q: &str) -> PaletteSearch {
+        self.index.sync(vault);
+        let ql = q.to_lowercase();
+        let tag_only = ql.strip_prefix('#').map(|t| t.trim().to_string());
+        let files = vault.files();
+
+        let tags: Vec<(String, usize)> = self
+            .index
+            .tags
+            .iter()
+            .filter(|(t, _)| match &tag_only {
+                Some(want) => want.is_empty() || t.contains(want.as_str()),
+                None => ql.is_empty() || t.contains(&ql),
+            })
+            .cloned()
+            .collect();
+
+        let mut tagged_notes = Vec::new();
+        let mut text_hits = Vec::new();
+        for (path, entry) in &self.index.notes {
+            if matches!(entry.text, Lowered::Sealed) {
+                continue;
+            }
+            if let Some(ref want) = tag_only {
+                if !want.is_empty() && entry.tags.iter().any(|t| t == want || t.contains(want.as_str())) {
+                    tagged_notes.push((path.clone(), md::dir(path).to_string()));
+                }
+            } else if !ql.is_empty()
+                && let Some((count, first)) = entry.hits(&ql)
+            {
+                let ln = files.get(path).and_then(|b| b.split('\n').nth(first.line)).unwrap_or("");
+                let trimmed = ln.trim();
+                let snip = if trimmed.chars().count() > 64 {
+                    format!("{}…", trimmed.chars().take(64).collect::<String>())
+                } else {
+                    trimmed.to_string()
+                };
+                text_hits.push((count, path.clone(), first.line, snip));
+            }
+        }
+        tagged_notes.sort_by(|a, b| a.0.cmp(&b.0));
+        text_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        PaletteSearch { tags, tagged_notes, text_hits }
+    }
+
     /// Every `#tag` in `vault` with its note count, omitting tags from `exclude`.
     pub fn all_tags_excluding(&mut self, vault: &Vault, exclude: &str) -> Vec<(String, usize)> {
         self.index.sync(vault);
