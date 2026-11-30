@@ -63,7 +63,7 @@ In Axiomatic Design, an uncoupled design has a diagonal matrix and a decoupled d
 | C3 | Off-UI-thread disk I/O and KDF | UI thread never writes to disk. All writes flow through `quire-writer` with temp-file rename and `Op::Barrier`. PBKDF2 runs on `quire-kdf`. |
 | C4 | Pure view builders | `ui/` builders read `&App` and mutate state only inside event closures or `App` methods. |
 | C5 | Locked-note plaintext isolation | Plaintext never enters `vault.files`, disk, search, backlinks, sync plaintext, or MCP. `%QUIRE-LOCKED-NOTE v1`, 600k PBKDF2 iterations, fresh 12-byte nonce per save. |
-| C6 | Desktop and Android parity | `SYNC.md` binds both apps. Sync, lock, and `format.rs` changes must keep wire and rule parity. |
+| C6 | Open `SYNC.md` wire contract | Sync and locked-note changes must preserve `SYNC.md` wire format compatibility and update its test vectors. |
 | C7 | Native offline GPU stack | Single Rust desktop binary on pinned `overp0werj0int/rune` (`quire/dev`) with no hosted backend. |
 | C8 | Design system guardrails | Two chrome font families. Tokens in `ui/tokens.rs` and `ui/styles.rs`. Reuse `ui/components/`. Structural unit tests enforce rules. |
 | C9 | Accessibility and reduced motion | Text contrast at least 4.5:1 (`error_line` 5.0:1). Graphic contrast at least 3.0:1 (3.1:1 on map and board). Targets at least 24x24 pt. Single reduced-motion gate in `motion.rs`. |
@@ -149,4 +149,3 @@ Five automated tests lock in the lower-triangular boundaries achieved in this pa
 2. **Split `App` into domain sub-structs**: group `App`'s 96 fields into `Workspace` (vault, tabs, history, note-mode parking, external ingestion), `Chrome` (mode, zen, notices, panels), `McpHost`, `TrashController`, and `KeyCapture`.
 3. **Inject UI sizing traits into `map_app` and `writer_app`**: replace direct calls to `ui::MapSizer`, `ui::editor::paragraph_styles`, `ui::SIDEBAR_W`, `ui::OUTLINE_W`, and `ui::reader::find_slot_h` with small data structs or trait hooks supplied by `ui/`, clearing the final `L4`/`L5`/`L6` -> `L9` cells.
 4. **Move `board.tags_menu_open` into `Layer::Menu`**: eliminate manual scrim/popup mounting in `ui/board/tags.rs` and manual resets in `ui/titlebar.rs`.
-5. **Android cleanups (deferred because no JDK is installed on this host)**: remove unused `QuireViewModel.cancelRename()` and `ui/Theme.kt::DarkQ`, gate `QuireViewModel.startTicker()` to run only when sync is enabled and connected, and evaluate enabling R8 (`isMinifyEnabled = true`, `isShrinkResources = true`) with Compose keep rules for release APKs.

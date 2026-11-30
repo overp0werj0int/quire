@@ -1,5 +1,5 @@
 {
-  "_note": "Inconsistencies in Quire's design system. Paths are under desktop/src unless they start with docs/, android/ or design/. status: checked = the cited lines were re-read against the code after the mapping; reported = from the Haiku map only, read the lines before acting. decision is yours to fill: keep, fix as proposed, or your own text.",
+  "_note": "Inconsistencies in Quire's design system. Paths are under desktop/src unless they start with docs/ or design/. status: checked = the cited lines were re-read against the code after the mapping; reported = from the Haiku map only, read the lines before acting. decision is yours to fill: keep, fix as proposed, or your own text.",
   "issues": [
     {
       "id": "SZ-01",
@@ -912,8 +912,8 @@
           }
         }
       ],
-      "why": "They sit side by side in the lock dialog (ui/lock.rs:236, :244) and in Sync. The prototype and the Android app have the same pair (android Common.kt:230, :248).",
-      "propose": "8 for both, in both apps.",
+      "why": "They sit side by side in the lock dialog (ui/lock.rs:236, :244) and in Sync. The prototype had the same pair.",
+      "propose": "8 for both.",
       "decision": "Settled: radius::FIELD (8) for both primary and outline/destructive buttons in ui/components/button.rs."
     },
     {
@@ -2325,121 +2325,6 @@
       "why": "The desktop took omarky's reader and writer and a new sidebar after the port.",
       "propose": "Make this bundle the reference, and say so in README and ARCHITECTURE. Keep the prototype as history, or redraw it from this.",
       "decision": "Settled: ARCHITECTURE.md now names design/system/ as the desktop reference and Quire.dc.html as historical prototype."
-    },
-    {
-      "id": "X-02",
-      "area": "across apps",
-      "sev": "medium",
-      "status": "reported",
-      "title": "Android buttons and fields have their own sizes",
-      "variants": [
-        {
-          "l": "Button defaults",
-          "v": "primary 32, outline 30",
-          "at": "android Common.kt:224, :243"
-        },
-        {
-          "l": "Buttons as called",
-          "v": "34, 36, 40",
-          "at": "android Welcome.kt:189; Settings.kt:472; LockUi.kt:110"
-        },
-        {
-          "l": "Fields",
-          "v": "36 and 40 tall; radius 5, 7, 8; text 12 to 15",
-          "at": "android Settings.kt:553; LockUi.kt:63; Welcome.kt:166"
-        },
-        {
-          "l": "Tree and menu rows",
-          "v": "32 and 36",
-          "at": "android Sidebar.kt:327, :288"
-        }
-      ],
-      "why": "Touch needs taller targets than the desktop, so the numbers should differ. The spread inside Android is the finding.",
-      "propose": "A touch scale: one button height, one field height, one row height."
-    },
-    {
-      "id": "X-03",
-      "area": "across apps",
-      "sev": "medium",
-      "status": "reported",
-      "title": "Android shows every toast in the error colour",
-      "variants": [
-        {
-          "l": "Toast text",
-          "v": "c.err for every message",
-          "at": "android App.kt:101"
-        }
-      ],
-      "why": "Not run on a device.",
-      "propose": "Ink for a message, the error colour for a failure."
-    },
-    {
-      "id": "X-04",
-      "area": "across apps",
-      "sev": "low",
-      "status": "reported",
-      "title": "The two apps dim the window behind a dialog by different amounts",
-      "variants": [
-        {
-          "l": "Desktop",
-          "v": "page colour at 15% light, laid at 40% (60% dark)",
-          "at": "theme.rs:221"
-        },
-        {
-          "l": "Android Ink",
-          "v": "black at 45%",
-          "at": "android Themes.kt:153"
-        },
-        {
-          "l": "Android built dark themes",
-          "v": "black at 38%",
-          "at": "android Themes.kt:209"
-        }
-      ],
-      "why": "",
-      "propose": "The desktop's formula in both."
-    },
-    {
-      "id": "X-05",
-      "area": "across apps",
-      "sev": "low",
-      "status": "reported",
-      "title": "Headings below H3",
-      "variants": [
-        {
-          "l": "Desktop",
-          "v": "H4 half a step, H5 and H6 at body size",
-          "at": "page.rs:23"
-        },
-        {
-          "l": "Android",
-          "v": "H3 to H6 share H3's size",
-          "at": "android Preview.kt:205"
-        }
-      ],
-      "why": "",
-      "propose": "The desktop's scale on Android."
-    },
-    {
-      "id": "X-06",
-      "area": "across apps",
-      "sev": "low",
-      "status": "reported",
-      "title": "Android tree: a long press does different things on a folder and a note",
-      "variants": [
-        {
-          "l": "Folder",
-          "v": "opens the menu at once",
-          "at": "android Sidebar.kt:330"
-        },
-        {
-          "l": "Note",
-          "v": "lifts for a drag; the menu opens on release without movement",
-          "at": "android Sidebar.kt:407-455"
-        }
-      ],
-      "why": "",
-      "propose": "The note's behaviour for folders too, if folders can be dragged."
     }
   ]
 }

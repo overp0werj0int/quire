@@ -1,36 +1,30 @@
 # How Quire is built
 
 This file explains the design of Quire: the parts, how they talk to each other, and why they
-are built this way. It is for people and coding agents who change the code. For what the apps
-do, see [`README.md`](README.md). For the sync format, see [`SYNC.md`](SYNC.md).
+are built this way. It is for people and coding agents who change the code. For what the app
+does, see [`README.md`](README.md). For the sync format, see [`SYNC.md`](SYNC.md).
 
 Names of files and functions are given so you can search for them. Line numbers are left out,
 because they change.
 
 ## The whole repository
 
-Quire is two native apps that edit the same thing: a folder of plain `.md` files.
+Quire is a native desktop app that edits a folder of plain `.md` files.
 
 | Folder | What it holds |
 | --- | --- |
 | `desktop/` | The desktop app, in Rust, on the [Rune](https://github.com/anomalyco/rune) GPU UI framework. |
-| `android/` | The Android app, in Kotlin with Jetpack Compose. |
-| `design/` | `design/system/` is the desktop design-system reference (tokens, components, issues); `Quire.dc.html` is the historical browser prototype both apps were first ported from. |
+| `design/` | `design/system/` is the desktop design-system reference (tokens, components, issues); `Quire.dc.html` is the historical browser prototype the app was first ported from. |
 | `site/` | The website, static files for GitHub Pages. |
 | `assets/` | Brand marks and fonts. |
-| `SYNC.md` | The sync format and the locked-note format. Both apps follow it. |
+| `SYNC.md` | The sync format and the locked-note format. |
 
-The two apps share no code. They share a contract:
+The file and wire contracts are:
 
 - The notes folder itself. Each note is a `.md` file, and any other app can open it.
 - `SYNC.md`: the remote layout, the manifest, the encryption, the merge rules and the test
   values.
 - The locked-note file format, also in `SYNC.md`.
-- The same rules, ported by hand. `android/.../core/Format.kt` is a port of
-  `desktop/src/format.rs`, and `core/sync/Crypto.kt` follows `desktop/src/sync/crypto.rs`.
-
-The desktop code is the reference. When the two apps disagree, the desktop app and `SYNC.md`
-are right, unless `SYNC.md` says otherwise.
 
 ## The desktop app
 
@@ -628,76 +622,7 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `mcp.rs` | The MCP server. |
 | `ui/` | One builder file per part of the window: `editor`, `preview`, `map` (the map canvas, with its cards in `map/card.rs`, the image lightbox in `map/lightbox.rs` and the layout picker in `map/layouts.rs`), `board` (Board mode's columns, cards, tilted drag/settle overlay and dashed drop slots, reusing `ui::map::block_card` and `ui::components`), `sidebar` (a folder: the top bar and footer in `mod`, the shelf and the vault with their labels and handle in `sections`, the shelf's two-row tabs, their drag, Alt+arrow moves and Delete, and the outline a click on the active tab folds out under it, its H1s one entry each (`App::outline_out`, folded again once another tab is active), in `shelf`, the tree in `tree`, search's results in `results`: Titles, Text and Tags, and for a whole tag its notes, read from `App::results`, which asks `search::Cache` and so scans nothing on a frame where the query and the notes are unchanged; the list and each row are a `rune::memo`, so a frame that changes nothing they draw reuses them, and an edit to one note builds that note's row alone; and in `parts` the two-row row and the section label the shelf and the results share. The footer's tags button puts "#" in the field (`App::toggle_tags`)), `outline`, `palette`, `titlebar`, `welcome`, `lock`, `trash`, `settings`, `settings_sync`, `settings_mcp`, plus `tokens` (shared spacing, concentric radii, control heights, interaction opacities, motion durations, theme-aware `Elevation` shadows, `FocusRing`, and `Zone` contrast helpers), `components/` (one module per shared component: `button`, `icon_button`, `input`, `choice`, `switch`, `segmented`, `kbd`, `badge`, `mini_bar`, `dialog` with `dialog_frame`, `popup_frame`, `bar_edge` and `faded`, and `chrome`), `reader` (the find bar, help sheets of both modes, toasts, progress line and reloaded mark), `sheet` (the edit sheet's modal scrim and card, its context boxes drawn by `preview::context`), `panel`, the side panels' shared type and spacing from omarky's outline panel (decision 0008), and `styles`, the chrome's named text styles and type scale in its two families (PAGE-09): the panel family for navigation, key names, literal values and tooltips, Instrument Sans for the rest, one caption style whose ink reads at 4.5:1 on every panel and dialog, and one popup style for the toast, its Undo and the notice; a test keeps other families out of `ui/`. Also `icons`, the Phosphor Icons used across the chrome and the reader page. `menu` draws Quire's in-app menus, each an open layer (`crate::layer::Menu`): the folder's menu, the tree's, the editor's right-click menu (WR-135), which sends Ctrl+X, C or V to its field, the preview's block menu (RD-68), the map's node menu (MAP-062) and the board's card menu (`MenuOf::BoardCard`, BRD-028); the editor's is attached only where Rune has no native menu (`editor::with_edit_menu`). `layer` puts every open layer on its plane (see Layers). `lists` makes the side panels' lists work from the keyboard (see State and view). `focus` gives panes, stops and the note's anchor what the focus model needs (see Focus). `preview` draws the reader page from `blocks.rs` and `page.rs`, with lists, code, tables and the front-matter card in `preview/`. `editor` draws the writer: one styled text field in the same column rule as the page, measured in the source font, with omarky's round blinking caret (`editor::writer_caret`, also used by the edit sheet), marks hung in a gutter left of the column through a Rune `ParagraphStyle` per line (`writer::Styled::hang`, `editor::paragraph_styles`, decision 0004), the scroll thumb and progress line drawn from the scroll through live values, and fade bands at the sheet's top and foot that let presses through (`El::inert`). While a toast or the notice shows in Source or Preview, `reader::toast_band` lays an invisible layout anchor at the note area's foot (`reader::band_h`, with no painted backdrop so only the floating pill and its elevation shadow show), and the top of the view keeps the toolbar's room (RD-104). All band lifts, deferred caret reveals, end-room release and find-match placements go through `reveal::Reveal` on `Reader::reveal` (`App::poll_reveal`). The band reports its layout (`App::band_laid_out`): when it appears or grows, the caret's line, or else the current find match, glides above it after one settle frame unless a hand moved the page in the last tenth of a second or does so before that frame. The page's scroll handler in both modes (`ui::editor`'s `doc_scroll`) feeds `reveal::ScrollSignal` from `rune::scroll_watch_state`, separating genuine pointer/wheel/touchpad hand scrolls from synchronous editor `follow_caret()` moves, so a band that shows mid-scroll moves nothing and that scroll arrives whole (NOTCHTOAST), while saving right after typing still lifts the caret cleanly. When a lift was deferred by hand scrolling, the next editor keystroke glides the caret smoothly above the band (`ui::reader::caret_reveal`, `App::reveal_caret`) rather than snapping. The caret comes from the view (`Cx::caret`). The match, in either mode, is where the page lays out its keyed highlight (`Cx::layout`), less the scroll, so a match moves only when its own line is in view and under the band, whatever its block does. A match that cannot fit between the top band (`editor::match_roof`) and the toast's band is centred instead. While the band shows, the page's room after its last line is at least the band's height (`page::end_room`), so the last line can come above it. When the band shrinks or goes, `reveal::Reveal::poll` takes that room back a little each frame, so a view at the page's end rides down with the page's end and never steps. Otherwise a band that shrinks scrolls nothing back. The toast, its Undo and the notice are one family of pills that share one place at the note area's foot (`reader::foot_row`), centred in the part no drawer covers. Each is laid out from its measured text in that room (`rune::text::measure`): the toast with Undo gives up its parts in a fixed order (`reader::undo_fit`), and a long notice wraps (`reader::notice_fit`). |
 
-## The Android app
-
-The Android app uses the same design in Kotlin. Paths below are under
-`android/app/src/main/java/app/quire/notes/`.
-
-- `MainActivity.kt` is the only Activity. It shows `QuireApp(vm)` and forwards `onResume`,
-  `onPause` and key events to the view model.
-- `state/QuireViewModel.kt` plays the role of `App`. All UI state is Compose
-  `mutableStateOf` properties, and the actions are methods on the view model. There is no
-  repository layer.
-- `ui/` has the Compose screens. They read view-model properties and call its methods.
-- `data/VaultFs.kt` reads and writes a notes folder. `LocalFs` works with plain files in app
-  storage. `SafFs` works with a folder the user picked in the system folder picker.
-- `data/Store.kt` keeps settings in SharedPreferences. `SecretStore` keeps sync keys and the
-  passphrase encrypted with a key from the Android Keystore.
-- `core/` has the ported logic. `core/sync/` imports nothing from Android, so JVM unit tests
-  can run the whole sync engine.
-
-| Desktop (`desktop/src/`) | Android |
-| --- | --- |
-| `app.rs` (`App`, `poll`) | `state/QuireViewModel.kt` (coroutines with `delay`, no poll loop) |
-| `ui/*.rs` | `ui/*.kt` |
-| `vault.rs` (`Vault`, `Writer` thread) | `data/VaultFs.kt`, plus the view model's `io` dispatcher, which runs one job at a time |
-| `store.rs` (`state.json`) | `data/Store.kt` (SharedPreferences, `SecretStore`) |
-| `md.rs`, `format.rs`, `lock.rs`, `theme.rs`, `sample.rs` | `core/Md.kt`, `core/Format.kt`, `core/Lock.kt`, `core/Themes.kt`, `core/Sample.kt` |
-| `images.rs` | `core/Images.kt`, `ui/Pictures.kt` and the view model |
-| `sync/mod.rs`, `store.rs`, `sign.rs`, `crypto.rs` | `core/sync/SyncEngine.kt`, `Stores.kt`, `Sign.kt`, `Crypto.kt` |
-| `sync/app.rs` | The sync part of the view model |
-| serde | `core/sync/Json.kt` |
-| `watch.rs` | None. The app reads the folder again in `onResume` (`refresh`). |
-| `mcp.rs`, `cli.rs` | None. Desktop only. |
-
-### Android edit, save and sync
-
-1. The editor calls `onEditorChange`, which calls `setDoc`.
-2. `setDoc` seals the text first if the note is unlocked. It adds the note to `dirty` and
-   restarts a 500 ms timer. So Android saves 500 ms after you stop typing, unlike the
-   desktop.
-3. `flushAll` writes the dirty notes on the `io` dispatcher, then calls `syncAfterSave`,
-   which syncs 1.5 s later.
-4. `onPause` saves, then starts a sync unless sync is manual.
-5. A ticker every 30 s handles "Every 5 min".
-6. `startSync` queues the save and the folder read on the same `io` dispatcher, so the read
-   sees the writes. This does the same job as `Op::Barrier` on the desktop.
-
-## Where the two apps differ
-
-These differences are known. Check them before you assume that both apps work the same way.
-
-| Topic | Desktop | Android |
-| --- | --- | --- |
-| Save timing | 0.5 s after the first change | 500 ms after the last change |
-| Outside changes | Watcher every 1.5 s | Read again on `onResume` only |
-| Writes in a picked folder | Temp file and rename | `SafFs` cannot rename. It truncates the file and writes it again. |
-| Sync result for a folder that is no longer open | Dropped. The base is not saved. | Applied to that folder's disk, from the snapshot taken when the sync started. |
-| Background sync | While the app runs | Only while the process is alive. There is no WorkManager. A sync started in `onPause` can die before its result is applied. That is safe, because the base is then not saved. |
-| Image times in the base record | Nanoseconds, as `SYNC.md` says | Milliseconds. Harmless, because the base never leaves the device. |
-| Keys and passphrase | Plain text in `state.json`, readable only by the user | Encrypted with the Android Keystore |
-| MCP server | Yes | No |
-
-Locked notes are sealed again with a fresh nonce on every edit, in both apps. So each save
-writes new bytes, and an "On save" sync uploads the note each time.
-
-On Android, the lock code and the sync code share a one-entry cache for derived keys
-(`Crypto.derive`). Locking or unlocking a note pushes out the sync key, so the next sync
-derives it again. That takes about 1 s on a phone.
-
 ## Tests and tools
-
-Desktop:
 
 - `./dev test` runs the unit tests, including the sync tests against an S3 test server. `./dev check` is the step to repeat while editing. `desktop/README.md` has the loop.
 - Tests that run the UI use `rune::Runtime` without a window, organized under `src/gui_tests/`
@@ -718,13 +643,6 @@ Desktop:
 - `desktop/ref/*.rects.txt` are element boxes from Chromium renders of the design prototype.
   They are the reference for pixel comparisons.
 
-Android:
-
-- `./gradlew testDebugUnitTest` runs the JVM tests. They need no device.
-- `VectorsTest` checks the test values in `SYNC.md`. `SyncEngineTest` runs two devices
-  against an in-memory bucket. `S3ServerTest` runs an S3 server that checks signatures inside
-  the test.
-
 ## Why it is built this way
 
 These reasons come from the commit history and the READMEs. Most commits say what was
@@ -734,10 +652,9 @@ decided, not why. Each point says how sure it is.
   file on your disk, so any other app can open it", with "no database, no import step and no
   lock-in". The settings stay in the config folder, so a notes folder holds only the user's
   files.
-- **Two codebases.** Both apps were ported from the browser prototype in `design/`, not from
-  each other. `md.rs` says it is "a port of the design prototype's logic, so the results match
-  it line for line". The shared part is a spec plus tests. Why there is no shared Rust core
-  under Android is not recorded.
+- **Browser prototype lineage.** The desktop app was first ported from the browser prototype
+  in `design/`. `md.rs` says it is "a port of the design prototype's logic, so the results
+  match it line for line".
 - **Chromium as the reference.** Confirmed: `desktop/ref/` holds Chromium renders of the
   design, used for pixel comparisons. That is why the desktop code copies details of how
   Chromium measures text, such as `line-height: normal`. Why the design was made in a browser
@@ -757,16 +674,16 @@ decided, not why. Each point says how sure it is.
   disk, search, the link index and sync see only the sealed text." Keeping it a `.md` file
   probably means that the folder model and the sync engine need no special case. That part is
   inferred.
+- **Fresh nonce on every locked-note edit.** Locked notes are sealed again with a fresh nonce
+  on every edit, so each save writes new bytes and an "On save" sync uploads the note each time.
 
 ## Rules for changes
 
-- A change to sync, the locked-note format or the toolbar rules goes into both apps and into
-  `SYNC.md` when the format changes. Add or update the test values in `SYNC.md`, and the tests
-  on both sides that check them.
-- Keep disk writes off the UI thread. On desktop, send an `Op` to the `Writer`. On Android,
-  use the `io` dispatcher.
+- When the sync format or locked-note format changes, update `SYNC.md`, its test values, and
+  the tests in `desktop/src/sync/` and `desktop/src/lock.rs`.
+- Keep disk writes off the UI thread. Send an `Op` to the `Writer`.
 - Keep `ui/` builders free of side effects. Change state in closures and `App` methods.
 - Desktop UI must respect the design system in `ui/tokens.rs`, `ui/styles.rs`, and `ui/components/`. Reuse existing components in layout views; only add a new component when a genuinely distinct component type is needed, and build it as its own module under `ui/components/` composed from shared tokens and basic components. Update `design/system/` (`python3 design/system/build.py`) when tokens or components change.
-- Never put plain text of a locked note into `vault.files` (desktop) or `files` (Android).
+- Never put plain text of a locked note into `vault.files`.
 - Nothing of Quire's own goes into a notes folder, except `.trash` and `attachments/`.
 - Docs in this repository use short, plain sentences. Follow the style of the READMEs.

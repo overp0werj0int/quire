@@ -33,7 +33,7 @@ Quire opens a folder and edits the Markdown files in it. There is no database, n
 - **Link notes.** Write `[[Note name]]` and `Ctrl`-click to follow it. A link to a missing note creates the note. Renaming a note rewrites the links to it.
 - **Find anything.** `Ctrl+Shift+O` opens any note by a fuzzy name. `Ctrl+K` runs any command. `Ctrl+Shift+F` searches every note. Tags (`#idea`) get their own list. Settings, Shortcuts lists every key and lets you rebind any shortcut.
 - **Keep folders tidy.** Make folders in the file tree, drag notes into them, and use the `+` on a folder to make a note there. To delete a folder, right-click it. The folder moves to `.trash` with its files. In the quick switcher, `Drafts/Idea` makes the note in `Drafts`.
-- **Sync your devices.** Keep a notes folder the same on your computers and your phone, through object storage that you control, with optional encryption.
+- **Sync your devices.** Keep a notes folder the same across your computers, through object storage that you control, with optional encryption.
 - **Focus.** `Ctrl+.` or the focus button hides everything but the text, dims the other paragraphs and keeps the line you type near the middle.
 - **Look at home.** Pick a theme for light mode and one for dark mode from 14 themes, such as White, Black, Nord, Gruvbox, Catppuccin, Tokyo Night, Rosé Pine and Solarized. Pick an accent colour, or type any hex value. "Match system" switches between your two themes. On Omarchy, your Omarchy theme is one of the choices.
 - **Work with AI tools.** A built-in MCP server lets Claude Desktop, Cursor and other MCP clients read and search your notes.
@@ -57,16 +57,6 @@ Quire opens a folder and edits the Markdown files in it. There is no database, n
   </tr>
 </table>
 
-### On your phone
-
-The Android app is the same editor for a phone: one pane, a drawer for the files, and tabs for open notes.
-
-<p align="center">
-  <img src="site/assets/phone-editor.png" width="250" alt="Quire on Android with a note in source mode and the Markdown toolbar above the keyboard.">
-  <img src="site/assets/phone-preview.png" width="250" alt="Quire on Android with a note in preview that shows an image.">
-  <img src="site/assets/phone-switcher.png" width="250" alt="The quick switcher on Android, with the notes that match a search.">
-</p>
-
 ## Install
 
 Download the build for your system from the [latest release](https://github.com/bjarneo/quire/releases/latest):
@@ -76,7 +66,6 @@ Download the build for your system from the [latest release](https://github.com/
 | Linux, x86-64 | `quire-<version>-linux-x86_64.tar.gz`. Unpack it and run `./install.sh`. |
 | macOS, Apple silicon | `quire-<version>-macos-arm64.zip`. The app is not notarized, so right-click it and choose **Open** the first time. |
 | Windows, x86-64 | `quire-<version>-windows-x86_64.zip`. The app is not signed, so SmartScreen can warn you. |
-| Android 8.0 and later | `quire-<version>-android.apk` |
 
 Quire is pre-release. To build it yourself, follow the steps below.
 
@@ -92,18 +81,6 @@ quire ~/notes       # or open Quire from the app launcher
 ```
 
 The desktop app is built with [Rune](https://github.com/anomalyco/rune), a GPU-rendered Rust UI framework. Rune also targets macOS and Windows, but Quire is tested on Linux only. See [`desktop/README.md`](desktop/README.md).
-
-### Android
-
-You need JDK 21 and the Android SDK.
-
-```sh
-cd quire/android
-./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-See [`android/README.md`](android/README.md).
 
 ## Use it with your AI tools
 
@@ -121,7 +98,7 @@ Access is read-only by default. Each tool has its own switch, and hidden folders
 
 ## Sync your devices
 
-Quire keeps a copy of your notes in object storage that you control. The desktop and Android apps use the same format, so a note you write on one device opens on the other.
+Quire keeps a copy of your notes in object storage that you control, so a note you write on one machine opens on another.
 
 1. Make a bucket at your provider and an access key for it.
 2. Open Settings, Sync & backup, and select the provider.
@@ -144,18 +121,16 @@ Each notes folder syncs to its own remote folder, `quire/<folder name>/` unless 
 
 - With "Ask before changes" on, MCP tools that write return an error, because there is no approval prompt yet.
 - The macOS and Windows builds come from CI and are not tested on those systems yet.
-- On Android, a paste from the context menu inserts no image, and SVG images do not show in the preview.
 
 ## In this repository
 
 | Folder | What it holds |
 | --- | --- |
 | [`desktop/`](desktop) | The desktop app, in Rust with Rune. |
-| [`android/`](android) | The Android app, in Kotlin with Jetpack Compose. |
 | [`site/`](site) | The website, static files served by GitHub Pages. |
 | [`design/`](design) | The desktop design-system reference in [`design/system/`](design/system), alongside the historical `Quire.dc.html` prototype. |
 | [`assets/`](assets) | The brand marks and the fonts, which keep their SIL Open Font License. |
 
-To change the code, start with [`ARCHITECTURE.md`](ARCHITECTURE.md). It explains how both apps are built.
+To change the code, start with [`ARCHITECTURE.md`](ARCHITECTURE.md). It explains how the desktop app is built.
 
 Quire is MIT licensed.

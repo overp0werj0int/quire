@@ -1,21 +1,18 @@
 # Quire design system
 
 The unified desktop design system in `desktop/src/ui/tokens.rs`, `desktop/src/ui/styles.rs` and
-`desktop/src/ui/components/`, together with the audit of 66 inconsistencies (42 settled in code;
-24 remaining open across keymap, wording, spec drift and Android parity).
+`desktop/src/ui/components/`, together with the audit of 61 inconsistencies (42 settled in code;
+19 remaining open across keymap, wording, and spec drift).
 
 | File | What it is |
 | --- | --- |
 | `quire-design-system.html` | The whole system on one page: tokens, 18 components drawn on Paper and Ink, views, rules, and a card for each finding. One file, no scripts. This is the file to take into Claude Design. |
 | `DESIGN.md` | The same system in words, for a model or a person to read first. |
 | `tokens.css`, `tokens.json` | The `--q-*` variables: 14 themes and the radius, size, space, type and shadow values, each with the file and line it lives at. |
-| `ISSUES.md`, `issues.json` | The 66 findings (42 settled, 24 open). `issues.json` is the source; each has a `decision` field. |
+| `ISSUES.md`, `issues.json` | The 61 findings (42 settled, 19 open). `issues.json` is the source; each has a `decision` field. |
 | `scales.json` | The hand-kept list of size tokens and where each lives in the code. |
 | `build.py` | Rebuilds the HTML, the tokens and `ISSUES.md` from `theme.rs`, `scales.json` and `issues.json`. |
 | `handoff.py` | Reads the design back and writes the implementer's brief. |
-
-The ten maps the page was merged from (about 800 components with every property, both apps and
-the prototype) are in `.audit/design-system/maps/`, which git does not track.
 
 ## Into Claude Design
 

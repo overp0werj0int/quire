@@ -1,7 +1,7 @@
 # Quire design system
 
-Quire is a Markdown notes app: a Rust desktop app drawn with Rune, and an Android app in
-Compose. This describes the desktop design system implemented in `desktop/src/ui/tokens.rs`,
+Quire is a Markdown notes desktop app written in Rust and drawn with Rune. This describes
+the desktop design system implemented in `desktop/src/ui/tokens.rs`,
 `desktop/src/ui/styles.rs`, and `desktop/src/ui/components/`. `quire-design-system.html` shows
 it; `tokens.css` holds the values; `ISSUES.md` tracks settled and remaining findings.
 

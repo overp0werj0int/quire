@@ -1,13 +1,11 @@
 # Notes for coding agents
 
 Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before you change code. It explains the parts of
-both apps, how a keystroke becomes a saved and synced file, and where the desktop and Android
-apps differ.
+the desktop app and how a keystroke becomes a saved and synced file.
 
-- [`SYNC.md`](SYNC.md) is the contract between the two apps: the sync format, the locked-note
-  format and the test values.
-- [`desktop/README.md`](desktop/README.md) and [`android/README.md`](android/README.md) have
-  the build, test and run commands.
+- [`SYNC.md`](SYNC.md) is the wire contract: the sync format, the locked-note format and the
+  test values.
+- [`desktop/README.md`](desktop/README.md) has the build, test and run commands.
 - Desktop: work with `cd desktop && ./dev check` after each edit, and `./dev test <filter>` for what you changed. Run the full `./dev test` and `./dev app` only for the last pass. Do not use `cargo build` or `cargo test` between edits: they take minutes where `./dev check` takes seconds. See "Develop" in `desktop/README.md`.
 - Desktop: to see what the app does, use `desktop/tests/probe.py`. It replays clicks and keys
   in a headless Quire and prints where focus is, where an element sits, how far the page has
@@ -27,7 +25,6 @@ apps differ.
 - Desktop behaviour cases: `desktop/tests/cases.py` runs `tests/cases/**/*.case`. Each case is
   a note, a probe replay and the note expected on disk after it (plus optional probe readings).
   Prefer a case to a unit test for anything a user can do: it checks what the user gets.
-- Android tests: `cd android && ./gradlew testDebugUnitTest`.
 - [`docs/reader-writer/`](docs/reader-writer/README.md) is the plan for bringing omarky's
   reader and writer to the desktop app. Its `behavior/` files say what the preview and the
   editor must do. Read the matching file before you change either, and run

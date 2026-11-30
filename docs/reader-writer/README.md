@@ -239,5 +239,3 @@ most:
   (`behavior/writer.md`). Since decision 0010 it stays while typing.
 - Code colours on Quire's built-in themes. Resolved in phase 5: each theme carries its upstream
   palette's colours, and Paper, White, Ink and Black have their own set (`decisions.tsv`).
-- `format.rs` rules are shared with Android. Recommended: a `Ctrl+K` change lands in both apps,
-  so the toolbar rules stay the same (`behavior/writer.md`).
