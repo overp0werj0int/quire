@@ -220,40 +220,44 @@ which leaves 3:1 after the rounding to 8-bit colour. The
 themes in `tests/fixtures/omarchy-themes/`.
 
 Board mode (`Mode::Board`, named `board` in `state.json`, decision 0015) is the fourth mode,
-gated to unlocked notes whose front matter declares `kanban-plugin` (`board::is_kanban`, reading
-`blocks::Kind::FrontMatter`). Regular notes hide the Board button/command and fall back out of
-Board mode; kanban notes with no explicit per-note mode override (`Session::note_modes`) enter
-Board mode automatically. `Ctrl+Shift+K` (`app.mode-board`) toggles Board on a kanban note back to
-the last linear mode (inheriting `MapState::back` when entered from Map; leaving Board for Map goes
-through `App::enter_map`). `board.rs` is a pure view of Map mode's `map::Tree`: root headings
+gated to unlocked notes whose front matter declares `kanban-plugin` (`board::is_kanban_text`,
+reading `front_matter::raw` directly without parsing the full note body). Regular notes hide the
+Board button/command and fall back out of Board mode; kanban notes with no explicit per-note mode
+override (`Session::note_modes`) enter Board mode automatically. `Ctrl+Shift+K` (`app.mode-board`)
+toggles Board on a kanban note back to the last linear mode (inheriting `MapState::back` when
+entered from Map; leaving Board for Map goes through `App::enter_map`). `board.rs` is a pure view
+of Map mode's `map::Tree` (cached as `Rc<Board>` per `Rc<map::Tree>` on `BoardState`): root headings
 become columns and only task items (`- [ ]` / `- [x]`) become cards (`Card`), with direct child
 tasks nested recursively as `Card::subtasks` (default folded per note in `BoardState::expanded`,
 following `NodeId` via `map::follow`). Cards with subtasks show a folding handle (`board-fold:{id}`)
 and colored `ui::components::progress_dot` dots (solid when done, outlined when incomplete) and
 unfold recursively as indented sub-cards obeying the same rules. Clicking a card opens the Card
 Mini Window inside `Layer::Sheet` (`Sheet::card: Some(CardView)`), rendering content under the task
-node via `ui::preview::render_blocks` (`item_content_blocks`) with an always-visible header `Edit`
-button that swaps into the shared Edit Sheet editor and returns to Preview mode on save. Board mode rewrites no Markdown on its own: every card, sub-card, or column move maps a board `Slot`
+node via `ui::preview::render_blocks` (`blocks::item_content_blocks`) with an always-visible header
+`Edit` button that swaps into the shared Edit Sheet editor and returns to Preview mode on save.
+Board mode rewrites no Markdown on its own: every card, sub-card, or column move maps a board `Slot`
 (`SlotParent::{Column, Card}`) to a `map::Add`, checks `map::zone` (`board::slot_add`,
-`board::nearest_allowed`, `board::column_add`), and applies `map::move_to` through `App::map_apply`
-(`App::board_apply` delegates to it) as one shared undo step. Selection is the tab's
+`board::nearest_allowed`, `board::column_add`), and applies `map::move_to` through
+`App::board_apply` (which calls `App::map_apply_splice` and reconciles Board state while keeping
+`map_app.rs` free of Board dependencies) as one shared undo step. Selection is the tab's
 `MapView::selected`, so switching between Map and Board keeps the node; `doc-main` keeps one stable
 `focus::NOTE` anchor across selection moves and drags (while links inside board cards stay clickable
 and followable via `Ctrl+Enter` without taking keyboard focus), and the selected card, sub-card, or
 column header renders with the shared sliding `SelectionGlass`
 (`ui::components::selection_glass`), tracking vertical column scroll live via `Live` offset/opacity
-with zero view commits. `ui/board.rs` lays columns and cards out with Rune flow layout using shared
-tokens and components from `ui/tokens.rs` and `ui/components/` (`radius::COLUMN`,
-`motion::hover_fade`, `motion::layout_glide_spring`, `motion::tilt_spring`, `motion::modal_spring`,
-`count_pill`, `progress_dot`, `faded_h`, `SelectionGlass`), reports rects via `live_only`
-`El::on_layout_tx` (`BoardLayout`), and routes both horizontal (`board-scroll`) and vertical
-(`board-col-scroll:*`) touchpad scrolling, inertial throw, fling boost, `touchpad_hold`, and
-`Shift+wheel` directly through Rune's single native scroll/throw engine (no custom `on_wheel`),
-matching Preview and Source (decision 0012; `map_throw.rs` mirrors the same Chrome physics and
-`FlingBooster` for Map's unbounded 2D zoomable canvas). Held cards and columns render in an overlay
-scaled and tilted with `El::rotate` and `El::rotate_motion` about their grab point (`El::origin`)
-while their drag host stays pinned out of flow so Rune keeps drag capture. `board_drag.rs` owns the drag and settle lifecycle in one state machine
-(`Hold`), tracks the originating `TextKey` so `App::poll_board` (and `App::open_layer` /
+with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `swimlanes`, `drag`, `column`) lays
+columns and cards out with Rune flow layout using shared tokens and components from `ui/tokens.rs`
+and `ui/components/` (`radius::COLUMN`, `motion::hover_fade`, `motion::layout_glide_spring`,
+`motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, `faded_h`,
+`SelectionGlass`), reports rects via `live_only` `El::on_layout_tx` (`BoardLayout`), and routes
+both horizontal (`board-scroll`) and vertical (`board-col-scroll:*`) touchpad scrolling, inertial
+throw, fling boost, `touchpad_hold`, and `Shift+wheel` directly through Rune's single native
+scroll/throw engine (no custom `on_wheel`), matching Preview and Source (decision 0012;
+`map_throw.rs` mirrors the same Chrome physics and `FlingBooster` for Map's unbounded 2D zoomable
+canvas). Held cards and columns render in an overlay scaled and tilted with `El::rotate` and
+`El::rotate_motion` about their grab point (`El::origin`) while their drag host stays pinned out
+of flow so Rune keeps drag capture. `board_drag.rs` owns the drag and settle lifecycle in one state
+machine (`Hold`), tracks the originating `TextKey` so `App::poll_board` (and `App::open_layer` /
 `App::splice_note`) cancels any stale hold via `App::board_cancel_hold` with nothing written when
 the note, text, tab, vault, lock state, mode or layer changes, accumulates horizontal travel past
 `SIGN_EPS` (`advance_sign`) and smooths horizontal speed across poll ticks (`tilt_radians`), and
@@ -588,8 +592,9 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `vault.rs` | `Vault`, `Op`, `Writer`: reading the folder and writing to it. A vault's notes are private: every write goes through `Vault::put` or `Vault::take`, which count it (`writes`, and `ver` per note), so search's index knows which notes to read again, and `paths`, which moves only when a note is added or taken out, for the tree. |
 | `store.rs` | `Persist`, `Settings`, `state.json`. |
 | `watch.rs` | The watcher thread, plus the Omarchy theme watcher. |
-| `md.rs` | Markdown analysis: names, links, tags, headings, backlinks, search for the MCP server, and the snippets of search's text results as plain text cut at words (`snippet`). |
-| `blocks.rs` | The preview's block model: a note parsed with pulldown-cmark into omarky's blocks, each with its source lines and a stable key, plus the headings, anchors and find index (`docs/reader-writer/`, phase 4). |
+| `front_matter.rs` | Leaf YAML front-matter splitter and field parser with zero internal dependencies, shared by `md`, `blocks`, `map`, and `board`. |
+| `md.rs` | Markdown analysis: names, links, tags, headings, backlinks, pure literal substring find (`find_in`, `find_in_opts`), search for the MCP server, and plain-text search snippets (`snippet`). |
+| `blocks.rs` | The preview's block model: a note parsed with pulldown-cmark into omarky's blocks, each with its source lines and a stable key, plus `item_content_blocks`, headings, anchors and find index (`docs/reader-writer/`, phase 4). |
 | `page.rs` | The reader page's geometry as pure functions: the type steps, the measure, gutter and lean, the vertical rhythm between blocks, the room after the last line (`end_room`) and table column widths (`docs/reader-writer/`, phase 5). |
 | `reader.rs` | The reader's behaviour on `App` (`docs/reader-writer/`, phase 6): the parsed note cached per text (`App::doc`), key scrolling and its glide, the reading position per tab, find, links, copying a block's source, toasts and the help flag. Preview blocks are keyed by their content key (`block_key`), so jumps and Rune's scroll anchoring survive edits and reloads. The page is a Rune virtual list, one row per top-level block (`ui/preview.rs`): only the rows near the view are built, each row a `rune::memo` built again only when the note, theme, column, find or images change, and the gap above a block is the top padding of its row (`page::gaps`). A scroll in the reader runs no view. Quire keeps where each block is in `PageMap` (decision 0009): each row reports its height and place as it is laid out (`El::on_layout`, `App::row_laid_out`), the map adds the rows up with the list's estimate for a row not laid out, and shifts the sum by how far the last row laid out really is from it (measured against the scroll content's top, `doc-content`). The block at the top follows from the scroll offset (`App::top`), and the scroll handler draws the progress line and moves the current entry of both outlines, the right panel's and the shelf's, through live values (`PageMap::follow`; each outline keeps its own `Marks`). Jumps (`App::land`) go by the map: a long one cuts to 0.8 of a view short and glides the rest (`scroll_to_instant`, then `scroll_to_with`). A row far from the view may not be laid out, so the trip waits for it (`PageMap::arrive`) and lands again by where it really is: a long trip's cut is placed again a frame later. A jump reads the gap above its block from the note, not the map, and a jump right after a switch of notes (a `[[note#Heading]]` link) waits until the new page's first rows are laid out (`PageMap::later`), so it lands where it should. Find runs 40 or 120 ms after the last keystroke (`Find::due`, run from `App::poll`); a match whose block shows between 20% and 75% of the view stays put, and any other is centred. A match whose block is far from the view (`App::center_match`) may not be mounted, and the rows around it may not have measured: the page goes there with Rune's anchor on the match's highlight inside its row (`Tx::scroll_key_to("row/mark")`), using `page::match_line` (which walks nested containers such as headings inside quotes) so a far match lands in one move (`reveal::Place`), and its report moves nothing more unless the rendered highlight height differed materially (FARRET). |
 | `reveal.rs` | The unified document reveal controller (`reveal::Reveal`) on `Reader::reveal`: one state machine (`BandState`) owning toast/notice band appearance lifts, hand-control detection (`ScrollSignal`, distinguishing pointer/wheel/touchpad scrolls from synchronous editor `follow_caret()` moves so saving right after typing still lifts the caret), immediate cancellation of pending lifts on user scroll, smooth deferred caret reveals on the next editor key (`REVEAL_SPRING`, respecting reduced motion, measured via `ui::reader::caret_reveal`), gradual end-room release (`App::poll_reveal`), and find-match placement (`on_match_layout`, `match_to`, `ui::reader::find_placed`). |
@@ -612,9 +617,9 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `map_drag.rs` | A drag on a map node (MAP-026): past 6 points it moves the node. It holds the drag's state, the drop zone under the pointer (`App::map_drop_at`, from `map::zone`), and the pan at the canvas's edges, stepped from `App::poll`. A drag on the empty canvas, the root or a footnote pans. |
 | `map_motion.rs` | The map's relayout glide (MAP-043): the layout each frame draws (`App::map_drawn`), nodes paired across a change by id, by the splice's moved lines, or by place when a rename changed the id, and grown out of or folded into their parent's fold ring. Nothing glides under reduced motion. |
 | `map_throw.rs` | The map's touchpad throw (MAP-033): the map pans in its own `on_wheel`, which takes the swipe from Rune's throw, so this fits the release speed and runs Chrome's fling curve on the camera as Rune does for a page (RD-27), stepped from `App::poll_map`. |
-| `board.rs` | Board mode's pure model (`docs/reader-writer/behavior/board.md`, decision 0015): `is_kanban` front-matter check (`blocks::Kind::FrontMatter`), projects `&map::Tree` into heading `Column`s of task-only `Card`s with recursive `subtasks` and `subtask_dots`, maps a drop `Slot` (`SlotParent::{Column, Card}`) to `map::Add` checked by `map::zone` (`slot_add`, `nearest_allowed`, `column_add`), and resolves nested nodes to the deepest visible board item (`item_of`). |
-| `board_app.rs` | Board mode state and actions on `App` (`BoardState`, `BoardLayout`): `kanban-plugin` gating and auto-entry (`sync_mode_for_active_note`, `board_enforce_kanban`), per-note subtask fold state (`expanded` following `NodeId` via `map::follow`), entering and leaving Board with selection synced through `MapView::selected`, card click opening the Card Mini Window (`board_open_card`), shared `App::map_apply` edits, keyboard navigation across visible cards and unfolded sub-cards (`BRD-025`), keyboard moves (`BRD-026`), card actions (`BRD-027`), right-click card menu (`BRD-028`), Board Find (`board_hits`, unfolding ancestors on jump), outline jump, and clamped empty-board horizontal pan. |
-| `board_drag.rs` | Board mode drag state machine (`Hold`, `Held::{Card, Column}`) carrying `TextKey` for stale-hold cancellation (`board_cancel_hold`), pure sign hysteresis and speed-to-tilt rules (`advance_sign`, `tilt_radians`, half-angle for columns, fixed under reduced motion), drop-slot aiming across columns and unfolded subtask containers, settle glide, Esc cancel, headless probe state export, and board/column edge auto-scroll with next-frame re-aiming stepped from `App::poll_board`. |
+| `board.rs` | Board mode's pure model (`docs/reader-writer/behavior/board.md`, decision 0015): `is_kanban_text` front-matter check (`front_matter::raw`), projects `&map::Tree` into heading `Column`s of task-only `Card`s with recursive `subtasks` and `subtask_dots`, maps a drop `Slot` (`SlotParent::{Column, Card}`) to `map::Add` checked by `map::zone` (`slot_add`, `nearest_allowed`, `column_add`), and resolves nested nodes to the deepest visible board item (`item_of`). |
+| `board_app.rs` | Board mode state and actions on `App` (`BoardState`, `BoardLayout`, cached `Rc<Board>` per `Rc<map::Tree>`): `kanban-plugin` gating and auto-entry (`sync_mode_for_active_note`, `board_enforce_kanban`), per-note subtask fold state (`expanded` following `NodeId` via `map::follow`), path remapping on rename (`board_remap_path`), entering and leaving Board with selection synced through `MapView::selected`, card click opening the Card Mini Window (`board_open_card`), `board_apply` edits via `App::map_apply_splice`, keyboard navigation across visible cards and unfolded sub-cards (`BRD-025`), keyboard moves (`BRD-026`), card actions (`BRD-027`), right-click card menu (`BRD-028`), Board Find (`board_hits`, unfolding ancestors on jump), outline jump, and clamped empty-board horizontal pan. |
+| `board_drag.rs` | Board mode drag state machine (`Hold`, `Held::{Card, Column}`) carrying `TextKey` for stale-hold cancellation (`board_cancel_hold`), pure sign hysteresis and speed-to-tilt rules (`advance_sign`, `tilt_radians`, half-angle for columns, fixed under reduced motion), drop-slot aiming across columns and unfolded subtask containers, settle glide, Esc cancel, and board/column edge auto-scroll with next-frame re-aiming stepped from `App::poll_board`. |
 | `theme.rs` | Themes, fonts, text measurements. |
 | `motion.rs` | Reduced motion: `QUIRE_REDUCED_MOTION`, Hyprland's animations setting and the system's, as one gate. |
 | `roles.rs` | The preview page's colours and code colours, derived from the active palette (`docs/reader-writer/`, decision 0005), and the side panels' text colours, made readable on the sidebar (`Roles::panel`, decision 0008). |
@@ -695,10 +700,13 @@ derives it again. That takes about 1 s on a phone.
 Desktop:
 
 - `./dev test` runs the unit tests, including the sync tests against an S3 test server. `./dev check` is the step to repeat while editing. `desktop/README.md` has the loop.
-- Tests that run the UI use `rune::Runtime` without a window, as in the tests in `main.rs`.
+- Tests that run the UI use `rune::Runtime` without a window, organized under `src/gui_tests/`
+  (`scroll_tests`, `misc_tests`, `writer_chrome_tests`, `escape_tests`, `layer_matrix_tests`).
   They set `HOME` and the XDG folders to a temporary folder, and hold the
-  `scroll_tests::ENV` lock while they do. `src/throw_tests.rs` drives the reader with
-  timestamped touchpad frames to check Rune's fling against Chrome's numbers (RD-27).
+  `scroll_tests::ENV` lock while they do. `src/arch_tests.rs` enforces lower-triangular module
+  boundaries (Layer 0 acyclicity, controller-to-UI isolation, Map free of Board, spatial views
+  free of `writer_app`, and keymap-to-`layer::toggles` parity). `src/throw_tests.rs` drives the
+  reader with timestamped touchpad frames to check Rune's fling against Chrome's numbers (RD-27).
 - `src/bench.rs` holds the budgets as ignored tests: the reader scroll (VER-32), typing
   latency (WR-224), and the map's pan, zoom and inline edit on the 2,000-node `map_2000`
   (MAP-045), which also checks that a pan or zoom frame runs the view only when the mount
