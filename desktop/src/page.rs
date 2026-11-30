@@ -93,6 +93,7 @@ fn match_line_in(b: f32, block: &crate::blocks::Block, pid: usize, container: u8
 /// The OS/2 `xAvgCharWidth` of a bundled face, in em (PAGE-21).
 pub fn avg_char(f: Family) -> f32 {
     match f {
+        Family::Named("Inter Variable") => 0.6401,
         Family::Named("Newsreader") => 0.5435,
         Family::Named("Instrument Sans") => 0.569,
         Family::Named("iA Writer Quattro S") => 0.608,
@@ -103,10 +104,12 @@ pub fn avg_char(f: Family) -> f32 {
 /// The OS/2 x-height of a bundled face, in em, for centring markers (BLK-25).
 pub fn x_height(f: Family) -> f32 {
     match f {
+        Family::Named("Inter Variable") => 0.5459,
         Family::Named("Newsreader") => 0.426,
         Family::Named("Instrument Sans") => 0.51,
         Family::Named("Courier Prime") => 0.4512,
         Family::Named("Spline Sans Mono") => 0.5455,
+        Family::Named("JetBrains Mono" | "Berkeley Mono") => 0.55,
         _ => 0.516,
     }
 }

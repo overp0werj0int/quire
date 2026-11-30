@@ -16,9 +16,9 @@ use crate::roles::Roles;
 pub(super) const PANEL_W: f32 = super::tokens::size::OUTLINE_W;
 const PANEL_X: f32 = 16.0;
 
-/// Section caption matching the left sidebar's OPEN / NOTES headings (10 pt Instrument Sans 600).
+/// Section caption matching the left sidebar's OPEN / NOTES headings (10 pt Inter Variable 590).
 fn section_caption(title: &str, c: &Roles) -> El {
-    text(title.to_uppercase()).font(styles::sans(panel::CAPTION, 600.0).lh(panel::CAPTION).tracking(1.0)).color(c.faint)
+    text(title.to_uppercase()).font(styles::sans(panel::CAPTION, styles::weight::SEMIBOLD).lh(panel::CAPTION).tracking(1.0)).color(c.faint)
 }
 
 pub fn outline(v: V) -> El {

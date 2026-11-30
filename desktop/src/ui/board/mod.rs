@@ -25,7 +25,7 @@ use super::components::{
 };
 use super::icons;
 use super::map as ui_map;
-use super::preview::{Cx, Look, look_at, tag_chip};
+use super::preview::{Cx, Look, look_ui_at, ui_tag_chip};
 use super::tokens::{Elevation, FocusRing, motion, radius, size, space};
 use super::{V, styles};
 use crate::app::App;
@@ -55,16 +55,17 @@ pub(super) const COL_FADE: f32 = space::SCROLL_FADE_PANEL;
 /// Subtle scale boost on a lifted card, matching Map mode's glass lift.
 pub(super) const LIFT_SCALE: f32 = 1.02;
 
-/// Card label style: user's chosen note font scaled with `B` at `round(B × 0.94)` with tight
-/// `1.35` leading so cards scan cleanly while staying true to the note's typography.
-pub(super) fn card_text_style(b: f32, prose: rune::Family) -> rune::TextStyle {
+/// Card label style: Inter Variable scaled with `B` at `round(B × 0.94)` with tight
+/// `1.35` leading, Linear tracking, and OpenType features.
+pub(super) fn card_text_style(b: f32, _prose: rune::Family) -> rune::TextStyle {
     let sz = page::r(b * 0.94);
-    styles::note(prose, sz, page::line(sz, 1.35))
+    styles::ui(sz, styles::weight::REGULAR, page::line(sz, 1.35))
 }
 
-/// Board's page look at `width`, with `dim` and `faint` lifted to readable contrast as Map does.
+/// Board's UI look at `width` (Inter Variable), with `dim` and `faint` lifted to readable contrast
+/// as Map does.
 fn board_look(v: V, width: f32) -> Look {
-    let mut look = look_at(v, width);
+    let mut look = look_ui_at(v, width);
     look.c.dim = look.c.readable_dim();
     let bg_card = look.c.on_page(look.c.card);
     let panel = look.c.on_page(look.c.panel);

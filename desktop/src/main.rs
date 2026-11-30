@@ -146,7 +146,7 @@ fn main() {
     let spec = AppSpec {
         min_size: Some((520.0, 400.0)),
         fonts: theme::fonts(),
-        families: ("Instrument Sans", "IBM Plex Mono"),
+        families: ("Inter Variable", ui::styles::ui_mono_name()),
         on_key: Some(keys::on_key),
         poll: Some(|s: &mut App, t, tx| s.poll(t, tx)),
         setup: Some(|s: &mut App, waker| s.set_waker(waker)),

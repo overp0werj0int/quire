@@ -6,7 +6,7 @@ use super::V;
 use super::components::{Button, ButtonVariant, dialog_frame, dialog_plane, label};
 use super::icons::{FILE_TEXT, FOLDER, TRASH};
 use super::layer::Card;
-use super::styles::{self, nav, sans};
+use super::styles::{self, nav, sans, scale, weight};
 use super::tokens::{radius, size, space};
 use crate::app::App;
 use crate::layer::TrashModal;
@@ -72,10 +72,10 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(display.clone()).font(sans(13.0, 500.0)).color(p.ink).truncate())
-                .child(text(sub).font(nav(11.0, false)).color(c.faint).truncate());
+                .child(text(display.clone()).font(sans(scale::BODY, weight::MEDIUM)).color(p.ink).truncate())
+                .child(text(sub).font(nav(scale::SMALL, false)).color(c.faint).truncate());
             if !entry.snippet.is_empty() {
-                info = info.child(text(entry.snippet.clone()).font(sans(11.5, 400.0)).color(p.mute).truncate());
+                info = info.child(text(entry.snippet.clone()).font(styles::small()).color(p.mute).truncate());
             }
             let mut restore = Button::outline(p, restore_key, "Restore")
                 .sm()

@@ -6,7 +6,7 @@ use super::V;
 use super::components::{Button, dialog_frame, dialog_plane, error_line, label, password_field};
 use super::layer::Card;
 use super::icons::LOCK;
-use super::styles::{self, sans};
+use super::styles;
 use super::tokens::{size, space};
 use crate::app::App;
 use crate::layer::LockDialog;
@@ -39,8 +39,8 @@ pub fn panel(v: V) -> El {
         .mt(56.0)
         .gap(10.0)
         .child(icon(&LOCK, 28.0).color(p.mute).mb(6.0))
-        .child(label("This note is locked.", sans(17.0, 600.0), p.ink))
-        .child(label("Enter the password to read and edit it.", sans(13.0, 400.0).lh(13.0 * 1.45), p.mute).wrap())
+        .child(label("This note is locked.", styles::title(), p.ink))
+        .child(label("Enter the password to read and edit it.", styles::body().lh(styles::scale::BODY * 1.45), p.mute).wrap())
         .child(
             row()
                 .w_full()

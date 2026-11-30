@@ -165,7 +165,7 @@ pub fn find_bar(v: V) -> El {
                 .help(help)
                 .keeps_text_selection()
                 .control(run)
-                .child(text(lbl).font(sans(styles::scale::SMALL, if on { 600.0 } else { 500.0 })).color(ink)),
+                .child(text(lbl).font(sans(styles::scale::SMALL, if on { styles::weight::SEMIBOLD } else { styles::weight::MEDIUM })).color(ink)),
             v.p,
         )
     };
@@ -183,7 +183,7 @@ pub fn find_bar(v: V) -> El {
         );
     }
     top_row = top_row
-        .child(text(count).key("find-count").font(sans(12.0, 400.0)).color(tone))
+        .child(text(count).key("find-count").font(styles::control().features(styles::INTER_FEATURES_TNUM)).color(tone))
         .child(
             row()
                 .gap(8.0)
@@ -356,7 +356,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                     .h(30.0)
                     .pr(MiniCard::actions_reserve(2))
                     .center_y()
-                    .child(text("Keyboard shortcuts").font(sans(13.0, 600.0)).color(c.text)),
+                    .child(text("Keyboard shortcuts").font(sans(styles::scale::BODY, styles::weight::SEMIBOLD)).color(c.text)),
             )
             .child(
                 row()
@@ -374,7 +374,7 @@ pub(super) fn help_sheet(v: V) -> Card {
             .pr(MiniCard::actions_reserve(2) + space::PX_12)
             .gap(12.0)
             .center_y()
-            .child(text("Keyboard shortcuts").font(sans(13.0, 600.0)).color(c.text))
+            .child(text("Keyboard shortcuts").font(sans(styles::scale::BODY, styles::weight::SEMIBOLD)).color(c.text))
             .child(mode_pills)
     };
     // The search (RD-105): it filters the rows as it is typed, Up and Down pick one, and Enter
@@ -426,7 +426,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                 if matches!(*id, "map.node-menu" | "reader.block-menu") {
                     keys = keys
                         .child(cap(keymap::label_of("Shift+F10"), v.p))
-                        .child(text("or right-click").font(sans(11.5, 400.0)).color(help_muted));
+                        .child(text("or right-click").font(styles::small()).color(help_muted));
                     continue;
                 }
                 // Two actions on one key (Esc) show it once.
@@ -476,7 +476,7 @@ pub(super) fn help_sheet(v: V) -> Card {
     }
     let mut body = row().key("help-cols").gap(COL_GAP).items_start();
     if found.is_empty() {
-        body = body.child(text("No shortcut matches.").key("help-none").font(sans(12.5, 400.0)).color(help_muted));
+        body = body.child(text("No shortcut matches.").key("help-none").font(styles::control()).color(help_muted));
     } else {
         for column in columns {
             body = body.child(column);

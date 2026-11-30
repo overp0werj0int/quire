@@ -64,7 +64,11 @@ pub(in crate::ui) fn badge(cx: &Cx, lang: &str) -> El {
     let b = cx.look.b;
     let sz = badge_size(b);
     let lh = r(chip_size(b) * 2.0);
-    text(lang.to_lowercase()).key("badge").font(TextStyle::new(sz, 600.0).family(cx.look.mono).lh(lh).tracking(0.4)).color(cx.look.c.readable_dim())
+    let mut style = TextStyle::new(sz, 600.0).family(cx.look.mono).lh(lh).tracking(0.4);
+    if cx.look.mono == crate::ui::styles::ui_mono_family() {
+        style = style.features(crate::ui::styles::MONO_FEATURES);
+    }
+    text(lang.to_lowercase()).key("badge").font(style).color(cx.look.c.readable_dim())
 }
 
 /// Syntax colours for `src` in `lang` (PAGE-49 to PAGE-53).
@@ -134,7 +138,8 @@ pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize
     if n > 8 {
         let nums = (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
         let numw = rune::text::advance(&n.to_string(), style);
-        body = body.child(text(nums).key("nums").font(style.features("'tnum' 1")).color(c.ghost).align(rune::Align::End).w(numw.ceil()).mr(r(size * 1.4)));
+        let num_feats = if look.mono == crate::ui::styles::ui_mono_family() { crate::ui::styles::MONO_CODE_TNUM } else { "'tnum' 1" };
+        body = body.child(text(nums).key("nums").font(style.features(num_feats)).color(c.ghost).align(rune::Align::End).w(numw.ceil()).mr(r(size * 1.4)));
     }
     let marks = cx.marks(pid, &src, 0).0;
     let copy = src.clone();
@@ -156,7 +161,11 @@ pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize
 /// A diff's `+N` and `−M` counts (BLK-54).
 pub(in crate::ui) fn count_style(cx: &Cx) -> TextStyle {
     let bs = badge_size(cx.look.b);
-    TextStyle::new(bs, 700.0).family(cx.look.mono).lh(line(bs, 1.3))
+    let mut style = TextStyle::new(bs, 700.0).family(cx.look.mono).lh(line(bs, 1.3));
+    if cx.look.mono == crate::ui::styles::ui_mono_family() {
+        style = style.tracking(crate::ui::styles::mono_tracking(bs)).features(crate::ui::styles::MONO_FEATURES);
+    }
+    style
 }
 
 pub(super) struct DiffBlock<'a> {

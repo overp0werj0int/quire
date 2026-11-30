@@ -12,7 +12,7 @@ use crate::app::{App, Mode};
 use crate::keymap::Ctx;
 use crate::roles::Roles;
 use crate::md;
-use super::styles::{keys, literal, note, sans};
+use super::styles::{self, keys, literal, note, sans, scale, weight};
 use crate::theme;
 
 pub fn body(v: V) -> El {
@@ -270,7 +270,7 @@ fn conflict_banner(v: V) -> Option<El> {
                     .gap(8.0)
                     .center_y()
                     .child(icon(&super::icons::WARNING, 15.0).color(c.readable_err()))
-                    .child(text(msg).font(sans(12.5, 500.0)).color(p.ink).wrap().grow(1.0).min_w(0.0)),
+                    .child(text(msg).font(styles::control_medium()).color(p.ink).wrap().grow(1.0).min_w(0.0)),
             )
             .child(buttons.w_full())
     } else {
@@ -294,7 +294,7 @@ fn conflict_banner(v: V) -> Option<El> {
                     .gap(8.0)
                     .center_y()
                     .child(icon(&super::icons::WARNING, 15.0).color(c.readable_err()))
-                    .child(text(msg).font(sans(12.5, 500.0)).color(p.ink).truncate().shrink().min_w(0.0)),
+                    .child(text(msg).font(styles::control_medium()).color(p.ink).truncate().shrink().min_w(0.0)),
             )
             .child(buttons)
     };
@@ -343,11 +343,11 @@ fn conflict_diff_view(v: V) -> Option<El> {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline_soft)
         .border_layout()
-        .child(text(format!("- Local ({orig})")).font(literal(11.5)).color(c.readable_red()).truncate().shrink().min_w(0.0))
-        .child(text(format!("+ Conflict ({device})")).font(literal(11.5)).color(c.readable_green()).truncate().shrink().min_w(0.0))
+        .child(text(format!("- Local ({orig})")).font(literal(scale::SMALL)).color(c.readable_red()).truncate().shrink().min_w(0.0))
+        .child(text(format!("+ Conflict ({device})")).font(literal(scale::SMALL)).color(c.readable_green()).truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
-        .child(label(format!("+{added}"), literal(11.5), c.readable_green()))
-        .child(label(format!("-{removed}"), literal(11.5), c.readable_red()));
+        .child(label(format!("+{added}"), literal(scale::SMALL), c.readable_green()))
+        .child(label(format!("-{removed}"), literal(scale::SMALL), c.readable_red()));
     card = card.child(header);
 
     let rem_bg = crate::roles::mix(c.panel, c.red, if p.dark { 0.16 } else { 0.10 });
@@ -371,9 +371,10 @@ fn conflict_diff_view(v: V) -> Option<El> {
                 r = r.fill(bg_c);
             }
             let body = if line.text.is_empty() { " ".to_string() } else { line.text.clone() };
+            let diff_style = styles::mono_code(scale::MONO_SM, styles::mono_line(scale::MONO_SM));
             r = r
-                .child(label(mark, literal(12.0), fg_col))
-                .child(text(body).font(literal(12.0)).color(fg_col).wrap().grow(1.0).min_w(0.0));
+                .child(label(mark, diff_style, fg_col))
+                .child(text(body).font(diff_style).color(fg_col).wrap().grow(1.0).min_w(0.0));
             list = list.child(r);
         }
     }
@@ -803,7 +804,7 @@ pub(super) fn crumb(v: V) -> El {
     let s = v.s;
     let active = s.active.clone().unwrap_or_default();
     let dir = md::dir(&active).to_string();
-    let style = literal(12.0);
+    let style = literal(scale::MONO_SM);
     // The separator and the extension read on every theme at 4.5:1.
     let quiet = Roles::panel(p);
     // A long folder or name is cut to the bar's room: the folder keeps its end, the name its start.
@@ -982,7 +983,7 @@ pub(super) fn crumb(v: V) -> El {
                 .focus_ring(rw, rg, rc)
                 .keeps_text_selection()
                 .control(super::titlebar::act(|s, tx| s.open_note_folder(tx)))
-                .child(label("Single file", sans(11.0, 500.0), quiet.dim)),
+                .child(label("Single file", sans(scale::SMALL, weight::MEDIUM), quiet.dim)),
         );
     }
     if locked {
@@ -1283,8 +1284,8 @@ fn ac_popover(v: V) -> Option<El> {
                 .px(8.0)
                 .center_y()
                 .justify_between()
-                .child(text(heading.to_uppercase()).font(sans(10.0, 600.0).tracking(0.8)).color(quiet.faint))
-                .child(text("Tab / ↵ insert · Esc").font(keys(10.0)).color(quiet.faint)),
+                .child(text(heading.to_uppercase()).font(sans(scale::CAPTION, weight::SEMIBOLD).tracking(0.8)).color(quiet.faint))
+                .child(text("Tab / ↵ insert · Esc").font(keys(scale::CAPTION)).color(quiet.faint)),
         );
     for (i, item) in items.iter().enumerate() {
         let on = i == active_idx;
@@ -1308,9 +1309,9 @@ fn ac_popover(v: V) -> Option<El> {
             .on_press_tx(move |s: &mut App, tx| {
                 s.ac_accept(Some(i), tx);
             })
-            .child(text(item.label.clone()).font(sans(13.0, if on { 500.0 } else { 400.0 })).color(if on { p.acc } else { p.ink }).truncate().shrink().min_w(0.0));
+            .child(text(item.label.clone()).font(sans(scale::BODY, if on { weight::MEDIUM } else { weight::REGULAR })).color(if on { p.acc } else { p.ink }).truncate().shrink().min_w(0.0));
         if !item.sub.is_empty() {
-            r = r.child(text(item.sub.clone()).font(sans(11.0, 400.0)).color(quiet.faint).truncate());
+            r = r.child(text(item.sub.clone()).font(styles::small()).color(quiet.faint).truncate());
         }
         list = list.child(r);
     }
@@ -1322,7 +1323,7 @@ fn ac_popover(v: V) -> Option<El> {
                 .h(FOOT_H)
                 .px(8.0)
                 .center_y()
-                .child(text(format!("+{extra} more")).font(sans(10.5, 400.0)).color(quiet.faint)),
+                .child(text(format!("+{extra} more")).font(sans(scale::CAPTION, weight::REGULAR)).color(quiet.faint)),
         );
     }
     Some(
@@ -1431,8 +1432,8 @@ fn no_tab(v: V) -> El {
                 .label(l)
                 .focus_ring(rw, rg, rc)
                 .control(move |s: &mut App, tx| run(s, tx))
-                .child(label(l, sans(13.5, 400.0), p.ink2).group_color(p.acc))
-                .child(label(v.s.keymap.label(id), keys(12.0), p.mute)),
+                .child(label(l, styles::body(), p.ink2).group_color(p.acc))
+                .child(label(v.s.keymap.label(id), keys(scale::MONO_SM), p.mute)),
         );
     }
     c
@@ -1446,8 +1447,8 @@ fn empty_vault(v: V) -> El {
         .max_w(380.0)
         .gap(14.0)
         .items_start()
-        .child(label("Nothing here yet.", sans(32.0, 500.0).lh(32.0 * 1.15).tracking(-0.02 * 32.0), p.ink))
-        .child(text(md::pretty(&format!("Notes you write here are saved as plain .md files in {path}."))).font(sans(14.0, 400.0).lh(14.0 * 1.6)).color(p.ink2).wrap())
+        .child(label("Nothing here yet.", sans(scale::HEADING_LG, weight::MEDIUM).lh(scale::HEADING_LG * 1.15), p.ink))
+        .child(text(md::pretty(&format!("Notes you write here are saved as plain .md files in {path}."))).font(sans(scale::ROW_TITLE, weight::REGULAR).lh(scale::ROW_TITLE * 1.6)).color(p.ink2).wrap())
         .child(
             super::components::Button::primary(p, "first-note", "Create your first note")
                 .aria_label("New note")

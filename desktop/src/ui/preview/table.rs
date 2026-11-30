@@ -32,7 +32,10 @@ impl<'t> Grid<'t> {
         let cs = r(b * 0.94);
         let hs = r(b * 0.72);
         let cell_style = look.prose(cs, 1.45);
-        let head_style = TextStyle::new(hs, 700.0).family(look.mono).lh(line(hs, 1.35)).tracking(0.8);
+        let mut head_style = TextStyle::new(hs, 700.0).family(look.mono).lh(line(hs, 1.35)).tracking(0.8);
+        if look.mono == crate::ui::styles::ui_mono_family() {
+            head_style = head_style.features(crate::ui::styles::MONO_FEATURES);
+        }
         let (px, py) = (r(b * 0.85), r(b * 0.55));
         let avg = page::avg_char(look.family) * cs;
         let n = t.header.len().max(t.aligns.len());

@@ -14,6 +14,7 @@ use crate::ui::icons;
 use crate::ui::preview::code as pcode;
 use crate::ui::preview::table::Grid;
 use crate::ui::preview::{Cx, LOADING, Pic, Tone};
+use crate::ui::styles;
 use crate::ui::components::{MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at};
 
 /// Code and diff cards show this many lines (MAP-049).
@@ -44,14 +45,12 @@ pub(super) fn lite(cx: &Cx, bl: &Block, w: f32, h: f32, tail: &str) -> El {
     let max_h_sz = (h - 4.0).max(11.0);
     let base = (h * 0.48).clamp(14.0, 32.0).min(max_h_sz);
     let mut sz = base;
-    let mut st = cx.look.mono_at(sz, 1.2).tracking(1.0);
-    st.weight = 700.0;
+    let mut st = styles::ui(sz, styles::weight::SEMIBOLD, line(sz, 1.2)).tracking(1.0);
     let avail = (w - 8.0).max(8.0);
     let adv = rune::text::advance(kind_label, st);
     if adv > avail && adv > 0.0 {
         sz = (sz * (avail / adv)).clamp(10.0, base);
-        st = cx.look.mono_at(sz, 1.2).tracking(0.5);
-        st.weight = 700.0;
+        st = styles::ui(sz, styles::weight::SEMIBOLD, line(sz, 1.2)).tracking(0.5);
     }
     let edge = Roles::readable_on(c.on_page(c.hairline), c.bg, 3.0);
     let ink = Roles::readable_on(c.dim, c.on_page(c.panel), 4.8);
@@ -208,8 +207,8 @@ fn more_fit(cx: &Cx, n: usize, what: &str, tail: &str, avail_w: f32, ink: rune::
     text(label).key(format!("map-more:{tail}")).font(style).color(ink)
 }
 
-fn more_style(cx: &Cx, size: f32) -> TextStyle {
-    cx.look.mono_at(size, 1.6)
+fn more_style(_cx: &Cx, size: f32) -> TextStyle {
+    styles::ui(size, styles::weight::REGULAR, line(size, 1.6))
 }
 
 /// Scale factor for a card's floating mini-bar holding `n` buttons inside `[w, max_h]`.
@@ -287,7 +286,7 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
     if let Some(nw) = nums_w {
         let nums = (1..=shown).map(|k| k.to_string()).collect::<Vec<_>>().join("\n");
         let num_ink = Roles::readable_on(c.dim, c.on_page(c.panel), 4.8);
-        lines = lines.child(text(nums).font(style.features("'tnum' 1")).color(num_ink).align(rune::Align::End).w(nw).mr(gap));
+        lines = lines.child(text(nums).font(style.features(styles::MONO_CODE_TNUM)).color(num_ink).align(rune::Align::End).w(nw).mr(gap));
     }
     let marks = cx.marks(pid, &body, 0).0;
     lines = lines.child(text(body).spans(spans).key("code").font(style).color(c.text).text_highlights(marks));

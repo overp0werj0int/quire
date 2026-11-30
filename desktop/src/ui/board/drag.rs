@@ -215,7 +215,7 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
     let bar_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.panel), 4.5);
     let count_el = text(col_data.cards.len().to_string())
         .key(format!("board-lifted-count:{id}"))
-        .font(st)
+        .font(st.features(styles::INTER_FEATURES_TNUM))
         .color(bar_col);
     let bar = el().size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let rich = ui_map::label(rc.cx, n, st, c.strong);

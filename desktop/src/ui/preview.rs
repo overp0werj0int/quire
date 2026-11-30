@@ -44,10 +44,22 @@ pub(super) struct Look {
 
 impl Look {
     pub(super) fn prose(&self, size: f32, lead: f32) -> TextStyle {
-        TextStyle::new(size, 400.0).family(self.family).lh(line(size, lead))
+        self.prose_weighted(size, 400.0, lead)
+    }
+    fn prose_weighted(&self, size: f32, weight: f32, lead: f32) -> TextStyle {
+        if self.family == theme::SANS {
+            let w = if weight >= 600.0 { super::styles::weight::SEMIBOLD } else { weight };
+            super::styles::ui(size, w, line(size, lead))
+        } else {
+            TextStyle::new(size, weight).family(self.family).lh(line(size, lead))
+        }
     }
     pub(super) fn mono_at(&self, size: f32, lead: f32) -> TextStyle {
-        TextStyle::new(size, 400.0).family(self.mono).lh(line(size, lead)).features("'liga' 0, 'clig' 0, 'calt' 0")
+        if self.mono == super::styles::ui_mono_family() {
+            super::styles::mono_code(size, line(size, lead))
+        } else {
+            TextStyle::new(size, 400.0).family(self.mono).lh(line(size, lead)).features("'liga' 0, 'clig' 0, 'calt' 0")
+        }
     }
     /// A prose baseline below the top of a line box `lh` tall.
     fn baseline(&self, size: f32, lh: f32) -> f32 {
@@ -131,7 +143,7 @@ impl Rich {
             }
             let linked = matches!(run.link, Some(Link::Url(_) | Link::Wiki(_) | Link::Anchor(_))) && run.img.is_none();
             let base = Span {
-                weight: run.b.then_some(700.0),
+                weight: run.b.then_some(if look.family == theme::SANS { super::styles::weight::SEMIBOLD } else { 700.0 }),
                 italic: run.i,
                 color: if run.b && !linked { Some(c.strong) } else { None },
                 bg: run.mark.then_some(c.accent.alpha(0.22)),
@@ -255,6 +267,30 @@ fn on_link(s: &mut App, id: &str, tx: &mut Tx) {
 /// The page's look at a map card's widest (MAP-049 to MAP-052).
 pub(super) fn look_at(v: V, width: f32) -> Look {
     Look { width, ..look(v) }
+}
+
+/// The UI look (Inter Variable prose + Linear UI monospace) at `width`, used by Map, Board, and
+/// the Card Mini Window while keeping Preview's `look` untouched.
+pub(super) fn look_ui_at(v: V, width: f32) -> Look {
+    let set = v.s.settings();
+    let mono = super::styles::ui_mono_family();
+    let b = set.size as f32;
+    let (asc, desc) = theme::metrics(theme::SANS);
+    let (mono_asc, mono_desc) = theme::metrics(mono);
+    Look {
+        b,
+        family: theme::SANS,
+        mono,
+        mono_w: page::avg_char(mono),
+        asc,
+        desc,
+        mono_asc,
+        mono_desc,
+        xh: page::x_height(theme::SANS),
+        width,
+        dark: v.p.dark,
+        c: Roles::new(v.p),
+    }
 }
 
 /// The page's look at the reader's size and column.
@@ -401,9 +437,19 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 
 /// Renders `blocks` at `width` using the exact reader renderer (interactive checkboxes, links,
 /// syntax-highlighted code/diffs, tables, quotes, alerts, images), contained so top-level lists
-/// indent cleanly inside a card mini window.
+/// indent cleanly.
+#[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true };
+    let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
+    cx.stack(blocks, tone, false).w_full()
+}
+
+/// Renders `blocks` at `width` in Inter Variable (`look_ui_at`) for Board header notes and the
+/// Card Mini Window, keeping Preview's `render_blocks` untouched.
+pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
+    let look = look_ui_at(v, width);
     let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
@@ -582,7 +628,7 @@ impl Cx<'_> {
         let level = level.clamp(1, 6);
         let (size, lead) = page::heading_type(look.b, level);
         let (weight, color) = if level <= 4 { (700.0, look.c.strong) } else { (400.0, look.c.dim) };
-        let mut style = TextStyle::new(size, weight).family(look.family).lh(line(size, lead));
+        let mut style = look.prose_weighted(size, weight, lead);
         if level == 6 {
             style = style.tracking(0.6);
         }
@@ -845,7 +891,7 @@ impl Cx<'_> {
             Kind::Heading { level, runs, .. } => {
                 let (size, lead) = page::heading_type(self.look.b, *level);
                 let weight = if *level <= 4 { 700.0 } else { 400.0 };
-                Some((self.rich(runs, Tone { size, ..tone }), TextStyle::new(size, weight).family(self.look.family).lh(line(size, lead))))
+                Some((self.rich(runs, Tone { size, ..tone }), self.look.prose_weighted(size, weight, lead)))
             }
             _ => None,
         }
@@ -1173,11 +1219,33 @@ fn is_tag_line(runs: &[Run]) -> bool {
 
 /// Standard note `#tag` chip (`BLK-101`, `PAGE-76`): mono at `round(b * 0.86)`, `1.5×` tall,
 /// `code_bg` fill, `1 pt` `chip_edge` border, and `ink` (`c.accent` for tags, `c.readable_dim()`
-/// for neutral labels). Shared by Preview tag lines and Board swimlane headers.
+/// for neutral labels). Used by Preview tag lines.
 pub(super) fn tag_chip(look: &Look, label: String, ink: Color, selectable: Option<&Cx>) -> El {
     let size = r(look.b * 0.86);
     let chip_h = r(size * 1.5);
     let t = text(label).font(look.mono_at(size, 1.3)).color(ink);
+    let inner = match selectable {
+        Some(cx) => cx.selectable_text(t),
+        None => t,
+    };
+    row()
+        .h(chip_h)
+        .center_y()
+        .px(r(size * 0.25))
+        .radius(3f32.max(r(chip_h * 0.22)))
+        .fill(look.c.code_bg)
+        .border(1.0, look.c.chip_edge)
+        .child(inner)
+}
+
+/// Board swimlane `#tag` chip in Inter Variable (`styles::ui`), leaving Preview's `tag_chip`
+/// untouched.
+pub(super) fn ui_tag_chip(look: &Look, label: String, ink: Color, selectable: Option<&Cx>) -> El {
+    let size = r(look.b * 0.86);
+    let chip_h = r(size * 1.5);
+    let t = text(label)
+        .font(super::styles::ui(size, super::styles::weight::MEDIUM, line(size, 1.3)))
+        .color(ink);
     let inner = match selectable {
         Some(cx) => cx.selectable_text(t),
         None => t,

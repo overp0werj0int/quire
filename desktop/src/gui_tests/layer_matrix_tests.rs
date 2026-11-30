@@ -2809,7 +2809,7 @@ fn the_active_note_is_bold_not_filled() {
     let (on, off, title) = (name("file:note.md"), name("file:Box|a.md"), name("tab:note.md"));
     assert_eq!(on.text_color, title.text_color, "the active note in strong, as the active tab's title");
     assert_ne!(on.text_color, off.text_color, "another note in Text");
-    let width = |t: &str, bold: bool| rune::text::measure(t, &[], crate::ui::styles::nav(12.5, bold), None).0;
+    let width = |t: &str, bold: bool| rune::text::measure(t, &[], crate::ui::styles::nav(crate::ui::styles::scale::CONTROL, bold), None).0;
     assert!((on.rect[2] - width("note", true)).abs() < 0.5, "bold: {} for {}", on.rect[2], width("note", true));
     assert!((off.rect[2] - width("a", false)).abs() < 0.5, "another note regular: {} for {}", off.rect[2], width("a", false));
     let _ = std::fs::remove_dir_all(&dir);

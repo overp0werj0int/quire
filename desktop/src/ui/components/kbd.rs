@@ -1,6 +1,8 @@
-//! Unified `<kbd>` key cap (`SZ-07`, `LK-01`): 10 pt compact (tooltips, menus, dense rows and
-//! footers) or 11 pt full (shortcut tables and headers), inner radius 4 pt, outline badge with
-//! Phosphor SVG icons sized to match the badge font, panel `dim` ink (`>= 4.5:1`).
+//! Unified `<kbd>` key cap (`SZ-07`, `LK-01`): 10 pt compact (menus, palette rows, sidebar search,
+//! and footers; 14 pt line = 1.40×) or 12 pt full (`scale::MONO_SM`, 17 pt line = 1.42×; shortcut
+//! tables and headers), in Linear's UI monospace (`Berkeley Mono` / bundled `JetBrains Mono`),
+//! inner radius 4 pt, outline badge with Phosphor SVG icons sized to match the badge font, panel
+//! `dim` ink (`>= 4.5:1`).
 
 use rune::{Color, El, icon, row, text};
 
@@ -12,15 +14,15 @@ use crate::ui::styles::{self, CAPTION, keys};
 use crate::ui::tokens::{radius, space};
 
 /// Phosphor icon box sizes matched to the `<kbd>` font cap-height (Phosphor glyphs occupy ~70%
-/// of their 256×256 viewBox, so 11 pt beside 10 pt text and 12 pt beside 11 pt text match).
+/// of their 256×256 viewBox, so 11 pt beside 10 pt text and 12 pt beside 12 pt mono text match).
 pub const KBD_ICON_COMPACT: f32 = 11.0;
 pub const KBD_ICON_FULL: f32 = 12.0;
 
 fn kbd_metrics(compact: bool) -> (f32, f32, f32, f32, f32, f32) {
     if compact {
-        (CAPTION, 12.0, space::PX_4, space::PX_2, KBD_ICON_COMPACT, 3.0)
+        (CAPTION, 14.0, space::PX_4, space::PX_2, KBD_ICON_COMPACT, 3.0)
     } else {
-        (11.0, 14.0, space::PX_6, space::PX_2, KBD_ICON_FULL, space::PX_4)
+        (styles::scale::MONO_SM, 17.0, space::PX_6, space::PX_2, KBD_ICON_FULL, space::PX_4)
     }
 }
 

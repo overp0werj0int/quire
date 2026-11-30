@@ -190,9 +190,9 @@ impl<'a> Button<'a> {
         let a11y = self.aria_label.unwrap_or_else(|| self.text.clone());
 
         let (text_style, text_color) = match self.variant {
-            ButtonVariant::Primary => (styles::sans(styles::scale::BODY, 500.0), p.on_acc),
+            ButtonVariant::Primary => (styles::sans(styles::scale::BODY, styles::weight::MEDIUM), p.on_acc),
             ButtonVariant::Outline => (
-                if self.size == ButtonSize::Bar { styles::sans(styles::scale::SMALL, 500.0) } else { styles::control() },
+                if self.size == ButtonSize::Bar { styles::sans(styles::scale::SMALL, styles::weight::MEDIUM) } else { styles::control() },
                 if self.disabled { p.mute } else { p.ink },
             ),
             ButtonVariant::AccentOutline => (
@@ -203,7 +203,7 @@ impl<'a> Button<'a> {
                 styles::control_medium(),
                 if self.disabled { p.mute } else { error_ink(p) },
             ),
-            ButtonVariant::ArmedDestructive => (styles::sans(styles::scale::CONTROL, 600.0), p.bg),
+            ButtonVariant::ArmedDestructive => (styles::sans(styles::scale::CONTROL, styles::weight::SEMIBOLD), p.bg),
         };
 
         let mut text_el = label(self.text, text_style, text_color);

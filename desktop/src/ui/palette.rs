@@ -11,7 +11,7 @@ use super::tokens::{Zone, motion, radius, size, space};
 use crate::app::{App, PalMode, Palette};
 use crate::commands::{self, pal_data};
 use crate::keymap::Ctx;
-use super::styles::{self, keys, sans};
+use super::styles::{self, sans};
 
 const HEAD_H: f32 = 53.0;
 const FOOT_H: f32 = 35.0;
@@ -30,7 +30,7 @@ pub(super) fn palette(v: V, pal: &Palette) -> Option<Card> {
     Some(palette_card(v, d, pal))
 }
 
-/// Offscreen command palette built inside `Tx::prepare_text` to warm Instrument Sans font loading
+/// Offscreen command palette built inside `Tx::prepare_text` to warm Inter Variable font loading
 /// and command-row text layouts at exact palette width before the first `Ctrl+Shift+K` (`COLDPACE`).
 pub(super) fn prepare_commands(v: V) -> rune::El {
     let d = commands::pal_data_for(v.s, v.dark, PalMode::Commands, "", 0, None);
@@ -105,7 +105,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                 }
                 tx.focus("pal-input", false);
             })
-            .child(text(badge_lbl).font(styles::sans(styles::scale::SMALL, 500.0)).color(p.acc))
+            .child(text(badge_lbl).font(styles::sans(styles::scale::SMALL, styles::weight::MEDIUM)).color(p.acc))
             .child(chev);
         if !pal.mode_picker_open {
             badge = badge.help("Switch palette mode");
@@ -160,7 +160,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             let a = t.len();
             t.push_str(seg);
             if *hit {
-                spans.push(Span { color: Some(p.acc), weight: Some(600.0), ..Span::new(a, t.len()) });
+                spans.push(Span { color: Some(p.acc), weight: Some(styles::weight::SEMIBOLD), ..Span::new(a, t.len()) });
             }
         }
         let action = it.action.clone();
@@ -207,13 +207,13 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                 .on_press_tx(move |s: &mut App, tx| commands::run(s, action.clone(), tx))
                 .children(lock_badge)
                 .children(conflict_badge)
-                .child(rich(t.clone(), spans).font(sans(super::styles::scale::ROW_TITLE, 400.0)).color(p.ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
+                .child(rich(t.clone(), spans).font(sans(super::styles::scale::ROW_TITLE, styles::weight::REGULAR)).color(p.ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
                 // The note's folder, or the command's key cap (`components::kbd`, `SCROLLFADE`).
                 .children((!it.sub.is_empty()).then(|| {
                     if cmds {
                         kbd(p, it.sub.clone(), true).key("kbd")
                     } else {
-                        text(it.sub.clone()).font(keys(11.5)).color(p.mute).truncate_head().shrink().min_w(0.0).max_w(SUB_W).help_when_truncated(it.sub.clone())
+                        text(it.sub.clone()).font(styles::literal(styles::scale::SMALL)).color(p.mute).truncate_head().shrink().min_w(0.0).max_w(SUB_W).help_when_truncated(it.sub.clone())
                     }
                 })),
         );
@@ -297,9 +297,9 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         .child(if moving {
             el()
         } else if !cmds && !searching && d.total > 50 {
-            label(format!("Showing 50 of {}", d.total), sans(11.5, 400.0), p.mute)
+            label(format!("Showing 50 of {}", d.total), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute)
         } else if searching && d.total > 0 {
-            label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), sans(11.5, 400.0), p.mute)
+            label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute)
         } else {
             el()
         });

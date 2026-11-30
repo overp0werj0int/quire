@@ -46,16 +46,23 @@
     ["scroll-fade-dialog", 28, "ui/tokens.rs", "edge fade height for scrolling modal sheets"]
   ],
   "type": [
-    ["fs-caption", 10, "ui/styles.rs", "section labels, capitals, 1 px tracking"],
-    ["fs-kbd-compact", 10, "ui/components/kbd.rs", "compact key caps"],
-    ["fs-kbd", 11, "ui/components/kbd.rs", "full key caps, menu shortcuts, count pills"],
-    ["fs-small", 11.5, "ui/styles.rs", "tooltips, sidebar outline entries, small hints"],
-    ["fs-nav", 12, "ui/panel.rs", "menu rows, outline top-level rows"],
-    ["fs-control", 12.5, "ui/styles.rs", "buttons, segments, descriptions, sidebar rows"],
-    ["fs-body", 13, "ui/styles.rs", "dialog body, single-line fields, toast, notice, find field"],
-    ["fs-row-title", 14, "ui/styles.rs", "Settings row titles, palette rows"],
-    ["fs-palette-input", 15, "ui/styles.rs", "command palette input"],
-    ["fs-title", 17, "ui/styles.rs", "dialog and section titles"]
+    ["fs-caption", 10, "ui/styles.rs", "section labels, capitals, 1 px tracking; compact key caps (14 px line)"],
+    ["fs-small", 11, "ui/styles.rs", "tooltips, sidebar outline entries, count pills, small hints"],
+    ["fs-control", 12, "ui/styles.rs", "buttons, segments, descriptions, menus, sidebar rows, outline top-level rows"],
+    ["fs-kbd", 12, "ui/components/kbd.rs", "full key caps (17 px line = 1.42×; compact key caps use 10 px / 14 px line)"],
+    ["fs-mono-sm", 12, "ui/styles.rs", "UI monospace small: keycaps, literal metadata, zoom HUD, Map/Board code (-0.013em tracking, 'cv01' 1, 'ss03' 1)"],
+    ["fs-body", 13, "ui/styles.rs", "dialog body, single-line fields, toast, notice, find field (-0.010em tracking)"],
+    ["fs-row-title", 14, "ui/styles.rs", "Settings row titles, palette rows (-0.010em tracking)"],
+    ["fs-mono-md", 14, "ui/styles.rs", "UI monospace medium: larger monospaced UI text and code (-0.013em tracking, 'cv01' 1, 'ss03' 1)"],
+    ["fs-palette-input", 15, "ui/styles.rs", "command palette input (-0.011em tracking)"],
+    ["fs-subheading", 16, "ui/styles.rs", "subheading step (-0.010em tracking)"],
+    ["fs-title", 17, "ui/styles.rs", "dialog and section titles (-0.010em tracking)"],
+    ["fs-heading-sm", 20, "ui/styles.rs", "small display heading (-0.012em tracking)"],
+    ["fs-heading-md", 24, "ui/styles.rs", "medium display heading (-0.012em tracking)"],
+    ["fs-heading-lg", 32, "ui/styles.rs", "empty-state display heading (-0.012em tracking)"],
+    ["fs-display-sm", 48, "ui/styles.rs", "welcome wordmark display (-0.022em tracking)"],
+    ["fs-display-md", 64, "ui/styles.rs", "large display (-0.022em tracking)"],
+    ["fs-display-lg", 72, "ui/styles.rs", "hero display (-0.022em tracking)"]
   ],
   "motion": [
     ["hover-fade", "0.1 s linear", "ui/tokens.rs", "hover colour fade"],

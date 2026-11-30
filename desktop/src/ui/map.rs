@@ -11,7 +11,7 @@ use std::hash::{Hash, Hasher};
 
 use rune::{Color, Drag, El, LineCap, MagnifyEvent, Path, PointerButton, Shape, TextHighlight, TextStyle, Tx, WheelEvent, el, text};
 
-use super::preview::{Cx, Hl, Look, Rich, Tone, look_at};
+use super::preview::{Cx, Hl, Look, Rich, Tone, look_ui_at};
 pub(super) use layouts::layouts;
 pub(super) use lightbox::lightbox;
 use super::components::Control;
@@ -24,7 +24,6 @@ use crate::map_geom::{Branch, FOLD_DOT_R, FOLD_HIT_BACK, Place, line_width};
 use crate::map_layout::{DropMark, Laid};
 use crate::page;
 use crate::roles::Roles;
-use crate::theme::normal_lh;
 
 /// Half the world element's side. The world is centred on the canvas's top-left, so its live
 /// offset is the camera's pan and nodes sit at their world coordinates plus this.
@@ -64,7 +63,7 @@ pub(super) fn branch_color(c: &Roles, branch: usize) -> Color {
 /// The look the map's labels and cards draw in: the page's, at a card's widest (MAP-038), with
 /// dim and faint lifted to read on the canvas, cards and placeholders across all themes (MAP-074).
 fn map_look(v: V) -> Look {
-    let mut look = look_at(v, page::r(v.s.settings().size as f32 * 30.0));
+    let mut look = look_ui_at(v, page::r(v.s.settings().size as f32 * 30.0));
     look.c.dim = look.c.readable_dim();
     let bg_card = look.c.on_page(look.c.card);
     let panel = look.c.on_page(look.c.panel);
@@ -266,7 +265,7 @@ pub(super) fn canvas(v: V) -> El {
     }
     let ring_spec = super::focus_ring(v.p);
     for &i in &nodes {
-        let of = RingOf { t: &t, l: &l, i, editing: editing == Some(i), lite, hit, c, font: map_app::chip_font(b, mono), ring: ring_spec };
+        let of = RingOf { t: &t, l: &l, i, editing: editing == Some(i), lite, hit, c, font: map_app::ui_chip_font(b), ring: ring_spec };
         for (nth, r) in rings(i).iter().enumerate() {
             world = world.children(fold(&of, r, nth).into_iter().flatten().map(|e| e.opacity(dim(i))));
         }
@@ -293,7 +292,7 @@ pub(super) fn canvas(v: V) -> El {
     if nodes.contains(&ROOT)
         && let Some(p) = l.at[ROOT]
     {
-        let font = map_app::chip_font(b, mono);
+        let font = map_app::ui_chip_font(b);
         let badge = (t.props > 0).then(|| map_app::badge(t.props, &l, font)).flatten();
         let badge_under = badge.is_some() && l.badge_under();
         if let Some((badge, [x, y, _, h])) = badge {
@@ -1035,17 +1034,15 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, c, font, ring: (rw, rg, rc) }: &R
 /// stays bounded (<= `GHOST_MAX_W`), crisp at any zoom, clear of the Child drop stub and never
 /// clipped behind docked chrome (MAP-026).
 fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], child_bottom: Option<f32>, refused: Option<&'static str>) -> El {
-    let (c, b, mono) = (&cx.look.c, cx.look.b, cx.look.mono);
+    let (c, b) = (&cx.look.c, cx.look.b);
     let n = &t.nodes[i];
     let weight = match map_app::tier(t, i) {
-        Tier::Root | Tier::Head1 | Tier::Head => 700.0,
-        _ => 400.0,
+        Tier::Root | Tier::Head1 | Tier::Head => styles::weight::SEMIBOLD,
+        _ => styles::weight::REGULAR,
     };
-    let mut st = styles::note(cx.look.family, b, page::line(b, 1.35));
-    st.weight = weight;
-    let small = (b * 0.72).round();
-    let pill_h = small + 6.0;
-    let pill_font = styles::note(mono, small, normal_lh(mono, small));
+    let st = styles::ui(b, weight, page::line(b, 1.35));
+    let pill_font = map_app::ui_chip_font(b);
+    let pill_h = pill_font.size + 6.0;
     let below = n.end - i - 1;
     let base_surface = c.on_page(c.raised);
     let surface = if refused.is_some() { crate::roles::mix(base_surface, c.red, if cx.v.dark { 0.16 } else { 0.08 }) } else { base_surface };
@@ -1080,7 +1077,7 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
     let label_nat = rune::text::measure(&label_text, &[], st, None).0.ceil() + 2.0;
     let max_label_w = (GHOST_MAX_W - 2.0 * pad_x - task_w - pill_w).max(40.0);
     let label_w = label_nat.min(max_label_w);
-    let ref_font = styles::sans((b * 0.78).round().max(11.0), 500.0);
+    let ref_font = styles::sans((b * 0.78).round().max(styles::scale::SMALL), styles::weight::MEDIUM);
     let ref_w = refused.map_or(0.0, |r| rune::text::measure(r, &[], ref_font, None).0.ceil() + 22.0);
     let ghost_w = (2.0 * pad_x + task_w + label_w + pill_w).max(2.0 * pad_x + ref_w).ceil().min(GHOST_MAX_W);
     let ghost_h = (st.line_height + 10.0 + if refused.is_some() { 20.0 } else { 0.0 }).ceil().max(28.0);
@@ -1184,7 +1181,6 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
     }
     let look = map_look(v);
     let c = &look.c;
-    let mono = look.mono;
     let zoom = s.map_target_zoom();
     let pct_num = (zoom * 100.0).round() as i32;
     let tip = |name: &str, id: &str| s.keymap.tip(name, id);
@@ -1204,13 +1200,13 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
         )
     };
     let pct = format!("{pct_num}%");
-    let pct_font = styles::note(mono, 11.0, normal_lh(mono, 11.0)).features("'tnum' 1");
+    let pct_font = styles::mono(styles::scale::MONO_SM, styles::mono_line(styles::scale::MONO_SM));
     let pct_slot = if let Some(ze) = &s.map.zoom_edit {
         super::tokens::FocusRing::Input.apply_when(
             rune::row()
                 .key("zoom-pct-box")
                 .h(super::components::MINI_BTN)
-                .w(46.0)
+                .w(48.0)
                 .px(4.0)
                 .center()
                 .radius(super::components::MINI_BTN_RADIUS)
@@ -1254,7 +1250,7 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
                 rune::row()
                     .key("zoom-pct")
                     .h(super::components::MINI_BTN)
-                    .min_w(46.0)
+                    .min_w(48.0)
                     .px(5.0)
                     .center()
                     .radius(super::components::MINI_BTN_RADIUS)

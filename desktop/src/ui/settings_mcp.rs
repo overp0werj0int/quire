@@ -9,7 +9,7 @@ use super::settings::{block, row_};
 use super::tokens::{radius, space, state};
 use crate::app::App;
 use crate::store::{MCP_TOOLS, new_token};
-use super::styles::{literal, sans};
+use super::styles::{self, literal, scale};
 
 pub fn config_json(v: V) -> String {
     config_json_with(v, false)
@@ -72,13 +72,13 @@ pub fn mcp(v: V) -> El {
                     .key("http-top")
                     .w_full()
                     .gap(12.0)
-                    .child(col().key("port").w(110.0).gap(6.0).child(label("Port", sans(12.5, 500.0), p.ink2)).child(literal_field(v, "mcp-port", "Port", port, "", false, false, f32::INFINITY, |s, t| {
+                    .child(col().key("port").w(110.0).gap(6.0).child(label("Port", styles::control_medium(), p.ink2)).child(literal_field(v, "mcp-port", "Port", port, "", false, false, f32::INFINITY, |s, t| {
                         let digits: String = t.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
                         s.settings_mut().mcp.port = digits;
                     })))
                     .child(
-                        col().key("addr").grow(1.0).min_w(0.0).gap(6.0).child(label("Address", sans(12.5, 500.0), p.ink2)).child(
-                            row().key("addr-box").h(super::tokens::size::CONTROL_DIALOG).w_full().px(10.0).center_y().radius(super::tokens::radius::FIELD).fill(p.code).child(text(url(v)).font(literal(12.0)).color(p.ink2).truncate().shrink().min_w(0.0)),
+                        col().key("addr").grow(1.0).min_w(0.0).gap(6.0).child(label("Address", styles::control_medium(), p.ink2)).child(
+                            row().key("addr-box").h(super::tokens::size::CONTROL_DIALOG).w_full().px(10.0).center_y().radius(super::tokens::radius::FIELD).fill(p.code).child(text(url(v)).font(literal(scale::MONO_SM)).color(p.ink2).truncate().shrink().min_w(0.0)),
                         ),
                     ),
             )
@@ -93,8 +93,8 @@ pub fn mcp(v: V) -> El {
                             .w_full()
                             .gap(8.0)
                             .justify_between()
-                            .child(label("Access token", sans(12.5, 500.0), p.ink2))
-                            .child(label("sent as a Bearer header", sans(11.5, 400.0), p.mute).mt(super::baseline_shift(sans(12.5, 500.0), sans(11.5, 400.0)))),
+                            .child(label("Access token", styles::control_medium(), p.ink2))
+                            .child(label("sent as a Bearer header", styles::small(), p.mute).mt(super::baseline_shift(styles::control_medium(), styles::small()))),
                     )
                     .child(
                         row()
@@ -148,7 +148,7 @@ pub fn mcp(v: V) -> El {
                 }
             })
             .child(bx)
-            .child(label(id, literal(12.5), p.ink).w(128.0))
+            .child(label(id, literal(scale::MONO_SM), p.ink).w(128.0))
             .child(text(desc).font(super::styles::control()).color(p.ink2).grow(1.0).shrink().min_w(0.0).truncate());
         if write {
             r = r.child(tag_badge(p, "writes"));
@@ -173,7 +173,7 @@ pub fn mcp(v: V) -> El {
                 }
             })
             .child({
-                let mut t = rune::rich(lbl.clone(), Vec::new()).font(literal(12.0)).color(if on { p.acc } else { p.mute });
+                let mut t = rune::rich(lbl.clone(), Vec::new()).font(literal(scale::MONO_SM)).color(if on { p.acc } else { p.mute });
                 if !on {
                     t = t.strike(0, lbl.len(), Some(p.mute));
                 }
@@ -227,7 +227,7 @@ pub fn mcp(v: V) -> El {
                     .gap(12.0)
                     .center_y()
                     .justify_between()
-                    .child(col().key("text").min_w(0.0).child(label("Client configuration", sans(14.0, 500.0), p.ink)).child(super::settings::desc_text(v, "Paste this into the AI app's MCP settings.")))
+                    .child(col().key("text").min_w(0.0).child(label("Client configuration", styles::row_title(), p.ink)).child(super::settings::desc_text(v, "Paste this into the AI app's MCP settings.")))
                     .child(Button::outline(p, "copy", if copied { "Copied" } else { "Copy" }).on_press(move |s, tx| {
                         tx.copy(cfg_copy.clone());
                         s.mcp_copied = true;
@@ -235,7 +235,7 @@ pub fn mcp(v: V) -> El {
                         s.mcp_copied_at = Some(std::time::Instant::now());
                     })),
             )
-            .child(el().key("cfg").w_full().mt(space::PX_12).radius(radius::FIELD).fill(p.code).scroll_x().child(text(cfg).font(literal(11.5).lh(11.5 * 1.6)).color(p.ink2).py(space::PX_12).px(14.0)))
+            .child(el().key("cfg").w_full().mt(space::PX_12).radius(radius::FIELD).fill(p.code).scroll_x().child(text(cfg).font(styles::mono_code(scale::MONO_SM, styles::mono_line(scale::MONO_SM))).color(p.ink2).py(space::PX_12).px(14.0)))
             .child(
                 row()
                     .key("mcp-status")
@@ -244,7 +244,7 @@ pub fn mcp(v: V) -> El {
                     .mt(space::PX_12)
                     .center_y()
                     .child(status_dot(if http_err { p.err } else { p.acc }))
-                    .child(text(status).font(sans(12.0, 400.0).lh(17.0)).color(if http_err { super::styles::error_ink(p) } else { p.mute }).wrap().grow(1.0).shrink().min_w(0.0))
+                    .child(text(status).font(styles::control().lh(17.0)).color(if http_err { super::styles::error_ink(p) } else { p.mute }).wrap().grow(1.0).shrink().min_w(0.0))
                     .children(retry_btn),
             ),
     )

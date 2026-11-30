@@ -14,7 +14,7 @@ use super::components::{Control, MiniCard, dots, error_line, mini_button, progre
 use super::icons;
 use super::layer::Card;
 use super::map as ui_map;
-use super::preview::{Cx, look_at};
+use super::preview::{Cx, look_ui_at};
 use super::reader::cap;
 use super::styles::{self, sans};
 use super::tokens::{FocusRing, motion, radius, size, space};
@@ -125,7 +125,7 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
                     .child(
                         text("Modified")
                             .key("sheet-dirty")
-                            .font(styles::sans(styles::scale::SMALL, 500.0))
+                            .font(styles::sans(styles::scale::SMALL, styles::weight::MEDIUM))
                             .color(c.accent),
                     );
             }
@@ -220,7 +220,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let reduced = crate::motion::reduced();
     let hover_anim = if reduced { rune::Anim::INSTANT } else { motion::hover_fade() };
 
-    let look = look_at(v, inner);
+    let look = look_ui_at(v, inner);
     let cx = Cx::map(v, &look, None);
     let title_st = map_app::style(Tier::Head, look.b, look.family, look.mono);
     let title_ink = if done { c.readable_dim() } else { c.strong };
@@ -376,7 +376,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
                         .wrap(),
                 )
         } else {
-            super::preview::render_blocks(v, &doc, blocks, inner)
+            super::preview::render_blocks_ui(v, &doc, blocks, inner)
         };
         let scroll_state = sh.scroll.clone();
         col()
@@ -489,8 +489,8 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
         .gap(space::PX_8)
         .pr(MiniCard::actions_reserve(2))
         .center_y()
-        .child(text(crate::md::base(&sh.rel).to_string()).font(sans(12.5, 600.0)).color(c.text).truncate().shrink().min_w(0.0))
-        .child(text(span).key("sheet-span").font(sans(12.5, 400.0)).color(c.faint));
+        .child(text(crate::md::base(&sh.rel).to_string()).font(sans(styles::scale::CONTROL, styles::weight::SEMIBOLD)).color(c.text).truncate().shrink().min_w(0.0))
+        .child(text(span).key("sheet-span").font(styles::control()).color(c.faint));
 
     // SHEET-022 to SHEET-026: a neighbour, clipped to three reading lines, fading at the edge
     // where it is cut.

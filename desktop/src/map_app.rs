@@ -260,8 +260,24 @@ pub fn tier(t: &Tree, i: usize) -> Tier {
     }
 }
 
-/// A tier's text style at body size `b`.
+/// A tier's text style at body size `b`. When `prose` is `theme::SANS` (`Inter Variable`),
+/// applies Linear weights (`590` for headings/root, `400` for body), tracking, and OpenType
+/// features, and `Tier::Card` uses Linear's UI monospace (`styles::mono_code`).
 pub fn style(tier: Tier, b: f32, prose: Family, mono: Family) -> TextStyle {
+    if prose == crate::theme::SANS {
+        if tier == Tier::Card {
+            let size = page::code_size(b);
+            return crate::ui::styles::mono_code(size, page::line(size, 1.45));
+        }
+        let (size, weight, lead) = match tier {
+            Tier::Root => (page::step(b, 1.5), crate::ui::styles::weight::SEMIBOLD, 1.3),
+            Tier::Head1 => (page::step(b, 1.0), crate::ui::styles::weight::SEMIBOLD, 1.3),
+            Tier::Head => (b, crate::ui::styles::weight::SEMIBOLD, 1.35),
+            Tier::Body => (b, crate::ui::styles::weight::REGULAR, 1.45),
+            Tier::Card => unreachable!(),
+        };
+        return crate::ui::styles::ui(size, weight, page::line(size, lead));
+    }
     let (size, weight, lead, family) = match tier {
         Tier::Root => (page::step(b, 1.5), 700.0, 1.3, prose),
         Tier::Head1 => (page::step(b, 1.0), 700.0, 1.3, prose),
@@ -280,10 +296,22 @@ pub fn task_room(n: &map::Node, b: f32) -> f32 {
     }
 }
 
-/// The text of the Properties badge and the `+N` pills at body size `b`.
+/// The text of Preview's folded-heading `+N` badge at body size `b` (mono, untouched for Preview).
 pub fn chip_font(b: f32, mono: Family) -> TextStyle {
     let size = (b * 0.72).round();
     crate::ui::styles::note(mono, size, crate::theme::normal_lh(mono, size))
+}
+
+/// The text of Map's Properties badge and `+N` fold pills at body size `b` (Inter Variable,
+/// medium weight, tabular numerals).
+pub fn ui_chip_font(b: f32) -> TextStyle {
+    let size = (b * 0.72).round();
+    crate::ui::styles::ui(
+        size,
+        crate::ui::styles::weight::MEDIUM,
+        crate::theme::normal_lh(crate::theme::SANS, size),
+    )
+    .features(crate::ui::styles::INTER_FEATURES_TNUM)
 }
 
 /// The Properties badge by the root (MAP-006): its text and `[x, y, w, h]`, with a 24 pt
@@ -340,10 +368,7 @@ pub fn shown_label(n: &map::Node) -> String {
 
 impl App {
     fn fonts(&self) -> (Family, Family, &'static str, &'static str) {
-        let set = self.settings();
-        let prose = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font);
-        let mono = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font);
-        (prose.family, mono.family, prose.id, mono.id)
+        (crate::theme::SANS, crate::ui::styles::ui_mono_family(), "inter-var", "ui-mono")
     }
 
     /// The note shown, as a map tree, built once per text: with a new node in it while one is
@@ -475,7 +500,7 @@ impl App {
         {
             return l.clone();
         }
-        let chip = chip_font(b, mono);
+        let chip = ui_chip_font(b);
         let laid = Rc::new(crate::map_layout::layout(
             &t,
             folds,
@@ -792,7 +817,7 @@ impl App {
     fn map_extent(&self) -> [f32; 4] {
         let t = self.map_tree();
         let l = self.map_laid();
-        let font = chip_font(self.settings().size as f32, self.fonts().1);
+        let font = ui_chip_font(self.settings().size as f32);
         let none = Folds::default();
         let folds = self.map_view().map_or(&none, |v| &v.folds);
         let mut boxes = Vec::new();

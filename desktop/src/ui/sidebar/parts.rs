@@ -3,7 +3,7 @@
 
 use rune::{El, TextStyle, col, el, row, text};
 
-use super::super::styles::sans;
+use super::super::styles::{INTER_FEATURES_TNUM, sans, scale, weight};
 use crate::roles::Roles;
 use crate::theme::Pal;
 
@@ -17,7 +17,7 @@ pub(super) const TEXT_X: f32 = INSET + ROW_PX;
 pub(super) const GAP: f32 = super::super::tokens::space::GAP_MICRO;
 /// A single-line row's height, aligned with the outline panel (`SZ-05`, `CONTROL_PANEL`).
 pub(super) const ROW_H: f32 = super::super::tokens::size::CONTROL_PANEL;
-/// A two-row row's height: 12.5 pt title and 10.5 pt caption at 1.15 leading plus 4 pt top and
+/// A two-row row's height: 12 pt title and 10 pt caption at ~1.15 leading plus 4 pt top and
 /// bottom (SB-07).
 pub(super) const TWO_ROWS_H: f32 = 35.0;
 /// A row's corners.
@@ -27,20 +27,19 @@ pub(super) const INNER_RADIUS: f32 = super::super::tokens::radius::INNER;
 /// A section label's row: the least pointer target (SB-05, SB-08).
 pub(super) const LABEL_H: f32 = super::super::tokens::size::CONTROL_BAR;
 /// Single-line row and tab title size (SB-07).
-pub(super) const ROW_TEXT: f32 = 12.5;
+pub(super) const ROW_TEXT: f32 = scale::CONTROL;
 /// Folder and tag count size (`.r .m`).
-pub(super) const COUNT_TEXT: f32 = 11.0;
+pub(super) const COUNT_TEXT: f32 = scale::SMALL;
 /// Outline entry size (SB-07, SB-30).
-pub(super) const OUT_TEXT: f32 = 11.5;
-/// Line height of a two-row title (`12.5 × 1.15 ≈ 14.4`, giving exact 4 pt top and bottom padding
-/// in `TWO_ROWS_H`).
+pub(super) const OUT_TEXT: f32 = scale::SMALL;
+/// Line height of a two-row title.
 pub(super) const TAB_TITLE_LH: f32 = 14.0;
-/// Line height of a two-row caption (`10.5 × 1.15 ≈ 12.1`).
+/// Line height of a two-row caption.
 pub(super) const TAB_CAP_LH: f32 = 12.0;
 
-/// The caption's style under a two-row title: Instrument Sans, 10.5 pt at 1.15 leading (SB-07).
+/// The caption's style under a two-row title: Inter Variable, 10 pt at 1.2 leading (SB-07).
 pub(super) fn caption_style() -> TextStyle {
-    sans(10.5, 400.0).lh(TAB_CAP_LH)
+    sans(scale::CAPTION, weight::REGULAR).lh(TAB_CAP_LH)
 }
 
 /// A row of two rows keyed `key`: `title` over `caption`, at the rows' text edge, the room
@@ -50,13 +49,13 @@ pub(super) fn two_rows(key: impl Into<String>, title: El, caption: El) -> El {
     row().key(key.into()).h(TWO_ROWS_H).mx(INSET).pl(ROW_PX).gap(2.0).center_y().radius(RADIUS).child(names)
 }
 
-/// A section's label text and count: 10 pt sans at line-height 1, uppercase 600 with 0.1 em
-/// tracking on the left, 500 not uppercase on the right, both in faint (SB-05, SB-07).
+/// A section's label text and count: 10 pt Inter Variable at line-height 1, uppercase 590 with
+/// 0.1 em tracking on the left, 510 tabular count on the right, both in faint (SB-05, SB-07).
 fn label_parts(p: &Pal, out: El, name: &str, count: String) -> El {
     let c = Roles::panel(p);
-    out.child(text(name.to_uppercase()).font(sans(10.0, 600.0).lh(10.0).tracking(1.0)).color(c.faint).truncate().shrink().min_w(0.0))
+    out.child(text(name.to_uppercase()).font(sans(scale::CAPTION, weight::SEMIBOLD).lh(scale::CAPTION).tracking(1.0)).color(c.faint).truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
-        .child(text(count).font(sans(10.0, 500.0).lh(10.0)).color(c.faint))
+        .child(text(count).font(sans(scale::CAPTION, weight::MEDIUM).lh(scale::CAPTION).features(INTER_FEATURES_TNUM)).color(c.faint))
 }
 
 /// A section's label keyed `key`: `lead` (a chevron, for a label that folds), then `name` in

@@ -18,13 +18,13 @@ pub fn count_pill(p: &Pal, key: impl Into<String>, count: usize) -> El {
         .center()
         .radius(radius::PILL)
         .fill(c.hover)
-        .child(text(count.to_string()).font(nav(11.0, false)).color(c.faint))
+        .child(text(count.to_string()).font(nav(styles::scale::SMALL, false).features(styles::INTER_FEATURES_TNUM)).color(c.faint))
 }
 
 /// Accent-tinted tag badge (`radius::INNER`, `p.soft` fill, `p.acc` medium ink), used for palette
 /// mode badges (`open`, `run`, `move`) and MCP capability tags (`writes`).
 pub fn tag_badge(p: &Pal, label_: impl Into<String>) -> El {
-    padded(label_, styles::sans(styles::scale::SMALL, 500.0), p.acc, space::PX_6, space::PX_2, 0.0)
+    padded(label_, styles::sans(styles::scale::SMALL, styles::weight::MEDIUM), p.acc, space::PX_6, space::PX_2, 0.0)
         .radius(radius::INNER)
         .fill(p.soft)
 }
@@ -67,12 +67,12 @@ pub fn subtask_progress(dots: &[bool], color: Color, faint: Color, key: impl Int
     } else {
         wrap = wrap
             .child(progress_dot(color, done_n == total_n))
-            .child(text(format!("{done_n}/{total_n}")).font(styles::small()).color(faint));
+            .child(text(format!("{done_n}/{total_n}")).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(faint));
     }
     wrap
 }
 
-/// Unified readable error line (`LK-09`): `styles::control()` (12.5 pt) in `error_ink(p)`
+/// Unified readable error line (`LK-09`): `styles::control()` (12 pt) in `error_ink(p)`
 /// (`>= 5.0:1` across all 15 themes), wrapped.
 pub fn error_line(p: &Pal, msg: impl Into<String>) -> El {
     text(msg.into())

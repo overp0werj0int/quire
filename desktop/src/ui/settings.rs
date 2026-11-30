@@ -59,7 +59,7 @@ pub(super) fn settings(v: V) -> Card {
         .pr(16.0)
         .center_y()
         .justify_between()
-        .child(label(title, sans(17.0, 600.0), p.ink))
+        .child(label(title, styles::title(), p.ink))
         .child(super::components::IconButton::close(p, "set-close", "Close").on_press(|s: &mut App, tx: &mut Tx| s.close_layer(tx)));
     let body = match s.set_sec {
         Sec::Appearance => appearance(v),
@@ -154,7 +154,7 @@ pub fn stacked(v: V) -> bool {
 
 /// A settings row: a title and description on the left, a control on the right.
 pub fn row_(v: V, key: &str, title: &str, desc: Option<&str>, control: El) -> El {
-    let mut left = col().key("text").child(label(title, sans(14.0, 500.0), v.p.ink));
+    let mut left = col().key("text").child(label(title, styles::row_title(), v.p.ink));
     if let Some(d) = desc {
         left = left.child(desc_text(v, d));
     }
@@ -315,7 +315,7 @@ fn accent_block(v: V) -> El {
                     .help(name)
                     .choice(on, move |s: &mut App, _: &mut Tx| set_accent(s, ""))
                     .child(el().size(14.0, 14.0).radius(7.0).fill(own))
-                    .child(label("Theme", sans(12.5, if on { 500.0 } else { 400.0 }), if on { p.ink } else { p.ink2 })),
+                    .child(label("Theme", if on { styles::control_medium() } else { styles::control() }, if on { p.ink } else { p.ink2 })),
             );
             continue;
         }
@@ -342,7 +342,7 @@ fn accent_block(v: V) -> El {
             s.settings_mut().accent = if t.starts_with('#') { t } else { format!("#{t}") };
         }
     });
-    let custom = row().key("accent-custom").gap(10.0).center_y().mt(12.0).child(label("Custom", sans(12.5, 400.0), p.ink2)).child(el().w(120.0).child(field));
+    let custom = row().key("accent-custom").gap(10.0).center_y().mt(12.0).child(label("Custom", styles::control(), p.ink2)).child(el().w(120.0).child(field));
     block(v, "accent", "Accent colour", Some("Links, tags, buttons and the selection use it.")).child(swatches.mt(14.0)).child(custom)
 }
 
@@ -383,7 +383,7 @@ fn editor(v: V) -> El {
         let id = f.id;
         seg(f.label, code_id == id, move |s: &mut App, tx: &mut Tx| {
             s.settings_mut().code_font = id.into();
-            tx.set_font_families("Instrument Sans", theme::pick(&theme::CODE_FONTS, id).name);
+            tx.set_font_families("Inter Variable", theme::pick(&theme::CODE_FONTS, id).name);
         })
     };
     let size = set.size;
@@ -410,7 +410,7 @@ fn editor(v: V) -> El {
         .fill(p.side)
         .center_y()
         .child(step("size-down", "−", -1))
-        .child(row().key("size-label").min_w(48.0).justify_center().child(label(format!("{size} px"), sans(12.5, 400.0), p.ink)))
+        .child(row().key("size-label").min_w(48.0).justify_center().child(label(format!("{size} px"), styles::control().features(styles::INTER_FEATURES_TNUM), p.ink)))
         .child(step("size-up", "+", 1));
     let width = |id: &'static str, l: &str| seg(l, set.width == id, move |s, _| s.settings_mut().width = id.into());
     let mut c = col()
@@ -442,7 +442,7 @@ fn files(v: V) -> El {
     let loc = pair(
         v,
         "location",
-        col().key("text").child(label("Folder location", sans(14.0, 500.0), p.ink)).child(text(path).font(literal(12.0)).color(p.mute).wrap().wrap_anywhere().mt(4.0).w_full()),
+        col().key("text").child(label("Folder location", styles::row_title(), p.ink)).child(text(path).font(literal(styles::scale::MONO_SM)).color(p.mute).wrap().wrap_anywhere().mt(4.0).w_full()),
         Button::outline(p, "switch", "Switch folder…").on_press(|s, tx| s.go_welcome(tx)),
     );
     let upd = s.settings().update_links;
@@ -575,7 +575,7 @@ fn keys(v: V) -> El {
             let mut left = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
             let mut title_row = row().gap(space::PX_6).center_y().child(label(a.name, styles::control(), p.ink).wrap().shrink().min_w(0.0));
             if custom {
-                title_row = title_row.child(label("custom", sans(11.0, 500.0), p.acc));
+                title_row = title_row.child(label("custom", sans(styles::scale::SMALL, styles::weight::MEDIUM), p.acc));
             }
             left = left.child(title_row);
             if let Some(msg) = err {
@@ -599,7 +599,7 @@ fn keys(v: V) -> El {
                             .focus_ring(rw, rg, rc)
                             .role("button")
                             .label(format!("Recording shortcut for {}", a.name))
-                            .child(label("Press shortcut…", sans(12.0, 500.0), p.acc)),
+                            .child(label("Press shortcut…", styles::control_medium(), p.acc)),
                     )
                     .child(Button::outline(p, format!("key-clear-{id}"), "Clear").sm().on_press(move |s: &mut App, _: &mut Tx| s.clear_key_binding(id)))
                     .child(Button::outline(p, format!("key-cancel-{id}"), "Cancel").sm().on_press(|s: &mut App, _: &mut Tx| s.cancel_key_edit()))

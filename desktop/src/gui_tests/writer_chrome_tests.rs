@@ -715,7 +715,11 @@ fn typopolish_menu_labels_lock_heading_swatch_border_and_folder_weight() {
         assert!(!menu_src.contains(lit), "menu.rs should format via keymap::cmd_label instead of hardcoded {lit}");
     }
     assert_eq!(crate::keymap::cmd_label('x'), crate::keymap::label_of("Ctrl+X"));
-    assert_eq!(crate::ui::styles::medium(12.5).weight, 600.0, "folder row style requests 600 weight");
+    assert_eq!(
+        crate::ui::styles::medium(crate::ui::styles::scale::CONTROL).weight,
+        crate::ui::styles::weight::MEDIUM,
+        "folder row style requests Linear medium (510) weight"
+    );
 
     let dir = std::env::temp_dir().join(format!("quire-typopolish-{}", std::process::id()));
     let (mut rt, _) = open(&dir, "# Title\n\nBody.\n", crate::app::Mode::Source);

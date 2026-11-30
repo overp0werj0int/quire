@@ -169,7 +169,7 @@ pub fn literal_field(
     let fk_change = fk.to_string();
     let init = value.clone();
     let mut b = input_frame(p, format!("box-{fk}"), InputSize::Dialog, bad, focused).child(
-        text_input(&edit, literal(styles::scale::CONTROL))
+        text_input(&edit, literal(styles::scale::MONO_SM))
             .key(fk.to_string())
             .single_line()
             .grow(1.0)
@@ -214,7 +214,7 @@ pub fn secret_display(v: V, box_key: &'static str, reveal_key: &'static str, val
         .min_w(0.0)
         .child(
             text(shown)
-                .font(literal(styles::scale::CONTROL))
+                .font(literal(styles::scale::MONO_SM))
                 .color(p.ink)
                 .selectable(revealed)
                 .truncate()

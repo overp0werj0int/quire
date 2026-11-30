@@ -226,7 +226,7 @@ fn tooltips_name_the_key_in_the_panel_family() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tooltips-{}", std::process::id()));
     let mut rt = vault(&dir, &[("note.md", "# A\n")], crate::watch::EVERY);
-    let line = crate::ui::styles::panel_line(11.5);
+    let line = crate::ui::styles::panel_line(crate::ui::styles::scale::SMALL);
     let mut per_char = Vec::new();
     for button in ["toggle-right", "toggle-left", "mode-map"] {
         rt.pointer_move(640.0, 500.0);

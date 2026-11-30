@@ -17,7 +17,7 @@ use crate::roles::Roles;
 use crate::ui::V;
 use crate::ui::icons::CHECK;
 use crate::ui::layer::Card;
-use crate::ui::styles::sans;
+use crate::ui::styles::{sans, scale, weight};
 use crate::ui::titlebar::BAR_H;
 use crate::ui::components::{Control, SelectionGlass, kbd, popup_frame};
 use crate::ui::tokens::{motion, radius};
@@ -69,10 +69,10 @@ pub(in crate::ui) fn layouts(v: V) -> Card {
         .h(crate::ui::tokens::size::CONTROL_BAR)
         .gap(crate::ui::tokens::space::GAP_CONTROL)
         .center_y()
-        .child(text("Layout").font(sans(12.5, 600.0)).color(c.text))
+        .child(text("Layout").font(sans(scale::CONTROL, weight::SEMIBOLD)).color(c.text))
         .child(el().grow(1.0))
         .child(kbd(v.p, esc, false));
-    let foot = text("Saved in this note, under markmap").font(sans(11.0, 400.0)).color(v.p.mute);
+    let foot = text("Saved in this note, under markmap").font(sans(scale::SMALL, weight::REGULAR)).color(v.p.mute);
     let card = popup_frame(col(), v.p)
         .key("layouts")
         .role("dialog")
@@ -127,7 +127,7 @@ fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
         .gap(5.0)
         .center_y()
         .child(key_badge)
-        .child(text(l.name()).font(sans(12.0, if current { 600.0 } else { 400.0 })).color(if current { c.text } else { v.p.mute }));
+        .child(text(l.name()).font(sans(scale::CONTROL, if current { weight::SEMIBOLD } else { weight::REGULAR })).color(if current { c.text } else { v.p.mute }));
     if current {
         name = name.child(icon(&CHECK, 10.0).color(c.accent_text));
     }

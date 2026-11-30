@@ -124,7 +124,7 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
     let p = v.p;
     let entries = trim_entries(entries);
     let lbl_style = nav(styles::scale::CONTROL, false);
-    let cap_style = keys(CAPTION).lh(12.0);
+    let cap_style = keys(CAPTION).lh(14.0);
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);
 

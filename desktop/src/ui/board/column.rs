@@ -153,7 +153,7 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
 
     let count_el = text(count_text)
         .key(format!("board-folded-count:{id}"))
-        .font(st)
+        .font(st.features(styles::INTER_FEATURES_TNUM))
         .color(bar_col);
     let bar = el().key(format!("board-folded-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
@@ -369,7 +369,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     };
     let count_el = text(count_text)
         .key(format!("board-count:{id}"))
-        .font(st)
+        .font(st.features(styles::INTER_FEATURES_TNUM))
         .color(bar_col);
     let bar = el().key(format!("board-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);

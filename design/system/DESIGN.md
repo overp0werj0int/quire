@@ -30,17 +30,42 @@ The scrim behind a dialog is the page colour darkened 85%, at 40% over light and
 
 ## Type
 
-Two families in the chrome, each with one job:
+All desktop UI chrome, Kanban (Board mode), and Map mode use **Inter Variable** (`theme::SANS`)
+and **Berkeley Mono** (falling back to bundled **JetBrains Mono**, `theme::UI_MONO_FALLBACK`)
+with Linear's typography tokens in `ui/styles.rs`:
 
-- The panel family, iA Writer Quattro S or the system monospace: navigation, menus, tooltips,
-  key names, paths and other literal values.
-- Instrument Sans: dialogs, bars, the palette, Settings, toasts, the welcome screen.
+- **Primary UI, Board & Map typeface**: `Inter Variable`, with OpenType features
+  `'cv01' 1, 'ss03' 1, 'zero' 1` (`styles::INTER_FEATURES`), plus `'tnum' 1`
+  (`styles::INTER_FEATURES_TNUM`) for tabular figures (counts, badges).
+- **UI monospace typeface (`styles::ui_mono_family`)**: `Berkeley Mono` when installed locally,
+  falling back to bundled `JetBrains Mono` (then `IBM Plex Mono` / `ui-monospace`). Weight `400`
+  (`styles::weight::REGULAR`), sizes `12` (`styles::scale::MONO_SM`) and `14`
+  (`styles::scale::MONO_MD`), line height `1.40–1.71` (`styles::mono_line` = `1.45×`), tracking
+  `-0.013em` (`styles::mono_tracking`), and OpenType features `'cv01' 1, 'ss03' 1`
+  (`styles::MONO_FEATURES`, plus `'liga' 0, 'clig' 0, 'calt' 0` via `styles::MONO_CODE_FEATURES`
+  for code blocks/diffs/inline code). Used for keycaps (`styles::keys`), literal metadata
+  (`styles::literal`: paths, URLs, tokens, MCP/Sync configs), Map zoom HUD, and code in Kanban
+  (Board) and Map mode.
+- **Panel family (`panel_font`)**: `Inter Variable` by default (older `"quattro"` settings
+  upgrade seamlessly), or fontconfig's system monospace when explicitly set to `"mono"`. Used for
+  navigation (side panels, menus) and tooltips.
+- **Weights (`styles::weight`)**: `300` (`LIGHT`), `400` (`REGULAR`), `510` (`MEDIUM`), `590`
+  (`SEMIBOLD`).
+- **Size scale (`styles::scale`)**: 14 Linear Inter steps plus 2 UI monospace steps — `10`
+  (`CAPTION`, capitals with 1 px tracking; compact key caps at `14 pt` lh), `11` (`SMALL`,
+  tooltips, sidebar outline entries, count pills), `12` (`CONTROL` / `MONO_SM`, buttons,
+  segments, descriptions, menus, sidebar rows, full key caps at `17 pt` lh, literal metadata,
+  Map zoom HUD), `13` (`BODY`, dialog body, single-line fields, toasts, find field), `14`
+  (`ROW_TITLE` / `MONO_MD`, Settings row titles, palette rows, larger monospaced UI text), `15`
+  (`PALETTE_INPUT`), `16` (`SUBHEADING`), `17` (`TITLE`), `20` (`HEADING_SM`), `24`
+  (`HEADING_MD`), `32` (`HEADING_LG`), `48` (`DISPLAY_SM`, welcome wordmark), `64`
+  (`DISPLAY_MD`), `72` (`DISPLAY_LG`).
+- **Letter spacing (`styles::inter_tracking`, `styles::mono_tracking`)**: Inter uses `-0.022em`
+  at `48–72px`, `-0.012em` at `20–32px`, `-0.011em` at `15px`, `-0.010em` at `13–17px` (other
+  than `15px`), and `0` below `13px`; UI monospace uses `-0.013em` at all sizes.
 
-Named sizes in `ui/styles.rs` (`styles::scale`): 10 caption (capitals, 1 px tracking), 11.5
-small and tooltips, 12.5 controls and descriptions, 13 body and fields, 14 row titles, 15
-palette input, 17 titles. Key caps use 10 (compact) and 11 (full); count pills use 11.
-
-The note is not chrome. Its fonts are the user's choice and every size is a multiple of the
+The note (Preview and Source editor) is not chrome. Its fonts (`PROSE_FONTS`, `EDITOR_FONTS`,
+`CODE_FONTS`) remain untouched as the user's choice, and every Preview size is a multiple of the
 body size B: `size(step) = round(B × 1.25^step)`, H1 to H4 at steps 3, 2, 1 and 0.5, body line
 1.6, headings 1.25 and 1.35, code 0.84 B, quotes 0.94 B.
 
@@ -145,8 +170,8 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   on first show so card moves never reshuffle swimlanes; toggling tags controls visible cards and
   swimlanes. In swimlane mode, sticky column headers (`board-lane-headers`) sit above a
   height-capped vertically scrollable stack (`board-lanes-scroll`) of cross-board tag swimlanes
-  whose headers pin the standard note `#tag` chip (`ui::preview::tag_chip` with `#`, `code_bg`,
-  `chip_edge`, mono font) + `·` + matching-font count at the left edge of a full-width horizontal
+  whose headers pin the `#tag` chip (`ui::preview::ui_tag_chip` with `#`, `code_bg`,
+  `chip_edge`, Inter Variable) + `·` + tabular Inter Variable count at the left edge of a full-width horizontal
   hairline and stick to the left viewport edge (`sticky_left`) during horizontal scrolling,
   splitting every open column into equal-height borderless tonal `c.panel` cells.
 - **Subtask progress**: `subtask_progress` shows up to 5 individual `progress_dot` circles and
@@ -181,7 +206,7 @@ notices, the zen pill, and floating mini-bars:
 - **Surface**: `p.bg` at `94%` opacity, `1 pt` `p.line` border, `Elevation::Toolbar` shadow.
 - **Shape and padding**: `radius::CONTROL` (`6 pt`), `space::PX_8 × space::PX_4` (`8 × 4`) padding,
   max width `TIP_WRAP` (`360 pt`).
-- **Typography**: `styles::tooltip()` (`11.5 pt` panel family) in `p.ink`.
+- **Typography**: `styles::tooltip()` (`11 pt` panel family) in `p.ink`.
 - **Content**: plain action name or full truncated label text, with no keycaps. Keyboard shortcuts
   are shown in menus, Keyboard Help, Settings → Shortcuts, and the Command Palette.
 
@@ -190,12 +215,13 @@ notices, the zen pill, and floating mini-bars:
 All keyboard shortcuts shown in UI chrome render through `ui/components/kbd.rs` (`kbd`, `key_hint`)
 and format chords through `keymap::label_of`:
 
-- **Sizes**: compact (`10 pt` / `12 pt` line, `11 pt` Phosphor icons, `3 pt` inner gap, padding
-  `4 × 2`) for menus, palette rows, footers, and sidebar search results; full (`11 pt` / `14 pt`
-  line, `12 pt` Phosphor icons, `4 pt` inner gap, padding `6 × 2`) for Keyboard Help, Settings →
-  Shortcuts, and modal footers.
+- **Sizes**: compact (`10 pt` / `14 pt` line = `1.40×`, `11 pt` Phosphor icons, `3 pt` inner gap,
+  padding `4 × 2`) for menus, palette rows, sidebar search, and modal footers; full (`12 pt`
+  `scale::MONO_SM` / `17 pt` line = `1.42×`, `12 pt` Phosphor icons, `4 pt` inner gap, padding
+  `6 × 2`) for Keyboard Help and Settings → Shortcuts.
 - **Surface**: `radius::INNER` (`4 pt`), `panel.raised` fill, `1 pt` `panel.hairline` border,
-  `panel.dim` ink (`>= 4.5:1`), `styles::keys` (panel family).
+  `panel.dim` ink (`>= 4.5:1`), `styles::keys` (`Berkeley Mono` / bundled `JetBrains Mono`,
+  weight `400`, `-0.013em` tracking, `'cv01' 1, 'ss03' 1`).
 - **Phosphor icons and spacing**: every modifier and special key inside `<kbd>` renders as its
   Phosphor Regular SVG icon (`ui/icons.rs`, `keycap_icon`) sized to match the badge font cap-height
   (`11 pt` compact, `12 pt` full), dropping `+` and keeping letters/digits/function keys in
@@ -230,13 +256,13 @@ flat-highlight interaction and sizing model:
   - **Row geometry**: `radius::CONTROL` (`6 pt`) corner radius and `space::GAP_CONTROL` (`8 pt`)
     inner icon-to-label gap across every list and menu.
   - **Standard rows** (Context menus, Settings navigation tabs, Keyboard Help rows, Settings →
-    Shortcuts rows): `12.5 pt` (`styles::scale::CONTROL`: `nav(12.5)` in menus, `styles::control()`
-    in Settings and Keyboard Help — no off-scale `13.5 pt`), `space::PX_8` (`8 pt`) horizontal row
+    Shortcuts rows): `12 pt` (`styles::scale::CONTROL`: `nav(12.0)` in menus, `styles::control()`
+    in Settings and Keyboard Help), `space::PX_8` (`8 pt`) horizontal row
     padding, `size::MENU_ROW` (`30 pt`) height for context menus and Settings navigation tabs
     (`24 pt` min + `2 pt` vertical pad for dense multi-column Keyboard Help rows).
   - **Launcher rows** (Command Palette / Quick Switcher): `size::PALETTE_ROW` (`36 pt`) height,
     `space::PX_12` (`12 pt`) horizontal padding, `14 pt` (`styles::scale::ROW_TITLE`) primary text,
-    `11.5 pt` secondary path, compact `<kbd>` badge for command shortcuts.
+    `11 pt` secondary path, compact `<kbd>` badge for command shortcuts.
 - **Context menu frame (`ui/menu.rs`)**: `popup_frame` (`Elevation::Popup`), `radius::FIELD`
   (`8 pt`), `space::PX_4` (`4 pt`) outer padding, `space::GAP_MICRO` (`1 pt`) row gap, clamped
   `space::PX_8` (`8 pt`) inside window edges. Width grows from its minimum (`196–228 pt`) to the

@@ -7,7 +7,7 @@ use super::components::{Control, MARK, MARK_ON_INK, dots, label};
 use super::{V, baseline_shift};
 use crate::app::App;
 use crate::store::tilde;
-use super::styles::{caption, literal, sans};
+use super::styles::{caption, literal, sans, scale, weight};
 
 pub fn welcome(v: V) -> El {
     let p = v.p;
@@ -30,12 +30,12 @@ pub fn welcome(v: V) -> El {
         .center_y()
         .label("Quire")
         .child(rune::icon(if p.dark { &MARK_ON_INK } else { &MARK }, 48.0).a11y_hidden())
-        .child(label("quire", sans(52.0, 600.0).lh(52.0).tracking(-0.045 * 52.0), p.ink).a11y_hidden());
+        .child(label("quire", sans(scale::DISPLAY_SM, weight::SEMIBOLD).lh(scale::DISPLAY_SM), p.ink).a11y_hidden());
     let title = col()
         .key("brand")
         .gap(12.0)
         .child(lockup)
-        .child(label("A plain editor for folders of Markdown files.", sans(14.0, 400.0).lh(20.0), p.mute));
+        .child(label("A plain editor for folders of Markdown files.", sans(scale::ROW_TITLE, weight::REGULAR).lh(20.0), p.mute));
 
     let actions = match &s.creating {
         None => col()
@@ -57,7 +57,7 @@ pub fn welcome(v: V) -> El {
                 .border(1.0, p.line)
                 .border_layout()
                 .radius(super::tokens::radius::FIELD)
-                .child(label("Folder name", sans(12.5, 500.0), p.ink2))
+                .child(label("Folder name", sans(scale::CONTROL, weight::MEDIUM), p.ink2))
                 .child(
                     super::components::input_frame(p, "new-vault-box", super::components::InputSize::Dialog, false, edit.focused)
                         .px(super::tokens::space::PAD_INPUT_X)
@@ -89,7 +89,7 @@ pub fn welcome(v: V) -> El {
                                 }),
                         ),
                 )
-                .child(label(path, literal(11.5), p.mute))
+                .child(label(path, literal(scale::SMALL), p.mute))
                 .child(
                     row()
                         .key("create-buttons")
@@ -105,8 +105,8 @@ pub fn welcome(v: V) -> El {
     };
 
     let mut recent = col().key("recent").gap(2.0).child(caption("recent", false, p).pb(8.0));
-    let name_style = sans(14.0, 500.0);
-    let small = literal(11.5);
+    let name_style = sans(scale::ROW_TITLE, weight::MEDIUM);
+    let small = literal(scale::SMALL);
     let shift = baseline_shift(name_style, small);
     for (i, r) in s.persist.vaults.iter().enumerate() {
         let n = s.counts.get(&r.path).copied().unwrap_or(0);
@@ -165,10 +165,10 @@ fn card(v: V, key: &str, title: &str, desc: &str, run: fn(&mut App, &mut rune::T
             col()
                 .grow(1.0)
                 .gap(3.0)
-                .child(label(title, sans(14.5, 500.0), p.ink))
-                .child(label(desc, sans(12.5, 400.0), p.mute)),
+                .child(label(title, sans(scale::ROW_TITLE, weight::MEDIUM), p.ink))
+                .child(label(desc, sans(scale::CONTROL, weight::REGULAR), p.mute)),
         )
-        .child(label("→", sans(15.0, 400.0), p.mute))
+        .child(label("→", sans(scale::PALETTE_INPUT, weight::REGULAR), p.mute))
         // The hover border: CSS changes the border colour; this ring fades in over it.
         .child(el().key("ring").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(super::tokens::radius::FIELD).border(1.0, p.mark).fill(Color::TRANSPARENT).group_opacity(0.0, 1.0))
 }

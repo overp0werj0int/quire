@@ -8,7 +8,7 @@ use super::settings::{block, body_width, desc_text, row_};
 use super::components::{Button, label, seg, settings_seg, switch};
 use crate::app::{App, SyncStatus};
 pub use crate::sync::{PROVIDERS, Provider};
-use super::styles::{literal, sans};
+use super::styles::{self, literal, sans, scale, weight};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -215,8 +215,8 @@ pub fn sync(v: V) -> El {
         let inner = col()
             .w_full()
             .gap(3.0)
-            .child(text(pv.name).font(sans(13.0, 500.0)).color(p.ink).truncate().max_w(card_w - 26.0))
-            .child(text(pv.kind).font(sans(11.0, 400.0)).color(if on { p.acc } else { p.mute }).truncate().max_w(card_w - 26.0));
+            .child(text(pv.name).font(sans(scale::BODY, weight::MEDIUM)).color(p.ink).truncate().max_w(card_w - 26.0))
+            .child(text(pv.kind).font(styles::small()).color(if on { p.acc } else { p.mute }).truncate().max_w(card_w - 26.0));
         let card = super::components::choice_card(p, format!("pv-{id}"), pv.name, on, None, move |s: &mut App, _: &mut Tx| {
             if s.settings().sync.provider != id {
                 s.settings_mut().sync.provider = id.into();
@@ -264,7 +264,7 @@ pub fn sync(v: V) -> El {
     if !pending.is_empty() {
         form = form.child(row().w_full().gap(12.0).children(pending.drain(..)));
     }
-    c = c.child(col().key("provider-form").w_full().pt(16.0).pb(18.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout().child(label(pv.full, sans(14.0, 500.0), p.ink)).child(form));
+    c = c.child(col().key("provider-form").w_full().pt(16.0).pb(18.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout().child(label(pv.full, styles::row_title(), p.ink)).child(form));
     let when = |id: &'static str, l: &str| seg(l, sy.when == id, move |s, _| s.settings_mut().sync.when = id.into());
     c = c.child(row_(v, "when", "When to sync", Some("On save uploads a note a moment after you stop typing."), settings_seg(v, "when-seg", vec![when("save", "On save"), when("interval", "Every 5 min"), when("manual", "Manually")])));
     let enc = sy.encrypt;
@@ -287,12 +287,12 @@ pub fn sync(v: V) -> El {
                 .w_full()
                 .gap(6.0)
                 .pb(16.0)
-                .child(label("Passphrase", sans(12.5, 500.0), p.ink2))
+                .child(label("Passphrase", styles::control_medium(), p.ink2))
                 .child(super::components::literal_field(v, "pass", "Passphrase", pass, "At least 12 characters", true, false, 320.0, |s, t| {
                     s.settings_mut().sync.pass = t;
                     s.sync_changed();
                 }))
-                .child(label("If you lose this passphrase, the remote copy can't be recovered.", sans(12.0, 400.0), p.mute)),
+                .child(label("If you lose this passphrase, the remote copy can't be recovered.", styles::control(), p.mute)),
         );
     }
     let err_ink = super::styles::error_ink(p);
@@ -337,9 +337,9 @@ pub fn sync(v: V) -> El {
             } else {
                 Vec::new()
             })
-            .child(text(msg).font(sans(12.5, 400.0).lh(12.5 * 1.45)).color(color).wrap().grow(1.0).min_w(180.0)),
+            .child(text(msg).font(styles::desc()).color(color).wrap().grow(1.0).min_w(180.0)),
     );
-    c.child(text("Keys and passphrases are stored as plain text in Quire's local settings file (0600 permissions), never inside the notes folder.").font(sans(12.0, 400.0).lh(17.0)).color(p.mute).pt(14.0).wrap().w_full())
+    c.child(text("Keys and passphrases are stored as plain text in Quire's local settings file (0600 permissions), never inside the notes folder.").font(styles::control().lh(17.0)).color(p.mute).pt(14.0).wrap().w_full())
 }
 
 fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
@@ -351,8 +351,8 @@ fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
         .w_full()
         .gap(8.0)
         .justify_between()
-        .child(label(fd.label, sans(12.5, 500.0), p.ink2))
-        .child(text(fd.hint).font(sans(11.5, 400.0)).color(p.mute).truncate().shrink().min_w(0.0).mt(super::baseline_shift(sans(12.5, 500.0), sans(11.5, 400.0))));
+        .child(label(fd.label, styles::control_medium(), p.ink2))
+        .child(text(fd.hint).font(styles::small()).color(p.mute).truncate().shrink().min_w(0.0).mt(super::baseline_shift(styles::control_medium(), styles::small())));
     let mut c = col().key(format!("f-{}", fd.key)).gap(6.0).min_w(0.0).child(head);
     let key = fd.key;
     match fd.kind {
@@ -379,7 +379,7 @@ fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
             let fk2 = fk.clone();
             c = c.child(
                 super::components::area_frame(p, "area", 84.0, bad, focused).child(
-                    text_input(&edit, literal(11.5).lh(11.5 * 1.5))
+                    text_input(&edit, literal(scale::MONO_SM))
                         .key(fk.clone())
                         .w_full()
                         .color(p.ink)
@@ -399,7 +399,7 @@ fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
             );
         }
         Kind::Read => {
-            c = c.child(text(value).font(literal(12.0)).color(p.ink2).wrap().wrap_anywhere().w_full().py(7.0).px(10.0).radius(super::tokens::radius::FIELD).fill(p.code));
+            c = c.child(text(value).font(literal(scale::MONO_SM)).color(p.ink2).wrap().wrap_anywhere().w_full().py(7.0).px(10.0).radius(super::tokens::radius::FIELD).fill(p.code));
         }
     }
     let _ = (desc_text, Color::TRANSPARENT);

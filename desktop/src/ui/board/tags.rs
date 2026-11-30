@@ -17,7 +17,7 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
             .center_y()
             .gap(space::PX_8)
             .label(format!("{done} of {total} tasks done"))
-            .child(text(format!("{done}/{total}")).font(styles::small()).color(c.faint))
+            .child(text(format!("{done}/{total}")).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint))
             .child(
                 el().size(track_w, 3.0)
                     .radius(radius::PILL)
@@ -145,7 +145,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
                 .child(checkbox_box(p, checked))
                 .child(tag_badge(p, tag.clone()))
                 .child(el().grow(1.0))
-                .child(text(card_n.to_string()).font(styles::small()).color(c.faint));
+                .child(text(card_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint));
             held_overlay = Some(Elevation::Popup.apply(lifted, p, 1.0));
             continue;
         }
@@ -178,7 +178,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .child(checkbox_box(p, checked))
             .child(tag_badge(p, tag.clone()))
             .child(el().grow(1.0))
-            .child(text(card_n.to_string()).font(styles::small()).color(c.faint));
+            .child(text(card_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint));
 
         let mut up_btn = mini_button(p, &format!("board-tag-up:{tag}"), &icons::CHEVRON_UP, "Move tag up", None)
             .disabled(idx == 0)
@@ -264,7 +264,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
     if model.has_untagged(rc.t) {
         let untagged_checked = s.board_untagged_is_visible();
         let untagged_n = model.tag_card_count(rc.t, None, rc.filters.hide_done);
-        let lane_font = styles::sans(styles::scale::SMALL, 500.0);
+        let lane_font = styles::sans(styles::scale::SMALL, styles::weight::MEDIUM);
         let untagged_badge = padded("Untagged", lane_font, c.readable_dim(), space::PX_6, space::PX_2, 0.0)
             .radius(radius::INNER)
             .fill(c.hover);
@@ -296,7 +296,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
                             .child(checkbox_box(p, untagged_checked))
                             .child(untagged_badge)
                             .child(el().grow(1.0))
-                            .child(text(untagged_n.to_string()).font(styles::small()).color(c.faint)),
+                            .child(text(untagged_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint)),
                     ),
             );
     }

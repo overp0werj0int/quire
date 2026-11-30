@@ -299,7 +299,7 @@ impl<'a> IconButton<'a> {
         }
         e = e.child(icon_el);
         if let Some(n) = self.count {
-            e = e.child(text(n.to_string()).font(nav(11.0, false)).color(count_ink));
+            e = e.child(text(n.to_string()).font(nav(crate::ui::styles::scale::SMALL, false).features(crate::ui::styles::INTER_FEATURES_TNUM)).color(count_ink));
         }
         (e, true)
     }

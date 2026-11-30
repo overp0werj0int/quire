@@ -104,10 +104,11 @@ pub(super) fn swimlanes_board_row(
         headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
     }
 
-    // 2. Vertically scrollable cross-board swimlanes stack with left-sticky standard tag chips.
+    // 2. Vertically scrollable cross-board swimlanes stack with left-sticky Inter Variable tag chips.
     let chip_size = page::r(rc.cx.look.b * 0.86);
     let chip_h = page::r(chip_size * 1.5);
-    let lane_font = rc.cx.look.mono_at(chip_size, 1.3);
+    let lane_font = styles::ui(chip_size, styles::weight::MEDIUM, page::line(chip_size, 1.3))
+        .features(styles::INTER_FEATURES_TNUM);
 
     let mut lanes_stack = col()
         .key("board-lanes-stack")
@@ -133,7 +134,7 @@ pub(super) fn swimlanes_board_row(
             })
             .sum();
 
-        let lane_badge = tag_chip(
+        let lane_badge = ui_tag_chip(
             rc.cx.look,
             lane_title,
             if lane.tag.is_some() { c.accent } else { c.readable_dim() },

@@ -115,7 +115,7 @@ pub(super) fn board_header_el(
         (rc.v.vh * 0.40).max(140.0)
     };
     let body_wrap = is_expanded.then(|| {
-        let rendered = super::super::preview::render_blocks(rc.v, doc, &preamble, body_inner_w);
+        let rendered = super::super::preview::render_blocks_ui(rc.v, doc, &preamble, body_inner_w);
         col()
             .key("board-title-body")
             .w(body_w)

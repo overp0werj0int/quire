@@ -69,12 +69,12 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .pr(PAD + MiniCard::actions_reserve(total_btns))
         .gap(space::PX_8)
         .center_y()
-        .child(text("Image").font(sans(12.5, 600.0)).color(c.text));
+        .child(text("Image").font(sans(styles::scale::CONTROL, styles::weight::SEMIBOLD)).color(c.text));
     if multi {
         header = header.child(
             text(format!("{} / {}", lb.index + 1, lb.images.len()))
                 .key("lightbox-pos")
-                .font(sans(11.5, 500.0))
+                .font(sans(styles::scale::SMALL, styles::weight::MEDIUM).features(styles::INTER_FEATURES_TNUM))
                 .color(c.dim),
         );
     }

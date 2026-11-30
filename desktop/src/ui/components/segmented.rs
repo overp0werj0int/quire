@@ -57,14 +57,14 @@ pub fn segmented(p: &Pal, key: &str, segs: Vec<Seg>, h: f32, pad_x: f32, style: 
     r
 }
 
-/// Settings segmented control (28 pt tall, 12.5 pt Instrument Sans, Decision 7A).
+/// Settings segmented control (28 pt tall, 12 pt Inter Variable, Decision 7A).
 pub fn settings_seg(v: V, key: &str, segs: Vec<Seg>) -> El {
     segmented(v.p, key, segs, size::CONTROL_PANEL, settings_seg_pad(v), styles::control(), v.p.side)
 }
 
 /// Settings segmented control for literal names (such as MCP transport).
 pub fn settings_seg_literal(v: V, key: &str, segs: Vec<Seg>) -> El {
-    segmented(v.p, key, segs, size::CONTROL_PANEL, settings_seg_pad(v), literal(12.0), v.p.side)
+    segmented(v.p, key, segs, size::CONTROL_PANEL, settings_seg_pad(v), literal(styles::scale::MONO_SM), v.p.side)
 }
 
 fn settings_seg_pad(v: V) -> f32 {
@@ -101,7 +101,7 @@ pub fn pill_group(p: &Pal, key: &str, aria_label: &str, items: Vec<PillItem>) ->
         let run = std::rc::Rc::new(it.run);
         let run_enter = run.clone();
         let on_enter = it.on_enter;
-        let lbl = text(it.label).font(sans(styles::scale::SMALL, if on { 500.0 } else { 400.0 }));
+        let lbl = text(it.label).font(sans(styles::scale::SMALL, if on { styles::weight::MEDIUM } else { styles::weight::REGULAR }));
         let lbl = if on { lbl.color(p.ink) } else { lbl.color(muted).group_color(p.ink) };
         let pill = row()
             .key(it.key)

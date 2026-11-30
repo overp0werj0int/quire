@@ -4,8 +4,9 @@ use std::sync::OnceLock;
 
 use rune::{Color, Family};
 
-pub const SANS: Family = Family::Named("Instrument Sans");
+pub const SANS: Family = Family::Named("Inter Variable");
 pub const SERIF: Family = Family::Named("Newsreader");
+pub const UI_MONO_FALLBACK: Family = Family::Named("JetBrains Mono");
 
 
 /// The bundled font files, as shipped. `fonts()` is what the app registers.
@@ -22,6 +23,10 @@ const FONT_FILES: &[&[u8]] = &[
     include_bytes!("../../assets/fonts/iAWriterMonoS-Bold.ttf"),
     include_bytes!("../../assets/fonts/iAWriterMonoS-Italic.ttf"),
     include_bytes!("../../assets/fonts/iAWriterMonoS-BoldItalic.ttf"),
+    include_bytes!("../../assets/fonts/InterVariable.ttf"),
+    include_bytes!("../../assets/fonts/InterVariable-Italic.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMono-VF.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMono-Italic-VF.ttf"),
     include_bytes!("../../assets/fonts/InstrumentSans-VF.ttf"),
     include_bytes!("../../assets/fonts/InstrumentSans-Italic-VF.ttf"),
     include_bytes!("../../assets/fonts/Newsreader-VF.ttf"),
@@ -240,10 +245,12 @@ pub fn normal_lh(family: Family, size: f32) -> f32 {
 /// Ascent and descent of a family, as fractions of the font size.
 pub fn metrics(family: Family) -> (f32, f32) {
     match family {
-        f if f == SANS => (0.97, 0.25),
+        f if f == SANS => (0.9688, 0.2412),
+        Family::Named("Instrument Sans") => (0.97, 0.25),
         f if f == SERIF => (0.735, 0.265),
         Family::Named("Courier Prime") => (0.781, 0.342),
         Family::Named("Spline Sans Mono") => (0.964, 0.237),
+        f if f == UI_MONO_FALLBACK || f == Family::Named("Berkeley Mono") => (1.02, 0.30),
         _ => (1.025, 0.275),
     }
 }
