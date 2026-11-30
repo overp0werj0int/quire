@@ -43,13 +43,26 @@ fn visible(mcp: &Mcp, rel: &str) -> bool {
     !mcp.hidden.iter().any(|h| if h.is_empty() { d.is_empty() } else { d == h || d.starts_with(&format!("{h}/")) })
 }
 
-/// A safe note path inside the folder: relative, no `..`, ending in `.md`.
+/// A safe note path inside the folder: relative, no `..`, no dotfiles, no `node_modules`, ending in `.md`.
 fn clean_path(p: &str) -> Result<String, String> {
     let p = p.trim().trim_start_matches("./").replace('\\', "/");
-    if p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == ".." || c.is_empty() || c.starts_with('.')) {
+    if p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == ".." || c.is_empty() || c.starts_with('.') || c == "node_modules") {
         return Err(format!("Not a note path inside the folder: {p}"));
     }
     Ok(if p.to_lowercase().ends_with(".md") { p } else { format!("{p}.md") })
+}
+
+/// True if any path component from `root` through `rel` is a symlink (matches `vault::load`,
+/// which skips symlinks via `DirEntry::file_type().is_file()`).
+fn has_symlink_component(root: &Path, rel: &str) -> bool {
+    let mut cur = root.to_path_buf();
+    for part in rel.split('/') {
+        cur.push(part);
+        if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
 }
 
 fn text(t: impl Into<String>) -> Value {
@@ -66,14 +79,14 @@ fn arg<'a>(a: &'a Value, k: &str) -> &'a str {
 
 fn read_single_note(ctx: &Ctx, raw_path: &str) -> Result<(String, String), Value> {
     let p = clean_path(raw_path).map_err(fail)?;
-    if !visible(&ctx.mcp, &p) {
+    if !visible(&ctx.mcp, &p) || has_symlink_component(&ctx.root, &p) {
         return Err(fail(format!("No note at {p}")));
     }
     let full = ctx.root.join(&p);
-    let Ok(meta) = std::fs::metadata(&full) else {
+    let Ok(meta) = std::fs::symlink_metadata(&full) else {
         return Err(fail(format!("No note at {p}")));
     };
-    if !meta.is_file() {
+    if !meta.file_type().is_file() {
         return Err(fail(format!("No note at {p}")));
     }
     let text = std::fs::read_to_string(&full).map_err(|e| fail(format!("Cannot read {p}: {e}")))?;
@@ -105,7 +118,10 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             if !visible(&ctx.mcp, &p) {
                 return fail(format!("Cannot create a note in a hidden folder: {p}"));
             }
-            if ctx.root.join(&p).exists() {
+            if has_symlink_component(&ctx.root, &p) {
+                return fail(format!("Not a note path inside the folder: {p}"));
+            }
+            if std::fs::symlink_metadata(ctx.root.join(&p)).is_ok() {
                 return fail(format!("A note already exists at {p}"));
             }
             return write_file(&ctx.root, &p, arg(a, "content")).map_or_else(|e| fail(e.to_string()), |_| text(format!("Created {p}")));
@@ -628,5 +644,62 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("Public.md")).unwrap(), "# Public");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_symlinks_and_node_modules() {
+        let base = std::env::temp_dir().join(format!("quire-mcp-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let vault = base.join("vault");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(vault.join("node_modules")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let secret_file = outside.join("secret.md");
+        std::fs::write(&secret_file, "TOP SECRET").unwrap();
+        std::fs::write(vault.join("node_modules/pkg.md"), "PKG").unwrap();
+
+        let mut m = Mcp::default();
+        m.access = "write".into();
+        m.confirm = false;
+        m.tools.insert("update_note".into(), true);
+        m.tools.insert("delete_note".into(), true);
+        let c = Ctx { root: vault.clone(), mcp: m, update_links: true };
+
+        // `node_modules` must be rejected across all single-note tools.
+        for (id, tool, args) in [
+            (1, "read_note", json!({"path": "node_modules/pkg.md"})),
+            (2, "update_note", json!({"path": "node_modules/pkg.md", "content": "x"})),
+            (3, "delete_note", json!({"path": "node_modules/pkg.md"})),
+            (4, "create_note", json!({"path": "node_modules/new.md", "content": "x"})),
+        ] {
+            let r = handle(&c, &json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":args}})).unwrap();
+            assert_eq!(r["result"]["isError"], true, "{tool} should refuse node_modules: {r}");
+        }
+        assert_eq!(std::fs::read_to_string(vault.join("node_modules/pkg.md")).unwrap(), "PKG");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&secret_file, vault.join("Escape.md")).unwrap();
+            symlink(&outside, vault.join("LinkedDir")).unwrap();
+
+            for (id, tool, args) in [
+                (10, "read_note", json!({"path": "Escape.md"})),
+                (11, "update_note", json!({"path": "Escape.md", "content": "pwned"})),
+                (12, "delete_note", json!({"path": "Escape.md"})),
+                (13, "create_note", json!({"path": "Escape.md", "content": "pwned"})),
+                (14, "read_note", json!({"path": "LinkedDir/secret.md"})),
+                (15, "update_note", json!({"path": "LinkedDir/secret.md", "content": "pwned"})),
+                (16, "delete_note", json!({"path": "LinkedDir/secret.md"})),
+                (17, "create_note", json!({"path": "LinkedDir/new.md", "content": "pwned"})),
+            ] {
+                let r = handle(&c, &json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":args}})).unwrap();
+                assert_eq!(r["result"]["isError"], true, "{tool} should refuse symlink: {r}");
+            }
+            assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), "TOP SECRET");
+            assert!(!outside.join("new.md").exists());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

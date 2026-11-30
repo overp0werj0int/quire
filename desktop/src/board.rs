@@ -797,16 +797,22 @@ mod tests {
 
     #[test]
     fn kanban_metadata_gate() {
-        let (d1, _) = doc_and_tree("---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] One\n");
-        assert!(is_kanban(&d1));
-        let (d2, _) = doc_and_tree("---\nkanban-plugin: basic\n---\n\n## Todo\n");
-        assert!(is_kanban(&d2));
-        let (d3, _) = doc_and_tree("---\ntitle: Regular\n---\n\n## Todo\n\n- [ ] One\n");
-        assert!(!is_kanban(&d3));
-        let (d4, _) = doc_and_tree("## Todo\n\n- [ ] One\n");
-        assert!(!is_kanban(&d4));
-        let (d5, _) = doc_and_tree("---\nkanban-plugin: false\n---\n\n## Todo\n");
-        assert!(!is_kanban(&d5));
+        let cases = [
+            ("---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] One\n", true),
+            ("---\nkanban-plugin: basic\n...\n\n## Todo\n", true),
+            ("\u{feff}---\nKANBAN-PLUGIN: list\n---\n\n## Todo\n", true),
+            ("kanban-plugin: board\ntitle: Bare\n\n## Todo\n", true),
+            ("---\ntitle: Regular\n---\n\n## Todo\n\n- [ ] One\n", false),
+            ("## Todo\n\n- [ ] One\n", false),
+            ("---\nkanban-plugin: false\n---\n\n## Todo\n", false),
+            ("---\nkanban-plugin: no\n---\n\n## Todo\n", false),
+            ("---\nkanban-plugin: off\n---\n\n## Todo\n", false),
+        ];
+        for (src, expected) in cases {
+            let (doc, _) = doc_and_tree(src);
+            assert_eq!(is_kanban(&doc), expected, "is_kanban mismatch for {src:?}");
+            assert_eq!(is_kanban_text(src), expected, "is_kanban_text mismatch for {src:?}");
+        }
     }
 
     #[test]
