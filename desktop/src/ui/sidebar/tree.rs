@@ -230,7 +230,7 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
                 .pin(Some(0.0), Some(8.0), None, Some(8.0))
                 .w(2.0)
                 .radius(1.0)
-                .fill(p.acc.alpha(0.65))
+                .fill(c.accent_text)
                 .inert(),
         );
     }
