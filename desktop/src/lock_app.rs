@@ -129,7 +129,7 @@ impl App {
         let Some(a) = self.active.clone() else { return };
         if self.note_unlocked(&a) {
             self.relock();
-            tx.focus(crate::ui::lock::PASS, false);
+            tx.focus(crate::focus::UNLOCK_PASS, false);
             return;
         }
         if self.note_locked(&a) {
@@ -212,7 +212,7 @@ impl App {
             self.fields.remove("unlock-pass");
             self.reveal.remove("unlock-pass");
             self.board_enforce_kanban(Some(tx));
-            tx.focus(crate::ui::lock::PASS, false);
+            tx.focus(crate::focus::UNLOCK_PASS, false);
         }
     }
 
@@ -258,7 +258,7 @@ impl App {
         self.reveal.remove("unlock-pass");
         if self.active_locked() {
             self.board_enforce_kanban(Some(tx));
-            tx.focus(crate::ui::lock::PASS, false);
+            tx.focus(crate::focus::UNLOCK_PASS, false);
         }
     }
 
@@ -390,12 +390,12 @@ impl App {
                         if is_active {
                             self.unlock_error = Some(e);
                             // Select the wrong password so the user can immediately type a fresh one.
-                            if let Some(ed) = self.fields.get_mut(crate::ui::lock::PASS) {
+                            if let Some(ed) = self.fields.get_mut(crate::focus::UNLOCK_PASS) {
                                 let n = ed.text.len();
                                 ed.set_selection(0, n);
                                 ed.focused = true;
                             }
-                            tx.focus(crate::ui::lock::PASS, false);
+                            tx.focus(crate::focus::UNLOCK_PASS, false);
                         }
                     }
                 }
@@ -578,7 +578,7 @@ mod tests {
             s.settings_mut().auto_lock_mins = 5;
             s.now.set(10.0);
             assert!(s.open_note(&note_a));
-            s.field(crate::ui::lock::PASS, String::new).replace_text("parked secret");
+            s.field(crate::focus::UNLOCK_PASS, String::new).replace_text("parked secret");
             s.unlock(tx);
             s.wait_lock(tx);
             assert!(s.note_unlocked("SecretA.md"));
@@ -598,7 +598,7 @@ mod tests {
             assert!(!s.note_unlocked("SecretA.md"));
 
             // Re-unlock, park again, and verify explicit lock_all_notes also clears parked state.
-            s.field(crate::ui::lock::PASS, String::new).replace_text("parked secret");
+            s.field(crate::focus::UNLOCK_PASS, String::new).replace_text("parked secret");
             s.unlock(tx);
             s.wait_lock(tx);
             assert!(s.open_note(&note_b));
@@ -679,7 +679,7 @@ mod tests {
         });
         rt.frame(0.032);
         let focused = rt.elements().into_iter().find(|e| e.focused && !e.exiting).and_then(|e| e.key);
-        assert_eq!(focused.as_deref(), Some(crate::ui::lock::PASS), "lock_all_notes must focus unlock-pass");
+        assert_eq!(focused.as_deref(), Some(crate::focus::UNLOCK_PASS), "lock_all_notes must focus unlock-pass");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -697,11 +697,11 @@ mod tests {
         rt.update(|s, tx| {
             s.open_vault(dir.clone(), tx);
             s.open_file("Secret.md", None, tx);
-            s.field(crate::ui::lock::PASS, String::new).replace_text("wrong");
+            s.field(crate::focus::UNLOCK_PASS, String::new).replace_text("wrong");
             s.unlock(tx);
             s.wait_lock(tx);
             assert!(s.unlock_error.is_some());
-            let ed = s.fields.get(crate::ui::lock::PASS).expect("unlock-pass field");
+            let ed = s.fields.get(crate::focus::UNLOCK_PASS).expect("unlock-pass field");
             assert_eq!((ed.anchor, ed.focus), (0, 5), "wrong password should be fully selected");
         });
         rt.frame(0.016);

@@ -482,7 +482,7 @@ pub fn handler(id: &str) -> Option<Run> {
         "writer.indent" => |s, tx| s.writer_tab(false, tx),
         "writer.outdent" => |s, tx| s.writer_tab(true, tx),
         "writer.continue-block" => |s, tx| s.writer_enter(tx),
-        "writer.follow-link" => |s, tx| crate::ui::editor::follow_link_at_caret(s, tx),
+        "writer.follow-link" => |s, tx| s.follow_link_at_caret(tx),
         "writer.find" => |s, tx| s.writer_find(tx),
         "writer.replace" => |s, tx| s.writer_replace(tx),
         "writer.find-next" => |s, tx| s.source_step(true, tx),

@@ -45,9 +45,33 @@ impl Remote {
     }
 }
 
+/// Sync storage provider metadata: id, display names, kind, and default regions.
+pub struct Provider {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub full: &'static str,
+    pub kind: &'static str,
+    pub regions: &'static [(&'static str, &'static str)],
+}
+
+pub const PROVIDERS: [Provider; 12] = [
+    Provider { id: "none", name: "Local only", full: "", kind: "no sync", regions: &[] },
+    Provider { id: "s3", name: "Amazon S3", full: "Amazon S3", kind: "S3", regions: &[("us-east-1", "us-east-1"), ("us-west-2", "us-west-2"), ("eu-west-1", "eu-west-1"), ("eu-central-1", "eu-central-1"), ("ap-southeast-1", "ap-southeast-1")] },
+    Provider { id: "hetzner", name: "Hetzner", full: "Hetzner Object Storage", kind: "Object Storage · S3", regions: &[("fsn1", "fsn1 · Falkenstein"), ("nbg1", "nbg1 · Nuremberg"), ("hel1", "hel1 · Helsinki")] },
+    Provider { id: "azure", name: "Azure", full: "Azure Blob Storage", kind: "Blob Storage", regions: &[] },
+    Provider { id: "gcs", name: "Google Cloud", full: "Google Cloud Storage", kind: "Cloud Storage", regions: &[] },
+    Provider { id: "r2", name: "Cloudflare R2", full: "Cloudflare R2", kind: "S3-compatible", regions: &[] },
+    Provider { id: "b2", name: "Backblaze B2", full: "Backblaze B2", kind: "S3-compatible", regions: &[("us-west-004", "us-west-004"), ("us-east-005", "us-east-005"), ("eu-central-003", "eu-central-003")] },
+    Provider { id: "do", name: "DigitalOcean", full: "DigitalOcean Spaces", kind: "Spaces · S3", regions: &[("ams3", "ams3"), ("fra1", "fra1"), ("nyc3", "nyc3"), ("sfo3", "sfo3"), ("sgp1", "sgp1")] },
+    Provider { id: "wasabi", name: "Wasabi", full: "Wasabi", kind: "S3-compatible", regions: &[("us-east-1", "us-east-1"), ("eu-central-1", "eu-central-1"), ("ap-northeast-1", "ap-northeast-1")] },
+    Provider { id: "scaleway", name: "Scaleway", full: "Scaleway Object Storage", kind: "S3-compatible", regions: &[("fr-par", "fr-par"), ("nl-ams", "nl-ams"), ("pl-waw", "pl-waw")] },
+    Provider { id: "ovh", name: "OVHcloud", full: "OVHcloud Object Storage", kind: "S3-compatible", regions: &[("gra", "gra"), ("sbg", "sbg"), ("de", "de"), ("uk", "uk"), ("waw", "waw"), ("bhs", "bhs")] },
+    Provider { id: "custom", name: "Other", full: "S3-compatible server", kind: "MinIO, Garage, Ceph…", regions: &[] },
+];
+
 /// The region the settings show first for a provider, used until one is picked.
 fn default_region(pid: &str) -> &'static str {
-    crate::ui::settings_sync::PROVIDERS.iter().find(|p| p.id == pid).and_then(|p| p.regions.first()).map_or("us-east-1", |r| r.0)
+    PROVIDERS.iter().find(|p| p.id == pid).and_then(|p| p.regions.first()).map_or("us-east-1", |r| r.0)
 }
 
 /// The remote folder inside the bucket, always ending in `/` unless empty.

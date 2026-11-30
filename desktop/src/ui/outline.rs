@@ -4,7 +4,8 @@
 use rune::{El, Live, ScrollSpec, col, row, text};
 
 use super::{V, lists, panel, styles};
-use super::editor::{CaretLink, group, link_at_caret};
+use super::editor::group;
+use crate::writer::{CaretLink, link_at_caret};
 use super::components::{label, name_tip};
 use crate::app::{App, Mode};
 use crate::keys::mod_click;

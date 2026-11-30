@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::layer::LockDialog;
 
 /// Key of the lock panel's password field.
-pub const PASS: &str = "unlock-pass";
+pub use crate::focus::UNLOCK_PASS as PASS;
 
 fn password(v: V, key: &'static str, ph: &'static str, bad: bool, submit: fn(&mut App, &mut Tx)) -> El {
     let on_change: fn(&mut App) = if key == PASS {

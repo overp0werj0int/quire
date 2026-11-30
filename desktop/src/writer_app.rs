@@ -252,6 +252,17 @@ impl App {
 }
 
 impl App {
+    /// Follows a `[[wiki]]` link or external URL under the editor's caret.
+    pub fn follow_link_at_caret(&mut self, tx: &mut Tx) {
+        let text = self.active_text().to_string();
+        let caret = self.cur_edit().focus.min(text.len());
+        match crate::writer::link_at_caret(&text, caret) {
+            Some(crate::writer::CaretLink::Wiki(t)) => self.open_link(&t, tx),
+            Some(crate::writer::CaretLink::Url(u)) => self.follow(&u, tx),
+            None => {}
+        }
+    }
+
     /// Ensures `wstate.assembled` holds the spans, strikes, hangs, and paragraph styles for the
     /// active note under `(e, ink, focus, gutter)`, reusing the previous assembly on unchanged
     /// frames (`LIVEPACE`).

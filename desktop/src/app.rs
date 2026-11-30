@@ -900,7 +900,7 @@ impl App {
                 if self.writing_note() {
                     tx.focus("editor", false);
                 } else if self.active_locked() {
-                    tx.focus(crate::ui::lock::PASS, false);
+                    tx.focus(crate::focus::UNLOCK_PASS, false);
                 }
             }
         }
@@ -1155,7 +1155,7 @@ impl App {
             self.last_caret = Some((a.to_string(), anchor, focus, len));
         }
         if clicked {
-            crate::ui::follow_link_at_caret(self, tx);
+            self.follow_link_at_caret(tx);
             return true;
         }
         false
@@ -1882,7 +1882,7 @@ impl App {
 
     pub fn focus_editor(&mut self, tx: &mut Tx) {
         if self.active_locked() {
-            tx.focus(crate::ui::lock::PASS, false);
+            tx.focus(crate::focus::UNLOCK_PASS, false);
             self.want_editor_focus = !self.laid_out.get();
         } else if self.active.is_some() && self.mode == Mode::Source {
             tx.focus("editor", false);

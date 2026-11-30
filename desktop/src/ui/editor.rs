@@ -994,7 +994,7 @@ pub(super) fn crumb(v: V) -> El {
                 .keeps_text_selection()
                 .on_press(super::titlebar::act(|s, tx| {
                     s.relock();
-                    tx.focus(crate::ui::lock::PASS, false);
+                    tx.focus(crate::focus::UNLOCK_PASS, false);
                 }))
                 .no_window_drag()
         } else {
@@ -1232,18 +1232,6 @@ pub fn with_edit_menu(input: rune::El, key: &'static str) -> rune::El {
 pub(super) fn writer_caret(input: El, c: &Roles) -> El {
     let sel = rune::SelectionStyle::new(c.selection).ink(c.strong).inactive(c.selection, Some(c.strong));
     input.caret(c.accent, c.selection).selection_style(sel)
-}
-
-pub use crate::writer::{CaretLink, link_at_caret};
-
-pub fn follow_link_at_caret(s: &mut App, tx: &mut Tx) {
-    let text = s.active_text().to_string();
-    let caret = s.cur_edit().focus.min(text.len());
-    match link_at_caret(&text, caret) {
-        Some(CaretLink::Wiki(t)) => s.open_link(&t, tx),
-        Some(CaretLink::Url(u)) => s.follow(&u, tx),
-        None => {}
-    }
 }
 
 fn is_editor_motion_or_edit_key(ev: &KeyEvent) -> bool {

@@ -26,7 +26,6 @@ pub mod tokens;
 mod trash;
 mod welcome;
 
-pub use editor::follow_link_at_caret;
 pub(crate) use map::Sizer as MapSizer;
 pub(crate) const SIDEBAR_W: f32 = sidebar::W;
 pub(crate) const OUTLINE_W: f32 = outline::PANEL_W;

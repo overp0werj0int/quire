@@ -491,7 +491,7 @@ fn edit(v: V) -> Vec<Entry> {
         entries.push(entry(Item {
             key: Some("menu-follow-link"),
             keys: follow_key,
-            ..item(&icons::EXTERNAL, "Follow link", Box::new(|s, tx| super::editor::follow_link_at_caret(s, tx)))
+            ..item(&icons::EXTERNAL, "Follow link", Box::new(App::follow_link_at_caret))
         }));
     }
     entries

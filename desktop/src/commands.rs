@@ -151,7 +151,7 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         if s.note_unlocked(a) {
             v.push(cmd(lock_name(true), "note.lock", |s, tx| {
                 s.relock();
-                tx.focus(crate::ui::lock::PASS, false);
+                tx.focus(crate::focus::UNLOCK_PASS, false);
             }));
             v.push(cmd("Change password…", "", |s, tx| s.ask_change_password(tx)));
             v.push(cmd("Remove password", "", |s, tx| s.ask_remove_password(tx)));

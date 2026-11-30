@@ -33,6 +33,9 @@ use rune::{Key, KeyEvent, Tx};
 
 use crate::app::{App, Mode, Screen};
 
+/// Key of the lock panel's password field.
+pub const UNLOCK_PASS: &str = "unlock-pass";
+
 /// The key of the element the keyboard goes back to: the editor's box in the writer, else the
 /// reader's keyboard anchor (`ui::focus::note_anchor`).
 pub const NOTE: &str = "note-keys";

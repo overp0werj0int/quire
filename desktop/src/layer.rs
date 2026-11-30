@@ -404,7 +404,7 @@ impl App {
         if self.writing_note() {
             self.focus_editor(tx);
         } else if self.screen == Screen::Vault && self.active_locked() {
-            tx.focus(crate::ui::lock::PASS, false);
+            tx.focus(crate::focus::UNLOCK_PASS, false);
         } else if self.screen == Screen::Vault {
             tx.focus(crate::focus::NOTE, false);
         } else {
