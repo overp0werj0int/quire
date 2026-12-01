@@ -191,6 +191,11 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-104** [adapted: 0014] [verify: unit, script] map.right (map): `Right`. Selects the neighbour to the right (MAP-056).
 - **KEY-105** [adapted: 0014] [verify: unit, script] map.up (map): `Up`. Selects the neighbour above (MAP-056).
 - **KEY-106** [adapted: 0014] [verify: unit, script] map.down (map): `Down`. Selects the neighbour below (MAP-056).
+- **KEY-252** [adapted: 0016] [verify: unit, script] map.select-left (map): `Shift+Left`. Extends multi-selection left across map nodes (decision 0016).
+- **KEY-253** [adapted: 0016] [verify: unit, script] map.select-right (map): `Shift+Right`. Extends multi-selection right across map nodes (decision 0016).
+- **KEY-254** [adapted: 0016] [verify: unit, script] map.select-up (map): `Shift+Up`. Extends multi-selection up across map nodes (decision 0016).
+- **KEY-255** [adapted: 0016] [verify: unit, script] map.select-down (map): `Shift+Down`. Extends multi-selection down across map nodes (decision 0016).
+- **KEY-256** [adapted: 0016] [verify: unit, script] map.toggle-select (map): `Ctrl+Shift+Space`. Toggles the selected non-root node in or out of multi-selection (decision 0016).
 - **KEY-107** [adapted: 0014] [verify: unit, script] map.root (map): `Home` or `g g`. Selects the root node (MAP-056, KEY-04).
 - **KEY-233** [adapted: 0014] [verify: unit, script] map.page-down (map): `PageDown`. Smoothly pans the map canvas down by one viewport page.
 - **KEY-234** [adapted: 0014] [verify: unit, script] map.page-up (map): `PageUp`. Smoothly pans the map canvas up by one viewport page.
@@ -272,6 +277,11 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-197** [adapted: 0015] [verify: unit, script] board.right (board): `Right`. Selects the card at the same height in the next column, else its last card, else its header (BRD-025).
 - **KEY-198** [adapted: 0015] [verify: unit, script] board.up (board): `Up`. Selects the previous card in the column, or from the first card its header (BRD-025).
 - **KEY-199** [adapted: 0015] [verify: unit, script] board.down (board): `Down`. Selects the next card in the column, or from the header its first card (BRD-025).
+- **KEY-247** [adapted: 0016] [verify: unit, script] board.select-left (board): `Shift+Left`. Extends multi-selection left across cards or columns (decision 0016).
+- **KEY-248** [adapted: 0016] [verify: unit, script] board.select-right (board): `Shift+Right`. Extends multi-selection right across cards or columns (decision 0016).
+- **KEY-249** [adapted: 0016] [verify: unit, script] board.select-up (board): `Shift+Up`. Extends multi-selection up within the column (decision 0016).
+- **KEY-250** [adapted: 0016] [verify: unit, script] board.select-down (board): `Shift+Down`. Extends multi-selection down within the column (decision 0016).
+- **KEY-251** [adapted: 0016] [verify: unit, script] board.toggle-select (board): `Ctrl+Shift+Space`. Toggles the selected card or column in or out of multi-selection (decision 0016).
 - **KEY-200** [adapted: 0015] [verify: unit, script] board.home (board): `Home`. Selects the first column's header (BRD-025).
 - **KEY-230** [adapted: 0015] [verify: unit, script] board.end (board): `End`. Selects the last column's header and glides the board to it (BRD-025).
 - **KEY-231** [adapted: 0015] [verify: unit, script] board.page-down (board): `PageDown`. Smoothly scrolls the active column down one page, or the board right when the column fits (BRD-025).

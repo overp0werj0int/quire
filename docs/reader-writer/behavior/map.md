@@ -128,7 +128,7 @@ Notes on reading this file:
 
 ## 8. Deferred
 
-- **MAP-076** [deferred] [verify: -] Multi-select (Shift/Ctrl+click or marquee drag on empty canvas) to move, delete, copy or fold several nodes at once.
+- **MAP-076** [adapted: 0016] [verify: script, geometry] Multi-selection on the map canvas (decision `0016`): `Shift+Arrows` (`map.select-left/right/up/down`), `Ctrl+Shift+Space` (`map.toggle-select`), `Ctrl+Click`, and `Shift+Drag` / `Ctrl+Shift+Drag` marquee area selection (`map-marquee`) build a multi-selection of non-root nodes (`map-multi-sel:{id}`, pruning descendants of already-selected ancestors). Dragging any selected node lifts the group with an accent stack count badge (`map-drag-stack-badge`) and moves all selected top-level nodes together in one undo step; batch `Delete`, `x` (toggle tasks), and `Ctrl+C` act atomically across the group, surfaced by the floating `map-multi-bar`, and `Esc` clears multi-selection before leaving Map mode.
 - **MAP-077** [deferred] [verify: -] Export the full mindmap to SVG or high-DPI PNG files.
 - **MAP-078** [deferred] [verify: -] Floating minimap overview in the corner of the canvas for navigating large maps.
 - **MAP-080** [deferred] [verify: -] LaTeX math rendering (`$...$` and `$$...$$`) inside map nodes; waits for math rendering in Preview (`markmap: packages/markmap-lib/src/plugins/katex/index.ts`).

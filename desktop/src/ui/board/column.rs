@@ -36,6 +36,9 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
             cards_stack = cards_stack.child(held_card_host(cid));
             continue;
         }
+        if rc.v.s.board.hold.stacked_card(cid) {
+            continue;
+        }
         if col_slot == Some(rest_k) {
             cards_stack = cards_stack.child(slot_space_el(rc, true));
             slot_placed = true;
@@ -266,8 +269,19 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         .child(el().w_full().px(space::PX_8).child(center_box))
         .children(drop_ring);
 
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !selected && !rc.holding;
     if !rc.holding && !selected && !is_drop {
         tile = tile.hover(c.hover);
+    }
+    if multi_selected {
+        tile = tile.child(
+            el().key(format!("board-multi-sel:{id}"))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(radius::COLUMN)
+                .fill(c.accent.alpha(0.06))
+                .border(1.5, c.accent.alpha(0.75))
+                .inert(),
+        );
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
@@ -434,11 +448,15 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .child(title)
         .child(add_wrap);
 
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !selected && !rc.holding;
     if !rc.holding {
         head_row = head_row.hover_group().hover_motion(hover_anim, hover_anim);
         if !selected {
             head_row = head_row.hover(c.hover);
         }
+    }
+    if multi_selected {
+        head_row = head_row.fill(c.accent.alpha(0.08)).border(1.5, c.accent.alpha(0.75)).border_layout();
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
@@ -480,6 +498,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
 
     let body = card_body(rc, card_data, col_branch, is_expanded, true, depth);
     let glass_selected = selected && !rc.holding && !settling;
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !selected && !rc.holding && !settling;
     let mut card = el()
         .key(key)
         .w_full()
@@ -487,13 +506,31 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
         .px(CARD_PX)
         .radius(radius::FIELD)
         .fill(c.on_page(c.card))
-        .border(1.0, if glass_selected { rune::Color::TRANSPARENT } else { c.hairline })
+        .border(
+            if multi_selected { 1.5 } else { 1.0 },
+            if glass_selected {
+                rune::Color::TRANSPARENT
+            } else if multi_selected {
+                c.accent.alpha(0.75)
+            } else {
+                c.hairline
+            },
+        )
         .border_layout()
         .role("listitem")
         .label(n.label.clone())
-        .focus_selected(selected && !settling)
+        .focus_selected((selected || multi_selected) && !settling)
         .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx))
         .child(body);
+    if multi_selected {
+        card = card.child(
+            el().key(format!("board-multi-sel:{id}"))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(radius::FIELD)
+                .fill(c.accent.alpha(0.06))
+                .inert(),
+        );
+    }
 
     if settling {
         card = card.opacity(0.0);

@@ -197,10 +197,19 @@ pub(super) fn canvas(v: V) -> El {
     if s.map_gliding() {
         world = world.instant_changes();
     }
-    // The subtree a drag carries dims where it was (MAP-026).
+    // The subtree(s) a drag carries dim where they were (MAP-026, decision 0016).
     let drag = s.map.node_drag.as_ref().filter(|g| g.active);
-    let moved = drag.and_then(|g| t.find(g.node)).map_or(0..0, |m| m..t.nodes[m].end);
-    let dim = |i: usize| drawn.alpha(i) * if moved.contains(&i) { 0.35 } else { 1.0 };
+    let moved_ranges: Vec<std::ops::Range<usize>> = drag
+        .map(|g| {
+            g.nodes
+                .iter()
+                .filter_map(|&nid| t.find(nid))
+                .map(|m| m..t.nodes[m].end)
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_moved = |i: usize| moved_ranges.iter().any(|r| r.contains(&i));
+    let dim = |i: usize| drawn.alpha(i) * if is_moved(i) { 0.35 } else { 1.0 };
     let editing = s.map_editing();
     // The field over the node being edited: its place, room left of the text, style and size.
     let field_at = editing.and_then(|i| {
@@ -234,6 +243,31 @@ pub(super) fn canvas(v: V) -> El {
     });
     if let Some(base) = sel_glass.as_ref().and_then(|g| g.base_el()) {
         world = world.child(base);
+    }
+    // Secondary multi-selected map nodes share the exact `GLASS_PAD`/`GLASS_R` footprint (decision 0016).
+    if let Some(mv) = s.map_view()
+        && !mv.multi_sel.is_empty()
+    {
+        let [px, py] = crate::map_layout::GLASS_PAD;
+        for &i in &nodes {
+            if i == sel || !mv.multi_sel.contains(&t.nodes[i].id) {
+                continue;
+            }
+            if let Some(g) = l.at[i] {
+                let lw = g.line_room();
+                let r = [g.x - px, g.y - py, g.w + 2.0 * px, g.h + lw + 2.0 * py];
+                let rad = super::components::GLASS_R.min(r[3] / 2.0);
+                world = world.child(
+                    el().key(format!("map-multi-sel:{}", t.nodes[i].id))
+                        .pin(Some(r[0] + W), Some(r[1] + W), None, None)
+                        .size(r[2], r[3])
+                        .radius(rad)
+                        .fill(c.accent.alpha(0.08))
+                        .border(1.5_f32.max(rim), c.accent.alpha(0.75))
+                        .inert(),
+                );
+            }
+        }
     }
     // The add toolbar over a new node's glass (MAP-087), at Source's size on screen.
     let bar = s.map_new_node().zip(glass).map(|(new, ([x, y, _, _], _))| {
@@ -303,8 +337,68 @@ pub(super) fn canvas(v: V) -> El {
             Some(crate::map::Add::Child(j)) => l.child_mark_bottom(j).map(|y| cam.0[1] + y * cam.1),
             _ => None,
         };
-        Some(ghost(&cx, &t, m, g.at, s.map_size(), child_bottom, g.refused))
+        let mut gh = ghost(&cx, &t, m, g.at, s.map_size(), child_bottom, g.refused);
+        if g.nodes.len() > 1 {
+            let badge = rune::row()
+                .key("map-drag-stack-badge")
+                .pin(None, Some(-8.0), Some(-8.0), None)
+                .h(20.0)
+                .min_w(20.0)
+                .px(super::tokens::space::PX_6)
+                .center()
+                .radius(super::tokens::radius::PILL)
+                .fill(v.p.acc)
+                .child(text(g.nodes.len().to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(v.p.bg));
+            gh = gh.child(badge);
+        }
+        Some(gh)
     });
+    let marquee_el = s.map.marquee.as_ref().map(|mq| {
+        let r = mq.rect();
+        el().key("map-marquee")
+            .pin(Some(r[0]), Some(r[1]), None, None)
+            .size(r[2], r[3])
+            .radius(super::tokens::radius::INNER)
+            .fill(c.accent.alpha(0.08))
+            .border(1.5, c.accent.alpha(0.75))
+            .paint_order(25)
+            .inert()
+    });
+    let map_multi_bar = {
+        let group = s.map_selected_group(&t);
+        (group.len() > 1 && drag.is_none()).then(|| {
+            let pill = rune::row()
+                .key("map-multi-bar")
+                .h(super::tokens::size::CONTROL_DIALOG)
+                .pl(super::tokens::space::PX_12)
+                .pr(super::tokens::space::PX_4)
+                .gap(super::tokens::space::PX_6)
+                .center_y()
+                .radius(super::tokens::radius::FIELD)
+                .child(
+                    text(format!("{} nodes selected", group.len()))
+                        .font(styles::small().features(styles::INTER_FEATURES_TNUM))
+                        .color(c.strong),
+                )
+                .child(super::components::bar_sep(v.p, "map-multi-sep", 14.0))
+                .child(
+                    super::components::mini_button(v.p, "map-multi-del", &super::icons::TRASH, "Delete nodes", None)
+                        .on_press_tx(|s: &mut App, tx| s.map_delete(tx)),
+                )
+                .child(
+                    super::components::mini_button(v.p, "map-multi-clear", &super::icons::CLOSE, "Clear selection", None)
+                        .on_press_tx(|s: &mut App, _| {
+                            s.map_clear_multi();
+                        }),
+                );
+            rune::row()
+                .key("map-multi-bar-wrap")
+                .pin(Some(0.0), None, Some(0.0), Some(super::tokens::space::PX_16))
+                .justify_center()
+                .paint_order(30)
+                .child(super::components::toolbar_surface(pill, v.p, 1.0))
+        })
+    };
     if nodes.contains(&ROOT)
         && let Some(p) = l.at[ROOT]
     {
@@ -368,6 +462,8 @@ pub(super) fn canvas(v: V) -> El {
         .child(world)
         .child(ring.unwrap_or_else(el))
         .children(ghost_el)
+        .children(marquee_el)
+        .children(map_multi_bar)
         .on_layout_tx(|s: &mut App, r, tx| s.map_laid_out(r, tx))
         .on_wheel(|s: &mut App, e: WheelEvent, tx: &mut Tx| {
             s.touch_activity();

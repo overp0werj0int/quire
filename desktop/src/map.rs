@@ -2066,6 +2066,174 @@ pub fn paste(src: &str, t: &Tree, at: Add, text: &str) -> Result<Splice, Refused
     Ok(splice_of(&old, &new, Some(ins_at + usize::from(before))))
 }
 
+/// Filters `nodes` to valid movable/deletable non-root, non-footnote indices, sorts them in
+/// document order, and prunes any node whose ancestor is already in the set so subtrees are never
+/// double-moved or double-deleted (decision 0016).
+pub fn top_level_selection(t: &Tree, nodes: &[usize]) -> Vec<usize> {
+    let mut uniq: Vec<usize> = nodes
+        .iter()
+        .copied()
+        .filter(|&i| {
+            i != ROOT
+                && i < t.nodes.len()
+                && !matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. })
+        })
+        .collect();
+    uniq.sort_unstable();
+    uniq.dedup();
+    let mut roots: Vec<usize> = Vec::with_capacity(uniq.len());
+    for i in uniq {
+        if !roots.iter().any(|&r| i > r && i < t.nodes[r].end) {
+            roots.push(i);
+        }
+    }
+    roots
+}
+
+/// Moves multiple selected nodes together to `at` in their original document order as one atomic
+/// `Splice` (decision 0016). Reuses `move_to` step-by-step on an in-memory working copy so every
+/// Markdown rule (`zone`, heading-level shifts, list marker/indent, renumbering, blank lines)
+/// holds identically to a single-node move.
+pub fn move_many_to(src: &str, t: &Tree, nodes: &[usize], at: Add) -> Result<Splice, Refused> {
+    let roots = top_level_selection(t, nodes);
+    if roots.is_empty() {
+        return Err(Refused::None);
+    }
+    if roots.len() == 1 {
+        return move_to(src, t, roots[0], at);
+    }
+    let target_idx = at.node();
+    if roots.iter().any(|&r| target_idx >= r && target_idx < t.nodes[r].end) {
+        return Err(None);
+    }
+    let target_id = t.nodes[target_idx].id;
+    let root_ids: Vec<NodeId> = roots.iter().map(|&r| t.nodes[r].id).collect();
+
+    let mut cur_src = src.to_string();
+    let mut cur_t: Tree;
+    let mut anchor_id: Option<NodeId> = None;
+    let mut first_focus: Option<usize> = None;
+    let mut any_changed = false;
+
+    for (idx, &rid) in root_ids.iter().enumerate() {
+        let doc = blocks::build(&cur_src);
+        cur_t = build(&doc, &cur_src, &t.nodes[ROOT].label);
+        let Some(s) = cur_t.find(rid) else { continue };
+        let step_at = if idx == 0 {
+            let Some(ti) = cur_t.find(target_id) else {
+                return Err(None);
+            };
+            match at {
+                Add::Before(_) => Add::Before(ti),
+                Add::After(_) => Add::After(ti),
+                Add::Child(_) => Add::Child(ti),
+            }
+        } else {
+            let Some(prev_i) = anchor_id.and_then(|aid| cur_t.find(aid)) else {
+                return Err(None);
+            };
+            Add::After(prev_i)
+        };
+        match move_to(&cur_src, &cur_t, s, step_at) {
+            Ok(sp) => {
+                let next_src = sp.apply(&cur_src);
+                if next_src != cur_src {
+                    any_changed = true;
+                }
+                if idx == 0 {
+                    first_focus = sp.focus;
+                }
+                let next_doc = blocks::build(&next_src);
+                let next_t = build(&next_doc, &next_src, &t.nodes[ROOT].label);
+                let landed = sp
+                    .focus
+                    .map(|ln| next_t.at_line(ln))
+                    .and_then(|ni| next_t.nodes.get(ni).map(|n| n.id))
+                    .or_else(|| next_t.find(rid).map(|ni| next_t.nodes[ni].id));
+                anchor_id = landed;
+                cur_src = next_src;
+            }
+            Err(None) => {
+                // Already in the desired spot: chain subsequent items right after this one.
+                if idx == 0 {
+                    first_focus = Some(cur_t.nodes[s].own.start);
+                }
+                anchor_id = Some(rid);
+            }
+            Err(Some(reason)) => return Err(Some(reason)),
+        }
+    }
+    if !any_changed {
+        return Err(None);
+    }
+    let old: Vec<&str> = src.split('\n').collect();
+    let new: Vec<String> = cur_src.split('\n').map(str::to_string).collect();
+    Ok(splice_of(&old, &new, first_focus))
+}
+
+/// Deletes multiple selected nodes together as one atomic `Splice` (decision 0016), pruning
+/// descendants of selected ancestors and applying deletions bottom-up.
+pub fn delete_many(src: &str, t: &Tree, nodes: &[usize]) -> Result<Splice, Refused> {
+    let roots = top_level_selection(t, nodes);
+    if roots.is_empty() {
+        return Err(None);
+    }
+    if roots.len() == 1 {
+        return delete(src, t, roots[0]).map(|(sp, _)| sp);
+    }
+    let root_ids: Vec<NodeId> = roots.iter().rev().map(|&r| t.nodes[r].id).collect();
+    let mut cur_src = src.to_string();
+    let mut focus = None;
+    for rid in root_ids {
+        let doc = blocks::build(&cur_src);
+        let cur_t = build(&doc, &cur_src, &t.nodes[ROOT].label);
+        let Some(s) = cur_t.find(rid) else { continue };
+        let (sp, _) = delete(&cur_src, &cur_t, s)?;
+        focus = sp.focus;
+        cur_src = sp.apply(&cur_src);
+    }
+    let old: Vec<&str> = src.split('\n').collect();
+    let new: Vec<String> = cur_src.split('\n').map(str::to_string).collect();
+    Ok(splice_of(&old, &new, focus))
+}
+
+/// Toggles task checkboxes across multiple selected task nodes as one atomic `Splice`: marks all
+/// done if any selected task is incomplete, else marks all incomplete.
+pub fn toggle_tasks_many(src: &str, t: &Tree, nodes: &[usize]) -> Option<Splice> {
+    let tasks: Vec<usize> = nodes
+        .iter()
+        .copied()
+        .filter(|&i| matches!(t.nodes.get(i).map(|n| &n.kind), Some(NodeKind::Item { task, .. }) if *task != blocks::Task::None))
+        .collect();
+    if tasks.is_empty() {
+        return None;
+    }
+    let mark_done = tasks
+        .iter()
+        .any(|&i| matches!(t.nodes[i].kind, NodeKind::Item { task: blocks::Task::Todo, .. }));
+    let mut cur = src.to_string();
+    let mut changed = false;
+    let mut first_line = None;
+    for i in tasks {
+        let is_done = matches!(t.nodes[i].kind, NodeKind::Item { task: blocks::Task::Done, .. });
+        if is_done == mark_done {
+            continue;
+        }
+        let ln = t.nodes[i].own.start;
+        if let Some(next) = blocks::toggle_task(&cur, ln, mark_done) {
+            cur = next;
+            changed = true;
+            first_line.get_or_insert(ln);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let old: Vec<&str> = src.split('\n').collect();
+    let new: Vec<String> = cur.split('\n').map(str::to_string).collect();
+    Some(splice_of(&old, &new, first_line))
+}
+
 #[cfg(test)]
 mod paste_tests {
     use super::*;

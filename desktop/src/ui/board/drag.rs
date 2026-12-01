@@ -93,6 +93,7 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
     let v = rc.v;
     match *hold {
         Hold::Held { what: Held::Card(id), grab, at, size: sz, refused, lean, .. } => {
+            let stack_n = hold.stack_len();
             let i = t.find(id)?;
             let card_data = model.card(i)?;
             let col_branch = model.find_card_column(i).map_or(0, |ci| t.nodes[model.columns[ci].heading].branch);
@@ -117,7 +118,44 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
                 .label(t.nodes[i].label.clone())
                 .focus_selected(true)
                 .child(body);
+            if stack_n > 1 {
+                let badge = row()
+                    .key("board-drag-stack-badge")
+                    .pin(None, Some(-8.0), Some(-8.0), None)
+                    .h(20.0)
+                    .min_w(20.0)
+                    .px(space::PX_6)
+                    .center()
+                    .radius(radius::PILL)
+                    .fill(v.p.acc)
+                    .child(text(stack_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(v.p.bg));
+                card = card.child(badge);
+            }
             card = Elevation::Dialog.apply(card, v.p, 1.0);
+            if stack_n > 1 {
+                // Fast stacked-deck backing cards fanned behind the lead card (decision 0016).
+                let layers = (stack_n - 1).min(2);
+                let mut deck = el().size(sz[0], sz[1]);
+                for k in (1..=layers).rev() {
+                    let off = (k as f32) * 5.0;
+                    let back_lean = lean + (k as f32) * 0.025;
+                    let back = el()
+                        .key(format!("board-drag-stack-back:{k}"))
+                        .pin(Some(off), Some(off), None, None)
+                        .size(sz[0], sz[1])
+                        .radius(radius::FIELD)
+                        .fill(c.on_page(c.card))
+                        .border(1.0, c.accent.alpha(0.55))
+                        .border_layout()
+                        .origin(ox, oy)
+                        .rotate(back_lean)
+                        .rotate_motion(if rc.reduced { Spring::NONE } else { motion::tilt_spring() })
+                        .opacity(if k == 1 { 0.92 } else { 0.78 });
+                    deck = deck.child(Elevation::Toolbar.apply(back, v.p, 0.8));
+                }
+                deck = deck.child(card.pin(Some(0.0), Some(0.0), None, None));
+                return Some(pin_held(rc, deck, pos, radius::FIELD, refused));
+            }
             Some(pin_held(rc, card, pos, radius::FIELD, refused))
         }
         Hold::Settling { what: Held::Card(id), from, to, size: sz, grab, from_lean, start, awaiting_target, from_drag, .. } => {

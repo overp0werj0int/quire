@@ -370,6 +370,88 @@ pub fn retag_line(line: &str, old_tag: Option<&str>, new_tag: Option<&str>) -> S
     line.to_string()
 }
 
+/// Computes a single atomic `Splice` moving multiple selected board cards together to `slot`
+/// (preserving their original document order).
+pub fn move_cards_to_slot(
+    src: &str,
+    t: &Tree,
+    board: &Board,
+    cards: &[usize],
+    slot: Slot,
+) -> Result<map::Splice, Refused> {
+    let roots = map::top_level_selection(t, cards);
+    if roots.is_empty() {
+        return Err(Refused::None);
+    }
+    if roots.len() == 1 {
+        let add = slot_add(board, t, roots[0], slot)?;
+        return map::move_to(src, t, roots[0], add);
+    }
+    let selected_set: HashSet<usize> = roots.iter().copied().collect();
+    let list: Vec<usize> = match slot.parent {
+        SlotParent::Column(ci) => board
+            .columns
+            .get(ci)
+            .ok_or(Refused::None)?
+            .cards
+            .iter()
+            .map(|c| c.node)
+            .collect(),
+        SlotParent::Card(p) => board
+            .card(p)
+            .ok_or(Refused::None)?
+            .subtasks
+            .iter()
+            .map(|c| c.node)
+            .collect(),
+    };
+    let rest: Vec<usize> = list.into_iter().filter(|n| !selected_set.contains(n)).collect();
+    let idx = slot.index.min(rest.len());
+    let add = if let Some(&after_card) = rest.get(idx) {
+        Add::Before(after_card)
+    } else if let Some(&before_card) = idx.checked_sub(1).and_then(|k| rest.get(k)) {
+        Add::After(before_card)
+    } else {
+        match slot.parent {
+            SlotParent::Column(ci) => Add::Child(board.columns[ci].heading),
+            SlotParent::Card(p) => Add::Child(p),
+        }
+    };
+    map::move_many_to(src, t, &roots, add)
+}
+
+/// Computes a single atomic `Splice` moving multiple selected columns together to `target_slot`
+/// among the remaining (unselected) columns, preserving their relative order.
+pub fn move_columns_to_slot(
+    src: &str,
+    t: &Tree,
+    board: &Board,
+    col_headings: &[usize],
+    target_slot: usize,
+) -> Result<map::Splice, Refused> {
+    let roots = map::top_level_selection(t, col_headings);
+    if roots.is_empty() {
+        return Err(Refused::None);
+    }
+    let selected_set: HashSet<usize> = roots.iter().copied().collect();
+    let rest: Vec<usize> = board
+        .columns
+        .iter()
+        .map(|c| c.heading)
+        .filter(|h| !selected_set.contains(h))
+        .collect();
+    if rest.is_empty() {
+        return Err(None);
+    }
+    let idx = target_slot.min(rest.len());
+    let add = if let Some(&after_col) = rest.get(idx) {
+        Add::Before(after_col)
+    } else {
+        Add::After(*rest.last().expect("non-empty"))
+    };
+    map::move_many_to(src, t, &roots, add)
+}
+
 /// A drop position on the board: `index` is the insertion index among remaining direct task cards
 /// under `parent` (excluding the held card if it comes from there).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

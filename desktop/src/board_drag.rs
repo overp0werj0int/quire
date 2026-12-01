@@ -63,6 +63,9 @@ pub enum Hold {
     /// Lifted and following the pointer with a tilt and live drop slot.
     Held {
         what: Held,
+        /// All selected card or column IDs carried together when dragging a multi-selection
+        /// (empty or 1 element for a single-item drag, decision 0016).
+        stack: Vec<NodeId>,
         /// Note identity and text revision when the hold began (A2, A3).
         origin: crate::app::TextKey,
         /// Offset from the held card/column's top-left corner to the pressed point.
@@ -133,6 +136,31 @@ impl Hold {
         match self {
             Hold::Held { what: Held::Card(id), .. } => Some(*id),
             _ => None,
+        }
+    }
+
+    /// True when `cid` is a non-lead card carried in a multi-card drag stack (so its column hides
+    /// it while lifted without replacing the lead card's drag capture host).
+    pub fn stacked_card(&self, cid: NodeId) -> bool {
+        match self {
+            Hold::Held { what: Held::Card(lead), stack, .. } => *lead != cid && stack.contains(&cid),
+            _ => false,
+        }
+    }
+
+    /// True when `cid` is a non-lead column carried in a multi-column drag stack.
+    pub fn stacked_column(&self, cid: NodeId) -> bool {
+        match self {
+            Hold::Held { what: Held::Column(lead), stack, .. } => *lead != cid && stack.contains(&cid),
+            _ => false,
+        }
+    }
+
+    /// Number of items carried in the active hold (`>= 1` while held, `0` otherwise).
+    pub fn stack_len(&self) -> usize {
+        match self {
+            Hold::Held { stack, .. } => stack.len().max(1),
+            _ => 0,
         }
     }
 
@@ -303,9 +331,21 @@ impl App {
                             rel
                         };
                         self.board.card_slot_live.set(seed_rel);
+                        let stack: Vec<NodeId> = {
+                            let (t, model) = self.board_model();
+                            let sel_cards = self.board_selected_cards(&t, &model);
+                            let ids: Vec<NodeId> = sel_cards.into_iter().map(|i| t.nodes[i].id).collect();
+                            if ids.len() > 1 && ids.contains(&id) {
+                                ids
+                            } else {
+                                self.board_clear_multi();
+                                vec![id]
+                            }
+                        };
                         let (lean, sign) = (BASE_DEG.to_radians(), 1.0);
                         self.board.hold = Hold::Held {
                             what: Held::Card(id),
+                            stack,
                             origin,
                             grab,
                             at: pt,
@@ -354,7 +394,7 @@ impl App {
                     Hold::Held { what: Held::Card(cid), .. } if *cid == id => {}
                     _ => return,
                 }
-                let Hold::Held { what: Held::Card(cid), origin, grab, at, size, origin_pos, slot, target_lane, refused, lean, .. } = std::mem::take(&mut self.board.hold) else {
+                let Hold::Held { what: Held::Card(cid), stack, origin, grab, at, size, origin_pos, slot, target_lane, refused, lean, .. } = std::mem::take(&mut self.board.hold) else {
                     return;
                 };
                 if !self.board_editable() || !self.layers.is_empty() || !origin.matches(self.active_text_key()) {
@@ -373,6 +413,44 @@ impl App {
                     let dropped_into_folded = matches!(slot.parent, SlotParent::Column(ci) if model.columns.get(ci).is_some_and(|c| self.board_is_col_folded(c.key_id(&t))));
                     let target_to = self.slot_local_pos(&model, &t, held_idx, slot).unwrap_or(origin_pos);
                     let mut final_id = cid;
+                    if stack.len() > 1 {
+                        let stack_indices: Vec<usize> = stack.iter().filter_map(|&sid| t.find(sid)).collect();
+                        if stack_indices.len() > 1 {
+                            match board::move_cards_to_slot(self.active_text(), &t, &model, &stack_indices, slot) {
+                                Ok(splice) => {
+                                    self.board_apply(&t, &splice, tx);
+                                    if dropped_into_folded {
+                                        let mut l = self.board.layout.borrow_mut();
+                                        for &sid in &stack {
+                                            l.cards.remove(&sid);
+                                            l.card_scroll.remove(&sid);
+                                        }
+                                        l.card_slot = None;
+                                        l.card_slot_rel = None;
+                                        drop(l);
+                                        self.board.hold = Hold::None;
+                                        self.board_clear_multi();
+                                        self.board_ensure_selection();
+                                        return;
+                                    }
+                                    if let Some(sel) = self.board_selected() {
+                                        final_id = sel;
+                                    }
+                                    self.start_settle(SettleSpec { what: Held::Card(final_id), from, to: target_to, size, grab, from_lean: lean }, tx);
+                                    return;
+                                }
+                                Err(Some(why)) => {
+                                    self.toast(why, tx);
+                                    self.start_settle(SettleSpec { what: Held::Card(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
+                                    return;
+                                }
+                                Err(None) => {
+                                    self.start_settle(SettleSpec { what: Held::Card(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     let old_primary_tag = model.card(held_idx).and_then(|c| c.primary_tag(&t));
                     let lane_changed = target_lane.as_ref().is_some_and(|want| match (old_primary_tag.as_deref(), want.as_deref()) {
                         (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
@@ -789,9 +867,21 @@ impl App {
                             rel
                         };
                         self.board.col_slot_live.set(seed_rel);
+                        let stack: Vec<NodeId> = {
+                            let (t, model) = self.board_model();
+                            let sel_cols = self.board_selected_columns(&t, &model);
+                            let ids: Vec<NodeId> = sel_cols.into_iter().map(|i| t.nodes[i].id).collect();
+                            if ids.len() > 1 && ids.contains(&id) {
+                                ids
+                            } else {
+                                self.board_clear_multi();
+                                vec![id]
+                            }
+                        };
                         let (lean, sign) = ((BASE_DEG * 0.5).to_radians(), 1.0);
                         self.board.hold = Hold::Held {
                             what: Held::Column(id),
+                            stack,
                             origin,
                             grab,
                             at: pt,
@@ -840,7 +930,7 @@ impl App {
                     Hold::Held { what: Held::Column(cid), .. } if *cid == id => {}
                     _ => return,
                 }
-                let Hold::Held { what: Held::Column(cid), origin, grab, at, size, origin_pos, col_slot, refused, lean, .. } = std::mem::take(&mut self.board.hold) else {
+                let Hold::Held { what: Held::Column(cid), stack, origin, grab, at, size, origin_pos, col_slot, refused, lean, .. } = std::mem::take(&mut self.board.hold) else {
                     return;
                 };
                 if !self.board_editable() || !self.layers.is_empty() || !origin.matches(self.active_text_key()) {
@@ -858,6 +948,31 @@ impl App {
                 if let Some(target_col) = col_slot {
                     let target_to = self.col_slot_local_pos(&model, &t, held_idx, target_col).unwrap_or(origin_pos);
                     let mut final_id = cid;
+                    if stack.len() > 1 {
+                        let col_indices: Vec<usize> = stack.iter().filter_map(|&sid| t.find(sid)).collect();
+                        if col_indices.len() > 1 {
+                            match board::move_columns_to_slot(self.active_text(), &t, &model, &col_indices, target_col) {
+                                Ok(splice) => {
+                                    self.board_apply(&t, &splice, tx);
+                                    if let Some(sel) = self.board_selected() {
+                                        final_id = sel;
+                                        self.board.pending_reveal = Some(sel);
+                                    }
+                                    self.start_settle(SettleSpec { what: Held::Column(final_id), from, to: target_to, size, grab, from_lean: lean }, tx);
+                                    return;
+                                }
+                                Err(Some(why)) => {
+                                    self.toast(why, tx);
+                                    self.start_settle(SettleSpec { what: Held::Column(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
+                                    return;
+                                }
+                                Err(None) => {
+                                    self.start_settle(SettleSpec { what: Held::Column(cid), from, to: origin_pos, size, grab, from_lean: lean }, tx);
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     if !board::is_same_column_slot(&model, held_idx, target_col)
                         && let Ok(add) = board::column_add(&model, &t, held_idx, target_col)
                     {

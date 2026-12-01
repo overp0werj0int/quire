@@ -179,6 +179,7 @@ const MAP: &[Group] = &[
         &[
             h("Select left / right", &["map.left", "map.right"]),
             h("Select up / down", &["map.up", "map.down"]),
+            h("Multi-select", &["map.select-left", "map.select-right", "map.select-up", "map.select-down", "map.toggle-select"]),
             h("Root", &["map.root"]),
             h("Page down / up", &["map.page-down", "map.page-up"]),
             h("Preview the node", &["map.preview"]),
@@ -267,6 +268,7 @@ const BOARD: &[Group] = &[
         &[
             h("Select left / right", &["board.left", "board.right"]),
             h("Select up / down", &["board.up", "board.down"]),
+            h("Multi-select", &["board.select-left", "board.select-right", "board.select-up", "board.select-down", "board.toggle-select"]),
             h("First / last column", &["board.home", "board.end"]),
             h("Page down / up", &["board.page-down", "board.page-up"]),
             h("Follow the card's link", &["board.follow-link"]),

@@ -64,6 +64,8 @@ pub struct MapView {
     /// Bumped on every fold change, so the layout runs again.
     pub fold_ver: u64,
     pub selected: NodeId,
+    /// Additional multi-selected non-root map nodes (decision 0016).
+    pub multi_sel: std::collections::HashSet<NodeId>,
     /// The camera has been placed once (MAP-065).
     pub placed: bool,
     /// The world rectangle `[x0, y0, x1, y1]` the view mounts nodes in, and the zoom it was
@@ -75,7 +77,19 @@ impl MapView {
     /// After change `s` turned map `old` into `t`: the folds and the selection follow their
     /// nodes, the selection else to the node at the change (MAP-010, MAP-068).
     pub(crate) fn follow(&mut self, old: &Tree, t: &Tree, s: &map::Splice) {
-        self.selected = map::follow(old, t, s, self.selected).unwrap_or_else(|| t.nodes[t.at_line(s.lines.start)].id);
+        let prev_sel = self.selected;
+        self.selected = map::follow(old, t, s, prev_sel).unwrap_or_else(|| t.nodes[t.at_line(s.lines.start)].id);
+        if !self.multi_sel.is_empty() {
+            let next: std::collections::HashSet<NodeId> = self
+                .multi_sel
+                .iter()
+                .copied()
+                .chain(std::iter::once(prev_sel))
+                .filter_map(|id| map::follow(old, t, s, id))
+                .filter(|&id| id != self.selected && id != t.root().id)
+                .collect();
+            self.multi_sel = next;
+        }
         let sel = t.find(self.selected).unwrap_or(ROOT);
         self.folds.follow(old, t, sel, |id| map::follow(old, t, s, id));
         self.fold_ver += 1;
@@ -136,6 +150,8 @@ pub struct MapState {
     /// The pan when the canvas's drag began.
     pub drag_from: Option<[f32; 2]>,
     pub node_drag: Option<crate::map_drag::NodeDrag>,
+    /// Active Shift+Drag / Ctrl+Shift+Drag marquee area selection on the canvas (decision 0016).
+    pub marquee: Option<crate::map_drag::MarqueeDrag>,
     /// A drag just dropped, so the press its release makes is not a click.
     pub dropped: bool,
     pub inline: Option<Inline>,
@@ -237,6 +253,7 @@ impl Default for MapState {
             frame: RefCell::new(None),
             drag_from: None,
             node_drag: None,
+            marquee: None,
             dropped: false,
             inline: None,
             zoom_edit: None,
@@ -406,7 +423,7 @@ impl App {
         let a = self.active.clone()?;
         if !self.map.views.contains_key(&a) {
             let t = self.map_tree();
-            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, placed: false, mount: Default::default() };
+            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), placed: false, mount: Default::default() };
             self.map.views.insert(a.clone(), v);
         }
         self.map.views.get_mut(&a)
@@ -992,8 +1009,108 @@ impl App {
     }
 
     /// Arrow and vi keys (MAP-056): the arrow along the selected node's branches goes to its
+    /// Clears secondary multi-selection on the active map. Returns `true` if any nodes were cleared.
+    pub fn map_clear_multi(&mut self) -> bool {
+        self.map_view_mut().is_some_and(|v| {
+            let had = !v.multi_sel.is_empty();
+            v.multi_sel.clear();
+            had
+        })
+    }
+
+    /// Returns all currently selected top-level non-root node indices in document order (primary +
+    /// `multi_sel`, pruned of descendants of already-selected ancestors, decision 0016).
+    pub fn map_selected_group(&self, t: &Tree) -> Vec<usize> {
+        let Some(v) = self.map_view() else { return Vec::new() };
+        let mut raw = Vec::with_capacity(v.multi_sel.len() + 1);
+        if let Some(i) = t.find(v.selected) {
+            raw.push(i);
+        }
+        for &id in &v.multi_sel {
+            if let Some(i) = t.find(id) {
+                raw.push(i);
+            }
+        }
+        map::top_level_selection(t, &raw)
+    }
+
+    /// `Shift+Arrows` (`map.select-*`): moves primary selection while adding both the previous and
+    /// newly focused non-root nodes to `multi_sel` (decision 0016).
+    pub fn map_select_arrow(&mut self, a: Arrow, tx: &mut Tx) {
+        let t = self.map_tree();
+        let prev = self.map_selected();
+        let prev_id = t.nodes[prev].id;
+        let next = match self.map_laid().toward(prev, a) {
+            Some(Rel::Parent) => t.nodes[prev].parent,
+            Some(Rel::Child(d)) => {
+                if !t.nodes[prev].children.is_empty() {
+                    let l = self.map_laid();
+                    t.nodes[prev]
+                        .children
+                        .iter()
+                        .copied()
+                        .find(|&c| l.at[c].is_some_and(|p| p.dir == d))
+                        .or_else(|| t.nodes[prev].children.iter().copied().find(|&c| l.at[c].is_some()))
+                } else {
+                    None
+                }
+            }
+            Some(Rel::Prev) => self.map_sibling_target(&t, prev, false),
+            Some(Rel::Next) => self.map_sibling_target(&t, prev, true),
+            None => None,
+        };
+        let Some(next) = next else { return };
+        let next_id = t.nodes[next].id;
+        let root_id = t.root().id;
+        if let Some(v) = self.map_view_mut() {
+            if prev_id != root_id && !matches!(t.nodes[prev].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+                v.multi_sel.insert(prev_id);
+            }
+            v.selected = next_id;
+            v.multi_sel.remove(&next_id);
+        }
+        self.ensure_visible(next, tx);
+    }
+
+    /// `Ctrl+Shift+Space` (`map.toggle-select`): toggles the focused non-root node in/out of
+    /// `multi_sel` (decision 0016).
+    pub fn map_toggle_select_current(&mut self) {
+        let t = self.map_tree();
+        let cur = self.map_selected();
+        if cur == ROOT || matches!(t.nodes[cur].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+            return;
+        }
+        let id = t.nodes[cur].id;
+        if let Some(v) = self.map_view_mut()
+            && !v.multi_sel.remove(&id)
+        {
+            v.multi_sel.insert(id);
+        }
+    }
+
+    fn map_sibling_target(&self, t: &Tree, i: usize, next: bool) -> Option<usize> {
+        let l = self.map_laid();
+        if i == ROOT {
+            return None;
+        }
+        let p = t.nodes[i].parent?;
+        let sibs: Vec<usize> = t.nodes[p]
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| l.sides.same(i, c) && l.at[c].is_some())
+            .collect();
+        let pos = sibs.iter().position(|&c| c == i)?;
+        if next {
+            sibs.get(pos + 1).copied()
+        } else {
+            pos.checked_sub(1).and_then(|k| sibs.get(k).copied())
+        }
+    }
+
     /// first child, the one against them to its parent, and the two across to its siblings.
     pub fn map_arrow(&mut self, a: Arrow, tx: &mut Tx) {
+        self.map_clear_multi();
         match self.map_laid().toward(self.map_selected(), a) {
             Some(Rel::Parent) => self.map_parent(tx),
             Some(Rel::Child(d)) => self.map_child(d, tx),
@@ -1003,9 +1120,8 @@ impl App {
         }
     }
 
-    /// `Alt` with an arrow (MAP-031): the move that takes the selected node the way that arrow
-    /// points. Up and down cross Both's root at the end of a side, and a node never goes under
-    /// one across the root (MAP-088).
+    /// `Alt` with an arrow (MAP-031, decision 0016): moves the selected node (or multi-selected
+    /// group) the way that arrow points.
     pub fn map_move_arrow(&mut self, a: Arrow, tx: &mut Tx) {
         let (t, l, s) = (self.map_tree(), self.map_laid(), self.map_selected());
         let step = match l.toward(s, a) {
@@ -1017,6 +1133,20 @@ impl App {
         };
         if step == map::Step::In && self.map_editable() && map::step(&t, s, step).is_ok_and(|at| !l.sides.same(s, at.node())) {
             return self.toast(OTHER_SIDE, tx);
+        }
+        let group = self.map_selected_group(&t);
+        if group.len() > 1 && self.map_editable() {
+            let lead = group[0];
+            match map::step(&t, lead, step) {
+                Ok(at) => match map::move_many_to(self.active_text(), &t, &group, at) {
+                    Ok(sp) => self.map_apply(&t, &sp, tx),
+                    Err(Some(why)) => self.toast(why, tx),
+                    Err(None) => {}
+                },
+                Err(Some(why)) => self.toast(why, tx),
+                Err(None) => {}
+            }
+            return;
         }
         self.map_step(step, tx);
     }
@@ -1257,13 +1387,39 @@ impl App {
     }
 
     /// A node clicked on the canvas: an open field commits, then the node is selected, where
-    /// it is. A double click edits it (MAP-016).
+    /// it is. `Ctrl+Click` / `Ctrl+Shift+Click` toggles non-root nodes in multi-selection
+    /// (decision 0016). A double click edits it (MAP-016).
     pub fn map_click(&mut self, i: usize, double: bool, tx: &mut Tx) {
         if std::mem::take(&mut self.map.dropped) || self.map_editing() == Some(i) {
             return;
         }
         let Some(i) = self.map_press_node(i, tx) else { return };
-        let id = self.map_tree().nodes[i].id;
+        let t = self.map_tree();
+        let id = t.nodes[i].id;
+        let m = tx.mods();
+        if m.cmd || m.ctrl {
+            let fixed = i == ROOT || matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. });
+            if !fixed
+                && let Some(v) = self.map_view_mut()
+            {
+                let prev = v.selected;
+                if prev == id {
+                    if let Some(next_primary) = v.multi_sel.iter().copied().next() {
+                        v.multi_sel.remove(&next_primary);
+                        v.selected = next_primary;
+                    }
+                } else if !v.multi_sel.remove(&id) {
+                    if prev != t.root().id {
+                        v.multi_sel.insert(prev);
+                    }
+                    v.selected = id;
+                    v.multi_sel.remove(&id);
+                }
+            }
+            self.keys_to_note(tx);
+            return;
+        }
+        self.map_clear_multi();
         if let Some(v) = self.map_view_mut() {
             v.selected = id;
         }
@@ -1435,10 +1591,17 @@ impl App {
         }
     }
 
-    /// Esc on the map, after the layers (MAP-061): cancels drag, dismisses the notice, closes
-    /// find, and runs `App::escape` (zen mode), staying in Map mode.
+    /// Esc on the map, after the layers (MAP-061, decision 0016): cancels marquee/drag, clears
+    /// multi-selection, dismisses the notice, closes find, and runs `App::escape` (zen mode),
+    /// staying in Map mode.
     pub fn map_escape(&mut self, tx: &mut Tx) -> bool {
+        if self.map.marquee.take().is_some() {
+            return true;
+        }
         if self.map.node_drag.take().is_some() {
+            return true;
+        }
+        if self.map_clear_multi() {
             return true;
         }
         if self.dismiss_notice() {
@@ -1711,7 +1874,14 @@ impl App {
     pub(crate) fn map_open_to(&mut self, i: usize) -> Option<bool> {
         let t = self.map_tree();
         let v = self.map_view_mut()?;
-        v.selected = t.nodes[i].id;
+        let next_id = t.nodes[i].id;
+        if !v.multi_sel.is_empty() && v.selected != next_id {
+            if v.selected != t.root().id && t.find(v.selected).is_some() {
+                v.multi_sel.insert(v.selected);
+            }
+            v.multi_sel.remove(&next_id);
+        }
+        v.selected = next_id;
         if v.folds.open_to(&t, i) {
             v.fold_ver += 1;
         }
@@ -1742,12 +1912,27 @@ impl App {
         }
     }
 
-    /// `Delete` and `Backspace` (MAP-025).
+    /// `Delete` and `Backspace` (MAP-025, decision 0016).
     pub fn map_delete(&mut self, tx: &mut Tx) {
         if !self.map_editable() {
             return;
         }
         let t = self.map_tree();
+        let group = self.map_selected_group(&t);
+        if group.len() > 1 {
+            let n = group.len();
+            match map::delete_many(self.active_text(), &t, &group) {
+                Ok(s) => {
+                    self.map_clear_multi();
+                    self.map_apply(&t, &s, tx);
+                    let undo = self.keymap.label("map.undo");
+                    self.toast(&format!("Deleted {n} nodes · {undo} to undo"), tx);
+                }
+                Err(Some(why)) => self.toast(why, tx),
+                Err(None) => {}
+            }
+            return;
+        }
         let i = self.map_selected();
         match map::delete(self.active_text(), &t, i) {
             Ok((s, n)) => {
@@ -1763,8 +1948,19 @@ impl App {
         }
     }
 
-    /// `x`, or a click on a task's box (MAP-053): one character, through the undo path.
+    /// `x`, or a click on a task's box (MAP-053, decision 0016): toggles all selected tasks in one
+    /// undo step when multi-selected, else toggles node `i`.
     pub fn map_toggle_task(&mut self, i: usize, tx: &mut Tx) {
+        let t = self.map_tree();
+        let group = self.map_selected_group(&t);
+        if group.len() > 1 && group.contains(&i) {
+            if self.map_editable()
+                && let Some(sp) = map::toggle_tasks_many(self.active_text(), &t, &group)
+            {
+                self.map_apply(&t, &sp, tx);
+            }
+            return;
+        }
         self.map_toggle_task_inner(i, false, tx);
     }
 

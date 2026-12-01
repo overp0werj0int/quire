@@ -1697,37 +1697,23 @@ fn zen_left_edge_hover_shows_floating_open_tabs_widget_capped_at_one_third() {
 
 #[test]
 fn board_tag_picker_multiselect_tab_complete_split_sections_and_apply() {
-    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-board-tag-picker-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let vault = dir.join("vault");
-    std::fs::create_dir_all(&vault).unwrap();
-    std::fs::write(
-        vault.join("Board.md"),
-        concat!(
-            "---\n",
-            "kanban-plugin: list\n",
-            "---\n\n",
-            "# Sprint\n\n",
-            "## Todo\n\n",
-            "- [ ] Ship tag picker #ui\n",
-            "- [ ] Another card #polish\n",
-        ),
-    )
-    .unwrap();
-    std::fs::write(vault.join("Other.md"), "# Other note\n\nSome text #vaultonly #archive\n").unwrap();
-    unsafe {
-        std::env::set_var("HOME", &dir);
-        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
-        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
-        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
-    }
-
-    let app = crate::app::init();
-    let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    let board_md = concat!(
+        "---\n",
+        "kanban-plugin: list\n",
+        "---\n\n",
+        "# Sprint\n\n",
+        "## Todo\n\n",
+        "- [ ] Ship tag picker #ui\n",
+        "- [ ] Another card #polish\n",
+    );
+    let other_md = "# Other note\n\nSome text #vaultonly #archive\n";
+    let mut rt = vault(&dir, &[("Board.md", board_md), ("Other.md", other_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
     rt.update_if(|s, tx| {
-        s.open_vault(vault.clone(), tx);
-        s.open_file("Board.md", None, tx);
+        crate::commands::show(Mode::Board)(s, tx);
         true
     });
     settle(&mut rt);
@@ -1776,6 +1762,335 @@ fn board_tag_picker_multiselect_tab_complete_split_sections_and_apply() {
         rt.state.active_text().contains("- [ ] Ship tag picker #ui\n"),
         "single Ctrl+Z reverts the entire multi-tag edit:\n{}",
         rt.state.active_text()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-board-multiselect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = concat!(
+        "---\n",
+        "kanban-plugin: list\n",
+        "---\n\n",
+        "# Sprint\n\n",
+        "## Todo\n\n",
+        "- [ ] Card A\n",
+        "- [ ] Card B\n",
+        "- [ ] Card C\n\n",
+        "## Doing\n\n",
+        "- [ ] Active D\n\n",
+        "## Done\n\n",
+        "- [x] Shipped E\n",
+    );
+    let mut rt = vault(&dir, &[("Board.md", board_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    let (todo_id, doing_id, card_a_id) = {
+        let mut ids = (0u64, 0u64, 0u64);
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let t = s.map_tree();
+            let b = crate::board::build(&t);
+            ids = (b.columns[0].key_id(&t), b.columns[1].key_id(&t), t.nodes[b.columns[0].cards[0].node].id);
+            true
+        });
+        settle(&mut rt);
+        ids
+    };
+
+    // 1. Shift+Down extends selection from Card A to Card B; batch bar shows "2 cards selected".
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-multi-bar")),
+        "multi-selection shows floating batch action bar"
+    );
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-multi-sel:{card_a_id}").as_str())),
+        "secondary selected card wears accent outline wash"
+    );
+
+    // 2. Batch tick (`x`) marks both Card A and Card B done in one undo step; Ctrl+Z reverts both.
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.active_text().contains("- [x] Card A\n- [x] Card B\n"), "x marks all selected cards done");
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    assert!(rt.state.active_text().contains("- [ ] Card A\n- [ ] Card B\n"), "single Ctrl+Z reverts batch tick");
+
+    // 3. Batch tag picker (`t`) adds `#batch` to both selected cards in one undo step.
+    rt.key(KeyEvent { key: Key::Text("t".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.tag_picker().unwrap().targets.len(), 2, "t targets all selected cards");
+    for ch in ["b", "a", "t", "c", "h"] {
+        rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::default() });
+    }
+    send_key(&mut rt, Key::Enter, Mods::default());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.state.active_text().contains("- [ ] Card A #batch\n- [ ] Card B #batch\n"),
+        "tag picker applied #batch to both selected cards:\n{}",
+        rt.state.active_text()
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 4. Stacked mouse drag-and-drop: drag Card B (while Card A & B are selected) onto Doing column.
+    let card_b_rect = {
+        let b_id = rt.state.board_selected().unwrap();
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card:{b_id}").as_str()))
+            .expect("Card B rect")
+            .rect
+    };
+    let doing_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-col:{doing_id}").as_str()))
+        .expect("Doing col rect")
+        .rect;
+    let sx = card_b_rect[0] + card_b_rect[2] * 0.5;
+    let sy = card_b_rect[1] + card_b_rect[3] * 0.5;
+    let tx = doing_rect[0] + doing_rect[2] * 0.5;
+    let ty = doing_rect[1] + doing_rect[3] * 0.85;
+    rt.pointer_move(sx, sy);
+    rt.pointer_down(sx, sy);
+    rt.pointer_move(sx + 20.0, sy);
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-drag-stack-badge")),
+        "dragging multi-selected cards shows stacked deck badge"
+    );
+    rt.pointer_move(tx, ty);
+    settle(&mut rt);
+    rt.pointer_up(tx, ty);
+    settle(&mut rt);
+    let after_drop = rt.state.active_text().to_string();
+    let doing_pos = after_drop.find("## Doing").unwrap();
+    let done_pos = after_drop.find("## Done").unwrap();
+    let doing_sec = &after_drop[doing_pos..done_pos];
+    assert!(
+        doing_sec.contains("- [ ] Card A") && doing_sec.contains("- [ ] Card B"),
+        "dropping stacked drag moves both cards into Doing:\n{after_drop}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 5. Multi-column selection: select Todo header + Shift+Right -> Doing; `[` folds BOTH columns.
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(todo_id);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Right, Mods { shift: true, ..Default::default() });
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.board_is_col_folded(todo_id) && rt.state.board_is_col_folded(doing_id),
+        "[ with 2 columns selected folds BOTH columns together"
+    );
+
+    // Tab to folded dock, Shift+Right across both folded columns, `]` unfolds BOTH together.
+    rt.update(|_, tx| tx.focus("board-folded", true));
+    settle(&mut rt);
+    send_key(&mut rt, Key::Right, Mods { shift: true, ..Default::default() });
+    rt.key(KeyEvent { key: Key::Text("]".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        !rt.state.board_is_col_folded(todo_id) && !rt.state.board_is_col_folded(doing_id),
+        "] with 2 folded columns selected unfolds BOTH columns together"
+    );
+
+    // 6. Multi-column rearrangement: select Todo + Doing and Alt+Right moves both after Done.
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(todo_id);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Right, Mods { shift: true, ..Default::default() });
+    send_key(&mut rt, Key::Right, Mods { alt: true, ..Default::default() });
+    let after_col_move = rt.state.active_text().to_string();
+    assert!(
+        after_col_move.find("## Done").unwrap() < after_col_move.find("## Todo").unwrap()
+            && after_col_move.find("## Todo").unwrap() < after_col_move.find("## Doing").unwrap(),
+        "Alt+Right moves both selected columns past Done preserving order:\n{after_col_move}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 7. Mouse Ctrl+Click & Shift+Click on Board cards.
+    let (card_a_id, card_c_id) = {
+        let (t, b) = rt.state.board_model();
+        (t.nodes[b.columns[0].cards[0].node].id, t.nodes[b.columns[0].cards[2].node].id)
+    };
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_a_id);
+    });
+    settle(&mut rt);
+    let card_c_rect = rect(&rt, &format!("board-card:{card_c_id}"));
+    let cx = card_c_rect[0] + card_c_rect[2] * 0.5;
+    let cy = card_c_rect[1] + card_c_rect[3] * 0.5;
+    // Ctrl+Click Card C adds Card C to selection (Card A + Card C = 2 cards) without opening sheet.
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { ctrl: true, cmd: true, ..Default::default() }));
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    settle(&mut rt);
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "Ctrl+Click does not open card sheet");
+    {
+        let (t, b) = rt.state.board_model();
+        assert_eq!(rt.state.board_selected_cards(&t, &b).len(), 2, "Ctrl+Click selects Card A and Card C");
+    }
+    // Shift+Click Card C from Card A range-selects all 3 cards (A, B, C).
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_a_id);
+    });
+    settle(&mut rt);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { shift: true, ..Default::default() }));
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    settle(&mut rt);
+    {
+        let (t, b) = rt.state.board_model();
+        assert_eq!(rt.state.board_selected_cards(&t, &b).len(), 3, "Shift+Click range-selects Card A..=Card C");
+    }
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn map_multi_select_keyboard_marquee_and_group_delete() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-map-multiselect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let map_md = concat!(
+        "---\n",
+        "markmap:\n",
+        "  layout: right\n",
+        "---\n\n",
+        "# Root\n\n",
+        "## Alpha\n\n",
+        "- [ ] First task\n",
+        "- [ ] Second task\n",
+        "- [ ] Third task\n\n",
+        "## Beta\n\n",
+        "- [ ] Fourth task\n",
+    );
+    let mut rt = vault(&dir, &[("Map.md", map_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    rt.update_if(|s, tx| {
+        s.open_file("Map.md", None, tx);
+        s.show_mode(Mode::Map, tx);
+        true
+    });
+    settle(&mut rt);
+
+    // Move to "One" (Right -> Alpha, Right -> One), then Shift+Down selects One + Two.
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("map-multi-bar")),
+        "Map multi-selection shows floating map-multi-bar"
+    );
+    let t = rt.state.map_tree();
+    assert_eq!(rt.state.map_selected_group(&t).len(), 2, "Shift+Down selects 2 sibling map nodes");
+
+    // Batch Delete removes both nodes in one undo step; Ctrl+Z restores both.
+    send_key(&mut rt, Key::Delete, Mods::default());
+    assert!(
+        !rt.state.active_text().contains("- [ ] First task")
+            && !rt.state.active_text().contains("- [ ] Second task")
+            && rt.state.active_text().contains("- [ ] Third task"),
+        "Delete removes both selected map nodes:\n{}",
+        rt.state.active_text()
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    assert!(
+        rt.state.active_text().contains("- [ ] First task") && rt.state.active_text().contains("- [ ] Second task"),
+        "single Ctrl+Z restores both deleted map nodes"
+    );
+
+    // Esc clears multi-selection before leaving Map mode.
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert!(rt.state.map_selected_group(&rt.state.map_tree()).len() >= 2);
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.mode, Mode::Map, "Esc stays in Map mode when clearing multi-selection");
+    assert_eq!(rt.state.map_selected_group(&rt.state.map_tree()).len(), 1, "Esc clears map multi-selection");
+
+    // Shift+Drag marquee area selection on empty canvas selects First task + Second task.
+    let (one_key, two_key, beta_key) = {
+        let t = rt.state.map_tree();
+        let one = t.nodes.iter().find(|n| n.label == "First task").unwrap();
+        let two = t.nodes.iter().find(|n| n.label == "Second task").unwrap();
+        let beta = t.nodes.iter().find(|n| n.label == "Beta").unwrap();
+        (
+            format!("map-node:{}", one.own.start + 1),
+            format!("map-node:{}", two.own.start + 1),
+            format!("map-node:{}", beta.own.start + 1),
+        )
+    };
+    let r_one = rect(&rt, &one_key);
+    let r_two = rect(&rt, &two_key);
+    let r_beta = rect(&rt, &beta_key);
+    let mx0 = r_one[0] - 12.0;
+    let my0 = r_one[1] - 12.0;
+    let mx1 = r_one[0].max(r_two[0]) + r_one[2].max(r_two[2]) + 12.0;
+    let my1 = r_two[1] + r_two[3] + 6.0;
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { shift: true, ..Default::default() }));
+    rt.pointer_move(mx0, my0);
+    rt.pointer_down(mx0, my0);
+    rt.pointer_move(mx1, my1);
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("map-marquee")),
+        "Shift+Drag renders live map-marquee selection box"
+    );
+    rt.pointer_up(mx1, my1);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    settle(&mut rt);
+    {
+        let t = rt.state.map_tree();
+        let grp = rt.state.map_selected_group(&t);
+        let labels: Vec<&str> = grp.iter().map(|&i| t.nodes[i].label.as_str()).collect();
+        assert!(
+            labels.contains(&"First task") && labels.contains(&"Second task"),
+            "Shift+Drag marquee selected First task and Second task, got {labels:?}"
+        );
+    }
+
+    // Group drag-move: drag First task onto Beta; badge appears and both First + Second move under Beta.
+    let ox = r_one[0] + 58.0;
+    let oy = r_one[1] + r_one[3] * 0.5;
+    let bx = r_beta[0] + r_beta[2] * 0.5;
+    let by = r_beta[1] + r_beta[3] * 0.5;
+    rt.pointer_move(ox, oy);
+    rt.pointer_down(ox, oy);
+    rt.pointer_move(ox + 20.0, oy + 20.0);
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("map-drag-stack-badge")),
+        "dragging multi-selected map nodes shows stack count badge"
+    );
+    rt.pointer_move(bx, by);
+    settle(&mut rt);
+    rt.pointer_up(bx, by);
+    settle(&mut rt);
+    let after_move = rt.state.active_text().to_string();
+    let beta_pos = after_move.find("## Beta").unwrap();
+    let under_beta = &after_move[beta_pos..];
+    assert!(
+        under_beta.contains("- [ ] First task") && under_beta.contains("- [ ] Second task"),
+        "group drag-move moved both First task and Second task under Beta:\n{after_move}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    let after_undo = rt.state.active_text().to_string();
+    let beta_pos = after_undo.find("## Beta").unwrap();
+    assert!(
+        !after_undo[beta_pos..].contains("- [ ] First task") && !after_undo[beta_pos..].contains("- [ ] Second task"),
+        "single Ctrl+Z reverts group map drag-move:\n{after_undo}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

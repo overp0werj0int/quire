@@ -271,6 +271,9 @@ pub(super) fn board(v: V) -> El {
                 cols_row = cols_row.child(held_col_host(hid));
                 continue;
             }
+            if s.board.hold.stacked_column(hid) {
+                continue;
+            }
             if col_drag_slot == Some(heading_k) {
                 cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
                 col_slot_placed = true;
@@ -493,7 +496,85 @@ pub(super) fn board(v: V) -> El {
     if let Some((scrim, menu)) = tags_popup {
         canvas = canvas.child(scrim).child(menu);
     }
+    if let Some(bar) = board_multi_bar(&rc, &model) {
+        canvas = canvas.child(bar);
+    }
     canvas.children(overlay)
+}
+
+/// Floating bottom-center batch selection pill (`board-multi-bar`, decision 0016) shown when 2+
+/// cards or 2+ columns are selected.
+fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
+    if rc.holding || rc.v.s.board.multi_sel.is_empty() {
+        return None;
+    }
+    let s = rc.v.s;
+    let p = rc.v.p;
+    let c = &rc.cx.look.c;
+    let cards = s.board_selected_cards(rc.t, model);
+    let cols = s.board_selected_columns(rc.t, model);
+    let (is_cards, count) = if cards.len() > 1 {
+        (true, cards.len())
+    } else if cols.len() > 1 {
+        (false, cols.len())
+    } else {
+        return None;
+    };
+    let summary = if is_cards {
+        format!("{count} cards selected")
+    } else {
+        format!("{count} columns selected")
+    };
+    let mut pill = row()
+        .key("board-multi-bar")
+        .h(size::CONTROL_DIALOG)
+        .pl(space::PX_12)
+        .pr(space::PX_4)
+        .gap(space::PX_6)
+        .center_y()
+        .radius(radius::FIELD)
+        .child(text(summary).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.strong))
+        .child(super::components::bar_sep(p, "board-multi-sep", 14.0));
+    if is_cards {
+        pill = pill
+            .child(
+                mini_button(p, "board-multi-tags", &icons::TAG, "Edit tags", None)
+                    .on_press_tx(|s: &mut App, tx| s.board_open_tag_picker(tx)),
+            )
+            .child(
+                mini_button(p, "board-multi-done", &icons::CHECK, "Toggle done", None)
+                    .on_press_tx(|s: &mut App, tx| s.board_toggle_selected_task(tx)),
+            )
+            .child(
+                mini_button(p, "board-multi-del", &icons::TRASH, "Delete cards", None)
+                    .on_press_tx(|s: &mut App, tx| s.board_delete(tx)),
+            );
+    } else {
+        pill = pill
+            .child(
+                mini_button(p, "board-multi-fold", &icons::CHEVRON_DOWN, "Fold columns", None)
+                    .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(true, tx)),
+            )
+            .child(
+                mini_button(p, "board-multi-unfold", &icons::CHEVRON_UP, "Unfold columns", None)
+                    .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(false, tx)),
+            );
+    }
+    pill = pill.child(
+        mini_button(p, "board-multi-clear", &icons::CLOSE, "Clear selection", None)
+            .on_press_tx(|s: &mut App, _| {
+                s.board_clear_multi();
+            }),
+    );
+    let surface = super::components::toolbar_surface(pill, p, 1.0);
+    Some(
+        row()
+            .key("board-multi-bar-wrap")
+            .pin(Some(0.0), None, Some(0.0), Some(space::PX_16))
+            .justify_center()
+            .paint_order(30)
+            .child(surface),
+    )
 }
 
 /// Opacity of a card's selection glass relative to its column's scroll viewport so it fades out

@@ -181,6 +181,11 @@ pub struct BoardState {
     /// Cached `Board` projection paired with the `Rc<map::Tree>` it was built from (`Rc::ptr_eq`
     /// stays immune to pointer reuse because the old tree is held until replaced).
     pub(crate) board_cache: RefCell<Option<(Rc<map::Tree>, Rc<Board>)>>,
+    /// Additional multi-selected board items (homogeneous: all task cards OR all column headings;
+    /// `MapView::selected` remains the primary focus anchor, decision 0016).
+    pub multi_sel: HashSet<NodeId>,
+    /// Range-selection anchor for `Shift+Arrow` / `Shift+Click` extension.
+    pub multi_anchor: Option<NodeId>,
 }
 
 impl Default for BoardState {
@@ -220,6 +225,8 @@ impl Default for BoardState {
             folded_lanes: HashMap::new(),
             find_card_scrolled: RefCell::new(None),
             board_cache: RefCell::new(None),
+            multi_sel: HashSet::new(),
+            multi_anchor: None,
         }
     }
 }
@@ -469,11 +476,12 @@ impl App {
     }
 
     /// Vertical arrow movement strictly inside unfolded Kanban columns (never spilling into the
-    /// folded dock, which is its own Tab stop).
+    /// folded dock, which is its own Tab stop). Clears any active multi-selection.
     pub fn board_move_sel_v_open(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
+        self.board_clear_multi();
         let t = self.map_tree();
         let model = board::build(&t);
         let expanded = self.board_expanded();
@@ -542,6 +550,9 @@ impl App {
                     return true;
                 }
                 rune::Key::Escape => {
+                    if self.board_clear_multi() {
+                        return true;
+                    }
                     if !self.esc_takes_notice() {
                         self.keys_to_note(tx);
                     }
@@ -549,6 +560,29 @@ impl App {
                 }
                 _ => {}
             }
+        } else if ev.mods == (rune::Mods { shift: true, ..Default::default() }) {
+            match ev.key {
+                rune::Key::Up => {
+                    self.board_extend_sel_v(-1, tx);
+                    return true;
+                }
+                rune::Key::Down => {
+                    self.board_extend_sel_v(1, tx);
+                    return true;
+                }
+                rune::Key::Left => {
+                    self.board_extend_sel_h(-1, tx);
+                    return true;
+                }
+                rune::Key::Right => {
+                    self.board_extend_sel_h(1, tx);
+                    return true;
+                }
+                _ => {}
+            }
+        } else if ev.mods.shift && ev.mods.cmd && !ev.mods.alt && matches!(&ev.key, rune::Key::Text(t) if t == " ") {
+            self.board_toggle_select_current();
+            return true;
         }
         if crate::focus::chord(ev) {
             return false;
@@ -623,10 +657,15 @@ impl App {
                     return true;
                 }
                 rune::Key::Text(t) if t == "]" || t == "f" => {
-                    if let Some(id) = self.board_selected()
-                        && self.board_is_col_folded(id)
-                    {
-                        self.board_toggle_fold_column(id, tx);
+                    let (t, model) = self.board_model();
+                    let sel_cols = self.board_selected_columns(&t, &model);
+                    let to_unfold: Vec<NodeId> = sel_cols
+                        .into_iter()
+                        .map(|ci| t.nodes[ci].id)
+                        .filter(|&id| self.board_is_col_folded(id))
+                        .collect();
+                    if !to_unfold.is_empty() {
+                        self.board_set_columns_folded(&to_unfold, false, tx);
                         tx.focus("board-columns", true);
                     }
                     return true;
@@ -635,6 +674,9 @@ impl App {
                     return true;
                 }
                 rune::Key::Escape => {
+                    if self.board_clear_multi() {
+                        return true;
+                    }
                     if !self.esc_takes_notice() {
                         self.keys_to_note(tx);
                     }
@@ -642,6 +684,21 @@ impl App {
                 }
                 _ => {}
             }
+        } else if ev.mods == (rune::Mods { shift: true, ..Default::default() }) {
+            match ev.key {
+                rune::Key::Left => {
+                    self.board_extend_sel_h(-1, tx);
+                    return true;
+                }
+                rune::Key::Right => {
+                    self.board_extend_sel_h(1, tx);
+                    return true;
+                }
+                _ => {}
+            }
+        } else if ev.mods.shift && ev.mods.cmd && !ev.mods.alt && matches!(&ev.key, rune::Key::Text(t) if t == " ") {
+            self.board_toggle_select_current();
+            return true;
         }
         false
     }
@@ -1477,13 +1534,32 @@ impl App {
         self.keys_to_note(tx);
     }
 
-    /// `f` (`board.toggle-fold`): toggles subtask folding on the selected task card, or
-    /// folds/unfolds the selected column header.
+    /// `f` (`board.toggle-fold`): toggles subtask folding on the selected task card(s), or
+    /// folds/unfolds the selected column header(s).
     pub fn board_toggle_selected_fold(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        let t = self.map_tree();
+        let (t, model) = self.board_model();
+        let cols = self.board_selected_columns(&t, &model);
+        if cols.len() > 1 {
+            let ids: Vec<NodeId> = cols.into_iter().map(|i| t.nodes[i].id).collect();
+            let any_open = ids.iter().any(|&id| !self.board_is_col_folded(id));
+            self.board_set_columns_folded(&ids, any_open, tx);
+            return;
+        }
+        let cards = self.board_selected_cards(&t, &model);
+        if cards.len() > 1 {
+            let ids: Vec<NodeId> = cards.into_iter().map(|i| t.nodes[i].id).collect();
+            let any_folded = ids.iter().any(|&id| !self.board_expanded_ref().contains(&id));
+            for id in ids {
+                let is_exp = self.board_expanded_ref().contains(&id);
+                if any_folded != is_exp {
+                    self.board_toggle_fold(id, tx);
+                }
+            }
+            return;
+        }
         let Some(i) = self.board_selected_index(&t) else { return };
         let n = &t.nodes[i];
         if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
@@ -1493,13 +1569,30 @@ impl App {
         }
     }
 
-    /// `{` (`board.fold`) / `}` (`board.unfold`): explicitly folds (`fold = true`) or unfolds
-    /// (`fold = false`) the selected column header or task card's subtasks.
+    /// `[` (`board.fold`) / `]` (`board.unfold`): explicitly folds (`fold = true`) or unfolds
+    /// (`fold = false`) the selected column header(s) or task card(s)' subtasks.
     pub fn board_set_selected_fold(&mut self, fold: bool, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        let t = self.map_tree();
+        let (t, model) = self.board_model();
+        let cols = self.board_selected_columns(&t, &model);
+        if cols.len() > 1 {
+            let ids: Vec<NodeId> = cols.into_iter().map(|i| t.nodes[i].id).collect();
+            self.board_set_columns_folded(&ids, fold, tx);
+            return;
+        }
+        let cards = self.board_selected_cards(&t, &model);
+        if cards.len() > 1 {
+            let ids: Vec<NodeId> = cards.into_iter().map(|i| t.nodes[i].id).collect();
+            for id in ids {
+                let is_exp = self.board_expanded_ref().contains(&id);
+                if (fold && is_exp) || (!fold && !is_exp) {
+                    self.board_toggle_fold(id, tx);
+                }
+            }
+            return;
+        }
         let Some(i) = self.board_selected_index(&t) else { return };
         let n = &t.nodes[i];
         if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
@@ -1515,8 +1608,65 @@ impl App {
         }
     }
 
-    /// Carries expanded parent card `NodeId`s and folded column `NodeId`s across a splice edit.
-    pub(crate) fn board_follow_expanded(&mut self, rel: &str, old: &map::Tree, new: &map::Tree, s: &map::Splice) {
+    /// Folds or unfolds a batch of column headings together (decision 0016).
+    pub fn board_set_columns_folded(&mut self, ids: &[NodeId], fold: bool, tx: &mut Tx) {
+        if !self.board_editable() || ids.is_empty() {
+            return;
+        }
+        let mut last_changed = None;
+        for &id in ids {
+            if self.board_is_col_folded(id) != fold {
+                let Some(rel) = self.active.clone() else { return };
+                let set = self.board.folded_cols.entry(rel).or_default();
+                if fold {
+                    set.insert(id);
+                } else {
+                    set.remove(&id);
+                }
+                let mut l = self.board.layout.borrow_mut();
+                l.cols.remove(&id);
+                l.heads.remove(&id);
+                l.head_rel.remove(&id);
+                l.col_views.remove(&id);
+                l.folded_cols.remove(&id);
+                l.folded_col_rel.remove(&id);
+                last_changed = Some(id);
+            }
+        }
+        if let Some(id) = last_changed {
+            self.board_clear_multi();
+            if fold {
+                let t = self.map_tree();
+                let model = board::build(&t);
+                let folded = self.board_folded_cols();
+                if let Some(open) = model.columns.iter().find(|c| !folded.contains(&c.key_id(&t))) {
+                    self.board_select(open.key_id(&t));
+                } else {
+                    self.board_select(id);
+                }
+            } else {
+                self.board_select(ids[0]);
+                self.board.pending_reveal = Some(ids[0]);
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+            self.board.fold_anim = Some((id, fold));
+            self.board.fold_anim_shown.set(false);
+            self.keys_to_note(tx);
+        }
+    }
+
+    /// Carries expanded parent card `NodeId`s, folded column `NodeId`s, and multi-selection IDs
+    /// across a splice edit, keeping the full `{prev_sel} ∪ multi_sel` set intact even when the
+    /// splice shifts primary focus to another item in the batch (decision 0016).
+    pub(crate) fn board_follow_expanded(
+        &mut self,
+        rel: &str,
+        old: &map::Tree,
+        new: &map::Tree,
+        s: &map::Splice,
+        prev_sel: Option<NodeId>,
+        new_sel: Option<NodeId>,
+    ) {
         if let Some(set) = self.board.expanded.get_mut(rel) {
             let next: HashSet<NodeId> = set.iter().filter_map(|&id| map::follow(old, new, s, id)).collect();
             *set = next;
@@ -1524,6 +1674,21 @@ impl App {
         if let Some(set) = self.board.folded_cols.get_mut(rel) {
             let next: HashSet<NodeId> = set.iter().filter_map(|&id| map::follow(old, new, s, id)).collect();
             *set = next;
+        }
+        if !self.board.multi_sel.is_empty() {
+            let next: HashSet<NodeId> = self
+                .board
+                .multi_sel
+                .iter()
+                .copied()
+                .chain(prev_sel)
+                .filter_map(|id| map::follow(old, new, s, id))
+                .filter(|&id| Some(id) != new_sel)
+                .collect();
+            self.board.multi_sel = next;
+        }
+        if let Some(a) = self.board.multi_anchor {
+            self.board.multi_anchor = map::follow(old, new, s, a);
         }
     }
 
@@ -1535,12 +1700,29 @@ impl App {
         if let Some(set) = self.board.folded_cols.get_mut(rel) {
             set.retain(|&id| new.find(id).is_some());
         }
+        self.board.multi_sel.retain(|&id| new.find(id).is_some());
+        if self.board.multi_anchor.is_some_and(|a| new.find(a).is_none()) {
+            self.board.multi_anchor = None;
+        }
     }
 
     /// Clicks a card (opens card mini window in Preview mode) or a column header (selects, or
-    /// opens the whole column preview mini window on double-click, matching folded columns). Rune
-    /// drops the synthetic press after a moved drag.
+    /// opens the whole column preview mini window on double-click, matching folded columns).
+    /// `Ctrl+Click` / `Ctrl+Shift+Click` toggles the item in multi-selection; `Shift+Click`
+    /// selects a contiguous range within the same column or across columns (decision 0016).
     pub fn board_click(&mut self, id: NodeId, is_head: bool, double: bool, tx: &mut Tx) {
+        let m = tx.mods();
+        if m.cmd || m.ctrl {
+            self.board_toggle_multi_item(id, is_head);
+            self.keys_to_note(tx);
+            return;
+        }
+        if m.shift {
+            self.board_range_select_to(id, is_head);
+            self.keys_to_note(tx);
+            return;
+        }
+        self.board_clear_multi();
         self.board_select(id);
         self.keys_to_note(tx);
         if is_head {
@@ -1553,8 +1735,21 @@ impl App {
     }
 
     /// Clicks a folded column in the bottom dock: single click selects it, double click opens
-    /// the whole column's Markdown in the preview mini window.
+    /// the whole column's Markdown in the preview mini window; `Ctrl+Click` / `Shift+Click`
+    /// multi-select folded columns for batch unfolding (decision 0016).
     pub fn board_click_folded(&mut self, id: NodeId, double: bool, tx: &mut Tx) {
+        let m = tx.mods();
+        if m.cmd || m.ctrl {
+            self.board_toggle_multi_item(id, true);
+            self.keys_to_note(tx);
+            return;
+        }
+        if m.shift {
+            self.board_range_select_to(id, true);
+            self.keys_to_note(tx);
+            return;
+        }
+        self.board_clear_multi();
         self.board_select(id);
         self.keys_to_note(tx);
         if double {
@@ -1793,8 +1988,8 @@ impl App {
     /// Applies a `map::Splice` from Board mode through `App::map_apply_splice` and reconciles
     /// Board expansion, selection, and kanban eligibility (BRD-019, MAP-013, C7).
     pub fn board_apply(&mut self, old: &map::Tree, s: &map::Splice, tx: &mut Tx) {
+        let prev_sel = self.map_view().map(|v| v.selected);
         if let Some((rel, new_t, focus)) = self.map_apply_splice(old, s) {
-            self.board_follow_expanded(&rel, old, &new_t, s);
             let (_, model) = self.board_model();
             let expanded = self.board_expanded();
             if let Some(item) = board::item_of(&new_t, &model, &expanded, focus)
@@ -1802,6 +1997,8 @@ impl App {
             {
                 v.selected = new_t.nodes[item].id;
             }
+            let new_sel = self.map_view().map(|v| v.selected);
+            self.board_follow_expanded(&rel, old, &new_t, s, prev_sel, new_sel);
         }
         self.board_enforce_kanban(Some(tx));
         if self.mode == Mode::Board && self.layer().is_none() && crate::focus::on_note(tx) {
@@ -2077,14 +2274,16 @@ impl App {
         self.board_move_sel_v_open(dir, tx);
     }
 
-    /// `Left`/`h` (`dir = -1`) and `Right`/`l` (`dir = 1`) in Board mode (BRD-025):
+    /// `Left` (`dir = -1`) and `Right` (`dir = 1`) in Board mode (BRD-025):
     /// from a card picks the visible card at the same vertical height in the adjacent column (else
     /// its last visible card, else its header); from a header moves to the adjacent column's header;
-    /// from a folded column steps horizontally across folded columns in the bottom dock.
+    /// from a folded column steps horizontally across folded columns in the bottom dock. Clears
+    /// any active multi-selection.
     pub fn board_move_sel_h(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
+        self.board_clear_multi();
         let t = self.map_tree();
         let model = board::build(&t);
         let expanded = self.board_expanded();
@@ -2282,14 +2481,38 @@ impl App {
         }
     }
 
-    /// `Alt+Up` (`dir = -1`) and `Alt+Down` (`dir = 1`): moves the selected card (or sub-card)
-    /// one place within its parent list (BRD-026).
+    /// `Alt+Up` (`dir = -1`) and `Alt+Down` (`dir = 1`): moves the selected card(s) (or sub-card)
+    /// one place within their parent list (BRD-026, decision 0016).
     pub fn board_move_card_v(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        let t = self.map_tree();
-        let model = board::build(&t);
+        let (t, model) = self.board_model();
+        let cards = self.board_selected_cards(&t, &model);
+        if cards.len() > 1 {
+            let roots = map::top_level_selection(&t, &cards);
+            if roots.len() > 1
+                && let Some((parent, _)) = model.find_card_slot(roots[0])
+                && roots.iter().all(|&r| model.find_card_slot(r).is_some_and(|(p, _)| p == parent))
+            {
+                let selected_set: HashSet<usize> = roots.iter().copied().collect();
+                let list = model.rest(parent, None);
+                let first_pos = list.iter().position(|n| selected_set.contains(n)).unwrap_or(0);
+                let rest_before = list[..first_pos].iter().filter(|n| !selected_set.contains(n)).count();
+                let rest_total = list.iter().filter(|n| !selected_set.contains(n)).count();
+                let Some(next_slot) = rest_before.checked_add_signed(dir) else { return };
+                if next_slot > rest_total {
+                    return;
+                }
+                let slot = Slot { parent, index: next_slot };
+                match board::move_cards_to_slot(self.active_text(), &t, &model, &roots, slot) {
+                    Ok(sp) => self.board_apply(&t, &sp, tx),
+                    Err(Some(why)) => self.toast(why, tx),
+                    Err(None) => {}
+                }
+                return;
+            }
+        }
         let Some(cur) = self.board_selected_index(&t) else { return };
         let Some((parent, ki)) = model.find_card_slot(cur) else { return };
         let count = model.rest(parent, None).len();
@@ -2305,14 +2528,44 @@ impl App {
         }
     }
 
-    /// `Alt+Left` (`dir = -1`) and `Alt+Right` (`dir = 1`): moves the selected card (or sub-card)
-    /// to the end of the adjacent column, or moves the selected column left/right (BRD-026).
+    /// `Alt+Left` (`dir = -1`) and `Alt+Right` (`dir = 1`): moves the selected card(s) to the end
+    /// of the adjacent column, or moves the selected column(s) left/right (BRD-026, decision 0016).
     pub fn board_move_h(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        let t = self.map_tree();
-        let model = board::build(&t);
+        let (t, model) = self.board_model();
+        let sel_cols = self.board_selected_columns(&t, &model);
+        if sel_cols.len() > 1 {
+            let sel_set: HashSet<usize> = sel_cols.iter().copied().collect();
+            let first_ci = model.columns.iter().position(|c| sel_set.contains(&c.heading)).unwrap_or(0);
+            let rest_before = model.columns[..first_ci].iter().filter(|c| !sel_set.contains(&c.heading)).count();
+            let rest_total = model.columns.iter().filter(|c| !sel_set.contains(&c.heading)).count();
+            let Some(next_slot) = rest_before.checked_add_signed(dir) else { return };
+            if next_slot > rest_total {
+                return;
+            }
+            match board::move_columns_to_slot(self.active_text(), &t, &model, &sel_cols, next_slot) {
+                Ok(sp) => self.board_apply(&t, &sp, tx),
+                Err(Some(why)) => self.toast(why, tx),
+                Err(None) => {}
+            }
+            return;
+        }
+        let sel_cards = self.board_selected_cards(&t, &model);
+        if sel_cards.len() > 1 {
+            let Some(cur) = self.board_selected_index(&t) else { return };
+            let Some(ci) = model.find_card_column(cur) else { return };
+            let Some(next_ci) = ci.checked_add_signed(dir) else { return };
+            let Some(target_col) = model.columns.get(next_ci) else { return };
+            let slot = Slot { parent: SlotParent::Column(next_ci), index: target_col.cards.len() };
+            match board::move_cards_to_slot(self.active_text(), &t, &model, &sel_cards, slot) {
+                Ok(sp) => self.board_apply(&t, &sp, tx),
+                Err(Some(why)) => self.toast(why, tx),
+                Err(None) => {}
+            }
+            return;
+        }
         let Some(cur) = self.board_selected_index(&t) else { return };
         if let Some(ci) = model.find_column(cur) {
             let Some(next_ci) = ci.checked_add_signed(dir) else { return };
@@ -2430,9 +2683,17 @@ impl App {
         }
     }
 
-    /// `x` (BRD-027): toggles task checkbox on the currently selected card.
+    /// `x` (BRD-027, decision 0016): toggles task checkbox on the currently selected card(s).
     pub fn board_toggle_selected_task(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let cards = self.board_selected_cards(&t, &model);
+        if cards.len() > 1 {
+            if let Some(sp) = map::toggle_tasks_many(self.active_text(), &t, &cards) {
+                self.board_apply(&t, &sp, tx);
+            }
             return;
         }
         if let Some(id) = self.board_selected() {
@@ -2440,13 +2701,34 @@ impl App {
         }
     }
 
-    /// `Delete` / `Backspace` (BRD-027): deletes the selected card with Map's toast, or refuses on
-    /// a column header with the exact spec message.
+    /// `Delete` / `Backspace` (BRD-027, decision 0016): deletes the selected card(s) with Map's
+    /// toast, or refuses on column headers with the exact spec message.
     pub fn board_delete(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        let t = self.map_tree();
+        let (t, model) = self.board_model();
+        let cols = self.board_selected_columns(&t, &model);
+        if !cols.is_empty() {
+            self.toast("Delete a column in Source or on the map", tx);
+            return;
+        }
+        let cards = self.board_selected_cards(&t, &model);
+        if cards.len() > 1 {
+            let roots = map::top_level_selection(&t, &cards);
+            let n = roots.len();
+            match map::delete_many(self.active_text(), &t, &roots) {
+                Ok(sp) => {
+                    self.board_clear_multi();
+                    self.board_apply(&t, &sp, tx);
+                    let undo = self.keymap.label("board.undo");
+                    self.toast(&format!("Deleted {n} cards · {undo} to undo"), tx);
+                }
+                Err(Some(why)) => self.toast(why, tx),
+                Err(None) => {}
+            }
+            return;
+        }
         let Some(i) = self.board_selected_index(&t) else { return };
         if t.nodes[i].parent == Some(map::ROOT) && board::is_heading(&t, i) {
             self.toast("Delete a column in Source or on the map", tx);
@@ -2466,12 +2748,22 @@ impl App {
         }
     }
 
-    /// `Ctrl+C` (BRD-027): copies the selected card's Markdown (or column header's own line).
+    /// `Ctrl+C` (BRD-027, decision 0016): copies the selected card(s)' Markdown (or column header's
+    /// own line).
     pub fn board_copy(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
-        let t = self.map_tree();
+        let (t, model) = self.board_model();
+        let cards = self.board_selected_cards(&t, &model);
+        if cards.len() > 1 {
+            let roots = map::top_level_selection(&t, &cards);
+            let src = self.active_text();
+            let joined: Vec<String> = roots.iter().map(|&i| map::markdown(src, &t, i, true)).collect();
+            tx.copy(joined.join("\n"));
+            self.toast(&format!("Copied {} cards", roots.len()), tx);
+            return;
+        }
         let Some(i) = self.board_selected_index(&t) else { return };
         let is_col_head = t.nodes[i].parent == Some(map::ROOT) && board::is_heading(&t, i);
         let md = map::markdown(self.active_text(), &t, i, !is_col_head);
@@ -2486,17 +2778,19 @@ impl App {
         }
         let rel = self.active.clone();
         let old = self.map_tree();
+        let prev_sel = self.map_view().map(|v| v.selected);
         let Some(before) = self.undo_note(redo) else { return };
         let s = map::diff(&before, self.active_text());
         let (t, model) = self.board_model();
         if let Some(v) = self.map_view_mut() {
             v.follow(&old, &t, &s);
         }
-        if let Some(rel) = rel {
-            self.board_follow_expanded(&rel, &old, &t, &s);
-        }
         self.board_enforce_kanban(Some(tx));
         if self.mode != Mode::Board {
+            if let Some(rel) = rel {
+                let new_sel = self.map_view().map(|v| v.selected);
+                self.board_follow_expanded(&rel, &old, &t, &s, prev_sel, new_sel);
+            }
             return;
         }
         let expanded = self.board_expanded();
@@ -2506,6 +2800,10 @@ impl App {
             .or_else(|| self.board_selected_index(&t));
         if let Some(item) = item {
             self.board_select_and_show(item, &t, tx);
+        }
+        if let Some(rel) = rel {
+            let new_sel = self.map_view().map(|v| v.selected);
+            self.board_follow_expanded(&rel, &old, &t, &s, prev_sel, new_sel);
         }
     }
 
@@ -2526,15 +2824,18 @@ impl App {
         }
     }
 
-    /// `Esc` in Board mode (BRD-019, BRD-030): cancels an active hold, else closes the Tags
-    /// dropdown, else dismisses notice, else closes Find, else clears active ephemeral board
-    /// filters, else runs `app.escape`.
+    /// `Esc` in Board mode (BRD-019, BRD-030, decision 0016): cancels an active hold, else closes
+    /// the Tags dropdown, else clears multi-selection, else dismisses notice, else closes Find,
+    /// else clears active ephemeral board filters, else runs `app.escape`.
     pub fn board_escape(&mut self, tx: &mut Tx) -> bool {
         if self.board_escape_hold(tx) {
             return true;
         }
         if self.board.tags_menu_open {
             self.board_close_tags_menu(tx);
+            return true;
+        }
+        if self.board_clear_multi() {
             return true;
         }
         if self.dismiss_notice() {
@@ -2721,10 +3022,302 @@ impl App {
         tx.focus("tag-picker-input", false);
     }
 
-    /// Returns the card indices currently targeted by card actions (selected card if it's a card).
+    /// Clears any secondary multi-selection and range anchor. Returns `true` if anything cleared.
+    pub fn board_clear_multi(&mut self) -> bool {
+        let had = !self.board.multi_sel.is_empty() || self.board.multi_anchor.is_some();
+        self.board.multi_sel.clear();
+        self.board.multi_anchor = None;
+        had
+    }
+
+    /// True when `id` is part of the secondary multi-selection set (excluding primary `selected`).
+    pub fn board_is_multi_selected(&self, id: NodeId) -> bool {
+        self.board.multi_sel.contains(&id)
+    }
+
+    /// Returns all currently selected card indices in document order (homogeneous: empty when
+    /// columns are selected).
     pub(crate) fn board_selected_cards(&self, t: &map::Tree, model: &Board) -> Vec<usize> {
-        let Some(cur) = self.board_selected_index(t) else { return Vec::new() };
-        if model.card(cur).is_some() { vec![cur] } else { Vec::new() }
+        let mut ids: Vec<NodeId> = Vec::new();
+        if let Some(cur) = self.board_selected_index(t)
+            && model.card(cur).is_some()
+        {
+            ids.push(t.nodes[cur].id);
+        }
+        for &id in &self.board.multi_sel {
+            if let Some(i) = t.find(id)
+                && model.card(i).is_some()
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        let mut indices: Vec<usize> = ids.into_iter().filter_map(|id| t.find(id)).collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
+
+    /// Returns all currently selected column heading indices in document order (homogeneous: empty
+    /// when cards are selected).
+    pub(crate) fn board_selected_columns(&self, t: &map::Tree, model: &Board) -> Vec<usize> {
+        let mut ids: Vec<NodeId> = Vec::new();
+        if let Some(cur) = self.board_selected_index(t)
+            && model.find_column(cur).is_some()
+        {
+            ids.push(t.nodes[cur].id);
+        }
+        for &id in &self.board.multi_sel {
+            if let Some(i) = t.find(id)
+                && model.find_column(i).is_some()
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        let mut indices: Vec<usize> = ids.into_iter().filter_map(|id| t.find(id)).collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
+
+    /// Ensures `multi_sel` only contains items matching `is_head` (homogeneity invariant).
+    fn board_enforce_multi_kind(&mut self, t: &map::Tree, model: &Board, is_head: bool) {
+        self.board.multi_sel.retain(|&id| {
+            t.find(id).is_some_and(|i| {
+                if is_head {
+                    model.find_column(i).is_some()
+                } else {
+                    model.card(i).is_some()
+                }
+            })
+        });
+    }
+
+    /// `Ctrl+Click` / `Ctrl+Shift+Click`: toggles `id` in/out of `multi_sel` while preserving
+    /// homogeneity (cards vs columns).
+    pub fn board_toggle_multi_item(&mut self, id: NodeId, is_head: bool) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let prev_sel = self.board_selected();
+        let prev_is_head = prev_sel
+            .and_then(|pid| t.find(pid))
+            .is_some_and(|i| model.find_column(i).is_some());
+        if prev_sel.is_some() && prev_is_head != is_head {
+            self.board_clear_multi();
+            self.board_select(id);
+            self.board.multi_anchor = Some(id);
+            return;
+        }
+        self.board_enforce_multi_kind(&t, &model, is_head);
+        if prev_sel == Some(id) {
+            if let Some(next_primary) = self.board.multi_sel.iter().copied().next() {
+                self.board.multi_sel.remove(&next_primary);
+                self.board_select(next_primary);
+            }
+            return;
+        }
+        if !self.board.multi_sel.remove(&id) {
+            if let Some(pid) = prev_sel {
+                self.board.multi_sel.insert(pid);
+            }
+            self.board_select(id);
+            self.board.multi_sel.remove(&id);
+            self.board.multi_anchor = Some(id);
+        }
+    }
+
+    /// `Ctrl+Shift+Space` (`board.toggle-select`): toggles the currently focused card or column
+    /// in/out of the multi-selection set.
+    pub fn board_toggle_select_current(&mut self) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(cur_id) = self.board_selected() else { return };
+        if !self.board.multi_sel.remove(&cur_id) {
+            self.board.multi_sel.insert(cur_id);
+            self.board.multi_anchor.get_or_insert(cur_id);
+        }
+    }
+
+    /// `Shift+Click`: selects a contiguous range between `multi_anchor` (or primary) and `id`.
+    pub fn board_range_select_to(&mut self, id: NodeId, is_head: bool) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let anchor = self.board.multi_anchor.or_else(|| self.board_selected()).unwrap_or(id);
+        self.board.multi_anchor = Some(anchor);
+        self.board.multi_sel.clear();
+        let expanded = self.board_expanded();
+        let folded = self.board_folded_cols();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(&t, &model);
+        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
+
+        if is_head {
+            let want_folded = folded.contains(&id);
+            let cols: Vec<NodeId> = model
+                .columns
+                .iter()
+                .map(|c| c.key_id(&t))
+                .filter(|cid| folded.contains(cid) == want_folded)
+                .collect();
+            if let (Some(a), Some(b)) = (cols.iter().position(|&c| c == anchor), cols.iter().position(|&c| c == id)) {
+                let (lo, hi) = (a.min(b), a.max(b));
+                for &cid in &cols[lo..=hi] {
+                    if cid != id {
+                        self.board.multi_sel.insert(cid);
+                    }
+                }
+            }
+            self.board_select(id);
+            return;
+        }
+
+        if let (Some(ai), Some(bi)) = (t.find(anchor), t.find(id))
+            && let (Some(ac), Some(bc)) = (model.find_card_column(ai), model.find_card_column(bi))
+            && ac == bc
+        {
+            let vis: Vec<NodeId> = match &lanes {
+                Some(ls) => model.columns[ac].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+                None => model.columns[ac].visible_cards_filtered(&t, &expanded, None, filters),
+            }
+            .into_iter()
+            .map(|(n, _)| t.nodes[n].id)
+            .collect();
+            if let (Some(a), Some(b)) = (vis.iter().position(|&c| c == anchor), vis.iter().position(|&c| c == id)) {
+                let (lo, hi) = (a.min(b), a.max(b));
+                for &cid in &vis[lo..=hi] {
+                    if cid != id {
+                        self.board.multi_sel.insert(cid);
+                    }
+                }
+                self.board_select(id);
+                return;
+            }
+        }
+        // Fallback across different columns: add anchor + target.
+        if anchor != id {
+            self.board.multi_sel.insert(anchor);
+        }
+        self.board_select(id);
+    }
+
+    /// `Shift+Up` / `Shift+Down` (`board.select-up` / `board.select-down`): extends/contracts
+    /// contiguous card selection within the current open column (decision 0016).
+    pub fn board_extend_sel_v(&mut self, dir: isize, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let Some(cur) = self.board_selected_index(&t) else { return };
+        let Some(ci) = model.find_card_column(cur) else { return };
+        let expanded = self.board_expanded();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(&t, &model);
+        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
+        let vis: Vec<usize> = match &lanes {
+            Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+            None => model.columns[ci].visible_cards_filtered(&t, &expanded, None, filters),
+        }
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+        let Some(pos) = vis.iter().position(|&n| n == cur) else { return };
+        let Some(next_pos) = pos.checked_add_signed(dir) else { return };
+        let Some(&next_node) = vis.get(next_pos) else { return };
+        let next_id = t.nodes[next_node].id;
+        let cur_id = t.nodes[cur].id;
+        let anchor_id = *self.board.multi_anchor.get_or_insert(cur_id);
+        self.board_enforce_multi_kind(&t, &model, false);
+        if let Some(apos) = vis.iter().position(|&n| t.nodes[n].id == anchor_id) {
+            self.board.multi_sel.clear();
+            let (lo, hi) = (apos.min(next_pos), apos.max(next_pos));
+            for &n in &vis[lo..=hi] {
+                let nid = t.nodes[n].id;
+                if nid != next_id {
+                    self.board.multi_sel.insert(nid);
+                }
+            }
+        } else {
+            self.board.multi_sel.insert(cur_id);
+            self.board.multi_sel.remove(&next_id);
+        }
+        self.board_select_and_show(next_node, &t, tx);
+    }
+
+    /// `Shift+Left` / `Shift+Right` (`board.select-left` / `board.select-right`): extends
+    /// contiguous column selection on open or folded column headers, or adds the adjacent column's
+    /// height-matched card when on a card (decision 0016).
+    pub fn board_extend_sel_h(&mut self, dir: isize, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let Some(cur) = self.board_selected_index(&t) else { return };
+        let folded = self.board_folded_cols();
+        if let Some(ci) = model.find_column(cur) {
+            let cur_id = model.columns[ci].key_id(&t);
+            let is_folded = folded.contains(&cur_id);
+            let cols: Vec<usize> = model
+                .columns
+                .iter()
+                .enumerate()
+                .filter_map(|(k, c)| (folded.contains(&c.key_id(&t)) == is_folded).then_some(k))
+                .collect();
+            let Some(pos) = cols.iter().position(|&k| k == ci) else { return };
+            let Some(next_pos) = pos.checked_add_signed(dir) else { return };
+            let Some(&next_ci) = cols.get(next_pos) else { return };
+            let next_node = model.columns[next_ci].heading;
+            let next_id = model.columns[next_ci].key_id(&t);
+            let anchor_id = *self.board.multi_anchor.get_or_insert(cur_id);
+            self.board_enforce_multi_kind(&t, &model, true);
+            if let Some(apos) = cols.iter().position(|&k| model.columns[k].key_id(&t) == anchor_id) {
+                self.board.multi_sel.clear();
+                let (lo, hi) = (apos.min(next_pos), apos.max(next_pos));
+                for &k in &cols[lo..=hi] {
+                    let cid = model.columns[k].key_id(&t);
+                    if cid != next_id {
+                        self.board.multi_sel.insert(cid);
+                    }
+                }
+            } else {
+                self.board.multi_sel.insert(cur_id);
+                self.board.multi_sel.remove(&next_id);
+            }
+            self.board_select_and_show(next_node, &t, tx);
+            return;
+        }
+        // Card cross-column extension: add the adjacent column's card.
+        let Some(ci) = model.find_card_column(cur) else { return };
+        let mut step_ci = ci;
+        let next_ci = loop {
+            let Some(cand) = step_ci.checked_add_signed(dir) else { return };
+            let Some(c) = model.columns.get(cand) else { return };
+            if !folded.contains(&c.key_id(&t)) {
+                break cand;
+            }
+            step_ci = cand;
+        };
+        let expanded = self.board_expanded();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(&t, &model);
+        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
+        let vis = match &lanes {
+            Some(ls) => model.columns[next_ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+            None => model.columns[next_ci].visible_cards_filtered(&t, &expanded, None, filters),
+        };
+        let Some(&(target, _)) = vis.first() else { return };
+        let cur_id = t.nodes[cur].id;
+        let target_id = t.nodes[target].id;
+        self.board_enforce_multi_kind(&t, &model, false);
+        self.board.multi_anchor.get_or_insert(cur_id);
+        self.board.multi_sel.insert(cur_id);
+        self.board.multi_sel.remove(&target_id);
+        self.board_select_and_show(target, &t, tx);
     }
 
     /// Toggles `tag` in the open Tag Picker's multiselect set (case-insensitive).

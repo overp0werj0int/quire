@@ -20,15 +20,37 @@ const EDGE_SPEED: f32 = 480.0;
 /// points: its height where they grow sideways, its width where they grow down or up.
 const BAND: f32 = 8.0;
 
+/// Active canvas area-selection marquee (`Shift+Drag` replaces, `Ctrl+Shift+Drag` adds, decision 0016).
+pub struct MarqueeDrag {
+    /// Canvas-local start and current pointer coordinates.
+    pub start: [f32; 2],
+    pub at: [f32; 2],
+    /// Pre-existing selection retained when dragging with `Ctrl+Shift`.
+    pub base: std::collections::HashSet<NodeId>,
+}
+
+impl MarqueeDrag {
+    /// Normalized canvas-local `[x, y, w, h]` rectangle.
+    pub fn rect(&self) -> [f32; 4] {
+        let x0 = self.start[0].min(self.at[0]);
+        let y0 = self.start[1].min(self.at[1]);
+        let x1 = self.start[0].max(self.at[0]);
+        let y1 = self.start[1].max(self.at[1]);
+        [x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0)]
+    }
+}
+
 /// A press on a node, which turns into a move once the pointer travels.
 pub struct NodeDrag {
     pub node: NodeId,
+    /// All top-level selected node IDs carried together when dragging a multi-selection.
+    pub nodes: Vec<NodeId>,
     /// The pointer at the press and now, in the canvas's points.
     start: [f32; 2],
     pub at: [f32; 2],
     /// Past the threshold: a move, not a click.
     pub active: bool,
-    /// Where a drop now would put the node.
+    /// Where a drop now would put the node(s).
     pub drop: Option<Add>,
     /// Why a drop on the currently hovered node is disallowed, if any.
     pub refused: Option<&'static str>,
@@ -50,21 +72,81 @@ impl App {
         [(c[0] - px) / z, (c[1] - py) / z]
     }
 
-    /// A drag that pans the map: on the empty canvas, with the middle button, or on a node
-    /// that can't move (MAP-033).
+    /// A drag on the empty canvas: pans the map normally, or starts a marquee area selection when
+    /// `Shift` (replace) or `Ctrl+Shift` (additive) is held (MAP-033, decision 0016).
     pub fn map_pan_drag(&mut self, d: &Drag, tx: &mut Tx) {
         let (pan, z) = self.map_camera();
+        let here = self.map_point(d);
         match d.phase {
             Phase::Down => {
+                let m = tx.mods();
+                if m.shift && self.map_editable() {
+                    let base = if m.cmd || m.ctrl {
+                        let t = self.map_tree();
+                        self.map_selected_group(&t).into_iter().map(|i| t.nodes[i].id).collect()
+                    } else {
+                        std::collections::HashSet::new()
+                    };
+                    self.map.drag_from = None;
+                    self.map.marquee = Some(MarqueeDrag { start: here, at: here, base });
+                    return;
+                }
+                self.map.marquee = None;
                 self.map.drag_from = Some(pan);
                 tx.live_only();
             }
             Phase::Move => {
+                let mq_state = if let Some(mq) = &mut self.map.marquee {
+                    mq.at = here;
+                    Some((mq.rect(), mq.base.clone()))
+                } else {
+                    None
+                };
+                if let Some((r, base)) = mq_state {
+                    let w0 = self.map_world([r[0], r[1]]);
+                    let w1 = self.map_world([r[0] + r[2], r[1] + r[3]]);
+                    let t = self.map_tree();
+                    let l = self.map_laid();
+                    let mut picked: Vec<NodeId> = Vec::new();
+                    for &i in &l.shown {
+                        if i == map::ROOT || matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+                            continue;
+                        }
+                        if let Some(p) = l.at[i] {
+                            let [x0, y0, x1, y1] = p.rect();
+                            if x0 <= w1[0] && x1 >= w0[0] && y0 <= w1[1] && y1 >= w0[1] {
+                                picked.push(t.nodes[i].id);
+                            }
+                        }
+                    }
+                    if let Some(v) = self.map_view_mut() {
+                        v.multi_sel = base;
+                        for id in &picked {
+                            v.multi_sel.insert(*id);
+                        }
+                        if let Some(&first) = picked.first() {
+                            v.selected = first;
+                            v.multi_sel.remove(&first);
+                        } else if !v.multi_sel.is_empty() && v.selected == t.root().id
+                            && let Some(&any_id) = v.multi_sel.iter().next()
+                        {
+                            v.selected = any_id;
+                            v.multi_sel.remove(&any_id);
+                        }
+                    }
+                    return;
+                }
                 if let Some([x, y]) = self.map.drag_from {
                     self.map_move([x + d.dx, y + d.dy], z, tx);
                 }
             }
             Phase::Up => {
+                if self.map.marquee.take().is_some() {
+                    if d.cancelled() {
+                        self.map_clear_multi();
+                    }
+                    return;
+                }
                 if let Some(from) = self.map.drag_from.take()
                     && d.cancelled()
                 {
@@ -74,8 +156,9 @@ impl App {
         }
     }
 
-    /// A drag that starts on node `i` (MAP-026): past 6 points it moves the node, and the drop
-    /// zone under the pointer says where to. Esc, or a drop on no zone, puts nothing anywhere.
+    /// A drag that starts on node `i` (MAP-026, decision 0016): past 6 points it moves the node
+    /// (or the entire multi-selected group when `i` is part of it), and the drop zone under the
+    /// pointer says where to. Esc, or a drop on no zone, puts nothing anywhere.
     pub fn map_node_drag(&mut self, i: usize, d: &Drag, tx: &mut Tx) {
         let here = self.map_point(d);
         match d.phase {
@@ -87,7 +170,14 @@ impl App {
                 if fixed || !self.map_editable() {
                     return self.map_pan_drag(d, tx);
                 }
-                self.map.node_drag = Some(NodeDrag { node: t.nodes[i].id, start: here, at: here, active: false, drop: None, refused: None, tick: 0.0 });
+                let id = t.nodes[i].id;
+                let group_ids: Vec<NodeId> = self.map_selected_group(&t).into_iter().map(|n| t.nodes[n].id).collect();
+                let nodes = if group_ids.len() > 1 && group_ids.contains(&id) {
+                    group_ids
+                } else {
+                    vec![id]
+                };
+                self.map.node_drag = Some(NodeDrag { node: id, nodes, start: here, at: here, active: false, drop: None, refused: None, tick: 0.0 });
                 tx.live_only();
             }
             Phase::Move => {
@@ -98,8 +188,6 @@ impl App {
                         tx.live_only();
                         return;
                     }
-                    // A field still open on any node goes in first; the node is found again in
-                    // the tree that leaves.
                     let Some(i) = self.map_press_node(i, tx) else {
                         self.map.node_drag = None;
                         return;
@@ -107,6 +195,9 @@ impl App {
                     let id = self.map_tree().nodes[i].id;
                     if let Some(g) = &mut self.map.node_drag {
                         g.node = id;
+                        if g.nodes.len() <= 1 {
+                            g.nodes = vec![id];
+                        }
                         g.active = true;
                     }
                 }
@@ -131,6 +222,17 @@ impl App {
                 let Some(s) = t.find(g.node) else { return };
                 let (drop, refused) = self.map_drop_check(s, self.map_world(here));
                 if let Some(at) = drop {
+                    if g.nodes.len() > 1 {
+                        let indices: Vec<usize> = g.nodes.iter().filter_map(|&nid| t.find(nid)).collect();
+                        if indices.len() > 1 {
+                            match map::move_many_to(self.active_text(), &t, &indices, at) {
+                                Ok(sp) => self.map_apply(&t, &sp, tx),
+                                Err(Some(reason)) => self.toast(reason, tx),
+                                Err(None) => {}
+                            }
+                            return;
+                        }
+                    }
                     self.map_move_node(s, at, tx);
                 } else if let Some(reason) = refused {
                     self.toast(reason, tx);
