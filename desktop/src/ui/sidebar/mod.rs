@@ -70,7 +70,6 @@ fn header(v: V) -> El {
     let p = v.p;
     let c = Roles::panel(p);
     let s = v.s;
-    let (rw, rg, rc) = super::tokens::FocusRing::Inset.spec(p);
     let mut head = row()
         .key("side-head")
         .w_full()
@@ -92,32 +91,33 @@ fn header(v: V) -> El {
     }
     let vault_name = s.vault.as_ref().map_or_else(|| "Folder".to_string(), |x| x.name.clone());
     let menu_open = matches!(s.layer(), Some(crate::layer::Layer::Menu(m)) if matches!(m.of, crate::layer::MenuOf::Folder));
-    let switcher = super::focus::stop(row())
+    let switcher = super::components::Highlight::chrome(p, super::tokens::Zone::Panel)
         .key("vault-switcher")
-        .h(BUTTON)
-        .px(6.0)
-        .gap(4.0)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .radius(parts::RADIUS)
-        .hover(c.hover)
-        .role("button")
-        .expanded(menu_open)
-        .label(format!("{vault_name} folder menu"))
-        .help("Switch folder or create new folder")
-        .focus_ring(rw, rg, rc)
-        .keeps_text_selection()
-        .control(|s: &mut App, tx| {
-            s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, super::titlebar::BAR_H), tx);
-        })
-        .child(text(vault_name).font(medium(parts::ROW_TEXT)).color(c.text).truncate().shrink().min_w(0.0))
-        .child(icon(&CHEVRON_DOWN, 10.0).color(c.faint));
+        .apply(
+            super::focus::stop(row())
+                .key("vault-switcher")
+                .h(super::tokens::size::CONTROL_BAR)
+                .px(6.0)
+                .gap(4.0)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .radius(parts::RADIUS)
+                .role("button")
+                .expanded(menu_open)
+                .label(format!("{vault_name} folder menu"))
+                .help("Switch folder or create new folder")
+                .keeps_text_selection()
+                .control(|s: &mut App, tx| {
+                    s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, super::titlebar::BAR_H), tx);
+                })
+                .child(text(vault_name).font(medium(parts::ROW_TEXT)).color(c.text).truncate().shrink().min_w(0.0))
+                .child(icon(&CHEVRON_DOWN, 10.0).color(c.faint)),
+        );
     let new_note = super::components::IconButton::new(p, "new-note", &PLUS, s.keymap.tip("New note", "app.new-note"))
-        .size(super::components::IconButtonSize::Panel)
+        .size(super::components::IconButtonSize::Bar)
         .zone(super::tokens::Zone::Panel)
-        .outlined()
         .aria_label("New note")
         .focus_stop()
         .keeps_text_selection()
@@ -174,6 +174,7 @@ fn search_field(v: V) -> El {
     let c = Roles::panel(p);
     let s = v.s;
     let first = s.results().and_then(|r| r.first().map(|row| row.key()));
+    let last = s.results().and_then(|r| r.rows().last().map(|row| row.key()));
     let field = super::focus::stop(text_input(&s.query, nav(parts::ROW_TEXT, false)))
         .key("search")
         .single_line()
@@ -186,11 +187,11 @@ fn search_field(v: V) -> El {
         .label("Search notes")
         .help(s.keymap.tip("Search notes", "app.search-notes"))
         .on_edit(|s: &mut App| &mut s.query)
-        // Down moves into the results and Enter chooses the filled row, the first (SB-66);
-        // with no match Enter does nothing (SB-69). Esc goes by `App::search_escape`, then
-        // gives the note the keys, which the field would otherwise drop; in the drawer that
-        // Esc is the drawer's, as from a row (SB-92). Esc with Shift, Ctrl or Alt goes round
-        // again as Esc (`keys::esc_again`).
+        // Down or Up moves into the results above the search bar, and Enter chooses the filled
+        // row, the first (SB-66); with no match Enter does nothing (SB-69). Esc goes by
+        // `App::search_escape`, then gives the note the keys, which the field would otherwise
+        // drop; in the drawer that Esc is the drawer's, as from a row (SB-92). Esc with Shift,
+        // Ctrl or Alt goes round again as Esc (`keys::esc_again`).
         .on_input_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
             if crate::keys::esc_again(ev, tx) {
                 return true;
@@ -198,21 +199,25 @@ fn search_field(v: V) -> El {
             if ev.mods != rune::Mods::default() {
                 return false;
             }
-            match (&ev.key, &first) {
-                (rune::Key::Escape, _) if s.search_escape(tx) => {}
-                (rune::Key::Escape, _) if s.layer().is_none() => s.keys_to_note(tx),
-                (rune::Key::Down, Some(k)) => {
+            match (&ev.key, &first, &last) {
+                (rune::Key::Escape, _, _) if s.search_escape(tx) => {}
+                (rune::Key::Escape, _, _) if s.layer().is_none() => s.keys_to_note(tx),
+                (rune::Key::Down, Some(k), _) => {
                     s.res_focus = Some(k.clone());
                     tx.focus(k.clone(), true);
                 }
-                (rune::Key::Down, None) if s.query.text.trim().is_empty() => {
+                (rune::Key::Up, _, Some(k)) => {
+                    s.res_focus = Some(k.clone());
+                    tx.focus(k.clone(), true);
+                }
+                (rune::Key::Down, None, _) if s.query.text.trim().is_empty() => {
                     let stop = s.sidebar_stop();
                     if stop != "search" {
                         tx.focus(stop, true);
                     }
                 }
-                (rune::Key::Enter, Some(k)) => s.choose_result(k, tx),
-                (rune::Key::Enter, None) => {}
+                (rune::Key::Enter, Some(k), _) => s.choose_result(k, tx),
+                (rune::Key::Enter, None, _) => {}
                 _ => return false,
             }
             true
@@ -260,14 +265,13 @@ fn foot(v: V) -> El {
     let p = v.p;
     let s = v.s;
     let c = Roles::panel(p);
-    let (rw, rg, rc) = super::focus_ring(p);
     // The tags show as the search for "#" (SB-74, SB-75).
     let tags = (!s.note_mode()).then(|| {
         let on = s.query.text.trim_start().starts_with('#');
         super::components::IconButton::new(p, "foot-tags", &TAG, "Tags")
-            .size(super::components::IconButtonSize::Panel)
+            .size(super::components::IconButtonSize::Bar)
             .zone(super::tokens::Zone::Panel)
-            .toggle(super::components::ToggleKind::PanelSwitch(on))
+            .toggle(super::components::ToggleKind::Switch(on))
             .focus_stop()
             .keeps_text_selection()
             .on_press(|s: &mut App, tx| s.toggle_tags(tx))
@@ -277,11 +281,10 @@ fn foot(v: V) -> El {
         let on = s.layer_is(crate::layer::Kind::Trash);
         let tip = if count > 0 { format!("Trash ({count})") } else { "Trash".to_string() };
         super::components::IconButton::new(p, "foot-trash", &TRASH, tip)
-            .size(super::components::IconButtonSize::Panel)
+            .size(super::components::IconButtonSize::Bar)
             .zone(super::tokens::Zone::Panel)
             .toggle(super::components::ToggleKind::PanelActive(on))
             .aria_label("Trash")
-            .count(Some(count))
             .focus_stop()
             .keeps_text_selection()
             .on_press(|s: &mut App, tx| s.open_trash(tx))
@@ -300,18 +303,16 @@ fn foot(v: V) -> El {
             let sync_text = if failed { "Retry sync".to_string() } else { lbl.clone() };
             let mut sync = super::focus::stop(row())
                 .key("side-sync")
-                .h(if failed { 24.0 } else { BUTTON })
+                .h(super::tokens::size::CONTROL_BAR)
                 .px(8.0)
                 .gap(6.0)
                 .center_y()
                 .shrink()
                 .min_w(0.0)
                 .radius(if failed { super::tokens::radius::PILL } else { 6.0 })
-                .hover(if failed { p.err.alpha(if p.dark { 0.22 } else { 0.16 }) } else { c.hover })
                 .role("button")
                 .label(sync_text.clone())
                 .help(tip)
-                .focus_ring(rw, rg, rc)
                 .keeps_text_selection()
                 .control(move |s: &mut App, tx| {
                     if failed {
@@ -326,13 +327,17 @@ fn foot(v: V) -> El {
             if failed {
                 sync = sync.fill(p.err.alpha(if p.dark { 0.14 } else { 0.10 })).border(1.0, p.err.alpha(0.32)).border_layout();
             }
+            let sync = super::components::Highlight::chrome(p, super::tokens::Zone::Panel)
+                .key("side-sync")
+                .fill(if failed { p.err.alpha(if p.dark { 0.22 } else { 0.16 }) } else { c.hover })
+                .apply(sync);
             row().grow(1.0).shrink().min_w(0.0).justify_center().center_y().child(sync)
         }
         None => el().grow(1.0),
     };
     let settings_tip = s.keymap.tip("Settings", "app.settings");
     let settings = super::components::IconButton::new(p, "foot-settings", &GEAR, settings_tip)
-        .size(super::components::IconButtonSize::Panel)
+        .size(super::components::IconButtonSize::Bar)
         .zone(super::tokens::Zone::Panel)
         .aria_label("Settings")
         .focus_stop()
@@ -341,12 +346,15 @@ fn foot(v: V) -> El {
     row()
         .key("side-foot")
         .w_full()
+        .h(super::tokens::size::FOOTER_H)
         .px(BAR_PAD)
-        .py(6.0)
         .gap(4.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], c.hairline)
         .border_layout()
+        .role("toolbar")
+        .label("Sidebar footer")
+        .focus_group()
         .children(tags)
         .children(trash)
         .child(middle)

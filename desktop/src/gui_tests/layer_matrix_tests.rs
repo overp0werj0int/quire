@@ -863,17 +863,19 @@ fn the_sidebar_lists_work_from_the_keyboard() {
     down(&mut rt, Key::Escape);
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "Esc gives the keyboard back to the reader: {:?}", focused(&rt));
 
-    // The outline's headings and backlinks.
+    // The outline's headings and backlinks. Tabbing through Preview's sections lands near the
+    // end of the note, so End moves to the last heading and Home + Enter jumps back to the top.
     let heads = tab_to(&mut rt, |k| k.starts_with("ol-"));
     down(&mut rt, Key::End);
     assert_ne!(focused(&rt), Some(heads), "End moves through the headings");
+    down(&mut rt, Key::Home);
     let top = seen(&mut rt).page_y;
     down(&mut rt, Key::Enter);
     for _ in 0..30 {
         rt.frame(DT);
     }
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "Enter jumps to the heading and gives the reader the keyboard: {:?}", focused(&rt));
-    assert!(seen(&mut rt).page_y < top - 100.0, "the page moved to the heading");
+    assert!((seen(&mut rt).page_y - top).abs() > 100.0, "the page moved to the heading");
     tab_to(&mut rt, |k| k.starts_with("bl-"));
     down(&mut rt, Key::Enter);
     assert_eq!(state(&mut rt).0, "Box/a.md", "Enter on a backlink opens its note");
@@ -4090,10 +4092,12 @@ fn every_stop_follows_the_focus_rule() {
         }
     }
 
-    // Reachable from the keyboard alone: Tab from the reader reaches every stop, and the
-    // panel tabs' arrows, Enter and the search field's Down reach the rest.
+    // Reachable from the keyboard alone: Tab from the reader reaches every major composite stop
+    // (sidebar header controls, Open tabs, Vault tree, search, sidebar footer, topbar crumb,
+    // topbar actions, Preview sections, Outline Contents & Linked from), and arrows step inside
+    // each composite group.
     let mut rt = garden(&dir, Mode::Preview);
-    let wants = ["search", "new-note", "label-shelf", "tab:", "label-vault", "file:", "foot-tags", "foot-settings", "block-edit:", "ol-", "bl-"];
+    let wants = ["toggle-left", "vault-switcher", "new-note", "tab:", "file:", "search", "foot-tags", "copy-path", "copy-all", "preview-sec:", "ol-", "bl-"];
     let mut reached = Vec::new();
     for _ in 0..120 {
         key(&mut rt, Key::Tab, Mods::default());
@@ -4497,6 +4501,7 @@ fn every_stop_follows_the_focus_rule() {
             k.starts_with("wiki:")
                 || k.starts_with("tag:")
                 || k.starts_with("page-fold:")
+                || k.starts_with("preview-sec:")
                 || k == "anchor"
                 || k.starts_with("block-edit:")
         };

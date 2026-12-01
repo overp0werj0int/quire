@@ -8,13 +8,13 @@ pub mod button;
 pub mod choice;
 pub mod chrome;
 pub mod dialog;
+pub mod highlight;
 pub mod icon_button;
 pub mod input;
 pub mod kbd;
 pub mod mini_bar;
 pub mod mini_card;
 pub mod segmented;
-pub mod selection_glass;
 pub mod switch;
 pub mod tooltip;
 
@@ -23,6 +23,8 @@ pub use button::{Button, ButtonVariant};
 pub use choice::{checkbox_box, choice_card, choice_pill};
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
 pub use dialog::{SCROLL_FADE, bar_edge, dialog_frame, dialog_plane, faded, faded_h, popup_frame};
+#[allow(unused_imports)]
+pub use highlight::{GLASS_R, GlassBackdrop, GlassConfig, Highlight, LineType, OutlineConfig};
 pub use icon_button::{IconButton, IconButtonSize, ToggleKind};
 pub use input::{InputSize, area_frame, input_frame, literal_field, password_field, secret_display};
 pub use kbd::{kbd, key_hint};
@@ -32,16 +34,15 @@ pub use mini_bar::{
 };
 pub use mini_card::MiniCard;
 pub use segmented::{PillItem, pill_group, seg, settings_seg, settings_seg_literal};
-pub use selection_glass::{GLASS_R, GlassBackdrop, SelectionGlass};
 pub use switch::switch;
 pub use tooltip::tooltip_look;
 
 /// Consistent focus-within ring for single-line text inputs (`SB-95`, `KBDA11Y`).
 pub fn input_focus_ring(e: rune::El, p: &crate::theme::Pal) -> rune::El {
-    super::tokens::FocusRing::Input.apply(e, p)
+    Highlight::input(p).apply(e)
 }
 
 /// Scoped `SB-95` focus-within ring for compound input bars (`find-bar`, `search-box`).
 pub fn input_focus_ring_when(e: rune::El, p: &crate::theme::Pal, active: bool) -> rune::El {
-    super::tokens::FocusRing::Input.apply_when(e, p, active)
+    Highlight::input(p).when(active).apply(e)
 }

@@ -208,7 +208,7 @@ pub(super) fn canvas(v: V) -> El {
     let lit = if s.map.canvas_focused { 1.0 } else { 0.6 };
     let rim = (1.0 / cam.1.max(map_app::ZOOM_MIN)).max(1.0);
     let sel_glass = glass.map(|([x, y, w, h], rad)| {
-        super::components::SelectionGlass::spatial("map", v.p, c, [x + W, y + W, w, h])
+        super::components::Highlight::spatial("map", v.p, c, [x + W, y + W, w, h])
             .keys("map-glass", "map-selection")
             .backdrop(super::components::GlassBackdrop::OpaqueBase)
             .radius(rad)
@@ -263,9 +263,9 @@ pub(super) fn canvas(v: V) -> El {
     if let Some(g) = sel_glass {
         world = world.child(g.rim_el());
     }
-    let ring_spec = super::focus_ring(v.p);
+    let p_pal = v.p;
     for &i in &nodes {
-        let of = RingOf { t: &t, l: &l, i, editing: editing == Some(i), lite, hit, c, font: map_app::ui_chip_font(b), ring: ring_spec };
+        let of = RingOf { t: &t, l: &l, i, editing: editing == Some(i), lite, hit, p: p_pal, c, font: map_app::ui_chip_font(b) };
         for (nth, r) in rings(i).iter().enumerate() {
             world = world.children(fold(&of, r, nth).into_iter().flatten().map(|e| e.opacity(dim(i))));
         }
@@ -296,26 +296,26 @@ pub(super) fn canvas(v: V) -> El {
         let badge = (t.props > 0).then(|| map_app::badge(t.props, &l, font)).flatten();
         let badge_under = badge.is_some() && l.badge_under();
         if let Some((badge, [x, y, _, h])) = badge {
-            let (rw, rg, rc) = ring_spec;
-            world = world.child(
-                super::focus::stop(
-                    rune::row()
-                        .key("map-props")
-                        .h(h)
-                        .px(map_app::BADGE_PAD)
-                        .center_y()
-                        .radius(4.0)
-                        .hover(c.hover)
-                        .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
-                        .role("button")
-                        .label(badge.clone())
-                        .cursor(rune::Cursor::Pointer)
-                        .focus_ring(rw, rg, rc)
-                        .control(|s: &mut App, tx: &mut Tx| s.map_props(tx))
-                        .pin(Some(x + W), Some(y + W), None, None)
-                        .child(text(badge).font(font).color(c.dim)),
-                ),
-            );
+            let props_btn = super::components::Highlight::chrome(v.p, super::tokens::Zone::Page)
+                .key("map-props")
+                .apply(
+                    super::focus::stop(
+                        rune::row()
+                            .key("map-props")
+                            .h(h)
+                            .px(map_app::BADGE_PAD)
+                            .center_y()
+                            .radius(4.0)
+                            .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+                            .role("button")
+                            .label(badge.clone())
+                            .cursor(rune::Cursor::Pointer)
+                            .control(|s: &mut App, tx: &mut Tx| s.map_props(tx))
+                            .pin(Some(x + W), Some(y + W), None, None)
+                            .child(text(badge).font(font).color(c.dim)),
+                    ),
+                );
+            world = world.child(props_btn);
         }
         if t.nodes.len() == 1 {
             let y = p.bottom() + 6.0 + if badge_under { 28.0 } else { 0.0 };
@@ -741,7 +741,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     p.dir.hash(&mut h);
     let body_key = format!("map-body:{tail}");
     let body_tail = tail.clone();
-    let grow = super::components::SelectionGlass::scale_for(p.w, p.h, !selected || lite);
+    let grow = super::components::Highlight::scale_for(p.w, p.h, !selected || lite);
     let body = rune::memo(body_key.clone(), h.finish(), move || {
         let st = map_app::style(tier, b, cx.look.family, cx.look.mono);
         let hl = found.map(|f| Hl::new(f.q, f.cur.and_then(|(pid, k)| Some((pid?, k)))));
@@ -916,9 +916,9 @@ struct RingOf<'a> {
     editing: bool,
     lite: bool,
     hit: f32,
+    p: &'a crate::theme::Pal,
     c: &'a Roles,
     font: rune::TextStyle,
-    ring: (f32, f32, Color),
 }
 
 /// A press on node `i`'s ring or pill on side `d`: fold or unfold what it hides, and everything
@@ -932,7 +932,7 @@ fn fold_press(i: usize, d: crate::map_geom::Dir) -> impl Fn(&mut App, &mut Tx) +
 }
 
 /// A node's `nth` fold ring and its hit target, or the `+N` pill in the ring's place.
-fn fold(&RingOf { t, l, i, editing, lite, hit, c, font, ring: (rw, rg, rc) }: &RingOf, ring: &crate::map_layout::Ring, nth: usize) -> [Option<El>; 3] {
+fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring: &crate::map_layout::Ring, nth: usize) -> [Option<El>; 3] {
     let (mut dot, mut target, mut pill) = (None, None, None);
     let (d, folded) = (ring.side.dir, ring.folded);
     let tail = key_tail(&node_key(t, i)).to_string();
@@ -945,24 +945,28 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, c, font, ring: (rw, rg, rc) }: &R
         let hidden = ring.side.nodes.len();
         let (count, size) = map_app::pill_size(hidden, font);
         let [x, y, w, h] = p.pill_box(d, size);
+        let pk = key("map-pill");
         pill = Some(
-            super::focus::stop(
-                el().key(key("map-pill"))
-                    .size(w, h)
-                    .center()
-                    .fill(c.bg)
-                    .hover(crate::roles::mix(c.bg, branch, 0.18))
-                    .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
-                    .border(1.5, branch)
-                    .radius(h / 2.0)
-                    .role("button")
-                    .label(format!("Unfold, {hidden} hidden"))
-                    .cursor(rune::Cursor::Pointer)
-                    .focus_ring(rw, rg, rc)
-                    .pin(Some(x + W), Some(y + W), None, None)
-                    .child(text(count).font(font).color(Roles::readable_on(c.dim, c.bg, 4.8)).inert())
-                    .control(fold_press(i, d)),
-            ),
+            super::components::Highlight::chrome(pal, super::tokens::Zone::Page)
+                .key(pk.clone())
+                .fill(crate::roles::mix(c.bg, branch, 0.18))
+                .apply(
+                    super::focus::stop(
+                        el().key(pk)
+                            .size(w, h)
+                            .center()
+                            .fill(c.bg)
+                            .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+                            .border(1.5, branch)
+                            .radius(h / 2.0)
+                            .role("button")
+                            .label(format!("Unfold, {hidden} hidden"))
+                            .cursor(rune::Cursor::Pointer)
+                            .pin(Some(x + W), Some(y + W), None, None)
+                            .child(text(count).font(font).color(Roles::readable_on(c.dim, c.bg, 4.8)).inert())
+                            .control(fold_press(i, d)),
+                    ),
+                ),
         );
     } else {
         // The ring the branches leave from, at rest too; hovering adds its `−` and a halo.
@@ -977,16 +981,21 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, c, font, ring: (rw, rg, rc) }: &R
         );
     }
     if !editing {
-        let mut hit_el = super::focus::stop(
-            el().key(key("map-fold"))
-                .pin(Some(x0 + W), Some(y0 + W), None, None)
-                .size(x1 - x0, y1 - y0)
-                .role("button")
-                .label(if folded { "Unfold" } else { "Fold" })
-                .cursor(rune::Cursor::Pointer)
-                .focus_ring(rw, rg, rc)
-                .control(fold_press(i, d)),
-        );
+        let fk = key("map-fold");
+        let mut hit_el = super::components::Highlight::chrome(pal, super::tokens::Zone::Page)
+            .key(fk.clone())
+            .apply(
+                super::focus::stop(
+                    el().key(fk)
+                        .pin(Some(x0 + W), Some(y0 + W), None, None)
+                        .size(x1 - x0, y1 - y0)
+                        .radius(FOLD_DOT_R)
+                        .role("button")
+                        .label(if folded { "Unfold" } else { "Fold" })
+                        .cursor(rune::Cursor::Pointer)
+                        .control(fold_press(i, d)),
+                ),
+            );
         if !folded && !lite {
             let (fw, fh) = (x1 - x0, y1 - y0);
             let (rcx, rcy) = (cx - x0, cy - y0);
@@ -1188,16 +1197,17 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
     let sep_color = Roles::readable_on(v.p.line, v.p.bg, 3.2);
     let hud_hover = v.p.hover;
     let icon_btn = |key: &'static str, glyph: &'static rune::Icon, label: &'static str, help: String, run: fn(&mut App, &mut Tx)| {
-        super::tokens::FocusRing::Standard.apply(
-            super::focus::stop(super::components::mini_button(v.p, key, glyph, &help, Some((hud_ink, c.text))))
-                .hover_motion(super::tokens::motion::hover_fade(), super::tokens::motion::hover_fade())
-                .label(label)
-                .control(move |s: &mut App, tx: &mut Tx| {
-                    run(s, tx);
-                    s.keys_to_note(tx);
-                }),
-            v.p,
-        )
+        super::components::Highlight::chrome(v.p, super::tokens::Zone::Chrome)
+            .key(key)
+            .apply(
+                super::focus::stop(super::components::mini_button(v.p, key, glyph, &help, Some((hud_ink, c.text))))
+                    .hover_motion(super::tokens::motion::hover_fade(), super::tokens::motion::hover_fade())
+                    .label(label)
+                    .control(move |s: &mut App, tx: &mut Tx| {
+                        run(s, tx);
+                        s.keys_to_note(tx);
+                    }),
+            )
     };
     let pct = format!("{pct_num}%");
     let pct_font = styles::mono(styles::scale::MONO_SM, styles::mono_line(styles::scale::MONO_SM));
@@ -1245,27 +1255,28 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
             ze.edit.focused,
         )
     } else {
-        super::tokens::FocusRing::Standard.apply(
-            super::focus::stop(
-                rune::row()
-                    .key("zoom-pct")
-                    .h(super::components::MINI_BTN)
-                    .min_w(48.0)
-                    .px(5.0)
-                    .center()
-                    .radius(super::components::MINI_BTN_RADIUS)
-                    .hover(hud_hover)
-                    .hover_group()
-                    .hover_motion(super::tokens::motion::hover_fade(), super::tokens::motion::hover_fade())
-                    .cursor(rune::Cursor::Pointer)
-                    .role("button")
-                    .label(format!("Zoom {pct}, edit percentage"))
-                    .help("Edit zoom percentage")
-                    .control(|s: &mut App, tx: &mut Tx| s.map_zoom_edit_start(tx))
-                    .child(text(pct).font(pct_font).color(hud_ink).group_color(c.text)),
-            ),
-            v.p,
-        )
+        super::components::Highlight::chrome(v.p, super::tokens::Zone::Chrome)
+            .key("zoom-pct")
+            .fill(hud_hover)
+            .apply(
+                super::focus::stop(
+                    rune::row()
+                        .key("zoom-pct")
+                        .h(super::components::MINI_BTN)
+                        .min_w(48.0)
+                        .px(5.0)
+                        .center()
+                        .radius(super::components::MINI_BTN_RADIUS)
+                        .hover_group()
+                        .hover_motion(super::tokens::motion::hover_fade(), super::tokens::motion::hover_fade())
+                        .cursor(rune::Cursor::Pointer)
+                        .role("button")
+                        .label(format!("Zoom {pct}, edit percentage"))
+                        .help("Edit zoom percentage")
+                        .control(|s: &mut App, tx: &mut Tx| s.map_zoom_edit_start(tx))
+                        .child(text(pct).font(pct_font).color(hud_ink).group_color(c.text)),
+                ),
+            )
     };
     let mut reset = icon_btn("zoom-reset", &super::icons::RESET, "Reset zoom to 100%", tip("Zoom 100%", "app.zoom-reset"), |s, tx| s.map_zoom_reset(tx));
     if pct_num == 100 {

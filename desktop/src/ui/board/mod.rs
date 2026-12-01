@@ -20,13 +20,13 @@ use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
 use tags::{board_controls_el, tags_dropdown_els};
 
 use super::components::{
-    Control, MINI_DISABLED_ALPHA, SelectionGlass, checkbox_box, faded_h, mini_bar, mini_button, padded, popup_frame,
+    Control, Highlight, MINI_DISABLED_ALPHA, checkbox_box, faded_h, mini_bar, mini_button, padded, popup_frame,
     subtask_progress, tag_badge,
 };
 use super::icons;
 use super::map as ui_map;
 use super::preview::{Cx, Look, look_ui_at, ui_tag_chip};
-use super::tokens::{Elevation, FocusRing, motion, radius, size, space};
+use super::tokens::{Elevation, motion, radius, size, space};
 use super::{V, styles};
 use crate::app::App;
 use crate::blocks::Task;
@@ -322,7 +322,7 @@ pub(super) fn board(v: V) -> El {
         s.board.sel_scroll_opacity.set(alpha);
         let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
         Some(
-            SelectionGlass::spatial("board", v.p, c, glass_r)
+            Highlight::spatial("board", v.p, c, glass_r)
                 .keys("board-glass", "board-selection")
                 .radius(glass_rad)
                 .lit(lit)
@@ -347,37 +347,61 @@ pub(super) fn board(v: V) -> El {
     // Native Rune horizontal scroll viewport: touchpad swipes, inertial throw, fling boost,
     // touchpad hold stop, and Shift+wheel all flow through Rune's single built-in scroll/throw
     // engine — identical to Preview, Source, wide code blocks, and tables (decision 0012).
-    let scroll = el()
-        .key("board-scroll")
+    // Wrapped as one composite Tab stop (`board-columns`): Tab enters unfolded columns, arrows
+    // navigate strictly among unfolded columns and cards, and Tab leaves for the folded dock or
+    // outline.
+    let scroll = super::focus::stop(el())
+        .key("board-columns")
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .min_h(0.0)
         .w_full()
-        .scroll_x()
-        .scroll_margin(outer_pad + COL_PAD)
-        .on_layout_tx(|s: &mut App, r, tx| s.board_scroll_view_laid_out(r, tx))
-        .on_scroll_offset({
-            let sx = s.board.scroll_x.clone();
-            let col_map = s.board.col_scroll.clone();
-            let anchor = s.board.sel_col_anchor.clone();
-            let sel_off = s.board.sel_scroll_offset.clone();
-            move |at| {
-                let off_x = at.offset[0];
-                sx.set(off_x);
-                if let Some(a) = anchor.get()
-                    && !a.in_folded_dock
-                {
-                    let dx = -(off_x - a.base_scroll_x);
-                    let dy = a.col_id.map_or(0.0, |cid| {
-                        let cur_y = col_map.borrow().get(&cid).copied().unwrap_or(a.base_scroll);
-                        -(cur_y - a.base_scroll)
-                    });
-                    sel_off.set([dx, dy]);
-                }
+        .focusable(true)
+        .no_focus_ring()
+        .role("group")
+        .label("Kanban columns")
+        .on_focus_change(|s: &mut App, focused, tx| {
+            if focused {
+                s.board_focus_unfolded(tx);
+            } else {
+                tx.live_only();
             }
         })
-        .child(cols_row);
+        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_columns_key(ev, tx))
+        .child(
+            el().key("board-scroll")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .min_h(0.0)
+                .w_full()
+                .h_full()
+                .scroll_x()
+                .scroll_margin(outer_pad + COL_PAD)
+                .on_layout_tx(|s: &mut App, r, tx| s.board_scroll_view_laid_out(r, tx))
+                .on_scroll_offset({
+                    let sx = s.board.scroll_x.clone();
+                    let col_map = s.board.col_scroll.clone();
+                    let anchor = s.board.sel_col_anchor.clone();
+                    let sel_off = s.board.sel_scroll_offset.clone();
+                    move |at| {
+                        let off_x = at.offset[0];
+                        sx.set(off_x);
+                        if let Some(a) = anchor.get()
+                            && !a.in_folded_dock
+                        {
+                            let dx = -(off_x - a.base_scroll_x);
+                            let dy = a.col_id.map_or(0.0, |cid| {
+                                let cur_y = col_map.borrow().get(&cid).copied().unwrap_or(a.base_scroll);
+                                -(cur_y - a.base_scroll)
+                            });
+                            sel_off.set([dx, dy]);
+                        }
+                    }
+                })
+                .child(cols_row),
+        );
 
     let folded_t = rc.folded_col_transition();
     let dock_exit = if fold_anim.is_some_and(|(_, folded)| !folded) {
@@ -399,27 +423,43 @@ pub(super) fn board(v: V) -> El {
         for f_el in folded_els {
             dock_row = dock_row.child(f_el);
         }
-        let mut dock = el()
-            .key("board-folded-dock")
+        let mut dock = super::focus::stop(el())
+            .key("board-folded")
             .w_full()
-            .scroll_x()
-            .scroll_margin(outer_pad)
-            .on_layout_tx(|s: &mut App, r, tx| s.board_folded_dock_laid_out(r, tx))
-            .on_scroll_offset({
-                let dsx = s.board.dock_scroll_x.clone();
-                let anchor = s.board.sel_col_anchor.clone();
-                let sel_off = s.board.sel_scroll_offset.clone();
-                move |at| {
-                    let off_x = at.offset[0];
-                    dsx.set(off_x);
-                    if let Some(a) = anchor.get()
-                        && a.in_folded_dock
-                    {
-                        sel_off.set([-(off_x - a.base_scroll_x), 0.0]);
-                    }
+            .focusable(true)
+            .no_focus_ring()
+            .role("group")
+            .label("Folded columns")
+            .on_focus_change(|s: &mut App, focused, tx| {
+                if focused {
+                    s.board_focus_folded(tx);
+                } else {
+                    tx.live_only();
                 }
             })
-            .child(dock_row);
+            .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_folded_key(ev, tx))
+            .child(
+                el().key("board-folded-dock")
+                    .w_full()
+                    .scroll_x()
+                    .scroll_margin(outer_pad)
+                    .on_layout_tx(|s: &mut App, r, tx| s.board_folded_dock_laid_out(r, tx))
+                    .on_scroll_offset({
+                        let dsx = s.board.dock_scroll_x.clone();
+                        let anchor = s.board.sel_col_anchor.clone();
+                        let sel_off = s.board.sel_scroll_offset.clone();
+                        move |at| {
+                            let off_x = at.offset[0];
+                            dsx.set(off_x);
+                            if let Some(a) = anchor.get()
+                                && a.in_folded_dock
+                            {
+                                sel_off.set([-(off_x - a.base_scroll_x), 0.0]);
+                            }
+                        }
+                    })
+                    .child(dock_row),
+            );
         if fold_anim.is_some_and(|(_, folded)| folded) {
             dock = dock.transition(folded_t);
         }
@@ -489,7 +529,7 @@ fn selection_glass_rect(
         };
         let x = (dock_x - view[0]) + rel[0] - cur_dx;
         let y = (layout.folded_row_origin[1] - view[1]) + rel[1];
-        let (rect, k) = SelectionGlass::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let (rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
         let anchor = crate::board_app::SelColAnchor {
             in_folded_dock: true,
             base_scroll_x: cur_dx,
@@ -527,7 +567,7 @@ fn selection_glass_rect(
                 col_h = cv[3];
             }
         }
-        let (rect, k) = SelectionGlass::scaled_rect([x, y_win - view[1], r[2], r[3]], reduced);
+        let (rect, k) = Highlight::scaled_rect([x, y_win - view[1], r[2], r[3]], reduced);
         let anchor = crate::board_app::SelColAnchor {
             in_folded_dock: false,
             base_scroll_x: cur_sx,
@@ -542,7 +582,7 @@ fn selection_glass_rect(
     if let Some(&rel) = layout.head_rel.get(&sid) {
         let x = (sv_x - view[0]) + rel[0] - cur_sx;
         let y = (layout.row_origin[1] - view[1]) + rel[1];
-        let (rect, k) = SelectionGlass::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let (rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
         let anchor = crate::board_app::SelColAnchor {
             in_folded_dock: false,
             base_scroll_x: cur_sx,

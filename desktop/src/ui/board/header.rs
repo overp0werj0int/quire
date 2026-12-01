@@ -67,23 +67,43 @@ pub(super) fn board_header_el(
             .color(c.readable_dim())
             .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
             .rotate_motion(rc.glide_spring());
-        let fold_btn = FocusRing::Tight.apply(
-            super::super::focus::stop(row())
-                .key("board-title-fold")
-                .size(size::CONTROL_BAR, size::CONTROL_BAR)
-                .radius(radius::INNER)
-                .center()
-                .cursor(rune::Cursor::Pointer)
-                .hover(c.hover)
-                .hover_motion(hover_anim, hover_anim)
-                .role("button")
-                .expanded(is_expanded)
-                .label(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
-                .help(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
-                .control(|s: &mut App, tx| s.board_toggle_header_fold(tx))
-                .child(chev),
-            rc.v.p,
-        );
+        let fold_btn = Highlight::chrome(rc.v.p, crate::ui::tokens::Zone::Page)
+            .key("board-title-fold")
+            .apply(
+                super::super::focus::stop(row())
+                    .key("board-title-fold")
+                    .size(size::CONTROL_BAR, size::CONTROL_BAR)
+                    .radius(radius::INNER)
+                    .center()
+                    .cursor(rune::Cursor::Pointer)
+                    .hover_motion(hover_anim, hover_anim)
+                    .role("button")
+                    .expanded(is_expanded)
+                    .label(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
+                    .help(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
+                    .control(|s: &mut App, tx| s.board_toggle_header_fold(tx))
+                    .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                        if ev.mods != rune::Mods::default() {
+                            return false;
+                        }
+                        match &ev.key {
+                            rune::Key::Right => {
+                                s.board_set_header_expanded(true);
+                                true
+                            }
+                            rune::Key::Left => {
+                                s.board_set_header_expanded(false);
+                                true
+                            }
+                            rune::Key::Up | rune::Key::Down | rune::Key::Enter => {
+                                s.board_toggle_header_fold(tx);
+                                true
+                            }
+                            _ => false,
+                        }
+                    })
+                    .child(chev),
+            );
         title_row = title_row
             .pr(space::PX_8)
             .cursor(rune::Cursor::Pointer)

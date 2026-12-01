@@ -60,8 +60,8 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
             .sm()
             .leading(ic)
             .disabled(!can_add)
-            .focus_stop()
-            .on_press(move |s: &mut App, tx| s.board_new_card(key_id, tx));
+            .on_press(move |s: &mut App, tx| s.board_new_card(key_id, tx))
+            .focusable(false);
             row()
                 .w_full()
                 .h(52.0)
@@ -271,8 +271,8 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
-        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
-        tile = SelectionGlass::lift(tile.scale(grow).paint_order(10), rc.v.p, true);
+        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
+        tile = Highlight::lift(tile.scale(grow).paint_order(10), rc.v.p, true);
     }
     tile
 }
@@ -442,8 +442,8 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
-        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
-        head_row = SelectionGlass::lift(
+        let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
+        head_row = Highlight::lift(
             head_row.fill(c.on_page(c.panel)).scale(grow).paint_order(10),
             rc.v.p,
             true,
@@ -525,8 +525,8 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
         }
         if selected && !rc.holding {
             let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
-            let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| SelectionGlass::scale_for(w, h, rc.reduced));
-            card = SelectionGlass::lift(
+            let grow = sz.map_or(if rc.reduced { 1.0 } else { 1.025 }, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
+            card = Highlight::lift(
                 card.scale(grow).paint_order(10),
                 rc.v.p,
                 true,
@@ -675,14 +675,13 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .help(fold_tip)
             .child(chev);
         if interactive {
-            handle = FocusRing::Tight.apply(
-                handle
-                    .cursor(rune::Cursor::Pointer)
-                    .hover(dot_col.alpha(0.16))
-                    .hover_motion(hover_anim, hover_anim)
-                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold(id, tx)),
-                rc.v.p,
-            );
+            handle = handle
+                .focusable(false)
+                .no_focus_ring()
+                .cursor(rune::Cursor::Pointer)
+                .hover(dot_col.alpha(0.16))
+                .hover_motion(hover_anim, hover_anim)
+                .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold(id, tx));
         }
         meta_row = meta_row.child(handle);
 

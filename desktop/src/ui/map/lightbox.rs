@@ -56,7 +56,6 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
     let w = pw.max(min_w).min(room[0].max(1.0));
     let b = look.b;
     let esc_lbl = keymap::label_of("Esc");
-    let (rw, rg, rc) = crate::ui::focus_ring(v.p);
 
     let total_btns = if multi { 5 } else { 3 };
     let mut header = row()
@@ -123,21 +122,16 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .bar_inset(PAD, PAD);
     if multi {
         let prev_btn = mini_button(v.p, "lightbox-prev", &icons::CHEVRON_LEFT, "Previous", None)
-            .focus_ring(rw, rg, rc)
             .control(|s: &mut App, _| s.lightbox_step(-1));
         let next_btn = mini_button(v.p, "lightbox-next", &icons::CHEVRON_RIGHT, "Next", None)
-            .focus_ring(rw, rg, rc)
             .control(|s: &mut App, _| s.lightbox_step(1));
         card = card.action(prev_btn).action(next_btn);
     }
     let open_btn = mini_button(v.p, "lightbox-open", &icons::EXTERNAL, "Open externally", None)
-        .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx| s.lightbox_open(tx));
     let edit_btn = mini_button(v.p, "lightbox-edit", &icons::PENCIL, "Edit Markdown", None)
-        .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx| s.lightbox_edit(tx));
     let close_btn = mini_button(v.p, "lightbox-close", &icons::CLOSE, "Close", None)
-        .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx| s.close_layer(tx));
 
     let card = card.action(open_btn).action(edit_btn).close(close_btn).build(header, body, footer);

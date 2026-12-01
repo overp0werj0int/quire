@@ -19,7 +19,7 @@ use crate::ui::icons::CHECK;
 use crate::ui::layer::Card;
 use crate::ui::styles::{sans, scale, weight};
 use crate::ui::titlebar::BAR_H;
-use crate::ui::components::{Control, SelectionGlass, kbd, popup_frame};
+use crate::ui::components::{Control, Highlight, OutlineConfig, kbd, popup_frame};
 use crate::ui::tokens::{motion, radius};
 
 const PAD: f32 = 12.0;
@@ -58,8 +58,8 @@ pub(in crate::ui) fn layouts(v: V) -> Card {
         grid = grid.child(line);
     }
     if let Some(idx) = sel_idx {
-        let rect = SelectionGlass::expanded_rect(SelectionGlass::grid_item_rect(idx, per, TILE_W, TILE_H, GAP, GAP));
-        grid = SelectionGlass::spatial("layout-tiles", v.p, &c, rect).mount(grid);
+        let rect = Highlight::expanded_rect(Highlight::grid_item_rect(idx, per, TILE_W, TILE_H, GAP, GAP));
+        grid = Highlight::spatial("layout-tiles", v.p, &c, rect).mount(grid);
     }
     let w = per as f32 * TILE_W + (per - 1) as f32 * GAP + 2.0 * PAD;
     let x = (v.s.map.layout_button_right - w).max(EDGE);
@@ -109,7 +109,6 @@ fn fade(card: El) -> El {
 }
 
 fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
-    let (rw, rg, rc) = crate::ui::focus_ring(v.p);
     let plate = el().w(THUMB[0]).h(THUMB[1]).radius(radius::CONTROL).clip_rounded(radius::CONTROL).fill(c.sunken).child(schematic(v.p, l));
     let digit = idx + 1;
     let key_badge = row()
@@ -132,7 +131,7 @@ fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
         name = name.child(icon(&CHECK, 10.0).color(c.accent_text));
     }
     let reduced = crate::motion::reduced();
-    let grow = SelectionGlass::scale_for(TILE_W, TILE_H, !current || reduced);
+    let grow = Highlight::scale_for(TILE_W, TILE_H, !current || reduced);
     let inner = col()
         .w_full()
         .gap(6.0)
@@ -140,8 +139,9 @@ fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
         .scale(grow)
         .child(plate)
         .child(name);
+    let tk = tile_key(l);
     let mut card = col()
-        .key(tile_key(l))
+        .key(tk.clone())
         .size(TILE_W, TILE_H)
         .padding(TILE_PAD)
         .items_center()
@@ -154,16 +154,19 @@ fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
         .checked(current)
         .label(l.name())
         .help(l.name())
-        .focus_ring(rw, rg, rc)
         .control(move |s: &mut App, tx| s.map_set_layout(l, tx))
         .focus_selected(current)
         .child(inner);
+    let mut hl = Highlight::chrome(v.p, crate::ui::tokens::Zone::Chrome)
+        .key(tk)
+        .outline(OutlineConfig::flush(v.p.ink, 1.5));
     if !current {
-        card = card.hover(v.p.hover).hover_group();
+        card = card.hover_group();
     } else {
-        card = SelectionGlass::lift(card.fill(v.p.bg).paint_order(10), v.p, true);
+        hl = hl.no_fill();
+        card = Highlight::lift(card.fill(v.p.bg).paint_order(10), v.p, true);
     }
-    card
+    hl.apply(card)
 }
 
 /// The sample under layout `l`, laid out by the map's own pass with sizes of a label's bar, and

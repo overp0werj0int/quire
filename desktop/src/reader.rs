@@ -838,6 +838,49 @@ impl App {
         }
     }
 
+    /// Visible top-level section start lines in Preview mode (non-hidden headings, or `[0]` when
+    /// the document has no headings), in document order, for Preview section Tab-through.
+    pub fn preview_section_lines(&self) -> Vec<usize> {
+        let doc = self.doc();
+        let folds = self.page_folds();
+        let secs: Vec<usize> = doc
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, bl)| {
+                if folds.hidden.get(i) == Some(&true) {
+                    return None;
+                }
+                matches!(bl.kind, crate::blocks::Kind::Heading { .. }).then_some(bl.lines.start)
+            })
+            .collect();
+        if !secs.is_empty() {
+            return secs;
+        }
+        doc.blocks.first().map(|bl| vec![bl.lines.start]).unwrap_or_default()
+    }
+
+    /// Steps Tab / Shift+Tab from Preview section at `cur_line` to the next or previous section
+    /// (scrolling offscreen virtualized headings into view as needed). Returns `false` past the
+    /// ends so Rune's Tab exits Preview cleanly to Outline or back to the top bar.
+    pub fn preview_tab_section(&mut self, cur_line: usize, back: bool, tx: &mut Tx) -> bool {
+        let secs = self.preview_section_lines();
+        let Some(pos) = secs.iter().position(|&l| l == cur_line) else { return false };
+        let target = if back {
+            pos.checked_sub(1).and_then(|i| secs.get(i).copied())
+        } else {
+            secs.get(pos + 1).copied()
+        };
+        let Some(next_line) = target else { return false };
+        let key = format!("preview-sec:{next_line}");
+        if let Some(i) = self.block_at_line(next_line) {
+            self.land(i, false, tx);
+        }
+        tx.focus(key.clone(), true);
+        tx.scroll_into_view_in(SCROLL, key);
+        true
+    }
+
     /// The last block starting at or before `line`.
     pub(crate) fn block_at_line(&self, line: usize) -> Option<usize> {
         self.doc().blocks.iter().rposition(|b| b.lines.start <= line)

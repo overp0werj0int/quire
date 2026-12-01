@@ -17,7 +17,7 @@ use super::map as ui_map;
 use super::preview::{Cx, look_ui_at};
 use super::reader::cap;
 use super::styles::{self, sans};
-use super::tokens::{FocusRing, motion, radius, size, space};
+use super::tokens::{motion, radius, size, space};
 use crate::app::App;
 use crate::blocks::Task;
 use crate::board;
@@ -138,7 +138,6 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
 /// (`[✓ Save] [× Cancel/Discard]` normally, `[Copy] [× Close]` on conflict).
 fn edit_actions(v: V, sh: &Sheet, dirty: bool, armed: bool) -> (El, El) {
     let c = Roles::new(v.p);
-    let (rw, rg, rc) = super::focus_ring(v.p);
     let cancel_lbl = if armed {
         "Discard"
     } else if sh.problem.is_some() {
@@ -148,16 +147,13 @@ fn edit_actions(v: V, sh: &Sheet, dirty: bool, armed: bool) -> (El, El) {
     };
     let cancel_tint = armed.then_some((c.readable_err(), c.readable_err()));
     let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, cancel_lbl, cancel_tint)
-        .focus_ring(rw, rg, rc)
         .control(|s, tx| s.sheet_escape(tx));
     let leading_btn = match sh.problem {
         Some(_) => mini_button(v.p, "sheet-btn-copy", &icons::COPY, "Copy text", None)
-            .focus_ring(rw, rg, rc)
             .control(|s, tx| s.sheet_copy(tx)),
         None => {
             let save_tint = dirty.then_some((c.accent, c.accent));
             let mut save_btn = mini_button(v.p, "sheet-btn-save", &icons::CHECK, "Save", save_tint)
-                .focus_ring(rw, rg, rc)
                 .control(|s, tx| s.sheet_save(tx));
             if !dirty {
                 save_btn = save_btn.opacity(super::tokens::state::DISABLED_CONTENT);
@@ -261,28 +257,25 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .child(progress_dot(status_col, done))
         .child(text(status_lbl).font(styles::small()).color(status_col));
     if !card.editing {
-        status_pill = FocusRing::Tight.apply(
-            status_pill
-                .cursor(rune::Cursor::Pointer)
-                .hover(c.hover)
-                .hover_motion(hover_anim, hover_anim)
-                .help("Toggle task")
-                .control(move |s: &mut App, tx| s.board_toggle_task(nid, tx)),
-            v.p,
-        );
+        status_pill = super::components::Highlight::chrome(v.p, super::tokens::Zone::Page)
+            .key("card-sheet-task")
+            .apply(
+                status_pill
+                    .cursor(rune::Cursor::Pointer)
+                    .hover_motion(hover_anim, hover_anim)
+                    .help("Toggle task")
+                    .control(move |s: &mut App, tx| s.board_toggle_task(nid, tx)),
+            );
     } else {
         status_pill = status_pill.disabled(true).opacity(super::tokens::state::DISABLED_CONTENT);
     }
 
     // Hover-revealed top-right icon mini-bar (never text buttons or always-visible close `×`).
-    let (rw, rg, rc) = super::focus_ring(v.p);
     let (leading_btn, close_btn) = if !card.editing {
         let edit_lbl = if is_col { "Edit column" } else { "Edit card" };
         let edit_btn = mini_button(v.p, "card-sheet-edit", &icons::PENCIL, edit_lbl, None)
-            .focus_ring(rw, rg, rc)
             .control(|s: &mut App, tx| s.sheet_enter_edit(tx));
         let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, "Close", None)
-            .focus_ring(rw, rg, rc)
             .control(|s: &mut App, tx| s.close_layer(tx));
         (edit_btn, close_btn)
     } else {

@@ -6,13 +6,13 @@
 
 use rune::{Color, El, Tx, row};
 
-use super::{Control, label};
+use super::{Control, Highlight, OutlineConfig, label};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::focus;
 use crate::ui::styles::{self, error_ink};
-use crate::ui::tokens::{FocusRing, radius, size, space, state};
+use crate::ui::tokens::{Zone, radius, size, space, state};
 
 /// Visual intent of a text button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,9 +220,10 @@ impl<'a> Button<'a> {
             text_el = text_el.key(k);
         }
 
+        let key = self.key;
         let base = if self.focus_stop { focus::stop(row()) } else { row() };
         let mut e = base
-            .key(self.key)
+            .key(key.clone())
             .h(self.size.height())
             .px(self.size.px())
             .gap(space::GAP_CONTROL)
@@ -239,14 +240,26 @@ impl<'a> Button<'a> {
             ButtonVariant::Primary => {
                 let fill = if self.busy { p.button.alpha(state::BUSY) } else { p.button };
                 let e = e.fill(fill);
-                if interactive { e.hover(p.button_hover) } else { e }
+                if interactive {
+                    Highlight::chrome(p, Zone::Chrome)
+                        .key(key)
+                        .fill(p.button_hover)
+                        .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
+                        .apply(e)
+                } else {
+                    e
+                }
             }
             ButtonVariant::Outline => {
                 let mut e = e.border(1.0, p.line).border_layout();
                 if let Some(bg) = self.fill_override {
                     e = e.fill(bg);
                 }
-                if interactive { e.hover(p.hover) } else { e }
+                if interactive {
+                    Highlight::chrome(p, Zone::Chrome).key(key).apply(e)
+                } else {
+                    e
+                }
             }
             ButtonVariant::AccentOutline => {
                 let border = if self.disabled { p.line } else { p.acc.alpha(0.55) };
@@ -254,7 +267,11 @@ impl<'a> Button<'a> {
                 if let Some(bg) = self.fill_override {
                     e = e.fill(bg);
                 }
-                if interactive { e.hover(p.hover) } else { e }
+                if interactive {
+                    Highlight::chrome(p, Zone::Chrome).key(key).apply(e)
+                } else {
+                    e
+                }
             }
             ButtonVariant::Destructive => {
                 let border = if self.disabled { p.line } else { p.err.alpha(0.65) };
@@ -262,9 +279,24 @@ impl<'a> Button<'a> {
                 if let Some(bg) = self.fill_override {
                     e = e.fill(bg);
                 }
-                if interactive { e.hover(p.hover) } else { e }
+                if interactive {
+                    Highlight::chrome(p, Zone::Chrome).key(key).apply(e)
+                } else {
+                    e
+                }
             }
-            ButtonVariant::ArmedDestructive => e.fill(p.err),
+            ButtonVariant::ArmedDestructive => {
+                let e = e.fill(p.err);
+                if interactive {
+                    Highlight::chrome(p, Zone::Chrome)
+                        .key(key)
+                        .no_fill()
+                        .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
+                        .apply(e)
+                } else {
+                    e
+                }
+            }
         };
 
         if self.disabled {
@@ -277,10 +309,6 @@ impl<'a> Button<'a> {
             e = e.disabled(true);
         }
 
-        if interactive {
-            let ring = if self.size == ButtonSize::Bar { FocusRing::Tight } else { FocusRing::Standard };
-            e = ring.apply(e, p);
-        }
         if self.keeps_selection {
             e = e.keeps_text_selection();
         }

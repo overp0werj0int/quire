@@ -218,18 +218,18 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
                         digit_runs.push((ch, run.clone()));
                     }
                     let on_enter = run.clone();
-                    r = r
-                        .cursor(rune::Cursor::Pointer)
-                        .focusable(true)
-                        .focus_highlight(p.hover)
-                        .on_press_tx(move |s: &mut App, tx| s.pick(&*run, tx))
-                        .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
-                            if ev.key == rune::Key::Enter && ev.mods == rune::Mods::default() && tx.focus_visible() {
-                                s.pick(&*on_enter, tx);
-                                return true;
-                            }
-                            false
-                        });
+                    r = super::components::Highlight::menu(p).apply(
+                        r.cursor(rune::Cursor::Pointer)
+                            .focusable(true)
+                            .on_press_tx(move |s: &mut App, tx| s.pick(&*run, tx))
+                            .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
+                                if ev.key == rune::Key::Enter && ev.mods == rune::Mods::default() && tx.focus_visible() {
+                                    s.pick(&*on_enter, tx);
+                                    return true;
+                                }
+                                false
+                            }),
+                    );
                 } else {
                     r = r.opacity(state::DISABLED_CONTENT).disabled(true);
                 }

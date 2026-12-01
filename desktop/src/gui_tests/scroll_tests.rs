@@ -422,7 +422,7 @@ fn settings_fit_a_small_window() {
 
 /// A notes folder in `dir` holding `files`, its first file open in preview, and the
 /// watcher looking every `every`.
-fn vault(dir: &std::path::Path, files: &[(&str, &str)], every: std::time::Duration) -> Runtime<crate::app::App> {
+pub(crate) fn vault(dir: &std::path::Path, files: &[(&str, &str)], every: std::time::Duration) -> Runtime<crate::app::App> {
     use crate::bench::DT;
     let _ = std::fs::remove_dir_all(dir);
     let root = dir.join("notes");

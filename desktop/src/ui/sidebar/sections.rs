@@ -162,24 +162,29 @@ fn card_header(v: V, n: usize, folded: Option<bool>) -> El {
     let Some(folded) = folded else {
         return head;
     };
-    let (rw, rg, rc) = super::super::tokens::FocusRing::Inset.spec(p);
     let turn = if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 };
     let chevron = icon(&CHEVRON_DOWN, 10.0)
         .color(c.faint)
         .rotate(turn)
         .rotate_motion(rune::Spring::new(0.12, 0.0));
     head = head.child(chevron);
-    super::super::focus::stop(head)
-        .hover(c.hover)
-        .role("button")
-        .expanded(!folded)
-        .label("Open".to_string())
-        .focus_ring(rw, rg, rc)
-        .keeps_text_selection()
-        .control(|s: &mut App, _| {
-            s.persist.sidebar.toggle(Section::Shelf);
-            s.persist_later();
-        })
+    let mut hdr = super::super::components::Highlight::chrome(p, super::super::tokens::Zone::Panel)
+        .key("label-shelf")
+        .apply(
+            super::super::focus::stop(head)
+                .role("button")
+                .expanded(!folded)
+                .label("Open".to_string())
+                .keeps_text_selection()
+                .control(|s: &mut App, _| {
+                    s.persist.sidebar.toggle(Section::Shelf);
+                    s.persist_later();
+                }),
+        );
+    if !folded {
+        hdr = hdr.tab_index(-1);
+    }
+    hdr
 }
 
 /// The vault: its label, then its tree, or the label alone on one row above the footer when it
@@ -215,20 +220,25 @@ fn label(v: V, of: Section, name: &str, count: String, folded: Option<bool>) -> 
     let Some(folded) = folded else {
         return label_row(p, key, None, name, count);
     };
-    let (rw, rg, rc) = super::super::focus_ring(p);
     let turn = if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 };
     let chevron = icon(&CHEVRON_DOWN, 10.0).color(c.faint).rotate(turn).rotate_motion(rune::Spring::new(0.12, 0.0));
-    super::super::focus::stop(label_row(p, key, Some(chevron), name, count))
-        .hover(c.hover)
-        .role("button")
-        .expanded(!folded)
-        .label(name.to_string())
-        .focus_ring(rw, rg, rc)
-        .keeps_text_selection()
-        .control(move |s: &mut App, _| {
-            s.persist.sidebar.toggle(of);
-            s.persist_later();
-        })
+    let mut hdr = super::super::components::Highlight::chrome(p, super::super::tokens::Zone::Panel)
+        .key(key)
+        .apply(
+            super::super::focus::stop(label_row(p, key, Some(chevron), name, count))
+                .role("button")
+                .expanded(!folded)
+                .label(name.to_string())
+                .keeps_text_selection()
+                .control(move |s: &mut App, _| {
+                    s.persist.sidebar.toggle(of);
+                    s.persist_later();
+                }),
+        );
+    if !folded {
+        hdr = hdr.tab_index(-1);
+    }
+    hdr
 }
 
 /// Quiet resize lip directly under the elevated Open card: invisible at rest so the card floats

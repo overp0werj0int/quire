@@ -294,7 +294,6 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         col().grow(1.0).shrink().min_w(0.0).child(title_el)
     };
 
-    let (rw, rg, rc) = super::super::tokens::FocusRing::Inset.spec(v.p);
     let mut el = row()
         .key(t.key())
         .w_full()
@@ -326,7 +325,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
                 .inert(),
         )
     } else {
-        el.hover(c.hover)
+        el
     };
     let (key_t, press_t, menu_t) = (t.clone(), t.clone(), t.clone());
     let el = lists::item(el, v.p, on, move |s: &mut App, tx| {
@@ -361,8 +360,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         }
         s.close_drawer(tx);
         s.keys_to_note(tx);
-    })
-    .focus_ring(rw, rg, rc);
+    });
     el.on_key(move |s: &mut App, ev: &KeyEvent, tx| tab_key(s, &key_t, sections, ev, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Tab(menu_t.clone()), (at.x, at.y), tx))
         .child(close)
@@ -372,6 +370,9 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
 /// tab, should both not fit (SB-24, SB-26).
 fn fold(s: &mut App, t: &Shelved, out: bool, tx: &mut Tx) {
     s.outline_out = out.then(|| t.clone());
+    // Settle shelf/handle/vault layout immediately so tabs below the outline land at their exact
+    // bounds without lagging under the vault or drifting under a subsequent drag lift (SB-22).
+    tx.instant();
     if out {
         tx.scroll_into_view_in("shelf-scroll", "toc");
         tx.scroll_into_view_in("shelf-scroll", t.key());
@@ -452,8 +453,6 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading], has_divider: bool) -> El {
 
 /// Entry `n` of tab `t`'s outline, for heading `h`, its text `name`.
 fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, tick: El) -> El {
-    let c = Roles::panel(v.p);
-    let (rw, rg, rc) = super::super::tokens::FocusRing::Inset.spec(v.p);
     let line = h.line;
     let row_el = row()
         .key(format!("toc:{n}"))
@@ -462,7 +461,6 @@ fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, tick: El) -> El
         .px(ENTRY_PAD)
         .center_y()
         .radius(RADIUS)
-        .hover(c.hover)
         .role("listitem")
         .label(h.text.clone())
         .child(tick);
@@ -474,7 +472,6 @@ fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, tick: El) -> El
             s.keys_to_note(tx);
         }
     })
-    .focus_ring(rw, rg, rc)
     .on_key(move |_: &mut App, ev: &KeyEvent, tx| {
         if ev.key != Key::Left || ev.mods != Mods::default() {
             return false;

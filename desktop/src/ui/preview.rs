@@ -13,7 +13,6 @@ use rune::{Color, El, Family, LinkPaint, Span, TextCase, TextHighlight, TextStyl
 
 use super::V;
 use super::icons;
-use super::components::Control;
 use crate::app::App;
 use crate::blocks::{Alert, Block, Doc, Footnote, GalleryItem, Kind, Link, Run};
 use crate::md::Img;
@@ -402,12 +401,102 @@ pub fn preview(v: V) -> El {
                     // The hover_group encloses the reading column plus the left margin (`#`, `+N`)
                     // and right margin (`block-actions`), so moving the pointer from text onto a
                     // margin control never leaves the hover area.
+                    let has_headings = doc.blocks.iter().any(|b| matches!(b.kind, Kind::Heading { .. }));
+                    let is_section = matches!(bl.kind, Kind::Heading { .. }) || (!has_headings && i == 0);
+                    let mut block_el = cx.top_block(bl, tone).ml(gutter_l).w(col_geom.width);
+                    if is_section {
+                        let sec_key = format!("preview-sec:{line}");
+                        let sec_label = match &bl.kind {
+                            Kind::Heading { text: t, .. } if !t.is_empty() => t.clone(),
+                            _ => "Note".to_string(),
+                        };
+                        let fold_idx = fold.map(|(n, _, _)| n);
+                        block_el = super::components::Highlight::chrome(p, super::tokens::Zone::Page)
+                            .hover_fill(Color::TRANSPARENT)
+                            .apply(
+                                super::focus::stop(el())
+                                    .key(sec_key)
+                                    .ml(gutter_l - super::tokens::space::PX_6)
+                                    .w(col_geom.width + 2.0 * super::tokens::space::PX_6)
+                                    .px(super::tokens::space::PX_6)
+                                    .py(2.0)
+                                    .radius(super::tokens::radius::CONTROL)
+                                    .focusable(true)
+                                    .role("group")
+                                    .label(sec_label)
+                                    .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                                        if crate::focus::chord(ev) {
+                                            return false;
+                                        }
+                                        let shift = ev.mods.shift;
+                                        match &ev.key {
+                                            rune::Key::Tab => s.preview_tab_section(line, shift, tx),
+                                            rune::Key::Down if !shift => {
+                                                s.scroll_lines(true, tx);
+                                                true
+                                            }
+                                            rune::Key::Up if !shift => {
+                                                s.scroll_lines(false, tx);
+                                                true
+                                            }
+                                            rune::Key::PageDown if !shift => {
+                                                s.scroll_page(true, tx);
+                                                true
+                                            }
+                                            rune::Key::PageUp if !shift => {
+                                                s.scroll_page(false, tx);
+                                                true
+                                            }
+                                            rune::Key::Home if !shift => {
+                                                s.scroll_top(tx);
+                                                true
+                                            }
+                                            rune::Key::End if !shift => {
+                                                s.scroll_bottom(tx);
+                                                true
+                                            }
+                                            rune::Key::Text(t) if t == " " => {
+                                                s.scroll_page(!shift, tx);
+                                                true
+                                            }
+                                            rune::Key::Enter if !shift && !s.active_locked() => {
+                                                s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx);
+                                                true
+                                            }
+                                            rune::Key::Left if !shift => {
+                                                if let Some(n) = fold_idx
+                                                    && !s.page_folds().heads.get(&i).is_some_and(|&(_, folded, _)| folded)
+                                                {
+                                                    s.toggle_page_fold(n);
+                                                }
+                                                true
+                                            }
+                                            rune::Key::Right if !shift => {
+                                                if let Some(n) = fold_idx
+                                                    && s.page_folds().heads.get(&i).is_some_and(|&(_, folded, _)| folded)
+                                                {
+                                                    s.toggle_page_fold(n);
+                                                }
+                                                true
+                                            }
+                                            rune::Key::Escape => {
+                                                if !s.esc_takes_notice() {
+                                                    s.keys_to_note(tx);
+                                                }
+                                                true
+                                            }
+                                            _ => false,
+                                        }
+                                    })
+                                    .child(cx.top_block(bl, tone).w(col_geom.width)),
+                            );
+                    }
                     let band = el()
                         .ml(col_geom.gutter - gutter_l)
                         .w(gutter_l + col_geom.width + gutter_r)
                         .hover_group()
                         .hover_motion(fade(), fade())
-                        .child(cx.top_block(bl, tone).ml(gutter_l).w(col_geom.width))
+                        .child(block_el)
                         .children(cx.heading_anchor(bl, fold, gutter_l))
                         .children(fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l)))
                         .children((!v.s.active_locked()).then(|| cx.edit_mark(bl, in_margin)));
@@ -705,26 +794,29 @@ impl Cx<'_> {
             .child(text(format!("+{hidden}")).font(font).color(c.readable_dim()).inert());
         let y = ((line(size, lead) - h) / 2.0).max(0.0);
         let room = r(look.b * 4.0).max(hit);
-        let (rw, rg, rc) = super::focus_ring(self.v.p);
+        let fold_key = format!("page-fold:{n}");
         row().key("fold")
             .pin(Some(gutter_l - right - room), Some(y), None, None)
             .size(room, h)
             .justify_end()
             .center_y()
             .child(
-                super::focus::stop(mark)
-                    .key(format!("page-fold:{n}"))
-                    .role("button")
-                    .cursor(rune::Cursor::Pointer)
-                    .focus_ring(rw, rg, rc)
-                    .control(move |s: &mut App, _| s.toggle_page_fold(n)),
+                super::components::Highlight::chrome(self.v.p, super::tokens::Zone::Page)
+                    .key(fold_key.clone())
+                    .fill(mix(c.bg, c.accent, 0.18))
+                    .apply(
+                        mark.key(fold_key)
+                            .role("button")
+                            .cursor(rune::Cursor::Pointer)
+                            .on_press_tx(move |s: &mut App, _| s.toggle_page_fold(n)),
+                    ),
             )
     }
 
     /// Hover-revealed floating mini-bar for non-code blocks (code and diff blocks render their
     /// combined Edit + Copy floating mini-bar inside `code.rs`). Uses the shared uniform icon-only
     /// floating toolbar with tooltip (`hover_group()` + `group_opacity` so scrolling runs zero
-    /// extra views).
+    /// extra views). Pointer-only so Tab in Preview jumps cleanly between sections.
     fn edit_mark(&self, bl: &Block, in_margin: bool) -> El {
         if matches!(bl.kind, Kind::Code { .. } | Kind::Diff { .. }) {
             return el();
@@ -732,10 +824,8 @@ impl Cx<'_> {
         let line = bl.lines.start;
         let key = format!("block-edit:{line}");
         let tip = self.v.s.keymap.tip("Edit block", "reader.edit-block");
-        let (rw, rg, rc) = super::focus_ring(self.v.p);
-        let btn = super::focus::stop(super::components::mini_button(self.v.p, &key, &icons::PENCIL, &tip, None))
-            .focus_ring(rw, rg, rc)
-            .control(move |s: &mut App, tx| s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx));
+        let btn = super::components::mini_button(self.v.p, &key, &icons::PENCIL, &tip, None)
+            .on_press_tx(move |s: &mut App, tx| s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx));
         let bar = super::components::mini_bar(self.v.p, &format!("block-actions:{line}")).child(btn);
         let right = if in_margin { 0.0 } else { 4.0 };
         el().pin(None, Some(0.0), Some(right), None).group_opacity(0.0, 1.0).child(bar)
@@ -1100,15 +1190,13 @@ impl Cx<'_> {
         if self.doc.is_some() {
             let img_c = img.clone();
             let tip = if img.alt.is_empty() { "Click to expand".to_string() } else { format!("{} · Click to expand", img.alt) };
-            let (rw, rg, rc) = super::focus_ring(self.v.p);
-            pic = super::focus::stop(el())
+            pic = el()
                 .key(format!("page-img:{}", lines.start))
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label(tip.clone())
                 .help(tip)
-                .focus_ring(rw, rg, rc)
-                .control(move |s: &mut App, tx| s.open_image_lightbox(vec![img_c.clone()], 0, lines.clone(), tx))
+                .on_press_tx(move |s: &mut App, tx| s.open_image_lightbox(vec![img_c.clone()], 0, lines.clone(), tx))
                 .child(pic);
         }
         let mut c = col().w_full().items_center().child(pic);
@@ -1148,15 +1236,13 @@ impl Cx<'_> {
                 let imgs_c = all_imgs.clone();
                 let lines_c = lines.clone();
                 let full_tip = if tip.is_empty() { "Click to expand".to_string() } else { format!("{tip} · Click to expand") };
-                let (rw, rg, rc) = super::focus_ring(self.v.p);
-                pic = super::focus::stop(el())
+                pic = el()
                     .key(format!("page-img:{}-{i}", lines.start))
                     .cursor(rune::Cursor::Pointer)
                     .role("button")
                     .label(full_tip.clone())
                     .help(full_tip)
-                    .focus_ring(rw, rg, rc)
-                    .control(move |s: &mut App, tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
+                    .on_press_tx(move |s: &mut App, tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
                     .child(pic);
             } else if !tip.is_empty() {
                 pic = pic.help(tip.clone());

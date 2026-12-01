@@ -232,19 +232,20 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             icon(&WARNING, 12.0).color(roles.readable_err()).label("Sync conflict copy").help("Sync conflict copy")
         });
         list = list.child(
-            row()
-                .key(format!("pal-{i}"))
-                .h(ROW_H)
-                .w_full()
-                .gap(space::GAP_CONTROL)
-                .px(space::PX_8)
-                .center_y()
-                .radius(radius::CONTROL)
-                .fill(if on { p.act } else { Color::TRANSPARENT })
-                .role("option")
-                .checked(on)
-                .label(row_label)
-                .on_hover(move |s: &mut App| {
+            super::components::Highlight::controlled(p, on).apply(
+                row()
+                    .key(format!("pal-{i}"))
+                    .h(ROW_H)
+                    .w_full()
+                    .gap(space::GAP_CONTROL)
+                    .px(space::PX_8)
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .role("option")
+                    .checked(on)
+                    .label(row_label),
+            )
+            .on_hover(move |s: &mut App| {
                     if let Some(p) = s.pal_mut()
                         && p.idx != i
                     {

@@ -53,18 +53,21 @@ pub fn mini_bar(p: &Pal, key: &str) -> El {
 /// label. Uses `Zone::Chrome.icon_rest(p)` (`>= 3.2:1`) by default.
 pub fn mini_button_at(p: &Pal, key: &str, glyph: &'static Icon, help: &str, tint: Option<(Color, Color)>, k: f32) -> El {
     let (rest, hot) = tint.unwrap_or_else(|| (Zone::Page.icon_rest(p), p.ink));
-    row()
+    super::Highlight::chrome(p, Zone::Page)
         .key(key)
-        .size(MINI_BTN * k, MINI_BTN * k)
-        .center()
-        .radius(MINI_BTN_RADIUS * k)
-        .hover(p.hover)
-        .hover_group()
-        .cursor(rune::Cursor::Pointer)
-        .role("button")
-        .label(help)
-        .help(help)
-        .child(icon(glyph, MINI_ICON * k).color(rest).group_color(hot))
+        .apply(
+            row()
+                .key(key)
+                .size(MINI_BTN * k, MINI_BTN * k)
+                .center()
+                .radius(MINI_BTN_RADIUS * k)
+                .hover_group()
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .label(help)
+                .help(help)
+                .child(icon(glyph, MINI_ICON * k).color(rest).group_color(hot)),
+        )
 }
 
 /// Uniform `24 × 24` icon-only button for a floating mini-bar, with tooltip.

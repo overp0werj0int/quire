@@ -97,25 +97,22 @@ pub(in crate::ui) fn copied(cx: &Cx, at: usize) -> bool {
 /// Floating top-right action bar for a code or diff block: Edit (when unlocked) and Copy,
 /// using the shared uniform icon-only mini-bar with tooltips (BLK-51).
 fn action_bar(cx: &Cx, bar_key: &str, copy_key: &str, code: String, at: usize) -> El {
-    use crate::ui::components::{Control, mini_bar, mini_button};
+    use crate::ui::components::{mini_bar, mini_button};
     let p = cx.v.p;
     let c = &cx.look.c;
-    let (rw, rg, rc) = crate::ui::focus_ring(p);
     let is_copied = copied(cx, at);
     let (glyph, tip, tint) = if is_copied {
         (&icons::CHECK, "Copied", Some((c.readable_green(), c.readable_green())))
     } else {
         (&icons::COPY, "Copy code", None)
     };
-    let copy_btn = crate::ui::focus::stop(mini_button(p, copy_key, glyph, tip, tint))
-        .focus_ring(rw, rg, rc)
-        .control(move |s: &mut crate::app::App, tx| s.copy_code(&code, at, tx));
+    let copy_btn = mini_button(p, copy_key, glyph, tip, tint)
+        .on_press_tx(move |s: &mut crate::app::App, tx| s.copy_code(&code, at, tx));
     let mut bar = mini_bar(p, bar_key);
     if !cx.v.s.active_locked() {
         let edit_tip = cx.v.s.keymap.tip("Edit block", "reader.edit-block");
-        let edit_btn = crate::ui::focus::stop(mini_button(p, &format!("block-edit:{at}"), &icons::PENCIL, &edit_tip, None))
-            .focus_ring(rw, rg, rc)
-            .control(move |s: &mut crate::app::App, tx| s.open_sheet_at(Some(at), crate::sheet::Scope::Block, tx));
+        let edit_btn = mini_button(p, &format!("block-edit:{at}"), &icons::PENCIL, &edit_tip, None)
+            .on_press_tx(move |s: &mut crate::app::App, tx| s.open_sheet_at(Some(at), crate::sheet::Scope::Block, tx));
         bar = bar.child(edit_btn);
     }
     bar.child(copy_btn).group_opacity(if is_copied { 1.0 } else { 0.0 }, 1.0)

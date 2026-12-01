@@ -436,31 +436,25 @@ fn batch_search_tag_focus_tabbable_edit_and_zen_map_chrome() {
     });
     assert!(q_after_esc.is_empty(), "Esc clears search after tag click: got {q_after_esc:?}");
 
-    // 3. Preview section & code edit buttons are keyboard-tabbable and reveal on focus.
+    // 3. Preview tabs cleanly to section headings (`preview-sec:6`) without stopping on hidden block edit buttons.
     rt.update(|s, tx| s.keys_to_note(tx));
     for _ in 0..4 {
         rt.frame(DT);
     }
-    let mut hit_block_edit = false;
-    let mut hit_code_edit = false;
+    let mut hit_section = false;
     for _ in 0..24 {
         rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
         rt.frame(DT);
         rt.frame(DT);
         let els = rt.elements();
         if let Some(f) = els.iter().find(|e| e.focused) {
-            if f.key.as_deref() == Some("block-edit:6") {
-                hit_block_edit = true;
-                assert!(f.opacity > 0.99, "focused section edit button must be visible: {}", f.opacity);
-            }
-            if f.key.as_deref() == Some("block-edit:10") {
-                hit_code_edit = true;
-                assert!(f.opacity > 0.99, "focused code edit button must be visible: {}", f.opacity);
+            if f.key.as_deref() == Some("preview-sec:6") {
+                hit_section = true;
+                break;
             }
         }
     }
-    assert!(hit_block_edit, "Tab must reach regular section block-edit button");
-    assert!(hit_code_edit, "Tab must reach code block-edit button");
+    assert!(hit_section, "Tab must reach Preview section stop preview-sec:6");
 
     // 4. Map mode: no toast-band halo around Saved toast, no map-edit-hint while inline editing.
     rt.update(|s, tx| {

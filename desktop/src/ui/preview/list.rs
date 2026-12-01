@@ -90,13 +90,12 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
                     .checked(done)
                     .label(lbl);
                 if cx.selectable {
-                    hit = crate::ui::tokens::FocusRing::Tight.apply(
+                    hit = crate::ui::components::Highlight::chrome(cx.v.p, crate::ui::tokens::Zone::Page).apply(
                         crate::ui::focus::stop(hit)
                             .cursor(rune::Cursor::Pointer)
                             .keeps_text_selection()
                             .preserve_focus_on_press(true)
                             .control(move |s: &mut App, _| s.toggle_task(line_no, !done)),
-                        cx.v.p,
                     );
                 }
                 hit.child(b).pin(Some(mx + mw - bx - pad_x), Some(r(xc - bx / 2.0 - t * 0.04) - pad_y), None, None)

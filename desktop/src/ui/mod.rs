@@ -190,7 +190,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.caption_color(p.ink2);
     let (w, gap, c) = focus_ring(p);
     cx.focus_ring(w, gap, c);
-    cx.focus_glass();
     // Tooltips share the floating pill surface (`components::tooltip_look`), in the panel family,
     // wide enough that a long note name shows whole in two or three lines (C7).
     cx.help_look(components::tooltip_look(p));
@@ -217,11 +216,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             let bar = if focus { el().key("titlebar-room").h(titlebar::BAR_H) } else { titlebar::titlebar(v) };
             let main = col().key("main").grow(1.0).min_w(0.0).h_full().motion(slide).child(bar).child(editor::body(v));
             let frame = row().key("frame").w_full().h_full().children(side).child(main);
-            let root = root.child(frame);
             if focus {
-                root.child(titlebar::titlebar(v).pin(Some(0.0), Some(0.0), Some(0.0), None)).children(editor::progress(v))
+                root.child(frame)
+                    .child(titlebar::titlebar(v).pin(Some(0.0), Some(0.0), Some(0.0), None))
+                    .children(editor::progress(v))
             } else {
-                root.child(titlebar::corner(v))
+                // Mount the pinned corner (`toggle-left`, `paint_order(37)`) before `frame` so
+                // Tab visits the 3 header controls in visual left-to-right order: `toggle-left`,
+                // `vault-switcher`, `new-note`.
+                root.child(titlebar::corner(v)).child(frame)
             }
         }
     };

@@ -363,7 +363,239 @@ impl App {
         if !self.board.header_expanded.remove(&rel) {
             self.board.header_expanded.insert(rel);
         }
-        self.keys_to_note(tx);
+        if tx.focused() != Some("board-title-fold") {
+            self.keys_to_note(tx);
+        }
+    }
+
+    /// Sets the active board's H1 header preamble fold state explicitly (for Left/Right arrows on
+    /// `board-title-fold` without losing keyboard focus).
+    pub fn board_set_header_expanded(&mut self, expanded: bool) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        if expanded {
+            self.board.header_expanded.insert(rel);
+        } else {
+            self.board.header_expanded.remove(&rel);
+        }
+    }
+
+    /// Called when Tab enters the unfolded Kanban columns stop (`board-columns`): ensures an
+    /// unfolded column or card is selected and scrolled into view.
+    pub fn board_focus_unfolded(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        let folded = self.board_folded_cols();
+        let expanded = self.board_expanded();
+        let filters = self.board_filters();
+        let cur_in_open = self.board_selected_index(&t).is_some_and(|i| {
+            if let Some(ci) = model.find_column(i) {
+                !folded.contains(&model.columns[ci].key_id(&t))
+            } else {
+                model.find_card_column(i).is_some_and(|ci| !folded.contains(&model.columns[ci].key_id(&t)))
+            }
+        });
+        if cur_in_open {
+            if let Some(i) = self.board_selected_index(&t) {
+                self.board_scroll_to_item(i, &t, tx);
+            }
+            return;
+        }
+        for col in &model.columns {
+            if folded.contains(&col.key_id(&t)) {
+                continue;
+            }
+            let target = col
+                .visible_cards_filtered(&t, &expanded, None, filters)
+                .first()
+                .map_or(col.heading, |&(n, _)| n);
+            self.board_select_and_show(target, &t, tx);
+            return;
+        }
+    }
+
+    /// Called when Tab enters the folded Kanban columns dock stop (`board-folded`): selects a
+    /// folded column tile so the highlight moves cleanly onto the bottom dock.
+    pub fn board_focus_folded(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        let folded = self.board_folded_cols();
+        let cur_in_folded = self.board_selected_index(&t).is_some_and(|i| {
+            model.find_column(i).is_some_and(|ci| folded.contains(&model.columns[ci].key_id(&t)))
+        });
+        if cur_in_folded {
+            if let Some(i) = self.board_selected_index(&t) {
+                self.board_scroll_to_item(i, &t, tx);
+            }
+            return;
+        }
+        if let Some(col) = model.columns.iter().find(|c| folded.contains(&c.key_id(&t))) {
+            self.board_select_and_show(col.heading, &t, tx);
+        }
+    }
+
+    /// Vertical arrow movement strictly inside unfolded Kanban columns (never spilling into the
+    /// folded dock, which is its own Tab stop).
+    pub fn board_move_sel_v_open(&mut self, dir: isize, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let model = board::build(&t);
+        let expanded = self.board_expanded();
+        let folded = self.board_folded_cols();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(&t, &model);
+        let lanes = self.board_swimlanes().then(|| model.swimlanes(&t, filters, &tag_order)).filter(|l| !l.is_empty());
+        let col_vis = |ci: usize| -> Vec<(usize, usize)> {
+            match &lanes {
+                Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+                None => model.columns[ci].visible_cards_filtered(&t, &expanded, None, filters),
+            }
+        };
+        let Some(cur) = self.board_selected_index(&t) else { return };
+        if let Some(ci) = model.find_column(cur) {
+            if folded.contains(&model.columns[ci].key_id(&t)) {
+                return;
+            }
+            if dir > 0
+                && let Some(&(first, _)) = col_vis(ci).first()
+            {
+                self.board_select_and_show(first, &t, tx);
+            }
+            return;
+        }
+        let Some(ci) = model.find_card_column(cur) else { return };
+        let vis = col_vis(ci);
+        let Some(pos) = vis.iter().position(|&(n, _)| n == cur) else { return };
+        if dir < 0 {
+            if pos > 0 {
+                self.board_select_and_show(vis[pos - 1].0, &t, tx);
+            } else {
+                self.board_select_and_show(model.columns[ci].heading, &t, tx);
+            }
+        } else if pos + 1 < vis.len() {
+            self.board_select_and_show(vis[pos + 1].0, &t, tx);
+        }
+    }
+
+    /// Key handler while the unfolded Kanban columns Tab stop (`board-columns`) has focus:
+    /// Tab / Shift+Tab passes through to move between major components; arrows navigate strictly
+    /// within unfolded columns and cards; other Board shortcuts act on the selected item.
+    pub fn board_columns_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
+            return false;
+        }
+        if self.layer().is_some() || !self.board_editable() {
+            return false;
+        }
+        if ev.mods == rune::Mods::default() {
+            match ev.key {
+                rune::Key::Up => {
+                    self.board_move_sel_v_open(-1, tx);
+                    return true;
+                }
+                rune::Key::Down => {
+                    self.board_move_sel_v_open(1, tx);
+                    return true;
+                }
+                rune::Key::Left => {
+                    self.board_move_sel_h(-1, tx);
+                    return true;
+                }
+                rune::Key::Right => {
+                    self.board_move_sel_h(1, tx);
+                    return true;
+                }
+                rune::Key::Escape => {
+                    if !self.esc_takes_notice() {
+                        self.keys_to_note(tx);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if crate::focus::chord(ev) {
+            return false;
+        }
+        // Dispatch Board context shortcuts (Enter, Space, f, n, x, e, j/k/h/l, Home/End, etc.).
+        if let Some(run) = self
+            .keymap
+            .lookup(crate::keymap::Ctx::Board, ev)
+            .into_iter()
+            .find_map(|a| crate::keys::handler(a.id))
+        {
+            run(self, tx);
+            return true;
+        }
+        false
+    }
+
+    /// Key handler while the folded Kanban columns dock Tab stop (`board-folded`) has focus:
+    /// Left/Right move across folded column tiles, Enter/Space/Up unfolds the selected column,
+    /// and Tab / Shift+Tab leaves cleanly.
+    pub fn board_folded_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
+            return false;
+        }
+        if self.layer().is_some() || !self.board_editable() {
+            return false;
+        }
+        if ev.mods == rune::Mods::default() {
+            match &ev.key {
+                rune::Key::Left => {
+                    self.board_move_sel_h(-1, tx);
+                    return true;
+                }
+                rune::Key::Right => {
+                    self.board_move_sel_h(1, tx);
+                    return true;
+                }
+                rune::Key::Text(t) if t == "h" => {
+                    self.board_move_sel_h(-1, tx);
+                    return true;
+                }
+                rune::Key::Text(t) if t == "l" => {
+                    self.board_move_sel_h(1, tx);
+                    return true;
+                }
+                rune::Key::Enter | rune::Key::Up => {
+                    if let Some(id) = self.board_selected()
+                        && self.board_is_col_folded(id)
+                    {
+                        self.board_toggle_fold_column(id, tx);
+                        tx.focus("board-columns", true);
+                    }
+                    return true;
+                }
+                rune::Key::Text(t) if t == " " => {
+                    if let Some(id) = self.board_selected()
+                        && self.board_is_col_folded(id)
+                    {
+                        self.board_toggle_fold_column(id, tx);
+                        tx.focus("board-columns", true);
+                    }
+                    return true;
+                }
+                rune::Key::Escape => {
+                    if !self.esc_takes_notice() {
+                        self.keys_to_note(tx);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Combined ephemeral visibility filters for the active board.

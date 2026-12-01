@@ -111,7 +111,19 @@ fn bar(v: V) -> El {
         title = title.child(super::editor::crumb(v));
     }
 
-    let right = actions(v, row().key("right-zone").h(BAR_H).pl(6.0).pr(8.0).gap(4.0).center_y());
+    let right = actions(
+        v,
+        row()
+            .key("right-zone")
+            .h(BAR_H)
+            .pl(6.0)
+            .pr(8.0)
+            .gap(4.0)
+            .center_y()
+            .role("toolbar")
+            .label("View controls")
+            .focus_group(),
+    );
     let slide = super::tokens::motion::drawer_spring();
 
     // A press on the bar's buttons, or a drag of the window by it, leaves the keyboard where

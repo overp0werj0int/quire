@@ -2,13 +2,13 @@
 
 use rune::{Color, El, Key, KeyEvent, Mods, TextStyle, Tx, row, text};
 
-use super::{Control, label};
+use super::{Control, Highlight, OutlineConfig, label};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::V;
 use crate::ui::styles::{self, literal, sans};
-use crate::ui::tokens::{Elevation, radius, size, space};
+use crate::ui::tokens::{Elevation, Zone, radius, size, space};
 
 /// Callback invoked when a segmented control or pill item is activated.
 pub type SegAction = Box<dyn Fn(&mut App, &mut Tx)>;
@@ -37,21 +37,24 @@ pub fn segmented(p: &Pal, key: &str, segs: Vec<Seg>, h: f32, pad_x: f32, style: 
     for (i, sg) in segs.into_iter().enumerate() {
         let on = sg.on;
         let run = sg.run;
+        let seg_key = format!("{key}-{i}");
         let mut b = row()
-            .key(format!("{key}-{i}"))
+            .key(seg_key.clone())
             .h(h)
             .px(pad_x)
             .center()
             .shrink()
             .radius(radius::CONTROL)
             .fill(if on { p.bg } else { Color::TRANSPARENT })
-            .no_focus_ring()
-            .focus_fill(if on { p.bg } else { p.hover })
             .label(sg.label.clone())
             .child(label(sg.label, style, if on { p.ink } else { p.mute }).truncate());
         if on {
             b = Elevation::Segment.apply(b, p, 1.0);
         }
+        let hl = Highlight::chrome(p, Zone::Chrome)
+            .key(seg_key)
+            .fill(if on { p.bg } else { p.hover });
+        b = hl.apply(b);
         r = r.child(b.choice(on, move |s, tx| run(s, tx)));
     }
     r
@@ -103,24 +106,27 @@ pub fn pill_group(p: &Pal, key: &str, aria_label: &str, items: Vec<PillItem>) ->
         let on_enter = it.on_enter;
         let lbl = text(it.label).font(sans(styles::scale::SMALL, if on { styles::weight::MEDIUM } else { styles::weight::REGULAR }));
         let lbl = if on { lbl.color(p.ink) } else { lbl.color(muted).group_color(p.ink) };
-        let pill = row()
+        let pill = Highlight::chrome(p, Zone::Chrome)
             .key(it.key)
-            .h(size::CONTROL_BAR)
-            .px(space::PX_8)
-            .center()
-            .radius(radius::CONTROL)
-            .fill(if on { p.act } else { Color::TRANSPARENT })
-            .hover(if on { p.act } else { p.hover })
-            .hover_group()
-            .border(1.0, if on { p.line } else { Color::TRANSPARENT })
-            .border_layout()
-            .no_focus_ring()
-            .focus_border(p.ink)
-            .label(it.aria_label)
-            .role("radio")
-            .checked(on)
-            .focusable(true)
-            .focus_selected(on)
+            .fill(if on { p.act } else { p.hover })
+            .outline(OutlineConfig::flush(p.ink, 1.0))
+            .apply(
+                row()
+                    .key(it.key)
+                    .h(size::CONTROL_BAR)
+                    .px(space::PX_8)
+                    .center()
+                    .radius(radius::CONTROL)
+                    .fill(if on { p.act } else { Color::TRANSPARENT })
+                    .hover_group()
+                    .border(1.0, if on { p.line } else { Color::TRANSPARENT })
+                    .border_layout()
+                    .label(it.aria_label)
+                    .role("radio")
+                    .checked(on)
+                    .focusable(true)
+                    .focus_selected(on),
+            )
             .on_press_tx(move |s: &mut App, tx| {
                 s.touch_activity();
                 run(s, tx);

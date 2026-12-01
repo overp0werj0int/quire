@@ -627,15 +627,46 @@ mod tests {
         assert!(welcome.contains("input_frame("), "welcome.rs must use components::input_frame");
     }
 
-    /// Guardrail: menus, Settings, Command Palette, and Keyboard Help use regular flat highlight
-    /// (`p.hover` / `p.act` / `p.soft` + `p.acc` border), never `SelectionGlass`.
+    /// Guardrail: menus, Settings, Command Palette, and Keyboard Help use flat unified
+    /// `Highlight` (never `.glass(...)` or `SelectionGlass`).
     #[test]
     fn no_selection_glass_in_menus_settings_palette_or_help() {
         let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
         for rel in ["settings.rs", "settings_sync.rs", "palette.rs", "reader.rs", "menu.rs"] {
             let src = std::fs::read_to_string(ui_dir.join(rel)).unwrap();
-            assert!(!src.contains("SelectionGlass"), "{rel} must use regular flat highlight, not SelectionGlass");
+            assert!(!src.contains("SelectionGlass"), "{rel} must use unified Highlight, not retired SelectionGlass");
+            assert!(!src.contains(".glass("), "{rel} must use flat Highlight, not glass");
         }
+    }
+
+    /// Guardrail: all UI chrome highlighting goes through `components::Highlight` (no raw
+    /// `.focus_ring(` or `.focus_highlight(` calls outside `tokens.rs` and `components/highlight.rs`).
+    #[test]
+    fn chrome_highlights_use_unified_highlight_codepath() {
+        let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut files = Vec::new();
+        walk_rs(&ui_dir, &mut files);
+        let mut hits = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&ui_dir).unwrap().to_string_lossy().replace('\\', "/");
+            if matches!(rel.as_str(), "tokens.rs" | "components/highlight.rs" | "mod.rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("").trim();
+                for raw in [".focus_ring(", ".focus_highlight(", ".focus_fill(", ".focus_border("] {
+                    if code.contains(raw) {
+                        hits.push(format!("{rel}:{}: raw `{raw}` bypasses components::Highlight: {code}", i + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "all UI highlights must flow through components::Highlight:\n{}",
+            hits.join("\n")
+        );
     }
 
     /// Guardrail (`design/system/DESIGN.md`, Motion -> Directional continuity):

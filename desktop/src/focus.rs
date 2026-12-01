@@ -71,6 +71,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("map-pill:", Pane::Note),
     ("map-fold:", Pane::Note),
     ("page-fold:", Pane::Note),
+    ("preview-sec:", Pane::Note),
     ("block-edit:", Pane::Note),
     ("copy-code:", Pane::Note),
     ("copy-diff:", Pane::Note),
@@ -79,7 +80,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("bl-", Pane::Outline),
 ];
 
-/// Exact keys of focusable titlebar, Find bar, and empty-state buttons that follow the Note
+/// Exact keys of focusable titlebar, Find bar, Board, and empty-state buttons that follow the Note
 /// pane's stop rule (never prefix-matching text fields like `find-input` or dialog controls
 /// like `help-close`, `KBDA11Y`).
 const NOTE_BUTTONS: &[&str] = &[
@@ -100,6 +101,12 @@ const NOTE_BUTTONS: &[&str] = &[
     "mode-preview",
     "mode-map",
     "mode-board",
+    "board-filter-done",
+    "board-swimlanes",
+    "board-tags-btn",
+    "board-title-fold",
+    "board-columns",
+    "board-folded",
     "map-fit",
     "map-layout",
     "map-props",
@@ -137,6 +144,33 @@ pub const FIELDS: &[&str] = &["search", "find-input", "replace-input", "rename",
 /// Whether the element keyed `key` is one of the page's text fields.
 pub fn field(key: &str) -> bool {
     FIELDS.contains(&key)
+}
+
+/// Whether `key` is any text input across the page, editor, or modals (so pointer hover on
+/// another chrome control never steals the typing caret).
+pub fn is_text_input(key: &str) -> bool {
+    field(key)
+        || matches!(
+            key,
+            "editor"
+                | "sheet-edit"
+                | "sheet-editor"
+                | "map-field"
+                | "zoom-edit"
+                | "pal-input"
+                | "help-search"
+                | "keys-search"
+                | "pass"
+                | "lock-pass"
+                | "lock-confirm"
+                | "unlock-pass"
+                | "welcome-folder"
+                | "sync-key"
+        )
+        || key.starts_with("cfg-")
+        || key.starts_with("sync-")
+        || key.ends_with("-input")
+        || key.ends_with("-pass")
 }
 
 /// An action that works on the note's text at its caret: the edits the writer shares with the

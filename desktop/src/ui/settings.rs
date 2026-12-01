@@ -20,32 +20,34 @@ pub(super) fn settings(v: V) -> Card {
     let mut tabs = col().key("set-tabs").gap(space::PX_2).role("tablist").focus_group();
     for (id, lbl) in SECS {
         let on = s.set_sec == id;
-        let mut tab = row().key(format!("nav-{lbl}"));
+        let tab_key = format!("nav-{lbl}");
+        let mut tab = row().key(tab_key.clone());
         // The open section's tab takes the focus, so no text field shows a caret unasked.
         if on {
             tab = tab.autofocus();
         }
         tabs = tabs.child(
-            tab
-                .h(size::MENU_ROW)
-                .px(space::PX_8)
-                .center_y()
-                .radius(radius::CONTROL)
-                .fill(if on { p.act } else { Color::TRANSPARENT })
-                .hover(if on { p.act } else { p.hover })
-                .no_focus_ring()
-                .focus_fill(if on { p.act } else { p.hover })
-                .hover_group()
-                .role("tab")
-                .control(move |s: &mut App, _: &mut Tx| s.set_settings_sec(id))
-                .focus_selected(on)
-                .child(
-                    label(
-                        lbl,
-                        if on { styles::control_medium() } else { styles::control() },
-                        if on { p.ink } else { p.ink2 },
-                    )
-                    .group_color(p.ink),
+            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
+                .key(tab_key)
+                .fill(if on { p.act } else { p.hover })
+                .apply(
+                    tab.h(size::MENU_ROW)
+                        .px(space::PX_8)
+                        .center_y()
+                        .radius(radius::CONTROL)
+                        .fill(if on { p.act } else { Color::TRANSPARENT })
+                        .hover_group()
+                        .role("tab")
+                        .control(move |s: &mut App, _: &mut Tx| s.set_settings_sec(id))
+                        .focus_selected(on)
+                        .child(
+                            label(
+                                lbl,
+                                if on { styles::control_medium() } else { styles::control() },
+                                if on { p.ink } else { p.ink2 },
+                            )
+                            .group_color(p.ink),
+                        ),
                 ),
         );
     }
@@ -582,24 +584,29 @@ fn keys(v: V) -> El {
                 left = left.child(super::components::error_line(p, msg));
             }
             let right = if is_editing {
-                let (rw, rg, rc) = super::focus_ring(p);
+                let rec_key = format!("key-rec-{id}");
                 row()
                     .gap(6.0)
                     .center_y()
                     .child(
-                        row()
-                            .key(format!("key-rec-{id}"))
-                            .h(26.0)
-                            .px(10.0)
-                            .center_y()
-                            .radius(6.0)
-                            .fill(p.soft)
-                            .border(1.0, p.acc)
-                            .focusable(true)
-                            .focus_ring(rw, rg, rc)
-                            .role("button")
-                            .label(format!("Recording shortcut for {}", a.name))
-                            .child(label("Press shortcut…", styles::control_medium(), p.acc)),
+                        super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
+                            .key(rec_key.clone())
+                            .no_fill()
+                            .outline(super::components::OutlineConfig::flush(p.acc, 1.5))
+                            .apply(
+                                row()
+                                    .key(rec_key)
+                                    .h(26.0)
+                                    .px(10.0)
+                                    .center_y()
+                                    .radius(6.0)
+                                    .fill(p.soft)
+                                    .border(1.0, p.acc)
+                                    .focusable(true)
+                                    .role("button")
+                                    .label(format!("Recording shortcut for {}", a.name))
+                                    .child(label("Press shortcut…", styles::control_medium(), p.acc)),
+                            ),
                     )
                     .child(Button::outline(p, format!("key-clear-{id}"), "Clear").sm().on_press(move |s: &mut App, _: &mut Tx| s.clear_key_binding(id)))
                     .child(Button::outline(p, format!("key-cancel-{id}"), "Cancel").sm().on_press(|s: &mut App, _: &mut Tx| s.cancel_key_edit()))
@@ -616,18 +623,20 @@ fn keys(v: V) -> El {
                 let trigger = if mouse_only {
                     chips
                 } else {
-                    chips
-                        .key(format!("key-edit-{id}"))
-                        .px(space::PX_6)
-                        .py(3.0)
-                        .radius(radius::CONTROL)
-                        .hover(p.hover)
-                        .no_focus_ring()
-                        .focus_fill(p.hover)
-                        .role("button")
-                        .label(format!("Change shortcut for {}", a.name))
-                        .help("Click to rebind")
-                        .control(move |s: &mut App, tx: &mut Tx| s.start_key_edit(id, tx))
+                    let edit_key = format!("key-edit-{id}");
+                    super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
+                        .key(edit_key.clone())
+                        .apply(
+                            chips
+                                .key(edit_key)
+                                .px(space::PX_6)
+                                .py(3.0)
+                                .radius(radius::CONTROL)
+                                .role("button")
+                                .label(format!("Change shortcut for {}", a.name))
+                                .help("Click to rebind")
+                                .control(move |s: &mut App, tx: &mut Tx| s.start_key_edit(id, tx)),
+                        )
                 };
                 let mut r = row().gap(6.0).center_y().child(trigger);
                 if custom {

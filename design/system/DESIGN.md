@@ -131,9 +131,12 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   `icon_button.rs` (`Mini`, `Bar`, `Panel`, `Toolbar` with `ToggleKind`), `input.rs` (`Dialog` 32 /
   r=8, `Panel` 28 / r=6, password, literal, secret and area helpers), `choice.rs` (`choice_card`,
   `choice_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
-  `pill_group` 24 / r=6 inside hairline track), `selection_glass.rs` (`SelectionGlass`, `GlassBackdrop`,
-  `GLASS_R` — single sliding glass selection outline + zoom shared exclusively by spatial views:
-  Map, Board, and Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
+  `pill_group` 24 / r=6 inside hairline track), `highlight.rs` (`Highlight`, `OutlineConfig`,
+  `LineType`, `GlassConfig`, `GlassBackdrop`, `GLASS_R` — the single unified highlight codepath
+  shared across all UI chrome and spatial views: flat highlight moving seamlessly with keyboard
+  focus and pointer hover across chrome/menus/settings/palette/lists/toolbars, plus optional
+  configurable colored outline [color, width, distance, solid/dashed/dotted, transparency] and
+  optional opt-in glass for Map, Board, and Map Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
   (`count_pill`, `tag_badge`, `status_dot`, `progress_dot`, `subtask_progress`, `error_line`), `mini_bar.rs`, `mini_card.rs`
   (`MiniCard` — modal mini-cards with whole-header & whole-footer hover zones, top-right hover-revealed
   icon-only `mini_bar`, and `×` always rightmost), `dialog.rs`
@@ -153,7 +156,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   text (`"N cards"`) directly over the column background with no nested card/pill highlight. Folded
   columns live in a dedicated bottom dock row below `board-scroll` so open columns (in both normal
   and swimlane modes) cap and scroll cleanly above them without overlap, support keyboard arrow
-  navigation and `SelectionGlass` lift, toggle fold symmetrically via `Space`, and open the whole
+  navigation and unified `Highlight::spatial` selection outline, toggle fold symmetrically via `Space`, and open the whole
   column's Markdown in the shared `MiniCard` for Preview/Edit.
 - **Top bar 3-section layout**: the 40 pt window title bar (`titlebar.rs`) organizes right-side
   controls into three hairline-separated sections: `[mode-specific tools] | [mode switches] |
@@ -236,22 +239,31 @@ and format chords through `keymap::label_of`:
 - **Search**: Keyboard Help and Settings → Shortcuts search match both the displayed symbol chord
   and canonical English key names (`ctrl`, `shift`, `enter`, `esc`, `delete`, `space`, `page`).
 
-## Menus, Settings, Palette, and Keyboard Help
+## Unified Highlighting (Chrome & Spatial)
 
-Interactive lists and menus (context menus `ui/menu.rs`, Command Palette `ui/palette.rs`,
-Keyboard Help `ui/reader.rs`, and Settings `ui/settings.rs` / `ui/settings_sync.rs`) share one
-flat-highlight interaction and sizing model:
+Every interactive control, list, menu, modal, and spatial canvas in Quire routes through one
+configurable highlight codepath in `desktop/src/ui/components/highlight.rs` (`Highlight`, enforced
+by `chrome_highlights_use_unified_highlight_codepath` and
+`no_selection_glass_in_menus_settings_palette_or_help` in `ui/tokens.rs`):
 
-- **Regular highlight only (no glass)**: menus, Command Palette, Keyboard Help, and Settings NEVER
-  use `SelectionGlass` or glass focus rings (enforced by
-  `no_selection_glass_in_menus_settings_palette_or_help` in `ui/tokens.rs`). `SelectionGlass` is
-  reserved exclusively for spatial canvas/grid views (Map, Board, and Map Layout Picker).
-  - Hover / pointer highlight: `p.hover`.
-  - Selected / active row highlight: `p.act`.
-  - Keyboard focus on tabs, pills, and cards: flat fill (`p.hover` / `p.act`) or flat border
-    (`p.ink` via `no_focus_ring().focus_border(p.ink)`), never a glass focus card.
+- **UI chrome (`Highlight::chrome`, `Highlight::menu`, `Highlight::controlled`, `Highlight::input`)**:
+  a single flat highlight moves seamlessly between keyboard focus and pointer hover across context
+  menus, Command Palette (`Ctrl+K`), Keyboard Help, Settings, buttons, icon buttons, choice
+  cards/pills, switches, segmented controls, sidebar lists, outline lists, titlebar breadcrumb, and
+  toolbars. Global glass focus rings (`Cx::focus_glass`) are disabled; pointer hover hands off
+  active chrome/modal keyboard focus without stealing focus from text inputs or idle note reading.
+  - Hover / pointer highlight: zone-matched flat fill (`Zone::hover(p)` / `p.hover`).
+  - Selected / active row highlight: `p.act` (or `c.selected` in panels).
   - Selected choice cards in Settings (themes, fonts, sync providers): `p.soft` fill with `1.5 pt`
     `p.acc` border (`p.hover` on unselected hover).
+- **Spatial views (`Highlight::spatial`)**: Map, Kanban Board, and Map Layout Picker share the exact
+  same `Highlight` builder with optional colored outline (`OutlineConfig`: color, width, distance in
+  px, `LineType::{Solid, Dashed, Dotted}`, alpha/transparency) and optional opt-in `GlassConfig`
+  (`GlassBackdrop::{OpaqueBase, RimOnly}`).
+- **Uniform bar icon buttons**: topbar actions, sidebar header `+` (`new-note`), and sidebar footer
+  buttons (`foot-tags`, `foot-trash`, `foot-settings`) all use `IconButton` with
+  `IconButtonSize::Bar` (`24 × 24`, `14 pt` icon, `radius::CONTROL`); `foot-trash` renders a plain
+  icon with no inline count badge (its tooltip reports `"Trash (N)"` when non-empty).
 - **Shared sizing, spacing, and typography**:
   - **Row geometry**: `radius::CONTROL` (`6 pt`) corner radius and `space::GAP_CONTROL` (`8 pt`)
     inner icon-to-label gap across every list and menu.
@@ -285,9 +297,14 @@ flat-highlight interaction and sizing model:
 - Layers. Menus, drawers and the layout picker are light: Esc or a click outside closes them
   and focus goes back where it was. The palette, Settings, lock, trash, help, edit sheet and
   lightbox are heavy: they sit on the scrim and keep Tab inside.
-- Focus. `tokens::FocusRing` defines four named rings (`Standard`, `Tight`, `Input`, `Inset`).
-  Every dialog names its initial focus target. A list is one Tab stop; arrows move inside it;
-  F6 moves between panes.
+- Focus & composite Tab-through. Every dialog names its initial focus target. Large composite
+  regions are single Tab stops with arrow navigation inside: Sidebar header (`toggle-left` →
+  `vault-switcher` → `new-note`), Open tabs list, Vault tree, Search input (arrows navigate
+  results), Sidebar footer toolbar, Topbar breadcrumb (`crumb`), Topbar right-side controls
+  (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll), Kanban header
+  (`board-title-fold`), Kanban unfolded columns (`board-columns`), Kanban folded dock
+  (`board-folded`), and Outline `Contents` / `Linked from` lists. Map and Source preserve their
+  special `Tab`/`Enter` behaviors; `F6` moves between panes.
 - Esc closes the nearest thing: a notice, then find, then an inline field, then the layer. In
   the palette and help search, Esc clears a non-empty query before closing the layer.
 - Keys use the symbolic Phosphor-icon keycap format (`⌃ ⇧ K`, `⌥ ↑`, `⎋`; see `## Keycaps`) inside

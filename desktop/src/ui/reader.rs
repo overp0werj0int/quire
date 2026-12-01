@@ -4,10 +4,10 @@
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
-use super::components::{Button, Control, MiniCard, SCROLL_FADE, bar_edge, faded, input_focus_ring_when, key_hint, mini_button, popup_frame, status_dot};
+use super::components::{Button, Control, Highlight, MiniCard, SCROLL_FADE, bar_edge, faded, input_focus_ring_when, key_hint, mini_button, popup_frame, status_dot};
 use super::layer::Card;
 use super::styles::{self, caption, keys, sans};
-use super::tokens::{FocusRing, radius, size, space};
+use super::tokens::{Zone, radius, size, space};
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CHEVRON_UP, CLOSE, GEAR, SEARCH};
 use crate::app::App;
 use crate::keymap::{self, Ctx};
@@ -149,25 +149,26 @@ pub fn find_bar(v: V) -> El {
     let opt_toggle = |key: &'static str, lbl: &'static str, help: &'static str, on: bool, run: fn(&mut App, &mut Tx)| {
         let fill = if on { v.p.act } else { Color::TRANSPARENT };
         let ink = if on { Roles::readable_on(v.p.acc, c.bg, 4.5) } else { quiet.faint };
-        FocusRing::Tight.apply(
-            super::focus::stop(row())
-                .key(key)
-                .size(size::CONTROL_BAR, size::CONTROL_BAR)
-                .center()
-                .radius(radius::INNER)
-                .fill(fill)
-                .hover(if on { v.p.act } else { v.p.hover })
-                .border(1.0, if on { v.p.acc.alpha(0.5) } else { Color::TRANSPARENT })
-                .border_layout()
-                .role("switch")
-                .checked(on)
-                .label(help)
-                .help(help)
-                .keeps_text_selection()
-                .control(run)
-                .child(text(lbl).font(sans(styles::scale::SMALL, if on { styles::weight::SEMIBOLD } else { styles::weight::MEDIUM })).color(ink)),
-            v.p,
-        )
+        Highlight::chrome(v.p, Zone::Chrome)
+            .key(key)
+            .fill(if on { v.p.act } else { v.p.hover })
+            .apply(
+                super::focus::stop(row())
+                    .key(key)
+                    .size(size::CONTROL_BAR, size::CONTROL_BAR)
+                    .center()
+                    .radius(radius::INNER)
+                    .fill(fill)
+                    .border(1.0, if on { v.p.acc.alpha(0.5) } else { Color::TRANSPARENT })
+                    .border_layout()
+                    .role("switch")
+                    .checked(on)
+                    .label(help)
+                    .help(help)
+                    .keeps_text_selection()
+                    .control(run)
+                    .child(text(lbl).font(sans(styles::scale::SMALL, if on { styles::weight::SEMIBOLD } else { styles::weight::MEDIUM })).color(ink)),
+            )
     };
     top_row = top_row
         .child(icon(&SEARCH, 14.0).color(quiet.faint))
@@ -332,15 +333,12 @@ pub(super) fn help_sheet(v: V) -> Card {
             mode_item(crate::app::Mode::Board, "help-mode-board", "Board"),
         ],
     );
-    let (rw, rg, rc) = super::focus_ring(v.p);
     let customize_btn = mini_button(v.p, "help-customize", &GEAR, "Customize shortcuts", None)
-        .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx: &mut Tx| {
             s.open_settings(tx);
             s.set_sec = crate::app::Sec::Keys;
         });
     let close_btn = mini_button(v.p, "help-close", &CLOSE, &km.tip("Close help", "help.close"), None)
-        .focus_ring(rw, rg, rc)
         .control(|s: &mut App, tx: &mut Tx| s.close_layer(tx));
     let header = if narrow_header {
         col()

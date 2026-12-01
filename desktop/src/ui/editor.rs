@@ -823,7 +823,6 @@ pub(super) fn crumb(v: V) -> El {
         let mark = if reloaded { 6.0 + super::reader::reloaded_w() } else { 0.0 };
         crumb_fit(&dir, &name, (w - pad - mark - copy_w - lock_w - note_pill_w).max(0.0), style)
     });
-    let (rw, rg, rc) = super::focus_ring(p);
     let copy_btn = super::components::IconButton::new(p, "copy-path", &super::icons::COPY, "Copy full path")
         .size(super::components::IconButtonSize::Bar)
         .aria_label("Copy file path")
@@ -832,7 +831,17 @@ pub(super) fn crumb(v: V) -> El {
         .keeps_text_selection()
         .no_window_drag()
         .on_press(super::titlebar::act(|s, tx| s.copy_path(tx)));
-    let mut r = row().key("crumb").h(24.0).grow(1.0).min_w(0.0).gap(6.0).center_y().child(copy_btn);
+    let mut r = row()
+        .key("crumb")
+        .h(24.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(6.0)
+        .center_y()
+        .role("toolbar")
+        .label("File path")
+        .focus_group()
+        .child(copy_btn);
     if !dir.is_empty() {
         let folder = match &fit {
             Some((folder, _)) => text(folder.clone()).font(style).color(quiet.faint).truncate_head().shrink().min_w(0.0),
@@ -846,27 +855,29 @@ pub(super) fn crumb(v: V) -> El {
             folder
         } else {
             let (dir_c, act_c) = (dir.clone(), active.clone());
-            super::focus::stop(row())
+            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
                 .key("crumb-folder")
-                .h(24.0)
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .px(5.0)
-                .mx(-5.0)
-                .radius(super::tokens::radius::CONTROL)
-                .hover(p.hover)
-                .no_window_drag()
-                .role("button")
-                .label(format!("Reveal folder {dir} in sidebar"))
-                .help("Reveal folder in sidebar")
-                .focus_ring(rw, rg, rc)
-                .keeps_text_selection()
-                .control(move |s: &mut App, tx| {
-                    s.close_layers(tx);
-                    s.reveal_folder_in_sidebar(&dir_c, &act_c, tx);
-                })
-                .child(folder)
+                .apply(
+                    super::focus::stop(row())
+                        .key("crumb-folder")
+                        .h(24.0)
+                        .center_y()
+                        .shrink()
+                        .min_w(0.0)
+                        .px(5.0)
+                        .mx(-5.0)
+                        .radius(super::tokens::radius::CONTROL)
+                        .no_window_drag()
+                        .role("button")
+                        .label(format!("Reveal folder {dir} in sidebar"))
+                        .help("Reveal folder in sidebar")
+                        .keeps_text_selection()
+                        .control(move |s: &mut App, tx| {
+                            s.close_layers(tx);
+                            s.reveal_folder_in_sidebar(&dir_c, &act_c, tx);
+                        })
+                        .child(folder),
+                )
         };
         r = r.child(folder_el).child(label("/", style, quiet.faint));
     }
@@ -887,26 +898,28 @@ pub(super) fn crumb(v: V) -> El {
                 .child(label(".md", style, quiet.faint).ml(if cut { CUT_GAP } else { 0.0 })),
         ),
         None => r.child(
-            super::focus::stop(row())
+            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
                 .key("crumb-file")
-                .h(24.0)
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .px(5.0)
-                .mx(-5.0)
-                .radius(super::tokens::radius::CONTROL)
-                .hover(p.hover)
-                .no_window_drag()
-                .role("button")
-                .label("Rename note")
-                .help("Rename note")
-                .cursor(rune::Cursor::Text)
-                .focus_ring(rw, rg, rc)
-                .keeps_text_selection()
-                .control(super::titlebar::act(|s, tx| s.start_rename(tx)))
-                .child(name_el)
-                .child(label(".md", style, quiet.faint).ml(if cut { CUT_GAP } else { 0.0 })),
+                .apply(
+                    super::focus::stop(row())
+                        .key("crumb-file")
+                        .h(24.0)
+                        .center_y()
+                        .shrink()
+                        .min_w(0.0)
+                        .px(5.0)
+                        .mx(-5.0)
+                        .radius(super::tokens::radius::CONTROL)
+                        .no_window_drag()
+                        .role("button")
+                        .label("Rename note")
+                        .help("Rename note")
+                        .cursor(rune::Cursor::Text)
+                        .keeps_text_selection()
+                        .control(super::titlebar::act(|s, tx| s.start_rename(tx)))
+                        .child(name_el)
+                        .child(label(".md", style, quiet.faint).ml(if cut { CUT_GAP } else { 0.0 })),
+                ),
         ),
         Some(edit) => {
             // The field grows with the name, up to the title's room less ".md", and the name
@@ -966,24 +979,26 @@ pub(super) fn crumb(v: V) -> El {
     };
     if note_mode {
         r = r.child(
-            super::focus::stop(row())
+            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
                 .key("note-mode-pill")
-                .h(super::tokens::size::CONTROL_BAR)
-                .px(super::tokens::space::PX_8)
-                .center_y()
-                .radius(super::tokens::radius::PILL)
-                .fill(p.soft)
-                .border(1.0, p.line)
-                .border_layout()
-                .hover(p.hover)
-                .no_window_drag()
-                .role("button")
-                .label("Single file · Open containing folder")
-                .help("Open containing folder")
-                .focus_ring(rw, rg, rc)
-                .keeps_text_selection()
-                .control(super::titlebar::act(|s, tx| s.open_note_folder(tx)))
-                .child(label("Single file", sans(scale::SMALL, weight::MEDIUM), quiet.dim)),
+                .apply(
+                    super::focus::stop(row())
+                        .key("note-mode-pill")
+                        .h(super::tokens::size::CONTROL_BAR)
+                        .px(super::tokens::space::PX_8)
+                        .center_y()
+                        .radius(super::tokens::radius::PILL)
+                        .fill(p.soft)
+                        .border(1.0, p.line)
+                        .border_layout()
+                        .no_window_drag()
+                        .role("button")
+                        .label("Single file · Open containing folder")
+                        .help("Open containing folder")
+                        .keeps_text_selection()
+                        .control(super::titlebar::act(|s, tx| s.open_note_folder(tx)))
+                        .child(label("Single file", sans(scale::SMALL, weight::MEDIUM), quiet.dim)),
+                ),
         );
     }
     if locked {
@@ -1289,20 +1304,21 @@ fn ac_popover(v: V) -> Option<El> {
         );
     for (i, item) in items.iter().enumerate() {
         let on = i == active_idx;
-        let mut r = row()
-            .key(format!("ac-item:{i}"))
-            .w_full()
-            .h(ROW_H)
-            .px(8.0)
-            .gap(8.0)
-            .center_y()
-            .justify_between()
-            .radius(super::tokens::radius::CONTROL)
-            .fill(if on { p.act } else { Color::TRANSPARENT })
-            .hover(if on { p.act } else { p.hover })
-            .cursor(rune::Cursor::Pointer)
-            .role("option")
-            .label(item.label.clone())
+        let mut r = super::components::Highlight::controlled(p, on)
+            .apply(
+                row()
+                    .key(format!("ac-item:{i}"))
+                    .w_full()
+                    .h(ROW_H)
+                    .px(8.0)
+                    .gap(8.0)
+                    .center_y()
+                    .justify_between()
+                    .radius(super::tokens::radius::CONTROL)
+                    .cursor(rune::Cursor::Pointer)
+                    .role("option")
+                    .label(item.label.clone()),
+            )
             .on_hover(move |s: &mut App| {
                 s.wstate.ac_idx = i;
             })
@@ -1412,7 +1428,6 @@ pub fn group(n: usize) -> String {
 
 fn no_tab(v: V) -> El {
     let p = v.p;
-    let (rw, rg, rc) = super::focus_ring(p);
     let hints: &[(&str, &str)] = if v.s.note_mode() {
         &[("Open a note", "app.quick-switcher"), ("All commands", "app.command-palette")]
     } else {
@@ -1421,19 +1436,25 @@ fn no_tab(v: V) -> El {
     let mut c = col().key("hints").w(260.0).gap(12.0);
     for (i, &(l, id)) in hints.iter().enumerate() {
         let Some(run) = crate::keys::handler(id) else { continue };
+        let hk = format!("hint-{i}");
         c = c.child(
-            super::focus::stop(row())
-                .key(format!("hint-{i}"))
-                .gap(24.0)
-                .radius(6.0)
-                .justify_between()
-                .hover_group()
-                .role("button")
-                .label(l)
-                .focus_ring(rw, rg, rc)
-                .control(move |s: &mut App, tx| run(s, tx))
-                .child(label(l, styles::body(), p.ink2).group_color(p.acc))
-                .child(label(v.s.keymap.label(id), keys(scale::MONO_SM), p.mute)),
+            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
+                .key(hk.clone())
+                .apply(
+                    super::focus::stop(row())
+                        .key(hk)
+                        .gap(24.0)
+                        .px(6.0)
+                        .py(4.0)
+                        .radius(6.0)
+                        .justify_between()
+                        .hover_group()
+                        .role("button")
+                        .label(l)
+                        .control(move |s: &mut App, tx| run(s, tx))
+                        .child(label(l, styles::body(), p.ink2).group_color(p.acc))
+                        .child(label(v.s.keymap.label(id), keys(scale::MONO_SM), p.mute)),
+                ),
         );
     }
     c

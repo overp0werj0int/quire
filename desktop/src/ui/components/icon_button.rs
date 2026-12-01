@@ -5,7 +5,7 @@
 
 use rune::{Color, El, Icon, Tx, icon, row, text};
 
-use super::Control;
+use super::{Control, Highlight};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
@@ -55,12 +55,10 @@ impl IconButtonSize {
 pub enum ToggleKind {
     /// Plain push button (`role="button"`).
     Button,
-    /// Chrome toggle (`role="switch"`): hover fill + hairline + ink when active.
+    /// Chrome/panel toggle (`role="switch"`): hover fill + hairline + ink when active.
     Switch(bool),
     /// Mode choice (`role="radio"`): hover fill + hairline + ink when selected.
     Radio(bool),
-    /// Panel footer toggle (`role="switch"`): panel `selected` fill + panel `text` when active.
-    PanelSwitch(bool),
     /// Panel push button with open-layer highlight (`role="button"`): panel `selected` fill when active.
     PanelActive(bool),
     /// Formatting toolbar toggle (`role="switch"`): active wash + accent hairline + accent icon.
@@ -142,13 +140,15 @@ impl<'a> IconButton<'a> {
         self
     }
 
-    /// Renders a bordered surface button (such as the sidebar `+` New note button).
+    /// Renders a bordered surface button.
+    #[allow(dead_code)]
     pub fn outlined(mut self) -> Self {
         self.outlined = true;
         self
     }
 
     /// Optional numeric count shown beside the icon (11 pt panel font, `SZ-09`).
+    #[allow(dead_code)]
     pub fn count(mut self, count: Option<usize>) -> Self {
         self.count = count.filter(|&n| n > 0);
         self
@@ -196,8 +196,9 @@ impl<'a> IconButton<'a> {
             (self.zone.icon_rest(p), hot)
         });
 
+        let key = self.key;
         let base = if self.focus_stop && interactive { focus::stop(row()) } else { row() };
-        let mut e = base.key(self.key).center().radius(rad).label(a11y).help(self.help);
+        let mut e = base.key(key.clone()).center().radius(rad).label(a11y).help(self.help);
 
         if self.count.is_some() {
             e = e.min_w(target).h(target).px(space::PX_6).gap(space::GAP_TIGHT);
@@ -218,67 +219,49 @@ impl<'a> IconButton<'a> {
         }
 
         let edge = if matches!(self.zone, Zone::Panel) { c.hairline } else { p.line };
-        let (icon_el, count_ink) = match self.toggle {
+        let sel_bg = self.zone.selected(p);
+        let (icon_el, count_ink, hl_fill) = match self.toggle {
             ToggleKind::Button => {
                 e = e.role("button");
                 if self.outlined {
-                    e = e
-                        .fill(hover_bg)
-                        .hover(self.zone.selected(p))
-                        .border(1.0, edge)
-                        .border_layout();
-                    (icon(self.glyph, glyph_sz).color(hot_ink), c.faint)
+                    e = e.fill(hover_bg).border(1.0, edge).border_layout();
+                    (icon(self.glyph, glyph_sz).color(hot_ink), c.faint, sel_bg)
                 } else {
-                    e = e.hover(hover_bg).hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint)
+                    e = e.hover_group();
+                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
                 }
             }
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
                 if on {
                     e = e.fill(hover_bg).border(1.0, edge);
-                    (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink)
+                    (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink, sel_bg)
                 } else {
-                    e = e.hover(hover_bg).hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint)
+                    e = e.hover_group();
+                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
                 }
             }
             ToggleKind::Radio(on) => {
                 e = e.role("radio").checked(on);
                 if on {
                     e = e.fill(hover_bg).border(1.0, p.line);
-                    (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink)
+                    (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink, sel_bg)
                 } else {
-                    e = e.hover(hover_bg).hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint)
+                    e = e.hover_group();
+                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
                 }
-            }
-            ToggleKind::PanelSwitch(on) => {
-                e = e
-                    .role("switch")
-                    .checked(on)
-                    .fill(if on { c.selected } else { Color::TRANSPARENT })
-                    .hover(c.hover)
-                    .hover_group();
-                let ic = if on {
-                    icon(self.glyph, glyph_sz).color(c.text)
-                } else {
-                    icon(self.glyph, glyph_sz).color(rest_ink).group_color(c.text)
-                };
-                (ic, if on { c.text } else { c.faint })
             }
             ToggleKind::PanelActive(on) => {
                 e = e
                     .role("button")
                     .fill(if on { c.selected } else { Color::TRANSPARENT })
-                    .hover(c.hover)
                     .hover_group();
                 let ic = if on {
                     icon(self.glyph, glyph_sz).color(c.text)
                 } else {
                     icon(self.glyph, glyph_sz).color(rest_ink).group_color(c.text)
                 };
-                (ic, if on { c.text } else { c.faint })
+                (ic, if on { c.text } else { c.faint }, if on { c.selected } else { c.hover })
             }
             ToggleKind::AccentSwitch(on) => {
                 e = e.role("switch").checked(on);
@@ -286,15 +269,16 @@ impl<'a> IconButton<'a> {
                     e = e
                         .fill(p.act)
                         .border(1.0, p.acc.alpha(if p.dark { 0.45 } else { 0.35 }));
-                    (icon(self.glyph, glyph_sz).color(p.acc), p.acc)
+                    (icon(self.glyph, glyph_sz).color(p.acc), p.acc, p.act)
                 } else {
-                    e = e.hover(hover_bg).hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint)
+                    e = e.hover_group();
+                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
                 }
             }
         };
 
-        e = self.ring.apply(e, p);
+        let _ = self.ring;
+        e = Highlight::chrome(p, self.zone).key(key).fill(hl_fill).apply(e);
         if self.keeps_selection {
             e = e.keeps_text_selection();
         }

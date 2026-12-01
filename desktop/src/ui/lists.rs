@@ -38,12 +38,21 @@ pub(super) fn list(el: El, role: &'static str) -> El {
 }
 
 /// A row of a `list`. Tab lands on it when it is `current`; a click, Enter or Space runs `run`.
+/// Uses the unified [`super::components::Highlight`] codepath for keyboard and pointer hover.
 pub(super) fn item(el: El, p: &Pal, current: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-    let (w, gap, c) = super::focus_ring(p);
-    super::focus::stop(el).focusable(true).focus_selected(current).focus_ring(w, gap, c).keeps_text_selection().on_press_tx(move |s: &mut App, tx| {
-        s.touch_activity();
-        run(s, tx);
-    })
+    let c = crate::roles::Roles::panel(p);
+    let hl = super::components::Highlight::chrome(p, super::tokens::Zone::Panel)
+        .fill(if current { c.selected } else { c.hover });
+    hl.apply(
+        super::focus::stop(el)
+            .focusable(true)
+            .focus_selected(current)
+            .keeps_text_selection()
+            .on_press_tx(move |s: &mut App, tx| {
+                s.touch_activity();
+                run(s, tx);
+            }),
+    )
 }
 
 /// An `item` that shows a note: after `run`, the keyboard goes to the note, so the reader's
