@@ -711,6 +711,17 @@ mod tests {
         let els = rt.elements();
         let find = |k: &str| els.iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).unwrap_or_else(|| panic!("missing {k}")).rect;
 
+        // 0. Elevated Open card sits directly beneath the 40 pt header, and Search floats directly
+        // above the footer below the Vault section.
+        let r_head = find("side-head");
+        let r_shelf = find("shelf");
+        let r_vault = find("vault");
+        let r_search = find("side-top");
+        let r_foot = find("side-foot");
+        assert!((r_shelf[1] - (r_head[1] + r_head[3] + 4.0)).abs() < 0.5, "Open card sits 4 pt under header: {r_shelf:?} vs {r_head:?}");
+        assert!(r_search[1] >= r_vault[1] + r_vault[3] - 0.5, "Search sits below Vault: {r_search:?} vs {r_vault:?}");
+        assert!((r_search[1] + r_search[3] - r_foot[1]).abs() < 0.5, "Search floats directly above footer: {r_search:?} vs {r_foot:?}");
+
         // 1. Active root note with 2 headings is two-line (38 pt); inactive unique root note is
         // single-line (34 pt); inactive subfolder note keeps its folder caption (38 pt).
         let r_alpha = find("tab:Alpha.md");

@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quire — Bottom-Anchored Search Canvas</title>
+<style>
+  @font-face {
+    font-family: "Inter Variable";
+    src: url("../../assets/fonts/InterVariable.ttf") format("truetype");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: "JetBrains Mono";
+    src: url("../../assets/fonts/JetBrainsMono-VF.ttf") format("truetype");
+    font-weight: 100 800;
+    font-style: normal;
+    font-display: block;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: "Inter Variable", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv01" 1, "ss03" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: #111110;
+    color: #e9e3d8;
+  }
+
+  body { padding: 24px 28px 32px; }
+
+  .board-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #282623;
+  }
+  .board-head h1 { font-size: 17px; font-weight: 590; letter-spacing: -0.015em; color: #f4f0e8; }
+  .board-head .sub { font-size: 12px; color: #9c968b; }
+
+  .row-label {
+    font-size: 11px;
+    font-weight: 590;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8f897e;
+    margin: 18px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .row-label::after { content: ""; flex: 1; height: 1px; background: #24221f; }
+  .row-label:first-of-type { margin-top: 0; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 304px);
+    gap: 18px;
+  }
+
+  .card-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 2px;
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 590;
+    color: #f0ece4;
+  }
+  .card-title .pill {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    background: rgba(181,151,232,0.16);
+    color: #d4c3f5;
+    border: 1px solid rgba(181,151,232,0.28);
+  }
+  .card-specs {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+    color: #8c867c;
+    letter-spacing: -0.01em;
+  }
+
+  /* Window mockup */
+  .win {
+    width: 304px;
+    height: 620px;
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    border: 1px solid rgba(255,255,255,0.09);
+    box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+    user-select: none;
+  }
+
+  .win.dark {
+    --side: #141311;
+    --page: #1c1a17;
+    --hair: rgba(255,255,255,0.08);
+    --hair-soft: rgba(255,255,255,0.055);
+    --guide: rgba(255,255,255,0.12);
+    --text: #ece7de;
+    --dim: #b4aea3;
+    --faint: #847e74;
+    --acc: #b597e8;
+    --acc-text: #c2a8ee;
+    --hover: rgba(255,255,255,0.055);
+    --sel: rgba(255,255,255,0.095);
+    --input-bg: #100f0d;
+    --input-line: rgba(255,255,255,0.10);
+    --focus-ring: rgba(236,231,222,0.34);
+    --card-bg: var(--side);
+    --card-border: rgba(255,255,255,0.11);
+    --card-top-rim: inset 0 1px 0 rgba(255,255,255,0.05);
+    --card-shadow: 0 4px 12px rgba(0,0,0,0.42), 0 1px 2px rgba(0,0,0,0.32);
+    --card-div: rgba(255,255,255,0.08);
+    --card-row-div: rgba(255,255,255,0.045);
+    --card-active-bg: rgba(255,255,255,0.085);
+    --err: #e06c65;
+  }
+
+  .win.light {
+    --side: #efebe3;
+    --page: #f8f5ef;
+    --hair: rgba(42,39,35,0.12);
+    --hair-soft: rgba(42,39,35,0.075);
+    --guide: rgba(42,39,35,0.17);
+    --text: #22201c;
+    --dim: #4c4841;
+    --faint: #6c665d;
+    --acc: #7a4fba;
+    --acc-text: #6a42a8;
+    --hover: rgba(42,39,35,0.06);
+    --sel: rgba(42,39,35,0.10);
+    --input-bg: #e7e2d8;
+    --input-line: rgba(42,39,35,0.13);
+    --focus-ring: rgba(34,32,28,0.32);
+    --card-bg: var(--side);
+    --card-border: rgba(42,39,35,0.14);
+    --card-top-rim: inset 0 1px 0 rgba(255,255,255,0.55);
+    --card-shadow: 0 3px 10px rgba(42,39,35,0.09), 0 1px 2px rgba(42,39,35,0.06);
+    --card-div: rgba(42,39,35,0.10);
+    --card-row-div: rgba(42,39,35,0.06);
+    --card-active-bg: rgba(42,39,35,0.085);
+    --err: #b83a34;
+    border-color: rgba(42,39,35,0.16);
+  }
+
+  .sidebar {
+    width: 252px;
+    height: 100%;
+    background: var(--side);
+    border-right: 1px solid var(--hair);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .page-peek {
+    flex: 1;
+    background: var(--page);
+    padding: 13px 12px;
+    overflow: hidden;
+  }
+  .peek-title { font-size: 12px; font-weight: 510; color: var(--dim); white-space: nowrap; margin-bottom: 22px; }
+  .peek-h1 { font-size: 16px; font-weight: 600; color: var(--text); white-space: nowrap; margin-bottom: 10px; }
+  .peek-h1 span { color: var(--acc); font-weight: 500; }
+  .peek-p { font-size: 11px; line-height: 1.55; color: var(--faint); white-space: nowrap; }
+
+  /* 40px Header */
+  .s-head {
+    height: 40px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--faint);
+    flex-shrink: 0;
+  }
+  .icon-btn.outlined {
+    border: 1px solid var(--input-line);
+    background: var(--hover);
+    color: var(--dim);
+  }
+  .switcher {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 510;
+    color: var(--text);
+  }
+  .switcher span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Elevated Open Card (sits right under 40px header!) */
+  .open-zone {
+    padding: 4px 8px 10px;
+    flex-shrink: 0;
+  }
+  .open-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-top-rim), var(--card-shadow);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .oc-head {
+    height: 34px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--card-div);
+  }
+  .oc-head-left {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+  }
+  .oc-title { font-size: 12.5px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+  .oc-count { font-size: 11.5px; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .oc-chev { color: var(--faint); display: inline-flex; }
+
+  .oc-row {
+    position: relative;
+    height: 34px;
+    padding: 0 6px 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-bottom: 1px solid var(--card-row-div);
+  }
+  .oc-row.two { height: 38px; }
+  .oc-row:last-child { border-bottom: none; }
+  .oc-row.active { background: var(--card-active-bg); }
+  .oc-row.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+  .oc-row-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .oc-name {
+    font-size: 12.5px;
+    line-height: 14px;
+    color: var(--dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oc-row.active .oc-name { color: var(--text); font-weight: 590; }
+  .oc-cap {
+    font-size: 10.5px;
+    line-height: 12px;
+    color: var(--faint);
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oc-close {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dim);
+    flex-shrink: 0;
+  }
+
+  /* Inline outline inside card */
+  .oc-outline {
+    padding: 4px 8px 5px 16px;
+    border-bottom: 1px solid var(--card-row-div);
+  }
+  .oc-toc {
+    border-left: 1px solid var(--guide);
+    padding-left: 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .oc-toc-row {
+    position: relative;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oc-toc-row.cur { color: var(--acc-text); font-weight: 560; }
+  .oc-toc-row.cur::before {
+    content: "";
+    position: absolute;
+    left: -8.5px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+
+  /* Vault / Files section */
+  .files-zone {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-top: 2px;
+    overflow: hidden;
+  }
+  .files-fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 22px;
+    background: linear-gradient(to bottom, transparent, var(--side));
+    pointer-events: none;
+  }
+  .sec-head {
+    height: 26px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .sec-title-uc {
+    font-size: 10px;
+    font-weight: 590;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .sec-cnt {
+    font-size: 10.5px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+  }
+  .tree-list {
+    padding: 2px 8px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    overflow: hidden;
+  }
+  .tr {
+    position: relative;
+    height: 27px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+  .tr.dir { font-weight: 510; color: var(--text); }
+  .tr.act { font-weight: 590; color: var(--text); }
+  .tr.act::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+  .tr .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr .cnt { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .tr .ic { color: var(--faint); display: inline-flex; flex-shrink: 0; }
+  .tr.open-dir .ic { color: var(--dim); }
+  .tr.d1 { padding-left: 24px; }
+  .tr.d2 { padding-left: 40px; }
+  .tr.d1::after, .tr.d2::after {
+    content: "";
+    position: absolute;
+    left: 14px;
+    top: 0;
+    bottom: -1px;
+    width: 1px;
+    background: var(--guide);
+  }
+  .tr.d2 .g2 {
+    position: absolute;
+    left: 30px;
+    top: 0;
+    bottom: -1px;
+    width: 1px;
+    background: var(--guide);
+  }
+
+  /* Search results panel (above bottom search bar) */
+  .results-zone {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 4px 8px 8px;
+    overflow: hidden;
+  }
+  .res-sec {
+    height: 24px;
+    padding: 4px 8px 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .res-row {
+    height: 38px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .res-row.sel { background: var(--sel); }
+  .res-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .res-title { font-size: 12.5px; line-height: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res-sub { font-size: 10.5px; line-height: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hl { color: var(--acc-text); font-weight: 560; }
+  .tag-row {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .tag-row .cnt { margin-left: auto; font-size: 10.5px; color: var(--faint); }
+
+  /* Bottom Search bar variants (directly above footer) */
+  .s-search-bottom {
+    padding: 4px 8px 8px;
+    flex-shrink: 0;
+  }
+  .s-search-bottom.docked {
+    padding: 8px;
+    border-top: 1px solid var(--hair);
+  }
+  .s-search {
+    height: 28px;
+    border-radius: 7px;
+    background: var(--input-bg);
+    border: 1px solid var(--input-line);
+    padding: 0 6px 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--faint);
+    font-size: 12px;
+  }
+  .s-search.focused {
+    border-color: var(--focus-ring);
+    box-shadow: inset 0 0 0 0.5px var(--focus-ring);
+    color: var(--text);
+  }
+  .s-search .ph { flex: 1; }
+  .s-search .val { flex: 1; color: var(--text); }
+  .s-search .caret {
+    display: inline-block;
+    width: 1.5px;
+    height: 13px;
+    background: var(--acc);
+    vertical-align: -2px;
+    margin-left: 1px;
+  }
+  .kbd {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 9.5px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--input-line);
+    color: var(--faint);
+    background: var(--hover);
+    line-height: 1;
+  }
+
+  /* Footer */
+  .s-foot {
+    height: 41px;
+    padding: 0 8px;
+    border-top: 1px solid var(--hair);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .s-foot.unified {
+    height: 44px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .s-foot.unified .s-search {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 5px 0 8px;
+    gap: 5px;
+  }
+  .s-foot.unified .s-search .ph,
+  .s-foot.unified .s-search .val {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .foot-trash {
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--faint);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+  <div class="board-head">
+    <h1>Bottom-Anchored “Search notes” — Above Footer vs. Unified Footer</h1>
+    <span class="sub">Open card sits cleanly under the 40 pt header · Compare above-footer search (A/B) vs. unified footer with Search + Trash + Settings, no Tags icon (C/D)</span>
+  </div>
+
+  <div class="row-label">Dark · Ink Theme (#141311)</div>
+  <div class="grid" id="row-dark"></div>
+
+  <div class="row-label">Light · Paper Theme (#efebe3)</div>
+  <div class="grid" id="row-light"></div>
+
+<script>
+const IC = {
+  sidebar: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>',
+  search: '<svg width="13" height="13" viewBox="0 0 256 256" fill="currentColor"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg>',
+  chevDown: '<svg width="10" height="10" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg>',
+  chevRight: '<svg width="9" height="9" viewBox="0 0 256 256" fill="currentColor"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>',
+  close: '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>',
+  folder: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"/></svg>',
+  folderOpen: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M245,110.64A16,16,0,0,0,232,104H216V88a16,16,0,0,0-16-16H130.67L102.94,51.2a16.14,16.14,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V208h0a8,8,0,0,0,8,8H211.1a8,8,0,0,0,7.59-5.47l28.49-85.47A16.05,16.05,0,0,0,245,110.64ZM93.34,64,123.2,86.4A8,8,0,0,0,128,88h72v16H69.77a16,16,0,0,0-15.18,10.94L40,158.7V64Zm112,136H43.1l26.67-80H232Z"/></svg>',
+  tag: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M243.31,136,144,36.69A15.86,15.86,0,0,0,132.69,32H40a8,8,0,0,0-8,8v92.69A15.86,15.86,0,0,0,36.69,144L136,243.31a16,16,0,0,0,22.63,0l84.68-84.68a16,16,0,0,0,0-22.63ZM147.31,232,48,132.69V48h84.69L232,147.31ZM96,84A12,12,0,1,1,84,72,12,12,0,0,1,96,84Z"/></svg>',
+  trash: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>',
+  gear: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Z"/></svg>',
+  warn: '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z"/></svg>',
+  lock: '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z"/></svg>',
+};
+
+function renderOpenCard(showOutline) {
+  return `
+    <div class="open-zone">
+      <div class="open-card">
+        <div class="oc-head">
+          <div class="oc-head-left">
+            <span class="oc-title">Open</span>
+            <span class="oc-count">4 open</span>
+          </div>
+          <span class="oc-chev">${IC.chevDown}</span>
+        </div>
+        <div class="oc-row two active">
+          <div class="oc-row-main">
+            <div class="oc-name">Field Guide</div>
+            <div class="oc-cap">5 sections ${showOutline ? IC.chevDown : IC.chevRight}</div>
+          </div>
+          <span class="oc-close">${IC.close}</span>
+        </div>
+        ${showOutline ? `
+        <div class="oc-outline">
+          <div class="oc-toc">
+            <div class="oc-toc-row cur">Overview</div>
+            <div class="oc-toc-row">Navigation &amp; Structure</div>
+            <div class="oc-toc-row">Keyboard Ergonomics</div>
+            <div class="oc-toc-row">Typography &amp; Spacing</div>
+            <div class="oc-toc-row">Long Section Title That Shoul…</div>
+          </div>
+        </div>` : ""}
+        <div class="oc-row">
+          <div class="oc-row-main"><div class="oc-name">Design System Notes</div></div>
+        </div>
+        <div class="oc-row">
+          <div class="oc-row-main"><div class="oc-name">Weekly Roadmap &amp; Planning S…</div></div>
+        </div>
+        <div class="oc-row two">
+          <div class="oc-row-main">
+            <div class="oc-name">Architecture</div>
+            <div class="oc-cap">Projects/Quire</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderVault() {
+  return `
+    <div class="files-zone">
+      <div class="sec-head">
+        <span style="color:var(--faint);display:inline-flex">${IC.chevDown}</span>
+        <span class="sec-title-uc">fixture-vault</span>
+        <span class="sec-cnt">12</span>
+      </div>
+      <div class="tree-list">
+        <div class="tr dir"><span class="ic">${IC.folder}</span><span class="lbl">Journal</span><span class="cnt">2</span></div>
+        <div class="tr dir open-dir"><span class="ic">${IC.folderOpen}</span><span class="lbl">Projects</span><span class="cnt">3</span></div>
+        <div class="tr dir d1"><span class="ic">${IC.folder}</span><span class="lbl">Empty Subfolder</span></div>
+        <div class="tr dir open-dir d1"><span class="ic">${IC.folderOpen}</span><span class="lbl">Quire</span><span class="cnt">3</span></div>
+        <div class="tr dir d2"><span class="g2"></span><span class="ic">${IC.folder}</span><span class="lbl">Deep</span><span class="cnt">1</span></div>
+        <div class="tr d2"><span class="g2"></span><span class="lbl">Architecture</span></div>
+        <div class="tr d2"><span class="g2"></span><span class="lbl">Design System Notes</span></div>
+        <div class="tr dir"><span class="ic">${IC.folder}</span><span class="lbl">Reading</span><span class="cnt">2</span></div>
+        <div class="tr"><span class="lbl">Design System Notes</span></div>
+        <div class="tr act"><span class="lbl">Field Guide</span></div>
+        <div class="tr"><span class="lbl">Field Guide (conflict macbo…</span><span style="color:var(--err);display:inline-flex">${IC.warn}</span></div>
+        <div class="tr"><span class="lbl">Private Vault Key</span><span style="color:var(--faint);display:inline-flex">${IC.lock}</span></div>
+      </div>
+      <div class="files-fade"></div>
+    </div>
+  `;
+}
+
+function renderSearchResults() {
+  return `
+    <div class="results-zone">
+      <div class="res-sec"><span class="sec-title-uc">Titles</span><span class="sec-cnt">2</span></div>
+      <div class="res-row sel">
+        <div class="res-main">
+          <div class="res-title"><span class="hl">Design</span> System Notes</div>
+          <div class="res-sub">fixture-vault · open</div>
+        </div>
+        <span class="kbd">Enter</span>
+      </div>
+      <div class="res-row">
+        <div class="res-main">
+          <div class="res-title"><span class="hl">Design</span> System Notes</div>
+          <div class="res-sub">Projects/Quire</div>
+        </div>
+      </div>
+
+      <div class="res-sec" style="margin-top:8px"><span class="sec-title-uc">Text</span><span class="sec-cnt">2</span></div>
+      <div class="res-row">
+        <div class="res-main">
+          <div class="res-title">Field Guide</div>
+          <div class="res-sub">Notes use #<span class="hl">design</span> and #architecture</div>
+        </div>
+      </div>
+      <div class="res-row">
+        <div class="res-main">
+          <div class="res-title">Architecture</div>
+          <div class="res-sub">Visual <span class="hl">design</span> tokens live in ui/</div>
+        </div>
+      </div>
+
+      <div class="res-sec" style="margin-top:8px"><span class="sec-title-uc">Tags</span><span class="sec-cnt">1</span></div>
+      <div class="tag-row">
+        <span style="color:var(--faint);display:inline-flex">${IC.tag}</span>
+        <span>#<span class="hl">design</span></span>
+        <span class="cnt">3 notes</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderPanel({ theme, title, badge, specs, mode }) {
+  const isDocked = mode === "docked";
+  const isUnified = mode === "unified" || mode === "unified-search";
+  const isSearch = mode === "unified-search";
+
+  const middle = isSearch
+    ? renderSearchResults()
+    : renderOpenCard(false) + renderVault();
+
+  const bottomChrome = isUnified
+    ? `
+      <div class="s-foot unified">
+        ${isSearch ? `
+          <div class="s-search focused">
+            ${IC.search}
+            <span class="val">design<span class="caret"></span></span>
+            <span style="display:inline-flex;color:var(--faint);flex-shrink:0">${IC.close}</span>
+          </div>
+        ` : `
+          <div class="s-search">
+            ${IC.search}
+            <span class="ph">Search</span>
+            <span class="kbd">^⇧F</span>
+          </div>
+        `}
+        <span class="foot-trash">${IC.trash}<span>2</span></span>
+        <span class="icon-btn">${IC.gear}</span>
+      </div>`
+    : `
+      <div class="s-search-bottom ${isDocked ? "docked" : ""}">
+        <div class="s-search">
+          ${IC.search}
+          <span class="ph">Search notes</span>
+          <span class="kbd">^ ⇧ F</span>
+        </div>
+      </div>
+      <div class="s-foot">
+        <span class="icon-btn">${IC.tag}</span>
+        <span class="foot-trash">${IC.trash}<span>2</span></span>
+        <span style="flex:1"></span>
+        <span class="icon-btn">${IC.gear}</span>
+      </div>`;
+
+  return `
+    <div class="card-wrap">
+      <div class="card-meta">
+        <div class="card-title">
+          <span>${title}</span>
+          ${badge ? `<span class="pill">${badge}</span>` : ""}
+        </div>
+        <div class="card-specs">${specs}</div>
+      </div>
+      <div class="win ${theme}">
+        <aside class="sidebar">
+          <div class="s-head">
+            <span class="icon-btn">${IC.sidebar}</span>
+            <div class="switcher"><span>fixture-vault</span>${IC.chevDown}</div>
+            <span class="icon-btn outlined">${IC.plus}</span>
+          </div>
+          ${middle}
+          ${bottomChrome}
+        </aside>
+        <main class="page-peek">
+          <div class="peek-title">Field Guide.md</div>
+          <div class="peek-h1"><span>#</span> Overview</div>
+          <div class="peek-p">Welcome to the work…</div>
+          <div class="peek-p" style="margin-top:8px">Sidebar ergonomics…</div>
+        </main>
+      </div>
+    </div>
+  `;
+}
+
+const PANELS = [
+  {
+    title: "A · Floating Above Footer",
+    badge: "",
+    specs: "Search floats above footer hairline · keeps Tags + Trash + Settings",
+    mode: "floating",
+  },
+  {
+    title: "B · Docked Band Above Footer",
+    badge: "",
+    specs: "1 pt hairline above Search + footer hairline below · two bottom bands",
+    mode: "docked",
+  },
+  {
+    title: "C · Unified Footer (No Tags)",
+    badge: "CLEANEST",
+    specs: "[🔍 Search ^⇧F] + [🗑 2] [⚙] in one 44 pt footer · saves 40 pt height",
+    mode: "unified",
+  },
+  {
+    title: "D · Unified Footer (Searching)",
+    badge: "SEARCH MODE",
+    specs: "Results fill sidebar above · focused Search + Trash & Settings stay put",
+    mode: "unified-search",
+  },
+];
+
+document.getElementById("row-dark").innerHTML = PANELS.map(p => renderPanel({ ...p, theme: "dark" })).join("");
+document.getElementById("row-light").innerHTML = PANELS.map(p => renderPanel({ ...p, theme: "light" })).join("");
+</script>
+</body>
+</html>

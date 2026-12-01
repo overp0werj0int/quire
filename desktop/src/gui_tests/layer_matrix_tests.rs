@@ -4124,11 +4124,12 @@ fn every_stop_follows_the_focus_rule() {
     if focused(&rt).as_deref() != Some("search") || query(&mut rt) != "#" {
         fails.push(format!("Enter on the tags button: focus on {:?}, query {:?}", focused(&rt), query(&mut rt)));
     }
+    let shift = Mods { shift: true, ..Mods::default() };
     if !(0..4).any(|_| {
-        key(&mut rt, Key::Tab, Mods::default());
+        key(&mut rt, Key::Tab, shift);
         focused(&rt).is_some_and(|f| f.starts_with("res-tag:"))
     }) {
-        fails.push(format!("Tab from the field never reaches a tag: focus on {:?}", focused(&rt)));
+        fails.push(format!("Shift+Tab from the bottom search field never reaches a tag: focus on {:?}", focused(&rt)));
     }
     rt.update(|_, tx| tx.focus("foot-tags", true));
     settle(&mut rt);

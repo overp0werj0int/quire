@@ -17,8 +17,8 @@ use crate::app::App;
 use crate::roles::Roles;
 use crate::sidebar::{Section, split};
 
-/// Outer top margin above the elevated Open card.
-const CARD_MT: f32 = 2.0;
+/// Outer top margin above the elevated Open card directly beneath the 40 pt header.
+const CARD_MT: f32 = 4.0;
 /// Outer border thickness of the elevated Open card (top + bottom = 2 pt).
 const CARD_BORDER: f32 = 1.0;
 /// Header height inside the elevated Open card ("Open  4 open" + fold chevron).
@@ -30,12 +30,12 @@ const VAULT_TOP: f32 = 2.0;
 /// Quiet hover-revealed resize lip under the elevated Open card (SB-33).
 const HANDLE: f32 = 10.0;
 
-/// The height the shelf card and the vault share: the window less its header, the search bar and
-/// the footer.
+/// The height the shelf card and the vault share: the window less its header, the bottom search
+/// bar and the footer.
 fn room(v: V) -> f32 {
-    let top_bar = BUTTON + BAR_PAD;
+    let search_bar = 4.0 + BUTTON + BAR_PAD;
     let foot_bar = BUTTON + 12.0 + 1.0;
-    (v.vh - super::super::titlebar::BAR_H - top_bar - foot_bar - CARD_MT).max(0.0)
+    (v.vh - super::super::titlebar::BAR_H - search_bar - foot_bar - CARD_MT).max(0.0)
 }
 
 /// The elevated card's outer height for inner list content `rows` tall.

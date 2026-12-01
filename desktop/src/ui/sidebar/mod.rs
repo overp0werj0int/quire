@@ -1,8 +1,8 @@
-//! The left sidebar (`docs/reader-writer/behavior/sidebar.md`): the window corner's room, the
-//! top bar with the search field and "+", the Open shelf over the vault (or search's results,
-//! or the tags), and the footer with the tags and settings buttons. In Note mode the shelf and
-//! a footer with the settings button alone (SB-119). One builder serves the docked sidebar and
-//! the drawer.
+//! The left sidebar (`docs/reader-writer/behavior/sidebar.md`): the 40 pt header with the window
+//! corner's room, vault switcher and "+", the elevated Open card over the vault (or search's
+//! results, or the tags), the floating search bar directly above the footer, and the footer with
+//! the tags, trash, sync and settings buttons. In Note mode the shelf and a footer with the
+//! settings button alone (SB-119). One builder serves the docked sidebar and the drawer.
 
 mod parts;
 mod results;
@@ -60,7 +60,7 @@ pub fn sidebar(v: V) -> El {
         Some(r) => scroll("results-scroll", results::results(v, &r)),
         None => sections::lists(v),
     };
-    side.child(top_bar(v)).child(middle).child(foot(v))
+    side.child(middle).child(search_bar(v)).child(foot(v))
 }
 
 /// The unified 40 pt sidebar header: reserves `corner-room` for the window corner's toggle,
@@ -147,19 +147,23 @@ pub(super) fn scroll(key: &str, body: El) -> El {
         .child(col().w_full().pt(panel::RING_ROOM).pb(12.0).child(body))
 }
 
-/// The search bar below the header: spans full sidebar width; shows a bottom hairline only while
-/// search results replace the lists so the elevated Open card floats cleanly on the flat sidebar.
-fn top_bar(v: V) -> El {
-    let c = Roles::panel(v.p);
+/// The floating search bar anchored directly above the footer (SB-01, SB-09): spans full
+/// sidebar width with clean breathing room above the footer hairline so the elevated Open card
+/// sits directly beneath the 40 pt header. In browse mode it omits a top border so the vault
+/// scroll fade meets it seamlessly; while search results replace the lists, a 1 pt top hairline
+/// frames the bottom input bar cleanly.
+fn search_bar(v: V) -> El {
     let mut bar = row()
         .key("side-top")
         .w_full()
         .px(BAR_PAD)
+        .pt(4.0)
         .pb(BAR_PAD)
         .center_y()
         .child(search_field(v));
     if v.s.results().is_some() {
-        bar = bar.border_sides([0.0, 0.0, 1.0, 0.0], c.hairline).border_layout();
+        let c = Roles::panel(v.p);
+        bar = bar.pt(BAR_PAD).border_sides([1.0, 0.0, 0.0, 0.0], c.hairline).border_layout();
     }
     bar
 }
