@@ -861,3 +861,495 @@ Second paragraph.
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn board_swimlanes_fold_by_click_keyboard_nav_and_find() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-swimlanes-fold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Release Board
+
+## Todo
+
+- [ ] Fix shadow #ui
+- [ ] Audit API #backend
+- [ ] Unlabeled card
+
+## Done
+
+- [x] Ship board #ui
+- [x] DB index #backend
+";
+    let mut rt = vault(&dir, &[("board.md", board_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+
+    let (todo_id, ui_card_id, backend_card_id) = {
+        let mut ids = (0u64, 0u64, 0u64);
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            s.board_toggle_swimlanes(tx);
+            let (t, model) = s.board_model();
+            let todo = &model.columns[0];
+            ids.0 = todo.key_id(&t);
+            ids.1 = t.nodes[todo.cards[0].node].id;
+            ids.2 = t.nodes[todo.cards[1].node].id;
+            s.board_select(ids.1);
+            true
+        });
+        settle(&mut rt);
+        ids
+    };
+
+    let click_at = |rt: &mut Runtime<App>, x: f32, y: f32| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:ui")),
+        "swimlane rows start unfolded"
+    );
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "backend swimlane starts unfolded"
+    );
+
+    // 0. Swimlane column headers share the exact same horizontal inset and width as cards below them.
+    let head_r = rect(&rt, &format!("board-head:{todo_id}"));
+    let card_r = rect(&rt, &format!("board-card:{backend_card_id}"));
+    assert!(
+        (head_r[0] - card_r[0]).abs() < 0.5 && (head_r[2] - card_r[2]).abs() < 0.5,
+        "swimlane column header rect {head_r:?} must share x and width with cards {card_r:?}"
+    );
+
+    // 1. Clicking the fold chevron collapses the #ui swimlane and moves selection out to the column header.
+    let fold_ui_rect = rect(&rt, "board-lane-fold:tag:ui");
+    click_at(&mut rt, fold_ui_rect[0] + fold_ui_rect[2] * 0.5, fold_ui_rect[1] + fold_ui_rect[3] * 0.5);
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:ui")),
+        "clicking chevron collapses #ui swimlane"
+    );
+    assert_eq!(
+        rt.state.board_selected(),
+        Some(todo_id),
+        "folding the lane holding the selected card moves selection safely to the column header"
+    );
+
+    // 2. Vertical keyboard nav from the column header skips the folded #ui lane and lands on #backend.
+    rt.update(|_, tx| tx.focus("note-keys", false));
+    settle(&mut rt);
+    send_key(&mut rt, Key::Down, Mods::default());
+    assert_eq!(
+        rt.state.board_selected(),
+        Some(backend_card_id),
+        "Down arrow skips cards inside folded #ui swimlane"
+    );
+
+    // 3. Clicking the lane label row unfolds #ui again.
+    let label_ui_rect = rect(&rt, "board-lane-label:tag:ui");
+    // Click near the right side of the label (tag chip / count area) to verify the whole label toggles.
+    click_at(&mut rt, label_ui_rect[0] + label_ui_rect[2] - 8.0, label_ui_rect[1] + label_ui_rect[3] * 0.5);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:ui")),
+        "clicking lane label unfolds #ui swimlane"
+    );
+
+    // 4. Keyboard Left/Right/Enter on a focused swimlane fold button folds and unfolds it.
+    rt.update(|_, tx| tx.focus("board-lane-fold:tag:backend", true));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("board-lane-fold:tag:backend"));
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "Left arrow on focused fold button collapses #backend swimlane"
+    );
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "Right arrow on focused fold button expands #backend swimlane"
+    );
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "Enter on focused fold button toggles #backend swimlane folded"
+    );
+
+    // 5. Board Find matching a card in a folded swimlane automatically unfolds that lane.
+    rt.update(|s, tx| {
+        s.board_select(ui_card_id);
+        s.open_find(tx);
+        s.reader.find.q.text = "Audit API".into();
+        s.find_changed(tx);
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "Board Find unfolds a folded swimlane containing the matched card"
+    );
+    assert_eq!(rt.state.board_selected(), Some(backend_card_id), "Board Find selects the matched card");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn card_preview_and_main_preview_render_inline_images_inside_tight_cards() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-card-inline-img-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(dir.join("attachments"));
+    let _ = std::fs::create_dir_all(dir.join("Boards"));
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D,
+        0x24, 0x00, 0x00, 0x00, 0x14, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+        0x1F, 0x04, 0x18, 0x19, 0x18, 0x18, 0xFE, 0x03, 0x00, 0x18, 0x1E, 0x03, 0x01, 0x62, 0x3D, 0x47,
+        0x79, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(dir.join("attachments/Shot 1.png"), png).unwrap();
+
+    let board_md = "\
+---
+kanban-plugin: list
+---
+
+# Board
+
+## Things to fix
+
+- [ ] Constrain mindmap card size #ui
+    ![Shot 1](../attachments/Shot%201.png)
+(golden ratio rect card)
+- [ ] Wiki embed card
+    ![[Shot 1.png]]
+";
+    let mut rt = vault(&dir, &[("Boards/board.md", board_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+
+    // 1. Open tight card with relative %20 image inside Board Card Preview mini-window.
+    let (card1_id, card2_id) = {
+        let mut ids = (0u64, 0u64);
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            ids.0 = t.nodes[model.columns[0].cards[0].node].id;
+            ids.1 = t.nodes[model.columns[0].cards[1].node].id;
+            s.board_open_card(ids.0, false, tx);
+            true
+        });
+        settle(&mut rt);
+        ids
+    };
+    let _ = card1_id;
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-empty")),
+        "tight card with inline image must not show empty preview placeholder"
+    );
+    let img_key = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("page-img:")))
+        .and_then(|e| e.key);
+    assert!(img_key.is_some(), "card preview renders clickable page-img for tight inline image");
+
+    // Clicking the rendered image opens the lightbox.
+    let img_rect = rect(&rt, img_key.as_deref().unwrap());
+    rt.pointer_move(img_rect[0] + img_rect[2] * 0.5, img_rect[1] + img_rect[3] * 0.5);
+    rt.pointer_down(img_rect[0] + img_rect[2] * 0.5, img_rect[1] + img_rect[3] * 0.5);
+    rt.pointer_up(img_rect[0] + img_rect[2] * 0.5, img_rect[1] + img_rect[3] * 0.5);
+    settle(&mut rt);
+    assert!(rt.state.layer_is(crate::layer::Kind::Lightbox), "clicking image in card preview opens lightbox");
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    // 2. Tight card with wiki embed `![[Shot 1.png]]` also renders image in Card Preview.
+    rt.update(|s, tx| s.board_open_card(card2_id, false, tx));
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("page-img:"))),
+        "tight card with wiki image embed renders page-img in card preview"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    // 3. Main Preview mode renders both tight-list inline images as real clickable images.
+    rt.update(|s, tx| crate::commands::show(Mode::Preview)(s, tx));
+    settle(&mut rt);
+    let preview_imgs = rt
+        .elements()
+        .iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("page-img:")))
+        .count();
+    assert_eq!(preview_imgs, 2, "main preview renders both tight-list inline images");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-map-golden-cap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let long_task = "Multiple selection for kanban cards with shift and arrows and ctrl+shift for single select deselect and mouse support, with drop support for a whole stack of cards on move with fast animation to stack. Columns should also be selectable for multiple column folding, unfolding, and rearrangement. In a similar vein, design multiple selection for map nodes to be moved together with area selection, keyboard navigation, drag preview ghosts, undo grouping, and visual polish across themes so every flow feels cohesive and crisp.";
+    let md = format!("# Root\n\n## Section\n\n- [ ] Short task\n- [ ] {long_task}\n");
+    let mut rt = vault(&dir, &[("note.md", md.as_str())], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    rt.update(|s, tx| {
+        s.persist.left_open = false;
+        s.persist.right_open = false;
+        crate::commands::show(Mode::Map)(s, tx);
+    });
+    settle(&mut rt);
+
+    let (short_key, long_key, long_tail) = {
+        let t = rt.state.map_tree();
+        let short_i = t.nodes.iter().position(|n| n.label == "Short task").unwrap();
+        let long_i = t.nodes.iter().position(|n| n.label.starts_with("Multiple selection")).unwrap();
+        let sk = format!("map-node:{}", t.nodes[short_i].own.start + 1);
+        let lk = format!("map-node:{}", t.nodes[long_i].own.start + 1);
+        let lt = lk.strip_prefix("map-node:").unwrap().to_string();
+        (sk, lk, lt)
+    };
+    let short_r = rect(&rt, &short_key);
+    let long_r = rect(&rt, &long_key);
+    let zoom = rt.state.map_target_zoom().max(0.01);
+    let world_h = long_r[3] / zoom;
+    assert!(
+        world_h <= 210.0,
+        "long text node world height {world_h} must be capped to golden-ratio card bounds (rect={long_r:?}, zoom={zoom})"
+    );
+    assert!(
+        long_r[2] / long_r[3] >= 1.5,
+        "capped long text node should stay landscape golden-ratio (w={}, h={})",
+        long_r[2],
+        long_r[3]
+    );
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-clip:{long_tail}").as_str())),
+        "overflowing long text node mounts map-text-clip with bottom fade"
+    );
+    let short_tail = short_key.strip_prefix("map-node:").unwrap();
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-clip:{short_tail}").as_str())),
+        "short text node ({short_r:?}) must not mount overflow clip"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unified_board_and_map_keyboard_preview_edit_and_brace_folding() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-unified-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Unified Board
+
+## Todo
+
+- [ ] Parent task
+  - [ ] Nested subtask
+
+## Done
+
+- [x] Finished task
+";
+    let map_md = "\
+# Root Map
+
+## Branch Alpha
+
+- [ ] Leaf task one
+- [ ] Leaf task two
+
+## Branch Beta
+
+Paragraph leaf with details.
+";
+    let mut rt = vault(&dir, &[("board.md", board_md), ("map.md", map_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+
+    let (todo_id, parent_id) = {
+        let mut ids = (0u64, 0u64);
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            ids.0 = model.columns[0].key_id(&t);
+            ids.1 = t.nodes[model.columns[0].cards[0].node].id;
+            s.board_select(ids.1);
+            true
+        });
+        settle(&mut rt);
+        ids
+    };
+
+    let space = || KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() };
+    let brace_open = || KeyEvent { key: Key::Text("{".into()), mods: Mods { shift: true, ..Default::default() } };
+    let brace_close = || KeyEvent { key: Key::Text("}".into()), mods: Mods { shift: true, ..Default::default() } };
+
+    // --- 1. Board card: Space previews, Enter edits, } unfolds subtasks, { folds subtasks ---
+    rt.key(space());
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+        "Space on Kanban card opens mini-preview"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
+
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-editor")),
+        "Enter on Kanban card opens mini-edit"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
+
+    rt.key(brace_close());
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs-stack:{parent_id}").as_str())),
+        "}} unfolds subtasks on Kanban card"
+    );
+    rt.key(brace_open());
+    settle(&mut rt);
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs-stack:{parent_id}").as_str())),
+        "{{ folds subtasks on Kanban card"
+    );
+
+    // --- 2. Board open column header: Space previews whole column, Enter edits whole column, { folds ---
+    rt.update(|s, _| s.board_select(todo_id));
+    settle(&mut rt);
+    rt.key(space());
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+        "Space on Kanban column header opens whole-column mini-preview"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-editor")),
+        "Enter on Kanban column header opens whole-column mini-edit"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    rt.key(brace_open());
+    settle(&mut rt);
+    assert!(rt.state.board_is_col_folded(todo_id), "{{ folds open Kanban column");
+
+    // --- 3. Board folded column: Space previews, Enter edits, } unfolds ---
+    rt.key(space());
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+        "Space on folded Kanban column opens whole-column mini-preview"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-editor")),
+        "Enter on folded Kanban column opens whole-column mini-edit"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    rt.key(brace_close());
+    settle(&mut rt);
+    assert!(!rt.state.board_is_col_folded(todo_id), "}} unfolds folded Kanban column");
+
+    // --- 4. MindMap branch with leaves & leaf node: Space previews, Enter inline-edits, { / } fold/unfold ---
+    let (branch_id, leaf_id) = {
+        let mut ids = (0u64, 0u64);
+        rt.update_if(|s, tx| {
+            s.open_file("map.md", None, tx);
+            crate::commands::show(Mode::Map)(s, tx);
+            let t = s.map_tree();
+            let bi = t.nodes.iter().position(|n| n.label == "Branch Alpha").unwrap();
+            let li = t.nodes.iter().position(|n| n.label == "Leaf task one").unwrap();
+            ids = (t.nodes[bi].id, t.nodes[li].id);
+            if let Some(v) = s.map_view_mut() {
+                v.selected = ids.0;
+            }
+            true
+        });
+        settle(&mut rt);
+        ids
+    };
+
+    // Branch with leaves: Space opens mini-preview showing its leaves.
+    rt.key(space());
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+        "Space on MindMap branch opens mini-preview"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
+
+    // Branch with leaves: Enter starts in-place inline edit.
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.map.inline.is_some(), "Enter on MindMap branch starts in-place inline edit");
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.map.inline.is_none());
+
+    // Branch with leaves: { folds, } unfolds (explicit and idempotent).
+    rt.key(brace_open());
+    settle(&mut rt);
+    assert!(
+        rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
+        "{{ folds selected MindMap branch"
+    );
+    rt.key(brace_open());
+    settle(&mut rt);
+    assert!(
+        rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
+        "repeating {{ keeps MindMap branch folded"
+    );
+    rt.key(brace_close());
+    settle(&mut rt);
+    assert!(
+        !rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
+        "}} unfolds selected MindMap branch"
+    );
+
+    // Leaf task node: Space opens mini-preview, x toggles task inside preview, Enter enters edit, Esc returns.
+    rt.update(|s, _| {
+        if let Some(v) = s.map_view_mut() {
+            v.selected = leaf_id;
+        }
+    });
+    settle(&mut rt);
+    rt.key(space());
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+        "Space on MindMap leaf node opens mini-preview"
+    );
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().contains("- [x] Leaf task one"),
+        "x inside Map leaf mini-preview toggles task on disk"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    // Leaf node: Enter opens in-place inline edit.
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.map.inline.is_some(), "Enter on MindMap leaf starts in-place inline edit");
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

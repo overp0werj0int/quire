@@ -242,7 +242,7 @@ column header renders through the unified `Highlight::spatial` overlay
 with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `swimlanes`, `drag`, `column`) lays
 columns and cards out with Rune flow layout using shared tokens and components from `ui/tokens.rs`
 and `ui/components/` (`radius::COLUMN`, `motion::hover_fade`, `motion::layout_glide_spring`,
-`motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, `faded_h`,
+`motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, native `scroll_fade` / `clip_fade_linear`,
 `Highlight`), reports rects via `live_only` `El::on_layout_tx` (`BoardLayout`), and routes
 both horizontal (`board-scroll`) and vertical (`board-col-scroll:*`) touchpad scrolling, inertial
 throw, fling boost, `touchpad_hold`, and `Shift+wheel` directly through Rune's single native

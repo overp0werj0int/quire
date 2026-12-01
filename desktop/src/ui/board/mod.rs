@@ -20,7 +20,7 @@ use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
 use tags::{board_controls_el, tags_dropdown_els};
 
 use super::components::{
-    Control, Highlight, MINI_DISABLED_ALPHA, checkbox_box, faded_h, mini_bar, mini_button, padded, popup_frame,
+    Control, Highlight, MINI_DISABLED_ALPHA, checkbox_box, mini_bar, mini_button, padded, popup_frame,
     subtask_progress, tag_badge,
 };
 use super::icons;
@@ -231,11 +231,13 @@ pub(super) fn board(v: V) -> El {
     }
 
     let cols_row = if let Some(ref lanes) = lanes {
+        let folded_lanes = s.board_folded_lanes_ref();
         swimlanes_board_row(
             &rc,
             &model,
             lanes,
             folded_cols,
+            folded_lanes,
             SwimlaneDrag { held_col, settling_col, col_drag_slot },
             SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad },
         )
@@ -592,7 +594,7 @@ fn selection_glass_rect(
             card_h: 0.0,
             col_h: 0.0,
         };
-        return Some((rect, (radius::CONTROL * k).min(rect[3] * 0.5), Some(anchor), 1.0));
+        return Some((rect, (radius::FIELD * k).min(rect[3] * 0.5), Some(anchor), 1.0));
     }
     None
 }

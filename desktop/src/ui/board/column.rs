@@ -18,9 +18,10 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
     let mut cards_stack = col()
         .key(format!("board-cards:{key_id}"))
         .w_full()
+        .px(space::PX_4)
         .gap(CARD_GAP)
-        .pt(space::PX_6)
-        .pb(space::PX_4)
+        .pt(space::PX_8)
+        .pb(space::PX_8)
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
         .on_layout_tx(move |s: &mut App, r, tx| s.board_col_content_laid_out(key_id, r[3], tx));
@@ -94,7 +95,6 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         );
     }
 
-    let faded_cards = faded_h(&format!("board-col-{key_id}"), c.on_page(c.panel), COL_FADE, cards_stack);
     let cards_scroll = bind_col_scroll(
         col()
             .key(format!("board-col-scroll:{key_id}"))
@@ -102,12 +102,13 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
             .shrink()
             .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .scroll_fade(rune::ScrollFade::strength(COL_FADE).full_at(0.5).linear())
             .scroll_margin(COL_FADE),
         rc,
         key_id,
     )
     .on_layout_tx(move |s: &mut App, r, tx| s.board_col_view_laid_out(key_id, r, tx))
-    .child(faded_cards);
+    .child(cards_stack);
 
     // Column is as tall as its cards and never taller than the scroll viewport area (BRD-008).
     let outer_pad = page::r(b * 16.0 / 14.0);
@@ -133,11 +134,10 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         .w(col_w)
         .max_h(avail_h)
         .py(COL_PAD)
-        .px(space::PX_4)
         .radius(radius::COLUMN)
         .fill(c.panel)
         .child(bounds_marker)
-        .child(el().w_full().px(space::PX_4).child(header))
+        .child(el().w_full().px(space::PX_8).child(header))
         .child(cards_scroll);
 
     if col_settling {
@@ -199,16 +199,16 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
     let actions_wrap = el()
         .key(format!("board-add-wrap:{id}"))
         .pin(None, Some(space::PX_2), Some(space::PX_2), None)
-        .child(el().group_opacity(0.0, 1.0).child(actions));
+        .child(actions.group_opacity(0.0, 1.0));
 
     let mut head = row()
         .key(format!("board-folded-head:{id}"))
         .w_full()
         .h(32.0)
-        .px(space::PX_4)
+        .px(CARD_PX)
         .gap(space::PX_8)
         .center_y()
-        .radius(radius::CONTROL)
+        .radius(radius::FIELD)
         .child(count_el)
         .child(bar)
         .child(title)
@@ -262,8 +262,8 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         .on_layout_tx(move |s: &mut App, r, tx| s.board_folded_col_laid_out(id, r, tx))
         .on_press_tx(move |s: &mut App, tx| s.board_click_folded(id, false, tx))
         .on_double_press_tx(move |s: &mut App, tx| s.board_click_folded(id, true, tx))
-        .child(el().w_full().px(space::PX_4).child(head))
-        .child(el().w_full().px(space::PX_4).child(center_box))
+        .child(el().w_full().px(space::PX_8).child(head))
+        .child(el().w_full().px(space::PX_8).child(center_box))
         .children(drop_ring);
 
     if !rc.holding && !selected && !is_drop {
@@ -415,16 +415,16 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     let add_wrap = el()
         .key(format!("board-add-wrap:{id}"))
         .pin(None, Some(space::PX_2), Some(space::PX_2), None)
-        .child(el().group_opacity(0.0, 1.0).child(actions));
+        .child(actions.group_opacity(0.0, 1.0));
 
     let mut head_row = row()
         .key(h_key)
         .w_full()
         .h(32.0)
-        .px(space::PX_4)
+        .px(CARD_PX)
         .gap(space::PX_8)
         .center_y()
-        .radius(radius::CONTROL)
+        .radius(radius::FIELD)
         .focus_selected(selected)
         .role("button")
         .label(n.label.clone())
@@ -516,10 +516,10 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
                             .on_press_tx(move |s: &mut App, tx| s.board_open_card(id, true, tx)),
                     );
                 card = card.child(
-                    el().pin(None, Some(space::PX_4), Some(space::PX_4), None)
+                    actions
+                        .pin(None, Some(space::PX_4), Some(space::PX_4), None)
                         .group_opacity(0.0, 1.0)
-                        .paint_order(12)
-                        .child(actions),
+                        .paint_order(12),
                 );
             }
         }
@@ -636,18 +636,11 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         }
         sc
     } else {
-        let fade = el()
-            .key(format!("board-card-fade:{id}"))
-            .pin(Some(0.0), None, Some(0.0), Some(0.0))
-            .h((st.line_height * 1.05).ceil())
-            .linear_gradient(std::f32::consts::PI, [(0.0, card_surf.alpha(0.0)), (1.0, card_surf)])
-            .inert();
         el().key(format!("board-card-clip:{id}"))
             .w_full()
             .h(max_label_h)
-            .clip_soft(0.0)
+            .clip_fade_linear(0.0, 0.0, 0.0, 12.0)
             .child(label_el)
-            .child(fade)
     };
 
     let has_subs = !card_data.subtasks.is_empty();

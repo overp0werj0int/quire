@@ -33,8 +33,8 @@ pub struct Run {
     pub note: bool,
     /// The anchor this run is, `fnref-N-M` for a citation.
     pub anchor: Option<String>,
-    /// An inline image's source; `t` is its alt text.
-    pub img: Option<String>,
+    /// An inline image (`![alt](src)` or `![[file.png]]`); `t` is its alt text.
+    pub img: Option<Img>,
     pub link: Option<Link>,
 }
 
@@ -581,7 +581,7 @@ impl<'a> Walker<'a> {
                         Some(img) => {
                             let link = links.last().cloned().or_else(|| Some(Link::Url(img.src.clone())));
                             let t = if alt.is_empty() { "image".to_string() } else { alt };
-                            push(&mut out, Run { t, img: Some(img.src), link, ..Run::default() }, false, b, it, s, &links);
+                            push(&mut out, Run { t, img: Some(img), link, ..Run::default() }, false, b, it, s, &links);
                         }
                         // `![[Note]]`, an embed of a note: its link.
                         None => push(&mut out, Run { t: dest_url.to_string(), link: Some(Link::Wiki(dest_url.to_string())), ..Run::default() }, false, b, it, s, &links),
@@ -1582,6 +1582,32 @@ pub fn item_content_blocks(blocks: &[Block], line: usize) -> Option<&[Block]> {
             }
             Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => {
                 if let Some(found) = item_content_blocks(inner, line) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// First paragraph block of the list item starting on `line`, if any (used by the card preview
+/// mini-window to surface inline images written inside a tight list item without a blank line).
+pub fn item_first_paragraph(blocks: &[Block], line: usize) -> Option<&Block> {
+    for bl in blocks {
+        match &bl.kind {
+            Kind::List(l) => {
+                for it in &l.items {
+                    if it.line == line {
+                        return it.blocks.first().filter(|b| matches!(b.kind, Kind::Paragraph { .. }));
+                    }
+                    if let Some(found) = item_first_paragraph(&it.blocks, line) {
+                        return Some(found);
+                    }
+                }
+            }
+            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => {
+                if let Some(found) = item_first_paragraph(inner, line) {
                     return Some(found);
                 }
             }

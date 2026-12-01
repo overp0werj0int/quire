@@ -67,7 +67,7 @@ const ROW_GAP_APART: f32 = 2.6;
 const ROW_LEVEL: f32 = 0.75;
 const ROW_WRAP: f32 = 15.0;
 /// How many body sizes wide a node's text runs before it wraps where branches grow sideways.
-const SIDE_WRAP: f32 = 22.0;
+pub(crate) const SIDE_WRAP: f32 = 22.0;
 
 pub struct Laid {
     /// Each node's box by index, None while a fold hides it.

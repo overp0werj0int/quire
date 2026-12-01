@@ -93,11 +93,14 @@ All tokens live in `desktop/src/ui/tokens.rs`:
 ## Elevation
 
 `tokens::Elevation` defines six theme-aware elevations (warm brown on light themes, neutral
-black on dark themes): `Toolbar` (mini-bars, formatting toolbar, toasts, tooltips), `Popup` (menus, find
-bar, layout picker), `Dialog` (Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox),
-`Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (spatial canvas/picker
-sliding glass selection lift for Map, Board, and Map Layout Picker only). Panels have no shadow,
-only a hairline.
+black on dark themes): `Toolbar` (compact soft blur for mini-bars, formatting toolbar, zen pill,
+toasts, tooltips), `Popup` (menus, find bar, layout picker), `Dialog` (Settings, Lock, Trash,
+Palette, Help, Edit sheet, Lightbox), `Segment` (raised segment), `Knob` (switch knob), and
+`SelectionGlass` (tight soft lift for spatial canvas/picker selection on Map, Board, and Map Layout
+Picker only). Panels have no shadow, only a hairline. Floating minibars apply `group_opacity`
+directly on the pill rather than on a clipped ancestor wrapper so opacity fades never clip their
+shadow into a rectangle. Overflowing board columns, swimlanes, and 3+ line cards use native alpha
+fades (`El::scroll_fade`, `El::clip_fade_linear`) rather than painted opaque gradient slabs.
 
 ## Motion
 
@@ -172,11 +175,16 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   chevrons) anchored below the top bar whose tag order locks
   on first show so card moves never reshuffle swimlanes; toggling tags controls visible cards and
   swimlanes. In swimlane mode, sticky column headers (`board-lane-headers`) sit above a
-  height-capped vertically scrollable stack (`board-lanes-scroll`) of cross-board tag swimlanes
-  whose headers pin the `#tag` chip (`ui::preview::ui_tag_chip` with `#`, `code_bg`,
-  `chip_edge`, Inter Variable) + `·` + tabular Inter Variable count at the left edge of a full-width horizontal
-  hairline and stick to the left viewport edge (`sticky_left`) during horizontal scrolling,
-  splitting every open column into equal-height borderless tonal `c.panel` cells.
+  height-capped vertically scrollable stack (`board-lanes-scroll`, native `El::scroll_fade`) of
+  cross-board tag swimlanes whose headers pin a collapsible disclosure pill (`board-lane-label:*`
+  holding a `24 × 24` rotating chevron `board-lane-fold:*` mirroring `board-title-fold`, the
+  `#tag` chip `ui::preview::ui_tag_chip`, `·`, and tabular Inter Variable count) at the left edge
+  of a full-width horizontal hairline and stick to the left viewport edge (`sticky_left`) during
+  horizontal scrolling, splitting every open column into equal-height borderless tonal `c.panel`
+  cells. Clicking a swimlane's chevron or label (or pressing `Left`/`Right`/`Enter` on focused
+  `board-lane-fold:*`) folds and unfolds that swimlane smoothly with `Travel::Down`; keyboard
+  navigation skips folded swimlanes and Board Find automatically unfolds any folded lane holding a
+  match.
 - **Subtask progress**: `subtask_progress` shows up to 5 individual `progress_dot` circles and
   collapses past 5 to one dot plus `done/total` across both Board cards and the Card Mini Window.
 - **Quick-move pickers & branch bars**: lightweight `popup_frame` pickers (`Move to column`,

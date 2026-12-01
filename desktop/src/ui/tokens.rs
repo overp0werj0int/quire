@@ -280,10 +280,10 @@ impl Elevation {
         match self {
             Elevation::Toolbar => vec![Shadow {
                 x: 0.0,
-                y: 6.0 * k,
-                blur: 22.0 * k,
-                spread: -4.0 * k,
-                color: Color::BLACK.alpha(if p.dark { 0.5 } else { 0.12 }),
+                y: 2.0 * k,
+                blur: 10.0 * k,
+                spread: -2.0 * k,
+                color: Color::BLACK.alpha(if p.dark { 0.32 } else { 0.10 }),
                 inset: false,
             }],
             Elevation::Card => vec![
@@ -354,10 +354,10 @@ impl Elevation {
             }],
             Elevation::SelectionGlass => vec![Shadow {
                 x: 0.0,
-                y: 6.0 * k,
-                blur: 22.0 * k,
-                spread: 0.0,
-                color: Color::BLACK.alpha(0.35),
+                y: 2.0 * k,
+                blur: 8.0 * k,
+                spread: -k,
+                color: Color::BLACK.alpha(if p.dark { 0.30 } else { 0.12 }),
                 inset: false,
             }],
         }

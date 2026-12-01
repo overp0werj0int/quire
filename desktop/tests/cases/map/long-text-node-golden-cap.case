@@ -1,0 +1,18 @@
+A long text node in Map mode caps to a golden-ratio rectangle and mounts a bottom-fading overflow clip instead of growing into a tall column.
+state: {"mode": "map", "left_open": false, "right_open": false}
+events: key:0+cmd@0.2 key:Right@0.5 key:Right@0.8
+expect: rect:map-text-clip:6: [931.5, 391.38, 308.0, 184.0]
+--- before
+# Map
+
+## Branch
+
+- [ ] Short item
+- [ ] Multiple selection for kanban cards with shift and arrows and ctrl+shift for single select deselect and mouse support, with drop support for a whole stack of cards on move with fast animation to stack. Columns should also be selectable for multiple column folding, unfolding, and rearrangement. In a similar vein, design multiple selection for map nodes to be moved together with area selection, keyboard navigation, drag preview ghosts, undo grouping, and visual polish across themes so every flow feels cohesive and crisp.
+--- after
+# Map
+
+## Branch
+
+- [ ] Short item
+- [ ] Multiple selection for kanban cards with shift and arrows and ctrl+shift for single select deselect and mouse support, with drop support for a whole stack of cards on move with fast animation to stack. Columns should also be selectable for multiple column folding, unfolding, and rearrangement. In a similar vein, design multiple selection for map nodes to be moved together with area selection, keyboard navigation, drag preview ghosts, undo grouping, and visual polish across themes so every flow feels cohesive and crisp.

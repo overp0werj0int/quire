@@ -356,12 +356,12 @@ fn focus_bar(v: V) -> El {
         .pl(14.0)
         .gap(8.0)
         .center_y()
-        .group_opacity(0.0, 1.0)
-        .group_focus_within("titlebar")
-        .child(dots(p))
+        .child(dots(p).group_opacity(0.0, 1.0))
         .child(el().grow(1.0))
         .child(
-            // The title bar's buttons on a floating pill in the top-right corner.
+            // The title bar's buttons on a floating pill in the top-right corner. Apply
+            // `group_opacity` directly on the pill rather than on `focus-inner` (`h = 40`) so
+            // its shadow is never clipped to a rectangular band during opacity transitions.
             actions(
                 v,
                 super::components::toolbar_surface(
@@ -378,6 +378,8 @@ fn focus_bar(v: V) -> El {
                     p,
                     1.0,
                 )
+                .group_opacity(0.0, 1.0)
+                .group_focus_within("titlebar")
                 .mr(8.0)
                 .no_window_drag(),
             ),

@@ -1,0 +1,29 @@
+Opening a tight task card containing an inline image without a blank line renders the image in Card Preview instead of showing the empty placeholder.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: type:_@0.2
+expect: rect:card-sheet-empty: None
+expect: label:page-img:8: 'Sample diagram · Click to expand'
+--- before
+---
+kanban-plugin: list
+---
+
+# Board
+
+## Things to fix
+
+- [ ] Constrain mindmap node card size #ui
+    ![Sample diagram](attachments/sample.png)
+(golden ratio rect card)
+--- after
+---
+kanban-plugin: list
+---
+
+# Board
+
+## Things to fix
+
+- [ ] Constrain mindmap node card size #ui
+    ![Sample diagram](attachments/sample.png)
+(golden ratio rect card)

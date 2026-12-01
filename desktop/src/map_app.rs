@@ -1139,6 +1139,55 @@ impl App {
         self.map_toggle(i, None, all, tx);
     }
 
+    /// `{` (`map.fold`) / `}` (`map.unfold`): explicitly folds (`fold = true`) or unfolds
+    /// (`fold = false`) the selected branch without toggling back if already in that state.
+    pub fn map_set_selected_fold(&mut self, fold: bool, tx: &mut Tx) {
+        let i = self.map_selected();
+        let Some(i) = self.map_press_node(i, tx) else { return };
+        let t = self.map_tree();
+        if t.nodes[i].children.is_empty() {
+            return;
+        }
+        let old_p = self.map_drawn().laid.at[i];
+        let l = self.map_laid();
+        let Some(v) = self.map_view_mut() else { return };
+        let already = if fold {
+            v.folds.whole(t.nodes[i].id)
+        } else {
+            l.rings(&t, i, &v.folds).into_iter().all(|r| !r.folded)
+        };
+        if already {
+            return;
+        }
+        v.folds.set(&t, &l.sides, i, None, fold);
+        v.fold_ver += 1;
+        self.keep_selection_shown();
+        self.finish_anchored_fold(i, old_p, false, tx);
+    }
+
+    /// `Space` (`map.preview`): opens the mini-preview window for the selected node or branch
+    /// (or the lightbox for an image/gallery card), matching Board mode's `Space` preview.
+    pub fn map_preview(&mut self, tx: &mut Tx) {
+        if self.mode != crate::app::Mode::Map || self.map.inline.is_some() || self.active_locked() {
+            return;
+        }
+        let i = self.map_selected();
+        if self.open_lightbox(i, 0, tx) {
+            return;
+        }
+        let t = self.map_tree();
+        let Some(n) = t.nodes.get(i) else { return };
+        let lines = if !n.span.is_empty() {
+            n.span.clone()
+        } else if !n.own.is_empty() {
+            n.own.clone()
+        } else {
+            let line_count = self.active_text().split('\n').count().max(1);
+            0..line_count
+        };
+        self.open_card_sheet(n.id, lines, false, tx);
+    }
+
     /// `]`: every fold opens (MAP-058).
     pub fn map_expand_all(&mut self, tx: &mut Tx) {
         let anchor = self.map_selected();
@@ -1699,6 +1748,38 @@ impl App {
     /// `x`, or a click on a task's box (MAP-053): one character, through the undo path.
     pub fn map_toggle_task(&mut self, i: usize, tx: &mut Tx) {
         self.map_toggle_task_inner(i, false, tx);
+    }
+
+    /// Toggles task state on node `id` from a Map preview mini-window and refreshes the open sheet.
+    pub fn map_toggle_task_id(&mut self, id: NodeId, tx: &mut Tx) {
+        if !self.map_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let Some(i) = t.find(id) else { return };
+        if let Some(s) = map::toggle_task(self.active_text(), &t, i) {
+            self.map_apply_inner(&t, &s, Reveal::IfClipped, tx);
+            let new_t = self.map_tree();
+            let new_text = self.active_text().to_string();
+            let doc = self.doc();
+            if let Some(new_id) = map::follow(&t, &new_t, &s, id)
+                && let Some(sh) = self.sheet_mut()
+                && let Some(card) = sh.card.as_mut()
+                && card.node == id
+                && !card.editing
+            {
+                card.node = new_id;
+                if let Some(ni) = new_t.find(new_id) {
+                    let lines = new_t.nodes[ni].span.clone();
+                    let orig = new_text[crate::sheet::line_bytes(&new_text, &lines)].to_string();
+                    sh.pick.lines = lines;
+                    sh.base = new_text;
+                    sh.orig = orig.clone();
+                    sh.edit = TextEdit::new(orig);
+                }
+                sh.doc = doc;
+            }
+        }
     }
 
     fn map_toggle_task_inner(&mut self, i: usize, from_pointer: bool, tx: &mut Tx) {

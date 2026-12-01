@@ -687,6 +687,9 @@ impl Cx<'_> {
             Kind::FrontMatter { title, fields } => front::card(self, title, fields),
             Kind::Heading { level, runs, text: t, .. } => self.heading(*level, runs, t, bl.pid, tone),
             Kind::Paragraph { runs } if is_tag_line(runs) => tag_line(self, runs, tone),
+            Kind::Paragraph { runs } if self.doc.is_some() && runs.iter().any(|r| r.img.is_some()) => {
+                self.paragraph_with_images(runs, bl.lines.clone(), bl.pid, tone)
+            }
             Kind::Paragraph { runs } => {
                 let mut e = self.rich_at(runs, tone, bl.pid).el(self.look.prose(tone.size, tone.lead), tone.color, self.sel()).w_full();
                 if self.doc.is_none() {
@@ -828,7 +831,7 @@ impl Cx<'_> {
             .on_press_tx(move |s: &mut App, tx| s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx));
         let bar = super::components::mini_bar(self.v.p, &format!("block-actions:{line}")).child(btn);
         let right = if in_margin { 0.0 } else { 4.0 };
-        el().pin(None, Some(0.0), Some(right), None).group_opacity(0.0, 1.0).child(bar)
+        bar.pin(None, Some(0.0), Some(right), None).group_opacity(0.0, 1.0)
     }
 
     /// Three faint dots (BLK-17).
@@ -1181,17 +1184,108 @@ impl Cx<'_> {
         }
     }
 
+    /// A paragraph containing inline images (including tight list items where an image sits on an
+    /// indented line without a blank line before it): splits around image runs into prose chunks
+    /// and real clickable image/gallery blocks so images render instead of italic alt text.
+    fn paragraph_with_images(&self, runs: &[Run], lines: std::ops::Range<usize>, pid: Option<usize>, tone: Tone) -> El {
+        let is_sep = |r: &Run| r.img.is_none() && (r.soft || r.br || (r.link.is_none() && r.t.trim().is_empty()));
+        let trim_runs = |seg: &[Run]| -> Vec<Run> {
+            let mut s = 0;
+            let mut e = seg.len();
+            while s < e && is_sep(&seg[s]) {
+                s += 1;
+            }
+            while e > s && is_sep(&seg[e - 1]) {
+                e -= 1;
+            }
+            let mut out = seg[s..e].to_vec();
+            if let Some(first) = out.first_mut()
+                && first.img.is_none()
+                && first.link.is_none()
+            {
+                let trimmed = first.t.trim_start().to_string();
+                first.t = trimmed;
+            }
+            if let Some(last) = out.last_mut()
+                && last.img.is_none()
+                && last.link.is_none()
+            {
+                let trimmed = last.t.trim_end().to_string();
+                last.t = trimmed;
+            }
+            out.retain(|r| r.img.is_some() || r.br || !r.t.is_empty());
+            out
+        };
+
+        let mut stack = col().w_full().gap(r(self.look.b * 0.6));
+        let mut i = 0usize;
+        let mut img_group = 0usize;
+        while i < runs.len() {
+            if runs[i].img.is_some() {
+                let mut imgs = Vec::new();
+                while i < runs.len() {
+                    if let Some(img) = &runs[i].img {
+                        imgs.push(img.clone());
+                        i += 1;
+                    } else if is_sep(&runs[i]) {
+                        let next_img = runs[i + 1..].iter().find(|r| !is_sep(r)).is_some_and(|r| r.img.is_some());
+                        if next_img {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                let el = if imgs.len() == 1 {
+                    self.image_at(&imgs[0], lines.clone(), (img_group > 0).then_some(img_group))
+                } else {
+                    let items: Vec<GalleryItem> = imgs
+                        .into_iter()
+                        .map(|img| GalleryItem { img, title: String::new(), w: 0.0, h: 0.0 })
+                        .collect();
+                    self.gallery(&items, lines.clone())
+                };
+                img_group += 1;
+                stack = stack.child(el);
+            } else {
+                let start = i;
+                while i < runs.len() && runs[i].img.is_none() {
+                    i += 1;
+                }
+                let seg = trim_runs(&runs[start..i]);
+                if !seg.is_empty() {
+                    let e = self
+                        .rich_at(&seg, tone, pid)
+                        .el(self.look.prose(tone.size, tone.lead), tone.color, self.sel())
+                        .w_full();
+                    stack = stack.child(e);
+                }
+            }
+        }
+        stack
+    }
+
     /// An image block: the picture centred, its alt text as the caption (BLK-70, BLK-73).
     /// In Preview (`self.doc.is_some()`), clicking expands the image in the lightbox.
     fn image(&self, img: &Img, lines: std::ops::Range<usize>) -> El {
+        self.image_at(img, lines, None)
+    }
+
+    fn image_at(&self, img: &Img, lines: std::ops::Range<usize>, suffix: Option<usize>) -> El {
         let look = self.look;
         let b = look.b;
         let mut pic = self.picture(img, None).key("pic");
         if self.doc.is_some() {
             let img_c = img.clone();
             let tip = if img.alt.is_empty() { "Click to expand".to_string() } else { format!("{} · Click to expand", img.alt) };
+            let key = match suffix {
+                Some(n) => format!("page-img:{}-{n}", lines.start),
+                None => format!("page-img:{}", lines.start),
+            };
             pic = el()
-                .key(format!("page-img:{}", lines.start))
+                .key(key)
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label(tip.clone())

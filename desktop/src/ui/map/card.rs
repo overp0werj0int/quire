@@ -25,7 +25,7 @@ const HTML_LINES: f32 = 6.0;
 /// Tables show this many body rows (MAP-051).
 const TABLE_ROWS: usize = 8;
 /// The fade over a card's clipped bottom.
-const BOTTOM_FADE: f32 = 28.0;
+const BOTTOM_FADE: f32 = 16.0;
 
 /// A card's stand-in below `map_app::LITE_ZOOM` (MAP-045): its box, `w` × `h`, with a crisp
 /// outline and a centred kind label so zoomed-out cards remain scannable.

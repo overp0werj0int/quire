@@ -173,6 +173,8 @@ pub struct BoardState {
     pub tag_drag_offset: Live<[f32; 2]>,
     /// Notes currently grouped into cross-board horizontal swimlanes by `#tag` (ephemeral, default off).
     pub swimlanes: HashSet<String>,
+    /// Folded horizontal swimlane keys (`"tag:<lower>"` or `"untagged"`) per note path (ephemeral, default open).
+    pub folded_lanes: HashMap<String, HashSet<String>>,
     /// Last applied temporary in-card Find scroll `(card_id, match_k, query)` so stepping matches
     /// scrolls once without fighting manual wheel scrolling inside a matched card.
     pub find_card_scrolled: RefCell<Option<(NodeId, usize, String)>>,
@@ -215,6 +217,7 @@ impl Default for BoardState {
             tag_slot_live: Live::new([0.0; 4]),
             tag_drag_offset: Live::new([0.0, 0.0]),
             swimlanes: HashSet::new(),
+            folded_lanes: HashMap::new(),
             find_card_scrolled: RefCell::new(None),
             board_cache: RefCell::new(None),
         }
@@ -454,7 +457,7 @@ impl App {
         let folded = self.board_folded_cols();
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(&t, &model);
-        let lanes = self.board_swimlanes().then(|| model.swimlanes(&t, filters, &tag_order)).filter(|l| !l.is_empty());
+        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
         let col_vis = |ci: usize| -> Vec<(usize, usize)> {
             match &lanes {
                 Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
@@ -568,12 +571,16 @@ impl App {
                     self.board_move_sel_h(1, tx);
                     return true;
                 }
-                rune::Key::Enter | rune::Key::Up => {
+                rune::Key::Up => {
+                    self.board_move_sel_v(-1, tx);
+                    tx.focus("board-columns", true);
+                    return true;
+                }
+                rune::Key::Enter => {
                     if let Some(id) = self.board_selected()
                         && self.board_is_col_folded(id)
                     {
-                        self.board_toggle_fold_column(id, tx);
-                        tx.focus("board-columns", true);
+                        self.board_open_column(id, true, tx);
                     }
                     return true;
                 }
@@ -581,15 +588,58 @@ impl App {
                     if let Some(id) = self.board_selected()
                         && self.board_is_col_folded(id)
                     {
+                        self.board_open_column(id, false, tx);
+                    }
+                    return true;
+                }
+                rune::Key::Text(t) if t == "e" => {
+                    if let Some(id) = self.board_selected()
+                        && self.board_is_col_folded(id)
+                    {
+                        self.board_open_column(id, true, tx);
+                    }
+                    return true;
+                }
+                rune::Key::Function(2) => {
+                    if let Some(id) = self.board_selected()
+                        && self.board_is_col_folded(id)
+                    {
+                        self.board_open_column(id, true, tx);
+                    }
+                    return true;
+                }
+                rune::Key::Text(t) if t == "}" || t == "f" => {
+                    if let Some(id) = self.board_selected()
+                        && self.board_is_col_folded(id)
+                    {
                         self.board_toggle_fold_column(id, tx);
                         tx.focus("board-columns", true);
                     }
+                    return true;
+                }
+                rune::Key::Text(t) if t == "{" => {
                     return true;
                 }
                 rune::Key::Escape => {
                     if !self.esc_takes_notice() {
                         self.keys_to_note(tx);
                     }
+                    return true;
+                }
+                _ => {}
+            }
+        } else if ev.mods == (rune::Mods { shift: true, ..Default::default() }) {
+            match &ev.key {
+                rune::Key::Text(t) if t == "}" => {
+                    if let Some(id) = self.board_selected()
+                        && self.board_is_col_folded(id)
+                    {
+                        self.board_toggle_fold_column(id, tx);
+                        tx.focus("board-columns", true);
+                    }
+                    return true;
+                }
+                rune::Key::Text(t) if t == "{" => {
                     return true;
                 }
                 _ => {}
@@ -656,6 +706,77 @@ impl App {
     /// True when cross-board horizontal swimlanes by `#tag` are enabled on the current board.
     pub fn board_swimlanes(&self) -> bool {
         self.active.as_deref().is_some_and(|rel| self.board.swimlanes.contains(rel))
+    }
+
+    /// Borrowed folded swimlane keys for the active note (zero allocation on view frames).
+    pub fn board_folded_lanes_ref(&self) -> &HashSet<String> {
+        static EMPTY: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+        self.active
+            .as_deref()
+            .and_then(|rel| self.board.folded_lanes.get(rel))
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
+
+    /// True when swimlane `lane_key` is currently folded on the active board.
+    pub fn board_lane_folded(&self, lane_key: &str) -> bool {
+        self.board_folded_lanes_ref().contains(lane_key)
+    }
+
+    /// Toggles folding of horizontal swimlane `lane_key` (mirroring top board header fold).
+    pub fn board_toggle_lane_fold(&mut self, lane_key: &str, tx: &mut Tx) {
+        let now_folded = !self.board_lane_folded(lane_key);
+        self.board_set_lane_folded(lane_key, now_folded, tx);
+    }
+
+    /// Explicitly sets horizontal swimlane `lane_key`'s folded state (`true` = folded, `false` = open).
+    pub fn board_set_lane_folded(&mut self, lane_key: &str, folded: bool, tx: &mut Tx) {
+        let Some(rel) = self.active.clone() else { return };
+        let set = self.board.folded_lanes.entry(rel).or_default();
+        let changed = if folded {
+            set.insert(lane_key.to_string())
+        } else {
+            set.remove(lane_key)
+        };
+        if !changed {
+            return;
+        }
+        self.board_clear_lane_layout();
+        if folded {
+            // If the selected card lives inside the newly folded swimlane, step selection to its
+            // column header so selection is never left on a hidden card.
+            let t = self.map_tree();
+            let model = board::build(&t);
+            if let Some(cur) = self.board_selected_index(&t)
+                && let Some(ci) = model.find_card_column(cur)
+                && let Some(card) = model.card(cur)
+            {
+                let cur_lane_key = match card.primary_tag(&t) {
+                    Some(pt) => format!("tag:{}", pt.to_ascii_lowercase()),
+                    None => "untagged".to_string(),
+                };
+                if cur_lane_key == lane_key {
+                    self.board_select(model.columns[ci].key_id(&t));
+                }
+            }
+        }
+        let fold_key = format!("board-lane-fold:{lane_key}");
+        if tx.focused() != Some(fold_key.as_str()) {
+            self.keys_to_note(tx);
+        }
+    }
+
+    /// Open (non-folded) swimlanes for keyboard navigation when swimlanes are enabled.
+    fn board_open_lanes(&self, t: &map::Tree, model: &board::Board, filters: board::BoardFilters<'_>, tag_order: &[String]) -> Option<Vec<board::Swimlane>> {
+        if !self.board_swimlanes() {
+            return None;
+        }
+        let folded_lanes = self.board_folded_lanes_ref();
+        let ls: Vec<board::Swimlane> = model
+            .swimlanes(t, filters, tag_order)
+            .into_iter()
+            .filter(|l| !folded_lanes.contains(&l.key()))
+            .collect();
+        Some(ls)
     }
 
     /// Clears any in-progress tag row drag and its sliding dropzone rect.
@@ -1236,6 +1357,9 @@ impl App {
         if self.board.header_expanded.remove(from) {
             self.board.header_expanded.insert(to.to_string());
         }
+        if let Some(v) = self.board.folded_lanes.remove(from) {
+            self.board.folded_lanes.insert(to.to_string(), v);
+        }
         if let Some(v) = self.board.note_modes.remove(from) {
             self.board.note_modes.insert(to.to_string(), v);
         }
@@ -1355,7 +1479,7 @@ impl App {
         self.keys_to_note(tx);
     }
 
-    /// `Space` (`board.toggle-fold`): toggles subtask folding on the selected task card, or
+    /// `f` (`board.toggle-fold`): toggles subtask folding on the selected task card, or
     /// folds/unfolds the selected column header.
     pub fn board_toggle_selected_fold(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
@@ -1368,6 +1492,28 @@ impl App {
             self.board_toggle_fold_column(n.id, tx);
         } else {
             self.board_toggle_fold(n.id, tx);
+        }
+    }
+
+    /// `{` (`board.fold`) / `}` (`board.unfold`): explicitly folds (`fold = true`) or unfolds
+    /// (`fold = false`) the selected column header or task card's subtasks.
+    pub fn board_set_selected_fold(&mut self, fold: bool, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let Some(i) = self.board_selected_index(&t) else { return };
+        let n = &t.nodes[i];
+        if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
+            let is_folded = self.board_is_col_folded(n.id);
+            if fold != is_folded {
+                self.board_toggle_fold_column(n.id, tx);
+            }
+        } else {
+            let is_expanded = self.board_expanded_ref().contains(&n.id);
+            if (fold && is_expanded) || (!fold && !is_expanded) {
+                self.board_toggle_fold(n.id, tx);
+            }
         }
     }
 
@@ -1509,8 +1655,8 @@ impl App {
         self.open_menu(crate::layer::MenuOf::BoardMove(id), pos, tx);
     }
 
-    /// `Enter` (`board.open`): opens the selected card's mini window in Preview mode, opens a
-    /// folded column's whole Markdown in Preview mode, or edits an open column header.
+    /// `Space` (`board.open`): opens the selected card's mini window in Preview mode, or opens
+    /// the selected column's (open or folded) whole-column mini window in Preview mode.
     pub fn board_open_selected(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -1519,18 +1665,14 @@ impl App {
         let Some(i) = self.board_selected_index(&t) else { return };
         let n = &t.nodes[i];
         if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
-            if self.board_is_col_folded(n.id) {
-                self.board_open_column(n.id, false, tx);
-            } else if !n.own.is_empty() {
-                self.open_sheet_lines(n.own.clone(), crate::sheet::Scope::Block, tx);
-            }
+            self.board_open_column(n.id, false, tx);
         } else {
             self.board_open_card(n.id, false, tx);
         }
     }
 
-    /// `e` / `F2` (`board.edit`): opens the selected card's mini window directly in Edit mode,
-    /// edits a folded column's whole Markdown in the mini window, or edits an open column header.
+    /// `Enter` / `e` / `F2` (`board.edit`): opens the selected card's mini window directly in
+    /// Edit mode, or opens the selected column's (open or folded) whole-column mini editor.
     pub fn board_edit_selected(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -1539,11 +1681,7 @@ impl App {
         let Some(i) = self.board_selected_index(&t) else { return };
         let n = &t.nodes[i];
         if n.parent == Some(map::ROOT) && board::is_heading(&t, i) {
-            if self.board_is_col_folded(n.id) {
-                self.board_open_column(n.id, true, tx);
-            } else if !n.own.is_empty() {
-                self.open_sheet_lines(n.own.clone(), crate::sheet::Scope::Block, tx);
-            }
+            self.board_open_column(n.id, true, tx);
         } else {
             self.board_open_card(n.id, true, tx);
         }
@@ -1946,7 +2084,7 @@ impl App {
         let folded = self.board_folded_cols();
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(&t, &model);
-        let lanes = self.board_swimlanes().then(|| model.swimlanes(&t, filters, &tag_order)).filter(|l| !l.is_empty());
+        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
         let col_vis = |ci: usize| -> Vec<(usize, usize)> {
             match &lanes {
                 Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
@@ -2056,7 +2194,7 @@ impl App {
 
         let target = if is_card {
             let tag_order = self.board_ordered_tags(&t, &model);
-            let lanes = self.board_swimlanes().then(|| model.swimlanes(&t, filters, &tag_order)).filter(|l| !l.is_empty());
+            let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
             let vis = match &lanes {
                 Some(ls) => next_col.visible_cards_in_lanes(&t, &expanded, None, filters, ls),
                 None => next_col.visible_cards_filtered(&t, &expanded, None, filters),
@@ -2555,12 +2693,19 @@ impl App {
                     }
                     match card.primary_tag(&t) {
                         Some(pt) => {
+                            let lower = pt.to_ascii_lowercase();
                             if let Some(set) = self.board.hidden_tags.get_mut(&rel) {
-                                set.remove(&pt.to_ascii_lowercase());
+                                set.remove(&lower);
+                            }
+                            if let Some(fl) = self.board.folded_lanes.get_mut(&rel) {
+                                fl.remove(&format!("tag:{lower}"));
                             }
                         }
                         None => {
                             self.board.hide_untagged.remove(&rel);
+                            if let Some(fl) = self.board.folded_lanes.get_mut(&rel) {
+                                fl.remove("untagged");
+                            }
                         }
                     }
                 }

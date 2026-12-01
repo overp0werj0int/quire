@@ -179,35 +179,78 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let measure = (inner - 2.0 * gutter).min(r(avg * e * 66.0)).max(0.0);
 
     let doc = s.doc();
-    let (tree, model) = s.board_model();
+    let is_map = s.mode == crate::app::Mode::Map;
+    let (tree, model) = if is_map {
+        (s.map_tree(), None)
+    } else {
+        let (t, m) = s.board_model();
+        (t, Some(m))
+    };
     let is_new = card.new_in_column.is_some();
     let node_idx = (!is_new).then(|| tree.find(card.node)).flatten();
-    let is_col = node_idx.is_some_and(|i| !board::is_task(&tree, i) && board::is_heading(&tree, i));
-    let done = !is_col && node_idx.and_then(|i| board::task_state(&tree, i)) == Some(Task::Done);
+    let is_heading_branch = node_idx.is_some_and(|i| {
+        matches!(tree.nodes[i].kind, crate::map::NodeKind::Heading { .. } | crate::map::NodeKind::Root)
+    });
+    let is_col = !is_map && node_idx.is_some_and(|i| !board::is_task(&tree, i) && board::is_heading(&tree, i));
+    let is_task = node_idx.is_some_and(|i| board::is_task(&tree, i));
+    let is_block_node = is_map
+        && node_idx.is_some_and(|i| {
+            matches!(
+                tree.nodes[i].kind,
+                crate::map::NodeKind::Block(_) | crate::map::NodeKind::Footnote { .. } | crate::map::NodeKind::Footnotes
+            )
+        });
+    let show_status_pill = if is_map { is_task } else { !is_col };
+    let done = show_status_pill && node_idx.and_then(|i| board::task_state(&tree, i)) == Some(Task::Done);
     let col_info = if let Some(col_id) = card.new_in_column {
         tree.find(col_id).map(|hi| {
             let hn = &tree.nodes[hi];
             (hn.label.clone(), ui_map::branch_color(&c, hn.branch))
         })
-    } else if is_col {
-        node_idx.and_then(|i| model.find_column(i)).map(|ci| {
-            let col = &model.columns[ci];
-            let hn = &tree.nodes[col.heading];
-            let n = col.cards.len();
-            let lbl = if n == 1 { "1 card".to_string() } else { format!("{n} cards") };
-            (lbl, ui_map::branch_color(&c, hn.branch))
+    } else if is_map {
+        node_idx.map(|i| {
+            let n = &tree.nodes[i];
+            let branch_col = ui_map::branch_color(&c, n.branch);
+            let lbl = if is_heading_branch && !n.children.is_empty() {
+                let k = n.children.len();
+                if k == 1 { "1 item".to_string() } else { format!("{k} items") }
+            } else if let Some(pi) = n.parent {
+                let pl = tree.nodes[pi].label.trim();
+                if pl.is_empty() {
+                    crate::md::base(&sh.rel).to_string()
+                } else {
+                    pl.to_string()
+                }
+            } else {
+                crate::md::base(&sh.rel).to_string()
+            };
+            (lbl, branch_col)
         })
+    } else if is_col {
+        node_idx
+            .and_then(|i| model.as_ref().and_then(|m| m.find_column(i).map(|ci| (m, ci))))
+            .map(|(m, ci)| {
+                let col = &m.columns[ci];
+                let hn = &tree.nodes[col.heading];
+                let n = col.cards.len();
+                let lbl = if n == 1 { "1 card".to_string() } else { format!("{n} cards") };
+                (lbl, ui_map::branch_color(&c, hn.branch))
+            })
     } else {
         node_idx
-            .and_then(|i| model.find_card_column(i))
-            .and_then(|ci| model.columns.get(ci))
+            .and_then(|i| {
+                model
+                    .as_ref()
+                    .and_then(|m| m.find_card_column(i).and_then(|ci| m.columns.get(ci)))
+            })
             .map(|col| {
                 let hn = &tree.nodes[col.heading];
                 (hn.label.clone(), ui_map::branch_color(&c, hn.branch))
             })
     };
-    let subtask_dots = node_idx
-        .and_then(|i| model.card(i))
+    let subtask_dots = model
+        .as_ref()
+        .and_then(|m| node_idx.and_then(|i| m.card(i)))
         .map(|bc| bc.subtask_dots(&tree))
         .unwrap_or_default();
 
@@ -220,7 +263,45 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let cx = Cx::map(v, &look, None);
     let title_st = map_app::style(Tier::Head, look.b, look.family, look.mono);
     let title_ink = if done { c.readable_dim() } else { c.strong };
-    let title_el = if let Some(i) = node_idx {
+    // When a tight task card puts an image inside its opening paragraph without a blank line,
+    // keep the clean title text before the first image in the header and render the image (plus
+    // any trailing lines) in the preview body below.
+    let inline_img_split: Option<(Vec<crate::blocks::Run>, crate::blocks::Block)> = (!is_col)
+        .then(|| node_idx.and_then(|i| crate::blocks::item_first_paragraph(&doc.blocks, tree.nodes[i].own.start)))
+        .flatten()
+        .and_then(|bl| {
+            let crate::blocks::Kind::Paragraph { runs } = &bl.kind else { return None };
+            let first_img = runs.iter().position(|r| r.img.is_some())?;
+            let mut head = runs[..first_img].to_vec();
+            while head
+                .last()
+                .is_some_and(|r| r.soft || r.br || (r.img.is_none() && r.link.is_none() && r.t.trim().is_empty()))
+            {
+                head.pop();
+            }
+            if let Some(last) = head.last_mut()
+                && last.img.is_none()
+                && last.link.is_none()
+            {
+                last.t = last.t.trim_end().to_string();
+            }
+            head.retain(|r| r.img.is_some() || r.br || !r.t.is_empty());
+            let tail = crate::blocks::Block {
+                kind: crate::blocks::Kind::Paragraph { runs: runs[first_img..].to_vec() },
+                lines: bl.lines.clone(),
+                key: bl.key,
+                pid: None,
+            };
+            Some((head, tail))
+        });
+    let title_el = if let Some((head_runs, _)) = inline_img_split.as_ref().filter(|(h, _)| !h.is_empty()) {
+        cx.rich(head_runs, super::preview::Tone::top(title_ink, title_st.size, 1.45))
+            .el(title_st, title_ink, None)
+            .wrap_anywhere()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+    } else if let Some(i) = node_idx {
         ui_map::label(&cx, &tree.nodes[i], title_st, title_ink)
             .el(title_st, title_ink, None)
             .wrap_anywhere()
@@ -264,7 +345,13 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
                     .cursor(rune::Cursor::Pointer)
                     .hover_motion(hover_anim, hover_anim)
                     .help("Toggle task")
-                    .control(move |s: &mut App, tx| s.board_toggle_task(nid, tx)),
+                    .control(move |s: &mut App, tx| {
+                        if is_map {
+                            s.map_toggle_task_id(nid, tx);
+                        } else {
+                            s.board_toggle_task(nid, tx);
+                        }
+                    }),
             );
     } else {
         status_pill = status_pill.disabled(true).opacity(super::tokens::state::DISABLED_CONTENT);
@@ -272,7 +359,13 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
 
     // Hover-revealed top-right icon mini-bar (never text buttons or always-visible close `×`).
     let (leading_btn, close_btn) = if !card.editing {
-        let edit_lbl = if is_col { "Edit column" } else { "Edit card" };
+        let edit_lbl = if is_col {
+            "Edit column"
+        } else if is_map {
+            "Edit node"
+        } else {
+            "Edit card"
+        };
         let edit_btn = mini_button(v.p, "card-sheet-edit", &icons::PENCIL, edit_lbl, None)
             .control(|s: &mut App, tx| s.sheet_enter_edit(tx));
         let close_btn = mini_button(v.p, "sheet-btn-cancel", &icons::CLOSE, "Close", None)
@@ -306,12 +399,12 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             meta = meta.child(subtask_progress(&subtask_dots, dot_col, c.readable_dim(), "card-sheet-dots"));
         }
     }
-    if !is_col {
+    if show_status_pill {
         meta = meta.child(status_pill);
     }
 
     // Hidden keyboard focus anchor in Preview mode: `no_focus_ring` prevents the corner square
-    // outline artefact when opened via keyboard (`Enter`).
+    // outline artefact when opened via keyboard (`Space`).
     let focus_anchor = el()
         .key("card-sheet-focus")
         .pin(Some(0.0), Some(0.0), None, None)
@@ -320,22 +413,8 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .tab_index(-1)
         .no_focus_ring();
 
-    let header = col()
-        .key("card-sheet-header")
-        .w_full()
-        .px(PAD_X)
-        .pt(space::PX_16)
-        .pb(space::PX_8)
-        .gap(space::PX_12)
-        .child(meta)
-        .children((!card.editing).then_some(title_el));
-
-    // Body: switches smoothly with `ui::swap()` between Preview (`ui::preview::render_blocks`)
-    // and Edit (`sheet_editor`), using `edit_sheet`'s open, divider-free breathing room.
-    let chrome = 96.0 + FOOTER_H + 2.0 * space::PX_16;
-    let limit = (r(0.72 * v.vh) - chrome).max(120.0);
-    let body = if !card.editing {
-        let blocks: &[crate::blocks::Block] = if is_col {
+    let extra_blocks: &[crate::blocks::Block] = if !card.editing {
+        if is_col || (is_map && is_heading_branch) {
             if let Some(i) = node_idx {
                 let head_end = tree.nodes[i].own.end;
                 let span_end = tree.nodes[i].span.end;
@@ -348,14 +427,62 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             } else {
                 &[]
             }
+        } else if is_block_node {
+            if let Some(i) = node_idx {
+                let span = &tree.nodes[i].span;
+                let first = doc.blocks.iter().position(|b| b.lines.start >= span.start && b.lines.start < span.end);
+                let last = doc.blocks.iter().rposition(|b| b.lines.start >= span.start && b.lines.start < span.end);
+                match (first, last) {
+                    (Some(a), Some(b)) if a <= b => &doc.blocks[a..=b],
+                    _ => &[],
+                }
+            } else {
+                &[]
+            }
         } else {
             node_idx
                 .and_then(|i| crate::blocks::item_content_blocks(&doc.blocks, tree.nodes[i].own.start))
                 .unwrap_or(&[])
+        }
+    } else {
+        &[]
+    };
+    // In Map mode, a standalone leaf list/task item with no child blocks or inline images reads
+    // best as full body prose inside the scrollable preview pane rather than a giant bold header.
+    let map_leaf_para = (is_map && !card.editing && !is_heading_branch && !is_block_node && inline_img_split.is_none() && extra_blocks.is_empty())
+        .then(|| node_idx.and_then(|i| crate::blocks::item_first_paragraph(&doc.blocks, tree.nodes[i].own.start)))
+        .flatten();
+    let show_header_title = !card.editing && !is_block_node && map_leaf_para.is_none();
+
+    let header = col()
+        .key("card-sheet-header")
+        .w_full()
+        .px(PAD_X)
+        .pt(space::PX_16)
+        .pb(space::PX_8)
+        .gap(space::PX_12)
+        .child(meta)
+        .children(show_header_title.then_some(title_el));
+
+    // Body: switches smoothly with `ui::swap()` between Preview (`ui::preview::render_blocks`)
+    // and Edit (`sheet_editor`), using `edit_sheet`'s open, divider-free breathing room.
+    let chrome = 96.0 + FOOTER_H + 2.0 * space::PX_16;
+    let limit = (r(0.72 * v.vh) - chrome).max(120.0);
+    let body = if !card.editing {
+        let combined_blocks: Option<Vec<crate::blocks::Block>> = if let Some((_, tail)) = inline_img_split {
+            let mut out = Vec::with_capacity(1 + extra_blocks.len());
+            out.push(tail);
+            out.extend_from_slice(extra_blocks);
+            Some(out)
+        } else {
+            map_leaf_para.map(|p| vec![p.clone()])
         };
+        let blocks: &[crate::blocks::Block] = combined_blocks.as_deref().unwrap_or(extra_blocks);
         let content = if blocks.is_empty() {
             let empty_msg = if is_col {
                 "No cards in this column yet. Press e to edit its markdown."
+            } else if is_map {
+                "No nested items under this node yet. Press e to edit."
             } else {
                 "No details under this card yet. Press e to add notes or subtasks."
             };
@@ -410,7 +537,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             .center_y()
             .child(cap("e".into(), v.p))
             .child(text("edits").font(styles::small()).color(c.faint));
-        if !is_col {
+        if show_status_pill {
             r = r
                 .child(el().w(space::PX_2))
                 .child(cap("x".into(), v.p))

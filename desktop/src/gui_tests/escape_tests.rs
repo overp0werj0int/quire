@@ -210,14 +210,14 @@ fn minicard_board_lightbox_keys_and_esc_flow() {
         rt.frame(DT);
     }
 
-    // Select the card (Down from header), then press Enter -> opens Preview with icon mini-bar.
+    // Select the card (Down from header), then press Space -> opens Preview with icon mini-bar.
     rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
-    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    rt.key(rune::KeyEvent { key: rune::Key::Text(" ".into()), mods: rune::Mods::default() });
     for _ in 0..15 {
         rt.frame(DT);
     }
     let els = rt.elements();
-    assert!(els.iter().any(|e| e.key.as_deref() == Some("card-sheet-preview")), "Enter opens card preview");
+    assert!(els.iter().any(|e| e.key.as_deref() == Some("card-sheet-preview")), "Space opens card preview");
     // Hidden focus anchor must not draw a corner focus ring artefact.
     let anchor = els.iter().find(|e| e.key.as_deref() == Some("card-sheet-focus")).expect("card-sheet-focus");
     assert!(!anchor.focus_visible, "card-sheet-focus must never paint a visible corner ring");

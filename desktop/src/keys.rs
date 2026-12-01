@@ -219,12 +219,20 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     s.sheet_enter_edit(tx);
                     return true;
                 }
+                rune::Key::Enter if tx.focused() == Some("card-sheet-focus") => {
+                    s.sheet_enter_edit(tx);
+                    return true;
+                }
                 rune::Key::Text(t) if t == "e" => {
                     s.sheet_enter_edit(tx);
                     return true;
                 }
                 rune::Key::Text(t) if t == "x" => {
-                    s.board_toggle_task(card.node, tx);
+                    if s.mode == crate::app::Mode::Map {
+                        s.map_toggle_task_id(card.node, tx);
+                    } else {
+                        s.board_toggle_task(card.node, tx);
+                    }
                     return true;
                 }
                 rune::Key::Text(t) if t == "j" => {
@@ -507,6 +515,9 @@ pub fn handler(id: &str) -> Option<Run> {
         "map.page-up" => |s, tx| s.map_page(false, tx),
         "map.toggle-fold" => |s, tx| s.map_toggle_selected(false, tx),
         "map.toggle-fold-recursive" => |s, tx| s.map_toggle_selected(true, tx),
+        "map.fold" => |s, tx| s.map_set_selected_fold(true, tx),
+        "map.unfold" => |s, tx| s.map_set_selected_fold(false, tx),
+        "map.preview" => |s, tx| s.map_preview(tx),
         "map.expand-all" => |s, tx| s.map_expand_all(tx),
         "map.collapse-to-level" => |s, tx| s.map_collapse_to_level(tx),
         "map.fit" => |s, tx| s.map_fit(tx),
@@ -567,6 +578,8 @@ pub fn handler(id: &str) -> Option<Run> {
         "board.new-task" => |s, tx| s.board_new_card_in_active_column(tx),
         "board.move-to-column" => |s, tx| s.board_move_menu(tx),
         "board.toggle-fold" => |s, tx| s.board_toggle_selected_fold(tx),
+        "board.fold" => |s, tx| s.board_set_selected_fold(true, tx),
+        "board.unfold" => |s, tx| s.board_set_selected_fold(false, tx),
         "board.edit" => |s, tx| s.board_edit_selected(tx),
         "board.delete" => |s, tx| s.board_delete(tx),
         "board.copy" => |s, tx| s.board_copy(tx),

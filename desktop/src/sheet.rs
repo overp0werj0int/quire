@@ -178,10 +178,15 @@ impl App {
         self.show_sheet(pick, scope, tx);
     }
 
-    /// Opens the Board card mini window on task card `node` covering `lines`, starting in either
-    /// Preview mode (`editing = false`) or Edit mode (`editing = true`).
+    /// Opens the card/node mini window on `node` covering `lines`, starting in either Preview mode
+    /// (`editing = false`) or Edit mode (`editing = true`). Works in both Board and Map modes.
     pub fn open_card_sheet(&mut self, node: crate::map::NodeId, lines: Range<usize>, editing: bool, tx: &mut Tx) {
-        if self.mode != Mode::Board || !self.active_is_kanban() {
+        let allowed = match self.mode {
+            Mode::Board => self.active_is_kanban(),
+            Mode::Map => !self.active_locked(),
+            _ => false,
+        };
+        if !allowed {
             return;
         }
         let Some(rel) = self.active.clone() else { return };
@@ -400,13 +405,17 @@ impl App {
                 with: with.split('\n').map(str::to_string).collect(),
                 moved: None,
             };
-            self.board_apply(&old_tree, &splice, tx);
+            if self.mode == Mode::Board {
+                self.board_apply(&old_tree, &splice, tx);
+            } else {
+                self.map_apply_splice(&old_tree, &splice);
+            }
             self.flush_notes();
             let new_text = self.active_text().to_string();
             let new_tree = self.map_tree();
             let diff = crate::map::diff(&old_text, &new_text);
             self.toast("Saved", tx);
-            if self.mode != Mode::Board {
+            if !matches!(self.mode, Mode::Board | Mode::Map) {
                 self.close_layer(tx);
                 return;
             }
@@ -414,13 +423,29 @@ impl App {
                 .and_then(|id| new_tree.find(id))
                 .or_else(|| {
                     let at = new_tree.at_line(lines.start);
-                    (crate::board::is_task(&new_tree, at) || crate::board::is_heading(&new_tree, at)).then_some(at)
+                    let ok = if self.mode == Mode::Board {
+                        crate::board::is_task(&new_tree, at) || crate::board::is_heading(&new_tree, at)
+                    } else {
+                        at < new_tree.nodes.len()
+                    };
+                    ok.then_some(at)
                 });
+            let valid = next_node.is_some_and(|ni| {
+                if self.mode == Mode::Board {
+                    crate::board::is_task(&new_tree, ni) || crate::board::is_heading(&new_tree, ni)
+                } else {
+                    ni < new_tree.nodes.len()
+                }
+            });
             if let Some(ni) = next_node
-                && (crate::board::is_task(&new_tree, ni) || crate::board::is_heading(&new_tree, ni))
+                && valid
             {
                 let next_id = new_tree.nodes[ni].id;
-                self.board_select(next_id);
+                if self.mode == Mode::Board {
+                    self.board_select(next_id);
+                } else if let Some(v) = self.map_view_mut() {
+                    v.selected = next_id;
+                }
                 if card.return_to_preview {
                     let next_lines = new_tree.nodes[ni].span.clone();
                     let next_orig = new_text[line_bytes(&new_text, &next_lines)].to_string();

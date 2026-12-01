@@ -83,7 +83,22 @@ pub(super) fn board_header_el(
                     .help(if is_expanded { "Fold board notes" } else { "Unfold board notes" })
                     .control(|s: &mut App, tx| s.board_toggle_header_fold(tx))
                     .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                        if ev.mods != rune::Mods::default() {
+                        let plain = ev.mods == rune::Mods::default();
+                        let shift_only = ev.mods == (rune::Mods { shift: true, ..Default::default() });
+                        if plain || shift_only {
+                            match &ev.key {
+                                rune::Key::Text(t) if t == "}" => {
+                                    s.board_set_header_expanded(true);
+                                    return true;
+                                }
+                                rune::Key::Text(t) if t == "{" => {
+                                    s.board_set_header_expanded(false);
+                                    return true;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !plain {
                             return false;
                         }
                         match &ev.key {

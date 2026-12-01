@@ -193,14 +193,17 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-107** [adapted: 0014] [verify: unit, script] map.root (map): `Home` or `g g`. Selects the root node (MAP-056, KEY-04).
 - **KEY-233** [adapted: 0014] [verify: unit, script] map.page-down (map): `PageDown`. Smoothly pans the map canvas down by one viewport page.
 - **KEY-234** [adapted: 0014] [verify: unit, script] map.page-up (map): `PageUp`. Smoothly pans the map canvas up by one viewport page.
-- **KEY-108** [adapted: 0014] [verify: unit, script] map.edit (map): `F2` or `e`. Starts inline edit on a text node, opens the Edit Sheet on a non-image card or multi-line setext heading, or opens the lightbox on an image card (MAP-016, MAP-020, MAP-047).
+- **KEY-108** [adapted: 0014] [verify: unit, script] map.edit (map): `Enter`, `F2` or `e`. Starts inline edit on a text node, opens the Edit Sheet on a non-image card or multi-line setext heading, or opens the lightbox on an image card (MAP-016, MAP-020, MAP-047).
+- **KEY-238** [adapted: 0014] [verify: unit, script] map.preview (map): `Space`. Opens the mini-preview window on the selected node or branch (or the lightbox on an image card), matching Board's `Space` preview.
 - **KEY-109** [adapted: 0014] [verify: unit, script] map.edit-subtree (map): `E`. Opens the Edit Sheet scoped to the selected node's `subtree_lines` (MAP-020).
 - **KEY-110** [adapted: 0014] [verify: unit, script] map.add-child (map): `Tab`. Unfolds the selected container node if folded and starts inline edit on a new child at the end of its children (MAP-021, MAP-022).
-- **KEY-111** [adapted: 0014] [verify: unit, script] map.add-sibling (map): `Enter`. Starts inline edit on a new sibling after the selected node, or adds a child when the root is selected (MAP-023).
+- **KEY-111** [adapted: 0014] [verify: unit, script] map.add-sibling (map): `Alt+Enter`. Starts inline edit on a new sibling after the selected node, or adds a child when the root is selected (MAP-023).
 - **KEY-112** [adapted: 0014] [verify: unit, script] map.add-sibling-before (map): `Shift+Enter`. Starts inline edit on a new sibling before the selected node (MAP-023).
 - **KEY-113** [adapted: 0014] [verify: unit, script] map.delete (map): `Delete` or `Backspace`. Deletes the selected non-root node and its subtree as one undo step (MAP-025).
-- **KEY-114** [adapted: 0014] [verify: unit, script] map.toggle-fold (map): `Space` or `f`. Toggles fold on the selected node (MAP-058).
-- **KEY-115** [adapted: 0014] [verify: unit, script] map.toggle-fold-recursive (map): `Shift+Space` or `F`. Toggles fold recursively on the selected node and its descendants (MAP-058).
+- **KEY-239** [adapted: 0014] [verify: unit, script] map.fold (map): `{`. Folds the selected branch (MAP-058).
+- **KEY-240** [adapted: 0014] [verify: unit, script] map.unfold (map): `}`. Unfolds the selected branch (MAP-058).
+- **KEY-114** [adapted: 0014] [verify: unit, script] map.toggle-fold (map): `f`. Toggles fold on the selected node (MAP-058).
+- **KEY-115** [adapted: 0014] [verify: unit, script] map.toggle-fold-recursive (map): `F`. Toggles fold recursively on the selected node and its descendants (MAP-058).
 - **KEY-116** [adapted: 0014] [verify: unit, script] map.toggle-task (map): `x`. Toggles the task checkbox on the selected task list item as one undo step (MAP-053).
 - **KEY-117** [adapted: 0014] [verify: unit, script] map.expand-all (map): `]`. Expands every folded node in the map (MAP-058).
 - **KEY-118** [adapted: 0014] [verify: unit, script] map.collapse-to-level (map): `[`. Folds all nodes at 1-based depth >= 2, or depth >= 1 when depth >= 2 is already folded (MAP-058).
@@ -276,11 +279,13 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-203** [adapted: 0015] [verify: unit, script] board.move-left (board): `Alt+Left`. Moves the selected card to the end of the previous column, or moves the selected column left (BRD-026).
 - **KEY-204** [adapted: 0015] [verify: unit, script] board.move-right (board): `Alt+Right`. Moves the selected card to the end of the next column, or moves the selected column right (BRD-026).
 - **KEY-205** [adapted: 0015] [verify: unit, script] board.toggle-task (board): `x`. Toggles the task checkbox on the selected task card (BRD-027).
-- **KEY-206** [adapted: 0015] [verify: unit, script] board.edit (board): `e` or `F2`. Opens the card mini window directly in Edit mode on the card's subtree, or edits the column header's own line in the Edit Sheet (BRD-027).
-- **KEY-218** [adapted: 0015] [verify: unit, script] board.open (board): `Enter`. Opens the card mini window in Preview mode on the selected task card, or edits the selected column header (BRD-027).
+- **KEY-206** [adapted: 0015] [verify: unit, script] board.edit (board): `Enter`, `e` or `F2`. Opens the card or column mini window directly in Edit mode (BRD-027).
+- **KEY-218** [adapted: 0015] [verify: unit, script] board.open (board): `Space`. Opens the card or column mini window in Preview mode (BRD-027).
 - **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the card mini editor for a new task in the active column, seeded with `- [ ] ` (BRD-009).
 - **KEY-236** [adapted: 0015] [verify: unit, script] board.move-to-column (board): `M`. Opens a quick-move column picker popup for the selected card with `1`..`9` shortcuts (BRD-028).
-- **KEY-219** [adapted: 0015] [verify: unit, script] board.toggle-fold (board): `Space`. Folds or unfolds the selected task card's subtasks as sub-cards (BRD-004, BRD-027).
+- **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `{`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).
+- **KEY-242** [adapted: 0015] [verify: unit, script] board.unfold (board): `}`. Unfolds the selected folded column or unfolds the selected card's subtasks (BRD-004, BRD-033).
+- **KEY-219** [adapted: 0015] [verify: unit, script] board.toggle-fold (board): `f`. Folds or unfolds the selected column or task card's subtasks (BRD-004, BRD-027).
 - **KEY-207** [adapted: 0015] [verify: unit, script] board.delete (board): `Delete` or `Backspace`. Deletes the selected card as the map does, and refuses on a column header (BRD-027).
 - **KEY-208** [adapted: 0015] [verify: unit, script] board.copy (board): `Ctrl+C`. Copies the selected card's Markdown (BRD-027).
 - **KEY-209** [adapted: 0015] [verify: unit, script] board.undo (board): `Ctrl+Z`. Undoes one edit in the note's shared history (BRD-027).

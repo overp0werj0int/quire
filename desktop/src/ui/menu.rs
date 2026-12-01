@@ -548,14 +548,15 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     let fold = (!n.children.is_empty()).then(|| on("menu-fold", fold_icon, if folded { "Unfold" } else { "Fold" }, "map.toggle-fold", true, false, |s, i, tx| s.map_toggle(i, None, false, tx)));
     let copy = on("menu-copy", &icons::COPY, "Copy Markdown", "map.copy-node", true, false, |s, _, tx| s.map_copy(false, tx));
     let is_media = matches!(&n.body, crate::map::Body::Card(bl) if matches!(bl.kind, crate::blocks::Kind::Image { .. } | crate::blocks::Kind::Gallery { .. }));
+    let preview = on("menu-preview", &icons::EYE, "Preview", "map.preview", true, false, |s, _, tx| s.map_preview(tx));
     let edit = if is_media {
         on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, _, tx| s.map_edit_sheet(tx))
     } else {
         on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, _, tx| s.map_edit(tx))
     };
     match n.kind {
-        NodeKind::Footnotes => fold.into_iter().chain([copy]).map(entry).collect(),
-        NodeKind::Footnote { .. } => vec![entry(edit), entry(copy)],
+        NodeKind::Footnotes => fold.into_iter().chain([preview, copy]).map(entry).collect(),
+        NodeKind::Footnote { .. } => vec![entry(preview), entry(edit), entry(copy)],
         _ => {
             let root = i == crate::map::ROOT;
             let virtual_root = n.kind == NodeKind::Root;
@@ -563,6 +564,7 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             if !root {
                 entries.push(entry(on("menu-add-sibling", &icons::PLUS, "Add sibling", "map.add-sibling", true, false, |s, _, tx| s.map_add(Place::After, tx))));
             }
+            entries.push(entry(preview));
             entries.push(entry(edit));
             if !virtual_root {
                 entries.push(entry(on("menu-edit-branch", &icons::MAP, "Edit branch in sheet", "map.edit-subtree", true, false, |s, _, tx| s.map_edit_branch(tx))));

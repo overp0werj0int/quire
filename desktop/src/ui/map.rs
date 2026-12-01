@@ -88,6 +88,19 @@ pub(super) fn label(cx: &Cx, n: &Node, st: TextStyle, color: Color) -> Rich {
     cx.rich(&runs, Tone::top(color, st.size, 1.45))
 }
 
+/// Bottom alpha fade height on overflowing mindmap text nodes (~1 line height so the final line
+/// dissolves smoothly into the card).
+const TEXT_BOTTOM_FADE: f32 = 22.0;
+
+/// Maximum height of a displayed (non-editing) mindmap text node: `max_w / φ` (bounded by the
+/// default sideways wrap width when `maxWidth: 0` disables wrapping), snapped down to whole lines
+/// (at least 3 lines) so the final visible line is never sliced horizontally.
+pub(crate) fn text_max_h(max_w: f32, b: f32, lh: f32) -> f32 {
+    let ref_w = max_w.min(page::r(b * crate::map_layout::SIDE_WRAP));
+    let lines = (ref_w / std::f32::consts::GOLDEN_RATIO / lh.max(1.0)).floor().max(3.0);
+    (lines * lh).ceil()
+}
+
 /// Sizes nodes as `node` draws them, for the layout (`App::map_laid`).
 pub(crate) struct Sizer<'a> {
     v: V<'a>,
@@ -118,7 +131,8 @@ impl<'a> Sizer<'a> {
         }
         let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
         let (w, h) = rune::text::measure_with(&rich.text, &rich.spans, st, Some(max_w), anywhere);
-        [w.min(max_w).ceil(), h.max(lh).ceil()]
+        let cap = text_max_h(max_w, self.look.b, lh);
+        [w.min(max_w).ceil(), h.max(lh).min(cap).ceil()]
     }
 }
 
@@ -712,6 +726,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .pt(top)
             .pin(Some(p.x + W), Some(p.y + W), None, None)
             .size(p.w, p.h + line_h)
+            .clip_soft(0.0)
             .border_sides(if p.overlined() { [lw, 0.0, 0.0, 0.0] } else { [0.0, 0.0, if p.depth > 0 { lw } else { 0.0 }, 0.0] }, branch)
             .role("treeitem")
             .label(spoken(t, i, folded, hidden))
@@ -760,7 +775,18 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
                 if let Some(f) = found {
                     r.marks = label_marks(c, &r.text, f);
                 }
-                r.el(st, color, None).wrap_anywhere().w(p.w - 2.0 * pad_x - room).clip_soft(0.0)
+                let inner_w = p.w - 2.0 * pad_x - room;
+                let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
+                let (_, nat_h) = rune::text::measure_with(&r.text, &r.spans, st, Some(inner_w), anywhere);
+                let text_el = r.el(st, color, None).wrap_anywhere().w(inner_w);
+                if nat_h > content_h + 1.0 {
+                    el().key(format!("map-text-clip:{body_tail}"))
+                        .size(inner_w, content_h)
+                        .clip_fade_linear(0.0, 0.0, 0.0, TEXT_BOTTOM_FADE)
+                        .child(text_el)
+                } else {
+                    text_el.clip_soft(0.0)
+                }
             };
             shown.unwrap_or_else(text).pin(Some(label_x), Some(0.0), None, None)
         });
@@ -825,17 +851,12 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
                     .on_press_tx(move |s: &mut App, tx| s.map_click(i, true, tx)),
             );
         let left_side = box_x > p.w * 0.5;
-        let pin_el = if left_side {
-            el().pin(Some(2.0), Some(top.max(0.0)), None, None)
+        let pinned_bar = if left_side {
+            bar.pin(Some(2.0), Some(top.max(0.0)), None, None)
         } else {
-            el().pin(None, Some(top.max(0.0)), Some(2.0), None)
+            bar.pin(None, Some(top.max(0.0)), Some(2.0), None)
         };
-        e = e.child(
-            pin_el
-                .group_opacity(0.0, 1.0)
-                .paint_order(12)
-                .child(bar),
-        );
+        e = e.child(pinned_bar.group_opacity(0.0, 1.0).paint_order(12));
     }
     e
 }
