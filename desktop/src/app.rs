@@ -197,6 +197,10 @@ pub struct App {
     /// Vertical slide direction for settings section switches (`+1` down, `-1` up, `0` none).
     pub(crate) set_slide: i8,
     pub focus: bool,
+    /// Pointer over the Zen-mode left-edge Open Tabs reveal trigger.
+    pub zen_tabs_edge: bool,
+    /// Pointer over the floating Zen-mode Open Tabs widget itself.
+    pub zen_tabs_card: bool,
     pub renaming: Option<TextEdit>,
     pub creating: Option<TextEdit>,
     /// One editor per open note, so each keeps its caret and undo history.
@@ -489,6 +493,8 @@ pub fn init() -> App {
         set_gen: 0,
         set_slide: 0,
         focus: false,
+        zen_tabs_edge: false,
+        zen_tabs_card: false,
         renaming: None,
         creating: None,
         edits: HashMap::new(),
@@ -857,6 +863,10 @@ impl App {
     /// Runs before each frame: writes due notes and settings, and picks up writer errors.
     pub fn poll(&mut self, t: f64, tx: &mut Tx) -> bool {
         self.now.set(t);
+        if !self.focus && (self.zen_tabs_edge || self.zen_tabs_card) {
+            self.zen_tabs_edge = false;
+            self.zen_tabs_card = false;
+        }
         let now = Instant::now();
         let mut changed = false;
         if self.save_at.is_some_and(|due| t >= due) {
@@ -2798,11 +2808,19 @@ impl App {
         }
     }
 
+    pub fn zen_tabs_open(&self) -> bool {
+        self.focus && (self.zen_tabs_edge || self.zen_tabs_card) && !self.shelf().is_empty() && self.layer().is_none()
+    }
+
     pub fn toggle_focus(&mut self, tx: &mut Tx) {
         if self.active.is_none() {
             return;
         }
         self.focus = !self.focus;
+        if !self.focus {
+            self.zen_tabs_edge = false;
+            self.zen_tabs_card = false;
+        }
         self.focus_editor(tx);
     }
 

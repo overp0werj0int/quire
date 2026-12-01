@@ -74,6 +74,50 @@ pub(super) fn lists(v: V) -> El {
     }
 }
 
+/// Floating Open tabs card revealed on left-edge hover in Zen mode: reuses the exact elevated
+/// Open tabs widget without the full sidebar, vault tree, search bar, or footer, capped at
+/// `max_h` (up to one-third of the window height) with smooth scrolling for additional tabs.
+pub(super) fn zen_shelf_card(v: V, max_h: f32) -> El {
+    let p = v.p;
+    let c = Roles::panel(p);
+    let n = shelf::count(v);
+    let head = card_header(v, n, None);
+    let inner_r = (radius::DIALOG - CARD_BORDER).max(0.0);
+    let rows_h = shelf::fit_capped(v, n.max(1));
+    let natural_h = shelf_h(rows_h);
+    let h = natural_h.min(max_h).max(shelf_h(shelf::first_row_h(v)).min(max_h));
+    let rows = col()
+        .key("zen-shelf-scroll")
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_fade(super::scroll_fade())
+        .scroll_margin(panel::RING_ROOM)
+        .child(shelf::rows(v, false));
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .clip_rounded(inner_r)
+        .child(head)
+        .child(rows);
+    Elevation::Popup.apply(
+        col()
+            .key("zen-tabs-card")
+            .w(super::W - 2.0 * space::PX_8)
+            .h(h)
+            .min_h(0.0)
+            .fill(p.side)
+            .radius(radius::DIALOG)
+            .border(CARD_BORDER, c.hairline)
+            .border_layout()
+            .child(body),
+        p,
+        1.0,
+    )
+}
+
 /// The elevated Open card: shares the flat sidebar background (`p.side`), inset `8 pt` on each
 /// side with a `12 pt` radius, `1 pt` rim border, and `Elevation::Card` shadow.
 fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {

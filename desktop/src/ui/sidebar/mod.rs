@@ -36,6 +36,44 @@ const BAR_PAD: f32 = 8.0;
 /// The sidebar's icons (SB-07).
 pub(super) const ICON: f32 = 14.0;
 
+/// Zen-mode left-edge hover trigger and floating Open tabs widget (up to one-third of the window
+/// height, anchored near the top-to-mid left edge without showing the full sidebar).
+pub(crate) fn zen_open_tabs(v: V) -> Vec<El> {
+    if !v.focus() || v.s.shelf().is_empty() || v.s.layer().is_some() {
+        return Vec::new();
+    }
+    let top = super::titlebar::BAR_H + super::tokens::space::PX_8;
+    let edge_h = ((v.vh - top) * 0.45).clamp(140.0, 360.0);
+    let edge = el()
+        .key("zen-tabs-edge")
+        .pin(Some(0.0), Some(top), None, None)
+        .w(14.0)
+        .h(edge_h)
+        .paint_order(34)
+        .on_hover_change(|s: &mut App, inside, _| {
+            s.zen_tabs_edge = inside;
+        });
+    let mut out = vec![edge];
+    if v.s.zen_tabs_open() {
+        let max_h = (v.vh / 3.0).clamp(120.0, (v.vh - top - super::tokens::space::PX_16).max(120.0));
+        let slide = super::tokens::motion::drawer_spring();
+        let wrap = el()
+            .key("zen-tabs-wrap")
+            .pin(Some(0.0), Some(top), None, None)
+            .pl(super::tokens::space::PX_8)
+            .pr(super::tokens::space::PX_8)
+            .pb(super::tokens::space::PX_8)
+            .paint_order(35)
+            .transition(super::tokens::motion::slide_reversible(super::tokens::motion::Travel::Right, slide, true))
+            .on_hover_change(|s: &mut App, inside, _| {
+                s.zen_tabs_card = inside;
+            })
+            .child(sections::zen_shelf_card(v, max_h));
+        out.push(wrap);
+    }
+    out
+}
+
 pub fn sidebar(v: V) -> El {
     let p = v.p;
     let c = Roles::panel(p);

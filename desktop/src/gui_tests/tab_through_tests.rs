@@ -1606,3 +1606,91 @@ fn board_card_strips_edge_tags_to_footer_below_dots_and_keeps_middle_tags() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn zen_left_edge_hover_shows_floating_open_tabs_widget_capped_at_one_third() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-zen-open-tabs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let vault = dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    for i in 1..=10 {
+        std::fs::write(vault.join(format!("Note-{i:02}.md")), format!("# Note {i}\n\nBody {i}\n")).unwrap();
+    }
+    unsafe {
+        std::env::set_var("HOME", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+    }
+
+    let app = crate::app::init();
+    let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    rt.update_if(|s, tx| {
+        s.open_vault(vault.clone(), tx);
+        for i in 1..=10 {
+            s.open_file(&format!("Note-{i:02}.md"), None, tx);
+        }
+        s.show_mode(Mode::Preview, tx);
+        s.toggle_focus(tx);
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.focus, "Zen mode is active");
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "floating Open tabs card stays hidden before hovering left edge"
+    );
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("sidebar")),
+        "full sidebar stays hidden in Zen mode"
+    );
+
+    // Hover left edge (near top-to-mid).
+    rt.pointer_move(4.0, 120.0);
+    settle(&mut rt);
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card"))
+        .expect("hovering left edge in Zen mode reveals floating Open tabs widget");
+    assert!(
+        card.rect[3] <= 800.0 / 3.0 + 1.0,
+        "floating Open tabs card height ({}) caps at one-third of window height",
+        card.rect[3]
+    );
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("sidebar")),
+        "revealing Open tabs widget does not show the full sidebar"
+    );
+
+    // Move onto a tab row inside the floating widget and click to switch tabs in Zen mode.
+    let target_tab = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("tab:Note-01.md"))
+        .expect("tab:Note-01.md visible in floating Open tabs widget");
+    let tx = target_tab.rect[0] + target_tab.rect[2] * 0.4;
+    let ty = target_tab.rect[1] + target_tab.rect[3] * 0.5;
+    rt.pointer_move(tx, ty);
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "moving pointer from left edge onto the card keeps it open"
+    );
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    settle(&mut rt);
+    assert_eq!(rt.state.active.as_deref(), Some("Note-01.md"), "clicking tab switches note in Zen mode");
+    assert!(rt.state.focus, "switching tabs from floating widget keeps Zen mode active");
+
+    // Moving pointer away hides the floating Open tabs widget.
+    rt.pointer_move(640.0, 400.0);
+    settle(&mut rt);
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "moving pointer away hides floating Open tabs widget"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
