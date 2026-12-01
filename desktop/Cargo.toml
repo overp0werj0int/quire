@@ -46,8 +46,8 @@ rsa = { version = "0.9", features = ["sha2"] }
 getrandom = "0.2"
 # The reader's Markdown parser (docs/reader-writer, phase 4).
 pulldown-cmark = { version = "0.13", default-features = false }
-# Code colours on the reader page (docs/reader-writer, phase 5): Rune's own lexers.
-rune-highlights = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+# Code colours on the reader page (docs/reader-writer, phase 5): limn zero-dependency syntax highlighter.
+limn-hl = { git = "https://github.com/ekesti/limn", rev = "8d72aa65fdb7475417f4d29ca0aa3bcae83e1f30", default-features = false, features = ["all-langs", "detect"] }
 
 [features]
 # Phase timings (view, layout, text, paint) in the benches (`src/bench.rs`).

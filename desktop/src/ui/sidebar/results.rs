@@ -115,7 +115,20 @@ fn list(v: V, r: &Results) -> El {
                 Row::Text(h) => note_row(v, &k, &h.path, (md::base(&h.path).to_string(), Vec::new()), Some(snip(v, h, h.len)), Some(h.count), on),
                 Row::Tag(t, n) => tag_row(v, &k, t, n, tag_q.as_deref().unwrap_or(&ql), on),
             };
-            let el = if on && !matches!(row, Row::Tag(..)) { el.child(kbd(v, crate::keymap::label_of("Enter"))) } else { el };
+            let el = if !matches!(row, Row::Tag(..)) {
+                let enter_lbl = crate::keymap::label_of("Enter");
+                if on {
+                    el.child(kbd(v, enter_lbl))
+                } else {
+                    // Reserve the Enter keycap slot so truncated titles and match-count pills never
+                    // jump horizontally when selection moves across rows (N5-04).
+                    let cap_style = super::super::styles::keys(super::super::styles::CAPTION).lh(14.0);
+                    let enter_w = (rune::text::measure(&enter_lbl, &[], cap_style, None).0 + 2.0 * super::super::tokens::space::PX_4 + 2.0).ceil();
+                    el.child(rune::el().w(enter_w).h(1.0).inert())
+                }
+            } else {
+                el
+            };
             choose(v, el, k.clone(), on, idx, keys)
         }));
     }

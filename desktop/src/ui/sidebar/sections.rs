@@ -7,7 +7,7 @@ use rune::{El, Phase, ScrollSpec, col, el, icon, row, text};
 
 use super::super::V;
 use super::super::panel;
-use super::super::styles::{INTER_FEATURES_TNUM, medium, nav};
+use super::super::styles::{INTER_FEATURES_COUNT, medium, nav};
 use super::super::tokens::{Elevation, radius, space};
 use super::super::icons::CHEVRON_DOWN;
 use super::super::components::Control;
@@ -96,7 +96,8 @@ fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
     );
     let inner_r = (radius::DIALOG - CARD_BORDER).max(0.0);
     if folded {
-        let max_rows = (room(v) - vault_min() - CARD_HEAD_H - 2.0 * CARD_BORDER - space::PX_8)
+        let cap_h = (room(v) * 0.5).min(room(v) - vault_min());
+        let max_rows = (cap_h - CARD_HEAD_H - 2.0 * CARD_BORDER - space::PX_8)
             .max(shelf::first_row_h(v));
         let folded_rows = col()
             .key("shelf-scroll")
@@ -156,7 +157,7 @@ fn card_header(v: V, n: usize, folded: Option<bool>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
         .border_layout()
         .child(text("Open").font(medium(ROW_TEXT)).color(c.text))
-        .child(text(count_text).font(nav(COUNT_TEXT, false).features(INTER_FEATURES_TNUM)).color(c.faint))
+        .child(text(count_text).font(nav(COUNT_TEXT, false).features(INTER_FEATURES_COUNT)).color(c.faint))
         .child(el().grow(1.0));
     let Some(folded) = folded else {
         return head;

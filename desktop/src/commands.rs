@@ -7,15 +7,58 @@ use crate::md;
 
 pub type Run = fn(&mut App, &mut Tx);
 
+/// Semantic icon tag for palette commands and items (mapped to Phosphor glyphs in `ui/palette.rs`,
+/// matching regular menus 1:1 without coupling `commands` to `ui`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmdIcon {
+    FilePlus,
+    FolderPlus,
+    Calendar,
+    FileText,
+    Code,
+    Eye,
+    Map,
+    Kanban,
+    Search,
+    Focus,
+    SidebarLeft,
+    SidebarRight,
+    Theme,
+    Pencil,
+    FolderOpen,
+    Folder,
+    Trash,
+    Close,
+    Collapse,
+    Reset,
+    Back,
+    Forward,
+    Sync,
+    Layout,
+    Image,
+    Lock,
+    LockOpen,
+    Key,
+    Help,
+    Settings,
+    Tag,
+}
+
 pub struct Cmd {
     pub label: String,
     /// The keymap action whose chord the palette shows, or "".
     pub action: &'static str,
+    pub icon: CmdIcon,
+    pub destructive: bool,
     pub run: Run,
 }
 
-fn cmd(label: impl Into<String>, action: &'static str, run: Run) -> Cmd {
-    Cmd { label: label.into(), action, run }
+fn cmd(label: impl Into<String>, action: &'static str, icon: CmdIcon, run: Run) -> Cmd {
+    Cmd { label: label.into(), action, icon, destructive: false, run }
+}
+
+fn cmd_destructive(label: impl Into<String>, action: &'static str, icon: CmdIcon, run: Run) -> Cmd {
+    Cmd { label: label.into(), action, icon, destructive: true, run }
 }
 
 /// The names a command goes by both in the palette and on its button's tooltip, each the
@@ -71,10 +114,10 @@ pub fn lock_name(unlocked: bool) -> &'static str {
 pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     let has = s.active.is_some();
     let mut v = vec![
-        cmd("New note", "app.new-note", |s, tx| s.new_note(None, tx)),
-        cmd("New folder", "", |s, tx| s.start_new_folder("", tx)),
-        cmd("Open today's journal entry", "", |s, tx| s.open_today(tx)),
-        cmd("Open quick switcher", "app.quick-switcher", |s, tx| s.quick_open(tx)),
+        cmd("New note", "app.new-note", CmdIcon::FilePlus, |s, tx| s.new_note(None, tx)),
+        cmd("New folder", "", CmdIcon::FolderPlus, |s, tx| s.start_new_folder("", tx)),
+        cmd("Open today's journal entry", "", CmdIcon::Calendar, |s, tx| s.open_today(tx)),
+        cmd("Open quick switcher", "app.quick-switcher", CmdIcon::FileText, |s, tx| s.quick_open(tx)),
     ];
     if has {
         for m in [Mode::Source, Mode::Preview, Mode::Map, Mode::Board] {
@@ -82,11 +125,17 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
                 continue;
             }
             if m != s.mode {
-                v.push(cmd(show_name(m), mode_action(m), show(m)));
+                let ic = match m {
+                    Mode::Source => CmdIcon::Code,
+                    Mode::Preview => CmdIcon::Eye,
+                    Mode::Map => CmdIcon::Map,
+                    Mode::Board => CmdIcon::Kanban,
+                };
+                v.push(cmd(show_name(m), mode_action(m), ic, show(m)));
             }
         }
     }
-    v.push(cmd("Search all notes", "app.search-notes", |s, tx| s.open_search(tx)));
+    v.push(cmd("Search all notes", "app.search-notes", CmdIcon::Search, |s, tx| s.open_search(tx)));
     if has && !s.active_locked() {
         let (find_action, find_run): (&'static str, Run) = match s.mode {
             Mode::Preview => ("reader.find", |s, tx| s.open_find(tx)),
@@ -94,73 +143,73 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
             Mode::Board => ("board.find", |s, tx| s.open_find(tx)),
             Mode::Source => ("writer.find", |s, tx| s.writer_find(tx)),
         };
-        v.push(cmd("Find in note", find_action, find_run));
+        v.push(cmd("Find in note", find_action, CmdIcon::Search, find_run));
         if s.mode == Mode::Source {
-            v.push(cmd("Find and replace", "writer.replace", |s, tx| s.writer_replace(tx)));
+            v.push(cmd("Find and replace", "writer.replace", CmdIcon::Search, |s, tx| s.writer_replace(tx)));
         }
     }
     if has {
-        v.push(cmd(zen_name(s), "app.focus-mode", |s, tx| s.toggle_focus(tx)));
+        v.push(cmd(zen_name(s), "app.focus-mode", CmdIcon::Focus, |s, tx| s.toggle_focus(tx)));
     }
-    v.push(cmd(sidebar_name(s), "app.toggle-sidebar", |s, tx| s.toggle_left(tx)));
-    v.push(cmd(outline_name(s), "app.toggle-outline", |s, tx| s.toggle_right(tx)));
+    v.push(cmd(sidebar_name(s), "app.toggle-sidebar", CmdIcon::SidebarLeft, |s, tx| s.toggle_left(tx)));
+    v.push(cmd(outline_name(s), "app.toggle-outline", CmdIcon::SidebarRight, |s, tx| s.toggle_right(tx)));
     if dark {
-        v.push(cmd("Use light theme", "", |s, _| s.set_theme("light")));
+        v.push(cmd("Use light theme", "", CmdIcon::Theme, |s, _| s.set_theme("light")));
     } else {
-        v.push(cmd("Use dark theme", "", |s, _| s.set_theme("dark")));
+        v.push(cmd("Use dark theme", "", CmdIcon::Theme, |s, _| s.set_theme("dark")));
     }
     if has {
-        v.push(cmd("Rename note", "", |s, tx| s.start_rename(tx)));
-        v.push(cmd("Move to folder…", "", |s, tx| {
+        v.push(cmd("Rename note", "", CmdIcon::Pencil, |s, tx| s.start_rename(tx)));
+        v.push(cmd("Move to folder…", "", CmdIcon::FolderOpen, |s, tx| {
             if let Some(a) = s.active.clone() {
                 s.open_move_picker(&a, tx);
             }
         }));
-        v.push(cmd("Delete note", "", |s, _| s.delete_note()));
-        v.push(cmd("Close tab", "app.close-tab", |s, _| {
+        v.push(cmd_destructive("Delete note", "", CmdIcon::Trash, |s, _| s.delete_note()));
+        v.push(cmd("Close tab", "app.close-tab", CmdIcon::Close, |s, _| {
             if let Some(a) = s.active.clone() {
                 s.close_tab(&a);
             }
         }));
     }
     if !s.shelf().is_empty() {
-        v.push(cmd("Close all tabs", "", |s, tx| s.close_all_tabs(tx)));
+        v.push(cmd("Close all tabs", "", CmdIcon::Close, |s, tx| s.close_all_tabs(tx)));
     }
     if !s.note_mode() {
-        v.push(cmd("Collapse all folders", "", |s, _| s.collapse_all_folders()));
+        v.push(cmd("Collapse all folders", "", CmdIcon::Collapse, |s, _| s.collapse_all_folders()));
     }
     if !s.closed_tabs.is_empty() || !s.note_mode() {
-        v.push(cmd("Reopen closed tab", "app.reopen-tab", |s, tx| s.reopen_tab(tx)));
+        v.push(cmd("Reopen closed tab", "app.reopen-tab", CmdIcon::Reset, |s, tx| s.reopen_tab(tx)));
     }
     if !s.nav_back.is_empty() {
-        v.push(cmd("Go Back", "app.nav-back", |s, tx| s.nav_back(tx)));
+        v.push(cmd("Go Back", "app.nav-back", CmdIcon::Back, |s, tx| s.nav_back(tx)));
     }
     if !s.nav_fwd.is_empty() {
-        v.push(cmd("Go Forward", "app.nav-forward", |s, tx| s.nav_forward(tx)));
+        v.push(cmd("Go Forward", "app.nav-forward", CmdIcon::Forward, |s, tx| s.nav_forward(tx)));
     }
     if s.sync_ready() {
-        v.push(cmd("Sync now", "", |s, _| s.sync_now()));
+        v.push(cmd("Sync now", "", CmdIcon::Sync, |s, _| s.sync_now()));
     }
     if has && s.mode == Mode::Map && !s.active_locked() {
-        v.push(cmd("Choose map layout…", "map.layout", |s, tx| s.open_layouts(tx)));
+        v.push(cmd("Choose map layout…", "map.layout", CmdIcon::Layout, |s, tx| s.open_layouts(tx)));
     }
     if s.active.is_some() {
-        v.push(cmd(INSERT_IMAGE, "app.insert-image", |s, tx| s.pick_image(tx)));
+        v.push(cmd(INSERT_IMAGE, "app.insert-image", CmdIcon::Image, |s, tx| s.pick_image(tx)));
     }
     if let Some(a) = s.active.as_deref() {
         if s.note_unlocked(a) {
-            v.push(cmd(lock_name(true), "note.lock", |s, tx| {
+            v.push(cmd(lock_name(true), "note.lock", CmdIcon::Lock, |s, tx| {
                 s.relock();
                 tx.focus(crate::focus::UNLOCK_PASS, false);
             }));
-            v.push(cmd("Change password…", "", |s, tx| s.ask_change_password(tx)));
-            v.push(cmd("Remove password", "", |s, tx| s.ask_remove_password(tx)));
+            v.push(cmd("Change password…", "", CmdIcon::Key, |s, tx| s.ask_change_password(tx)));
+            v.push(cmd("Remove password", "", CmdIcon::LockOpen, |s, tx| s.ask_remove_password(tx)));
         } else if !s.note_locked(a) {
-            v.push(cmd(lock_name(false), "note.lock", |s, tx| s.ask_lock(tx)));
+            v.push(cmd(lock_name(false), "note.lock", CmdIcon::Lock, |s, tx| s.ask_lock(tx)));
         }
     }
     if !s.unlocked.is_empty() || s.parked_has_unlocked() {
-        v.push(cmd("Lock all notes", "note.lock-all", |s, tx| {
+        v.push(cmd("Lock all notes", "note.lock-all", CmdIcon::Lock, |s, tx| {
             s.lock_all_notes(tx);
             s.toast("Locked all notes", tx);
         }));
@@ -171,14 +220,14 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         Mode::Board => "board.help",
         Mode::Source => "app.help",
     };
-    v.push(cmd("Keyboard shortcuts", help_action, |s, tx| s.toggle_help(tx)));
-    v.push(cmd("Open trash…", "", |s, tx| s.open_trash(tx)));
-    v.push(cmd("Open settings", "app.settings", |s, tx| s.open_settings(tx)));
+    v.push(cmd("Keyboard shortcuts", help_action, CmdIcon::Help, |s, tx| s.toggle_help(tx)));
+    v.push(cmd("Open trash…", "", CmdIcon::Trash, |s, tx| s.open_trash(tx)));
+    v.push(cmd("Open settings", "app.settings", CmdIcon::Settings, |s, tx| s.open_settings(tx)));
     if !cfg!(target_os = "macos") {
-        v.push(cmd("Quit", "app.quit", |s, tx| s.quit(tx)));
+        v.push(cmd("Quit", "app.quit", CmdIcon::Close, |s, tx| s.quit(tx)));
     }
-    v.push(cmd("Switch folder…", "", |s, tx| s.go_welcome(tx)));
-    v.push(cmd("Restore sample notes", "", |s, tx| s.reset_sample(tx)));
+    v.push(cmd("Switch folder…", "", CmdIcon::FolderOpen, |s, tx| s.go_welcome(tx)));
+    v.push(cmd("Restore sample notes", "", CmdIcon::Reset, |s, tx| s.reset_sample(tx)));
     if s.note_mode() {
         // Note mode has no folder of notes to add to, search, rename or delete in.
         const FOLDER_ONLY: [&str; 9] = ["New note", "New folder", "Open today's journal entry", "Search all notes", "Rename note", "Move to folder…", "Delete note", "Open trash…", "Collapse all folders"];
@@ -208,6 +257,8 @@ pub struct Item {
     /// Label pieces; true marks matched characters.
     pub segs: Vec<(String, bool)>,
     pub sub: String,
+    pub icon: CmdIcon,
+    pub destructive: bool,
     pub action: Action,
     pub locked: bool,
     pub unlocked: bool,
@@ -287,9 +338,12 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
         total = list.len();
         for (_, folder, lbl, idx) in list {
             let sub = if folder.is_empty() { "/".to_string() } else { String::new() };
+            let icon = if folder.is_empty() { CmdIcon::FolderOpen } else { CmdIcon::Folder };
             items.push(Item {
                 segs: segs(&lbl, &idx),
                 sub,
+                icon,
+                destructive: false,
                 action: Action::Move { note: note.to_string(), folder },
                 locked: false,
                 unlocked: false,
@@ -324,6 +378,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
             items.push(Item {
                 segs: segs(md::base(&x), &idx),
                 sub: md::dir(&x).to_string(),
+                icon: CmdIcon::FileText,
+                destructive: false,
                 action: Action::Open(x),
                 locked,
                 unlocked,
@@ -334,6 +390,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
             items.push(Item {
                 segs: vec![(format!("Create note “{q}”"), false)],
                 sub: "new".into(),
+                icon: CmdIcon::FilePlus,
+                destructive: false,
                 action: Action::Create(q.to_string()),
                 locked: false,
                 unlocked: false,
@@ -372,6 +430,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
             items.push(Item {
                 segs: highlight_sub(&lbl, tag_term),
                 sub,
+                icon: CmdIcon::Tag,
+                destructive: false,
                 action: Action::FilterTag(tag.clone()),
                 locked: false,
                 unlocked: false,
@@ -383,6 +443,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                 items.push(Item {
                     segs: vec![(md::base(path).to_string(), false)],
                     sub: dir.clone(),
+                    icon: CmdIcon::FileText,
+                    destructive: false,
                     action: Action::Open(path.clone()),
                     locked: s.note_locked(path),
                     unlocked: s.note_unlocked(path),
@@ -395,6 +457,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                 items.push(Item {
                     segs: highlight_sub(md::base(path), &ql),
                     sub,
+                    icon: CmdIcon::FileText,
+                    destructive: false,
                     action: Action::OpenAt { path: path.clone(), line: *line },
                     locked: s.note_locked(path),
                     unlocked: s.note_unlocked(path),
@@ -419,6 +483,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
             items.push(Item {
                 segs: segs(&c.label, &idx),
                 sub,
+                icon: c.icon,
+                destructive: c.destructive,
                 action: Action::Cmd(c.run),
                 locked: false,
                 unlocked: false,

@@ -106,7 +106,7 @@ fn header(v: V) -> El {
         .role("button")
         .expanded(menu_open)
         .label(format!("{vault_name} folder menu"))
-        .help("Switch folder or create subfolder")
+        .help("Switch folder or create new folder")
         .focus_ring(rw, rg, rc)
         .keeps_text_selection()
         .control(|s: &mut App, tx| {

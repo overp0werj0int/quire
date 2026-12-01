@@ -49,28 +49,48 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         cards_stack = cards_stack.child(slot_space_el(rc, true));
     }
     if rendered_cards == 0 && col_slot.is_none() {
-        let empty_msg = if col_data.cards.is_empty() {
-            "No tasks"
-        } else if rc.filters.hide_done && !rc.filters.has_tag_filtering() {
-            "All done"
+        let can_add = rc.v.s.board_editable() && !rc.holding;
+        let inner = if col_data.cards.is_empty() {
+            let ic = icon(&icons::PLUS, 12.0).color(if can_add { c.dim } else { c.faint });
+            let btn = super::super::components::Button::outline(
+                rc.v.p,
+                format!("board-col-empty-add:{key_id}"),
+                "New task",
+            )
+            .sm()
+            .leading(ic)
+            .disabled(!can_add)
+            .focus_stop()
+            .on_press(move |s: &mut App, tx| s.board_new_card(key_id, tx));
+            row()
+                .w_full()
+                .h(52.0)
+                .center()
+                .radius(radius::FIELD)
+                .border(1.0, c.hairline.alpha(0.65))
+                .border_dash(4.0, 4.0)
+                .child(btn)
         } else {
-            "No matching tasks"
+            let empty_msg = if rc.filters.hide_done && !rc.filters.has_tag_filtering() {
+                "All done"
+            } else {
+                "No matching tasks"
+            };
+            row()
+                .w_full()
+                .h(52.0)
+                .center()
+                .radius(radius::FIELD)
+                .border(1.0, c.hairline.alpha(0.65))
+                .border_dash(4.0, 4.0)
+                .inert()
+                .child(text(empty_msg).font(styles::small()).color(c.faint))
         };
         cards_stack = cards_stack.child(
             el().key(format!("board-col-empty:{key_id}"))
                 .w_full()
                 .px(space::PX_4)
-                .inert()
-                .child(
-                    row()
-                        .w_full()
-                        .h(52.0)
-                        .center()
-                        .radius(radius::FIELD)
-                        .border(1.0, c.hairline.alpha(0.65))
-                        .border_dash(4.0, 4.0)
-                        .child(text(empty_msg).font(styles::small()).color(c.faint)),
-                ),
+                .child(inner),
         );
     }
 
@@ -688,4 +708,62 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         .gap(space::PX_4)
         .child(label_box)
         .child(meta_row)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::Mode;
+
+    #[test]
+    fn empty_kanban_column_shows_new_task_button_with_icon_and_creates_task() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-board-empty-btn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(
+            vault.join("Board.md"),
+            "---\nkanban-plugin: list\n---\n\n# Board\n\n## Todo\n\n## Done\n\n- [x] Shipped\n",
+        )
+        .unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_file("Board.md", None, tx);
+            s.mode = Mode::Board;
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        assert!(!els.iter().any(|e| !e.exiting && e.text.as_deref() == Some("No tasks")), "empty column no longer shows passive No tasks text");
+        let add_btn = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-col-empty-add:")))
+            .expect("empty column shows New task button");
+        let btn_path = add_btn.path.clone();
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&btn_path) && e.role == "icon"), "New task button has mini icon");
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&btn_path) && e.text.as_deref() == Some("New task")), "New task button label");
+
+        let (bx, by) = (add_btn.rect[0] + add_btn.rect[2] / 2.0, add_btn.rect[1] + add_btn.rect[3] / 2.0);
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.state.layer_is(crate::layer::Kind::Sheet),
+            "clicking New task in an empty column opens the new-task edit sheet"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

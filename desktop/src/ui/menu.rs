@@ -260,17 +260,24 @@ fn folder(v: V, at: (f32, f32)) -> El {
     let p = v.p;
     let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
     let min_w: f32 = 228.0;
-    let head_style = literal(panel::BODY_SMALL).lh(11.0 * 1.45);
-    let head_text_h = if path.is_empty() {
-        0.0
-    } else {
-        rune::text::measure(&path, &[], head_style, Some((min_w - 2.0 * MENU_PAD - 2.0 * space::PX_8).max(40.0))).1
-    };
-    let head_h = if path.is_empty() { 0.0 } else { (head_text_h + space::PX_6 + space::PX_8 + MENU_SEP_H).ceil() };
+    let head_style = literal(panel::BODY_SMALL).lh(16.0);
+    // Keep the path header to a single head-truncated line so long/deep paths never push
+    // Switch folder / New folder below a short viewport (F4).
+    let head_h = if path.is_empty() { 0.0 } else { (16.0 + space::PX_6 + space::PX_4 + MENU_SEP_H).ceil() };
     let head = (!path.is_empty()).then(|| {
         col()
             .w_full()
-            .child(text(path).font(head_style).color(p.mute).wrap().wrap_anywhere().pt(space::PX_6).px(space::PX_8).pb(space::PX_4))
+            .child(
+                text(path.clone())
+                    .font(head_style)
+                    .color(p.mute)
+                    .truncate_head()
+                    .w_full()
+                    .help_when_truncated(path)
+                    .pt(space::PX_6)
+                    .px(space::PX_8)
+                    .pb(space::PX_4),
+            )
             .child(el().w_full().px(space::PX_6).py(space::PX_4).inert().child(el().w_full().h(space::PX_1).fill(p.line)))
     });
     let entries = vec![

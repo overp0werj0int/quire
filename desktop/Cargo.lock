@@ -1724,6 +1724,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "limn-hl"
+version = "0.3.1"
+source = "git+https://github.com/ekesti/limn?rev=8d72aa65fdb7475417f4d29ca0aa3bcae83e1f30#8d72aa65fdb7475417f4d29ca0aa3bcae83e1f30"
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2821,11 +2826,11 @@ dependencies = [
  "embed-resource",
  "getrandom 0.2.17",
  "hmac",
+ "limn-hl",
  "pbkdf2",
  "pulldown-cmark",
  "rsa",
  "rune",
- "rune-highlights",
  "serde",
  "serde_json",
  "sha2",
@@ -3170,15 +3175,6 @@ dependencies = [
  "wgpu",
  "windows",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rune-highlights"
-version = "0.0.1"
-source = "git+https://github.com/overp0werj0int/rune?rev=c4da88d5f11f98be66cfede1054d6175d85e337a#c4da88d5f11f98be66cfede1054d6175d85e337a"
-dependencies = [
- "unicode-ident",
- "wasmparser",
 ]
 
 [[package]]
@@ -4217,16 +4213,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "wasmparser"
-version = "0.245.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f08c9adee0428b7bddf3890fc27e015ac4b761cc608c822667102b8bfd6995e"
-dependencies = [
- "bitflags 2.13.2",
- "indexmap",
 ]
 
 [[package]]

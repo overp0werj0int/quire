@@ -3,7 +3,7 @@
 
 use rune::{El, TextStyle, col, el, row, text};
 
-use super::super::styles::{INTER_FEATURES_TNUM, sans, scale, weight};
+use super::super::styles::{INTER_FEATURES_COUNT, sans, scale, weight};
 use crate::roles::Roles;
 use crate::theme::Pal;
 
@@ -54,7 +54,7 @@ fn label_parts(p: &Pal, out: El, name: &str, count: String) -> El {
     let c = Roles::panel(p);
     out.child(text(name.to_uppercase()).font(sans(scale::CAPTION, weight::SEMIBOLD).lh(scale::CAPTION).tracking(1.0)).color(c.faint).truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
-        .child(text(count).font(sans(scale::CAPTION, weight::MEDIUM).lh(scale::CAPTION).features(INTER_FEATURES_TNUM)).color(c.faint))
+        .child(text(count).font(sans(scale::CAPTION, weight::MEDIUM).lh(scale::CAPTION).features(INTER_FEATURES_COUNT)).color(c.faint))
 }
 
 /// A section's label keyed `key`: `lead` (a chevron, for a label that folds), then `name` in

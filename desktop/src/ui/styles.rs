@@ -34,6 +34,9 @@ pub const INTER_FEATURES: &str = "'cv01' 1, 'ss03' 1, 'zero' 1";
 /// OpenType features for Inter Variable with tabular numerals (counts, badges).
 pub const INTER_FEATURES_TNUM: &str = "'cv01' 1, 'ss03' 1, 'zero' 1, 'tnum' 1";
 
+/// OpenType features for Inter Variable tabular UI counts without a slashed zero.
+pub const INTER_FEATURES_COUNT: &str = "'cv01' 1, 'ss03' 1, 'tnum' 1";
+
 /// OpenType features for Linear's monospace token (`Berkeley Mono` / `JetBrains Mono`).
 pub const MONO_FEATURES: &str = "'cv01' 1, 'ss03' 1";
 
@@ -262,6 +265,7 @@ pub fn field() -> TextStyle {
 }
 
 /// Command palette search input (15 pt regular Inter Variable).
+#[allow(dead_code)]
 pub fn palette_input() -> TextStyle {
     sans(scale::PALETTE_INPUT, weight::REGULAR)
 }

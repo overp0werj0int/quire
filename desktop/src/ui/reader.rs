@@ -286,13 +286,14 @@ pub(super) fn help_sheet(v: V) -> Card {
     let empty = crate::help::Search::for_mode(v.s.mode);
     let search = v.s.help_search().unwrap_or(&empty);
     let help_mode = search.mode;
-    // Fixed two-column geometry across all three modes so switching Source / Preview / Map never
-    // resizes the modal.
-    const ROW_H: f32 = 24.0;
-    const ROW_GAP: f32 = 4.0;
-    const KEYS_W: f32 = 220.0;
+    // Fixed two-column geometry across all modes, matching regular menu typography and row rhythm
+    // (`ui/menu.rs`: 30 pt rows, 2 pt row gap, 8 pt horizontal padding, `nav(CONTROL)` labels).
+    const ROW_H: f32 = size::MENU_ROW;
+    const ROW_GAP: f32 = space::GAP_MICRO;
+    const KEYS_W: f32 = 216.0;
     const COL_W: f32 = 510.0;
     const COL_GAP: f32 = 40.0;
+    let menu_label = styles::nav(styles::scale::CONTROL, false);
     let (all, left) = crate::help::groups(help_mode);
     let (found, pick) = v.s.help_found();
     let cols = if v.vw > 1040.0 { 2 } else { 1 };
@@ -391,7 +392,7 @@ pub(super) fn help_sheet(v: V) -> Card {
         .border_layout()
         .child(icon(&SEARCH, 14.0).color(help_muted))
         .child(
-            text_input(&search.q, sans(13.0, 400.0))
+            text_input(&search.q, menu_label)
                 .key(crate::reader::HELP_SEARCH)
                 .single_line()
                 .grow(1.0)
@@ -449,12 +450,13 @@ pub(super) fn help_sheet(v: V) -> Card {
                 .min_h(ROW_H)
                 .py(space::PX_2)
                 .w_full()
+                .gap(space::GAP_CONTROL)
                 .center_y()
                 .mx(-space::PX_8)
                 .px(space::PX_8)
                 .radius(radius::CONTROL)
                 .child(keys)
-                .child(text(r.what.to_string()).font(styles::control()).color(c.text));
+                .child(text(r.what.to_string()).font(menu_label).color(c.text));
             if v.s.help_row_runnable(help_mode, r) {
                 let at = n;
                 n += 1;
@@ -476,7 +478,7 @@ pub(super) fn help_sheet(v: V) -> Card {
     }
     let mut body = row().key("help-cols").gap(COL_GAP).items_start();
     if found.is_empty() {
-        body = body.child(text("No shortcut matches.").key("help-none").font(styles::control()).color(help_muted));
+        body = body.child(text("No shortcut matches.").key("help-none").font(menu_label).color(help_muted));
     } else {
         for column in columns {
             body = body.child(column);

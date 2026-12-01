@@ -5,24 +5,64 @@ use rune::{Color, Key, KeyEvent, ScrollSpec, Span, Transition, Tx, col, el, icon
 
 use super::V;
 use super::components::{dialog_frame, faded_h, kbd, key_hint, label, popup_frame, tag_badge};
-use super::icons::{CHECK, CHEVRON_DOWN, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
+use super::icons::{self, CHECK, CHEVRON_DOWN, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
 use super::layer::Card;
 use super::tokens::{Zone, motion, radius, size, space};
 use crate::app::{App, PalMode, Palette};
-use crate::commands::{self, pal_data};
+use crate::commands::{self, CmdIcon, pal_data};
 use crate::keymap::Ctx;
-use super::styles::{self, sans};
+use super::styles::{self, nav};
 
-const HEAD_H: f32 = 53.0;
-const FOOT_H: f32 = 35.0;
+const HEAD_H: f32 = 46.0;
+const FOOT_H: f32 = 34.0;
 const LAYER_BOTTOM: f32 = 20.0;
-const ROW_H: f32 = size::PALETTE_ROW;
-const LIST_PAD: f32 = space::PX_6;
-/// Slim edge fade that stays below the 14 pt text inside a 36 pt palette row (9.5 pt bottom room),
-/// so the last whole visible command row keeps full contrast instead of being washed out.
-const PAL_FADE: f32 = 8.0;
+/// Match regular in-app menus (`ui/menu.rs`): 30 pt row height, 4 pt list padding, 2 pt row gap,
+/// 14 pt leading Phosphor icon, and `styles::nav(scale::CONTROL, false)` labels.
+const ROW_H: f32 = size::MENU_ROW;
+const ROW_GAP: f32 = space::GAP_MICRO;
+const LIST_PAD: f32 = space::PX_4;
+const MENU_ICON: f32 = 14.0;
+/// Slim edge fade that stays below the 12.5 pt text (16 pt line box, 7 pt bottom room) inside
+/// a 30 pt menu-matched palette row, so the last whole visible row keeps full contrast.
+const PAL_FADE: f32 = 6.0;
 /// The widest a row's folder or key runs: about two fifths of the row, so the name keeps the rest.
 const SUB_W: f32 = 220.0;
+
+fn cmd_icon(ic: CmdIcon) -> &'static rune::Icon {
+    match ic {
+        CmdIcon::FilePlus => &icons::FILE_PLUS,
+        CmdIcon::FolderPlus => &icons::FOLDER_PLUS,
+        CmdIcon::Calendar => &icons::CALENDAR,
+        CmdIcon::FileText => &icons::FILE_TEXT,
+        CmdIcon::Code => &icons::CODE,
+        CmdIcon::Eye => &icons::EYE,
+        CmdIcon::Map => &icons::MAP,
+        CmdIcon::Kanban => &icons::KANBAN,
+        CmdIcon::Search => &icons::SEARCH,
+        CmdIcon::Focus => &icons::FOCUS,
+        CmdIcon::SidebarLeft => &icons::SIDEBAR_LEFT,
+        CmdIcon::SidebarRight => &icons::SIDEBAR_RIGHT,
+        CmdIcon::Theme => &icons::LIGHT_BULB,
+        CmdIcon::Pencil => &icons::PENCIL,
+        CmdIcon::FolderOpen => &icons::FOLDER_OPEN,
+        CmdIcon::Folder => &icons::FOLDER,
+        CmdIcon::Trash => &icons::TRASH,
+        CmdIcon::Close => &icons::CLOSE,
+        CmdIcon::Collapse => &icons::CHEVRON_UP,
+        CmdIcon::Reset => &icons::RESET,
+        CmdIcon::Back => &icons::KEY_LEFT,
+        CmdIcon::Forward => &icons::ARROW_RIGHT,
+        CmdIcon::Sync => &icons::REDO,
+        CmdIcon::Layout => &icons::LAYOUT_RIGHT,
+        CmdIcon::Image => &icons::IMAGE,
+        CmdIcon::Lock => &icons::LOCK,
+        CmdIcon::LockOpen => &icons::LOCK_OPEN,
+        CmdIcon::Key => &icons::KEY,
+        CmdIcon::Help => &icons::HELP,
+        CmdIcon::Settings => &icons::GEAR,
+        CmdIcon::Tag => &icons::TAG,
+    }
+}
 
 /// The quick switcher or the command palette, near the window's top (`super::layer`).
 pub(super) fn palette(v: V, pal: &Palette) -> Option<Card> {
@@ -117,14 +157,14 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         .key("pal-head")
         .h(HEAD_H)
         .w_full()
-        .gap(space::GAP_GROUP)
-        .px(18.0)
+        .gap(space::GAP_CONTROL)
+        .px(space::PX_12)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
         .border_layout()
         .child(badge_el)
         .child(
-            text_input(q, super::styles::palette_input())
+            text_input(q, nav(styles::scale::CONTROL, false))
                 .key("pal-input")
                 .single_line()
                 .px(2.0)
@@ -149,9 +189,13 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         .key("pal-items")
         .w_full()
         .padding(LIST_PAD)
+        .gap(ROW_GAP)
         .role("listbox")
         .label(list_lbl);
     let roles = Roles::new(p);
+    let lbl_style = nav(styles::scale::CONTROL, false);
+    let icon_rest = Zone::Chrome.icon_rest(p);
+    let err_ink = styles::error_ink(p);
     for (i, it) in d.items.iter().enumerate() {
         let on = i == d.idx;
         let mut t = String::new();
@@ -177,12 +221,15 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         if it.conflict {
             row_label.push_str(" (sync conflict)");
         }
+        let text_ink = if it.destructive { err_ink } else { p.ink };
+        let ic_ink = if it.destructive { err_ink } else { icon_rest };
+        let lead_icon = icon(cmd_icon(it.icon), MENU_ICON).color(ic_ink);
         let lock_badge = (it.locked || it.unlocked).then(|| {
             let (col, tip) = if it.locked { (p.mute, "Locked note") } else { (p.acc, "Unlocked in this session") };
-            icon(&LOCK, 13.0).color(col).label(tip).help(tip)
+            icon(&LOCK, 12.0).color(col).label(tip).help(tip)
         });
         let conflict_badge = it.conflict.then(|| {
-            icon(&WARNING, 13.0).color(roles.readable_err()).label("Sync conflict copy").help("Sync conflict copy")
+            icon(&WARNING, 12.0).color(roles.readable_err()).label("Sync conflict copy").help("Sync conflict copy")
         });
         list = list.child(
             row()
@@ -190,7 +237,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                 .h(ROW_H)
                 .w_full()
                 .gap(space::GAP_CONTROL)
-                .px(space::PX_12)
+                .px(space::PX_8)
                 .center_y()
                 .radius(radius::CONTROL)
                 .fill(if on { p.act } else { Color::TRANSPARENT })
@@ -205,9 +252,10 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                     }
                 })
                 .on_press_tx(move |s: &mut App, tx| commands::run(s, action.clone(), tx))
+                .child(lead_icon)
+                .child(rich(t.clone(), spans).font(lbl_style).color(text_ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
                 .children(lock_badge)
                 .children(conflict_badge)
-                .child(rich(t.clone(), spans).font(sans(super::styles::scale::ROW_TITLE, styles::weight::REGULAR)).color(p.ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
                 // The note's folder, or the command's key cap (`components::kbd`, `SCROLLFADE`).
                 .children((!it.sub.is_empty()).then(|| {
                     if cmds {
@@ -224,19 +272,21 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         } else {
             "Nothing matches."
         };
-        list = list.child(label(empty_msg, sans(13.0, 400.0), p.mute).py(14.0).px(space::PX_12));
+        list = list.child(label(empty_msg, lbl_style, p.mute).py(12.0).px(space::PX_8));
     }
     // The list is at most 392 tall, and less in a short window, snapped to whole rows so no
     // command row is sliced in half across the bottom scrollport edge on open.
     let top = (v.vh * 0.11).round();
     let avail = (v.vh - top - LAYER_BOTTOM - HEAD_H - FOOT_H).clamp(0.0, 392.0);
-    let visible_rows = ((avail - LIST_PAD) / ROW_H).floor().max(0.0);
+    let stride = ROW_H + ROW_GAP;
+    let visible_rows = ((avail - LIST_PAD + ROW_GAP) / stride).floor().max(0.0);
+    let rows_h = if visible_rows > 0.0 { visible_rows * ROW_H + (visible_rows - 1.0) * ROW_GAP } else { 0.0 };
     let scroll_max_h = if d.items.is_empty() {
         avail
     } else if d.items.len() as f32 > visible_rows {
-        (LIST_PAD + visible_rows * ROW_H).min(avail)
+        (LIST_PAD + rows_h).min(avail)
     } else {
-        (2.0 * LIST_PAD + visible_rows * ROW_H).min(avail)
+        (2.0 * LIST_PAD + rows_h).min(avail)
     };
     let (enter_t, exit_t) = if reduced {
         (Transition::none(), Transition::none())
@@ -351,7 +401,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                     tx.focus("pal-input", false);
                 })
                 .child(icon(ic, 14.0).color(if active { p.acc } else { ic_ink }))
-                .child(label(title, styles::control(), p.ink).grow(1.0))
+                .child(label(title, nav(styles::scale::CONTROL, false), p.ink).grow(1.0))
                 .children(active.then(|| icon(&CHECK, 12.0).color(p.acc)));
             menu = menu.child(row_el);
         }
@@ -582,6 +632,40 @@ mod tests {
         });
         let data = pal_data(&rt.state, false).expect("palette data");
         assert_eq!(data.mode, PalMode::Files, "typing '>' in Notes mode must stay in Notes mode");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn palette_rows_match_menu_height_and_render_icons() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pal-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(vault.join("Alpha.md"), "# Alpha\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_palette(PalMode::Commands, tx);
+        });
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let row0 = els.iter().find(|e| e.key.as_deref() == Some("pal-0") && !e.exiting).expect("pal-0");
+        assert_eq!(row0.rect[3], size::MENU_ROW, "palette row matches regular menu height (30 pt)");
+        let has_icon = els
+            .iter()
+            .any(|e| !e.exiting && e.role == "icon" && e.path.contains("/pal-0/") && (e.rect[2] - 14.0).abs() < 0.5);
+        assert!(has_icon, "palette command row renders a 14 pt leading menu icon");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

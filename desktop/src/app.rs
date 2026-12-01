@@ -909,10 +909,16 @@ impl App {
         let focused_now = tx.focused();
         if focused_now != self.last_focused.as_deref() {
             self.last_focused = focused_now.map(str::to_string);
-            let res = self.last_focused.as_deref().filter(|k| k.starts_with("res-")).map(str::to_string);
-            if res != self.res_focus {
-                self.res_focus = res;
-                changed = true;
+            if let Some(k) = self.last_focused.as_deref() {
+                if k.starts_with("res-") {
+                    if self.res_focus.as_deref() != Some(k) {
+                        self.res_focus = Some(k.to_string());
+                        changed = true;
+                    }
+                } else if k == "search" && self.res_focus.is_some() {
+                    self.res_focus = None;
+                    changed = true;
+                }
             }
         }
         if self.theme_changed.as_ref().is_some_and(|f| f.swap(false, std::sync::atomic::Ordering::SeqCst)) {

@@ -87,6 +87,8 @@ pub mod size {
     /// Menu and settings navigation row height.
     pub const MENU_ROW: f32 = 30.0;
     /// Command palette / quick switcher row height.
+    /// Legacy command palette row height (palette now shares `MENU_ROW`).
+    #[allow(dead_code)]
     pub const PALETTE_ROW: f32 = 36.0;
     /// Window title bar height.
     pub const TITLEBAR_H: f32 = 40.0;

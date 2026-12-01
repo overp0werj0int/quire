@@ -218,7 +218,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         .hover(c.hover)
         .label("Close tab")
         .help("Close tab")
-        .group_opacity(if on { 1.0 } else { 0.0 }, 1.0)
+        .group_opacity(0.0, 1.0)
         .on_press_tx(move |s: &mut App, tx| close_tab(s, &close_t, tx))
         .child(icon(&CLOSE, ICON).color(if on { c.dim } else { c.faint }));
     let lock_state = match t {
@@ -248,7 +248,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
             r = r.child(
                 icon(&LOCK, 12.0)
                     .key(format!("lock-tab:{lp}"))
-                    .color(if unlocked { v.p.acc } else { v.p.mute })
+                    .color(if unlocked { v.p.acc } else { c.faint })
                     .label(tip)
                     .help(tip),
             );
@@ -567,9 +567,11 @@ fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32,
                 }
             }
             Phase::Up => {
-                tx.instant();
                 let r = s.reorder.take();
                 s.dropped = r.is_some_and(|r| r.lifted().is_some());
+                if s.dropped {
+                    tx.instant();
+                }
                 if let Some((from, to)) = r.and_then(Reorder::end) {
                     s.move_shelved(from, to);
                 }
@@ -580,19 +582,35 @@ fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32,
 
 #[cfg(test)]
 mod tests {
+    /// Isolates `HOME` and XDG directories under a temporary folder behind `scroll_tests::ENV`
+    /// so shelf tests never read or overwrite the user's real `state.json`.
+    fn isolate(tag: &str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, std::path::PathBuf) {
+        let guard = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        // SAFETY: caller holds `scroll_tests::ENV`.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+        (guard, dir, vault)
+    }
+
     #[test]
     fn narrow_drawer_active_tab_chevron_expands_outline_and_entry_closes_drawer() {
-        let dir = std::env::temp_dir().join(format!("quire-drawer-chev-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Alpha.md"), "# First\n\nBody.\n\n# Second\n\nMore.\n").unwrap();
+        let (_env, dir, vault) = isolate("drawer-chev");
+        std::fs::write(vault.join("Alpha.md"), "# First\n\nBody.\n\n# Second\n\nMore.\n").unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 720.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
             s.persist.sidebar.shelf_h = None;
             s.persist.sidebar.folded = None;
-            s.open_vault(dir.clone(), tx);
+            s.open_vault(vault.clone(), tx);
             s.open_file("Alpha.md", None, tx);
             s.mode = crate::app::Mode::Source;
             s.open_layer(crate::layer::Layer::Drawer(crate::app::Drawer::Sidebar), tx);
@@ -625,14 +643,13 @@ mod tests {
 
     #[test]
     fn cycle5_drawer_search_focus_folded_outline_bound_and_collapsed_folder_tick() {
-        let dir = std::env::temp_dir().join(format!("quire-c5-polish-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("Nested")).unwrap();
+        let (_env, dir, vault) = isolate("c5-polish");
+        std::fs::create_dir_all(vault.join("Nested")).unwrap();
         let mut long_note = String::new();
         for i in 1..=25 {
             long_note.push_str(&format!("# Section {i}\n\nParagraph {i}.\n\n"));
         }
-        std::fs::write(dir.join("Nested/Long.md"), &long_note).unwrap();
+        std::fs::write(vault.join("Nested/Long.md"), &long_note).unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 520.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -640,7 +657,7 @@ mod tests {
         rt.update(|s, tx| {
             s.persist.sidebar.shelf_h = None;
             s.persist.sidebar.folded = None;
-            s.open_vault(dir.clone(), tx);
+            s.open_vault(vault.clone(), tx);
             s.open_file("Nested/Long.md", None, tx);
             s.expanded.remove("Nested");
             s.persist.sidebar.folded = Some(crate::sidebar::Section::Shelf);
@@ -683,15 +700,14 @@ mod tests {
     #[test]
     fn open_card_caps_at_four_tabs_and_shows_sections_only_on_active_tab() {
         use super::{SINGLE_TAB_H, TAB_H};
-        let dir = std::env::temp_dir().join(format!("quire-open-card-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("Docs")).unwrap();
-        std::fs::write(dir.join("Alpha.md"), "# One\n\n# Two\n").unwrap();
-        std::fs::write(dir.join("Beta.md"), "# B1\n\n# B2\n\n# B3\n").unwrap();
-        std::fs::write(dir.join("Docs/Guide.md"), "# G1\n").unwrap();
-        std::fs::write(dir.join("Delta.md"), "# D1\n").unwrap();
-        std::fs::write(dir.join("Echo.md"), "# E1\n").unwrap();
-        std::fs::write(dir.join("Foxtrot.md"), "# F1\n").unwrap();
+        let (_env, dir, vault) = isolate("open-card");
+        std::fs::create_dir_all(vault.join("Docs")).unwrap();
+        std::fs::write(vault.join("Alpha.md"), "# One\n\n# Two\n").unwrap();
+        std::fs::write(vault.join("Beta.md"), "# B1\n\n# B2\n\n# B3\n").unwrap();
+        std::fs::write(vault.join("Docs/Guide.md"), "# G1\n").unwrap();
+        std::fs::write(vault.join("Delta.md"), "# D1\n").unwrap();
+        std::fs::write(vault.join("Echo.md"), "# E1\n").unwrap();
+        std::fs::write(vault.join("Foxtrot.md"), "# F1\n").unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 900.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -699,7 +715,7 @@ mod tests {
         rt.update(|s, tx| {
             s.persist.sidebar.shelf_h = None;
             s.persist.sidebar.folded = None;
-            s.open_vault(dir.clone(), tx);
+            s.open_vault(vault.clone(), tx);
             for p in ["Alpha.md", "Beta.md", "Docs/Guide.md", "Delta.md", "Echo.md", "Foxtrot.md"] {
                 s.open_file(p, None, tx);
             }
@@ -769,6 +785,114 @@ mod tests {
             .map(|e| e.text.clone().unwrap())
             .collect();
         assert_eq!(sec_texts2, vec!["1 section".to_string()], "section count moved to Foxtrot only");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn polish_f6_res_focus_count_pill_stability_vault_menu_clamp_and_retry_sync() {
+        let (_env, dir, vault_root) = isolate("polish-suite");
+        // Deep nested vault directory (300+ chars) to prove vault-menu path truncation keeps
+        // Switch folder / New folder inside a 520x400 window.
+        let deep = vault_root
+            .join("a".repeat(80))
+            .join("b".repeat(80))
+            .join("c".repeat(80));
+        std::fs::create_dir_all(&deep).unwrap();
+        let long_name = "Extremely Long Multi Hit Search Result Title That Must Truncate Cleanly.md";
+        std::fs::write(deep.join("Aardvark.md"), "# A\n\nneedle one and needle two.\n").unwrap();
+        std::fs::write(deep.join(long_name), "# Long\n\nneedle first, needle second, needle third.\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1000.0, 700.0), rune::Env { system_dark: true, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.persist.sidebar.shelf_h = None;
+            s.persist.sidebar.folded = None;
+            s.open_vault(deep.clone(), tx);
+            s.open_file("Aardvark.md", None, tx);
+            s.query = rune::TextEdit::new("needle");
+            s.query.focused = true;
+            tx.focus("search", false);
+        });
+        for _ in 0..15 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // 1. Truncated long title's match-count pill keeps its exact x position when selection
+        // moves onto it (zero horizontal jump from Enter hint appearing).
+        let pill_key = format!("search-count:{}", long_name.replace('/', "|"));
+        let x_before = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(pill_key.as_str()) && !e.exiting)
+            .expect("search-count pill before selection")
+            .rect[0];
+        rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+        rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        let x_after = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(pill_key.as_str()) && !e.exiting)
+            .expect("search-count pill after selection")
+            .rect[0];
+        assert!((x_after - x_before).abs() <= 2.5, "count pill must not jump on truncated title: {x_before} -> {x_after}");
+
+        // 2. F6 round-trip to editor and back preserves the selected second search row.
+        let selected_row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused && !e.exiting)
+            .and_then(|e| e.key)
+            .expect("focused result row");
+        assert_eq!(selected_row, "res-text:Aardvark.md", "row 2 (2 hits, below 3-hit long note) focused before F6");
+        rt.key(rune::KeyEvent { key: rune::Key::Function(6), mods: rune::Mods::default() });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Function(6), mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        let restored = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused && !e.exiting)
+            .and_then(|e| e.key);
+        assert_eq!(restored.as_deref(), Some(selected_row.as_str()), "F6 round-trip restores remembered search row");
+
+        // 3. Failed sync renders compact "Retry sync" pill inside the 248 pt footer.
+        rt.update(|s, _| {
+            s.persist.settings.sync.provider = "s3".into();
+            s.persist.settings.sync.connected = true;
+            s.sync.error = Some("offline".into());
+        });
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let sync_btn = els.iter().find(|e| e.key.as_deref() == Some("side-sync") && !e.exiting).expect("side-sync pill");
+        assert!(sync_btn.rect[0] + sync_btn.rect[2] < 248.0, "Retry sync fits inside sidebar: {:?}", sync_btn.rect);
+        assert!(
+            els.iter().any(|e| !e.exiting && e.path.contains("/side-sync/") && e.text.as_deref() == Some("Retry sync")),
+            "failed sync displays Retry sync label"
+        );
+
+        // 4. Vault menu on a 250+ char path at 520x400 keeps Switch folder & New folder inside viewport.
+        rt.set_viewport((520.0, 400.0), 1.0);
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Folder, (8.0, 40.0), tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els_m = rt.elements();
+        let sw = els_m.iter().find(|e| e.key.as_deref() == Some("menu-switch") && !e.exiting).expect("menu-switch").rect;
+        let nf = els_m.iter().find(|e| e.key.as_deref() == Some("menu-new-folder") && !e.exiting).expect("menu-new-folder").rect;
+        assert!(sw[1] + sw[3] <= 396.0 && nf[1] + nf[3] <= 396.0, "vault menu actions stay inside 400 pt viewport: sw={sw:?} nf={nf:?}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

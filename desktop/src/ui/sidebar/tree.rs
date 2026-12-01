@@ -270,7 +270,7 @@ fn count_or_add(v: V, f: &Folder) -> El {
         .on_press_tx(move |s: &mut App, tx| s.new_note_in(Some(&path), None, tx))
         .child(icon(&PLUS, ICON).color(c.dim));
     let count_lbl = if f.count > 0 { f.count.to_string() } else { String::new() };
-    let count = text(count_lbl).key("count").font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_TNUM)).color(c.faint).group_opacity(1.0, 0.0);
+    let count = text(count_lbl).key("count").font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_COUNT)).color(c.faint).group_opacity(1.0, 0.0);
     row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count).child(add)
 }
 
@@ -323,7 +323,7 @@ fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
             r = r.child(
                 icon(&LOCK, 12.0)
                     .key(format!("lock-tree:{path}"))
-                    .color(if unlocked { v.p.acc } else { v.p.mute })
+                    .color(if unlocked { v.p.acc } else { c.faint })
                     .label(tip)
                     .help(tip),
             );

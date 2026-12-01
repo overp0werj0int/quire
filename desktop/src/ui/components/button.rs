@@ -76,6 +76,7 @@ pub struct Button<'a> {
     busy_label_key: Option<&'static str>,
     aria_label: Option<String>,
     help: Option<String>,
+    leading: Option<El>,
     trailing: Option<El>,
     fill_override: Option<Color>,
     focus_stop: bool,
@@ -96,6 +97,7 @@ impl<'a> Button<'a> {
             busy_label_key: None,
             aria_label: None,
             help: None,
+            leading: None,
             trailing: None,
             fill_override: None,
             focus_stop: false,
@@ -154,6 +156,11 @@ impl<'a> Button<'a> {
 
     pub fn help(mut self, tip: impl Into<String>) -> Self {
         self.help = Some(tip.into());
+        self
+    }
+
+    pub fn leading(mut self, el: El) -> Self {
+        self.leading = Some(el);
         self
     }
 
@@ -281,6 +288,9 @@ impl<'a> Button<'a> {
             e = e.autofocus();
         }
 
+        if let Some(lead) = self.leading {
+            e = e.child(lead);
+        }
         e = e.child(text_el);
         if let Some(tail) = self.trailing {
             e = e.child(tail);
