@@ -310,6 +310,7 @@ pub const TABLE: &[Action] = &[
     a(218, "board.open", "Preview card or column", B, Adapted, &["Space"]),
     a(235, "board.new-task", "New task", B, Adapted, &["c"]),
     a(236, "board.move-to-column", "Move card to column", B, Adapted, &["M"]),
+    a(246, "board.tags", "Edit card tags", B, Adapted, &["t"]),
     a(241, "board.fold", "Fold", B, Adapted, &["["]),
     a(242, "board.unfold", "Unfold", B, Adapted, &["]"]),
     a(219, "board.toggle-fold", "Fold or unfold", B, Adapted, &["f"]),

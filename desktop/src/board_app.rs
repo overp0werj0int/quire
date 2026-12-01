@@ -2660,6 +2660,200 @@ impl App {
             self.keys_to_note(tx);
         }
     }
+
+    /// Opens the Kanban card input-multiselect Tag Picker (`t`, `Layer::TagPicker`) for the
+    /// currently selected card(s). Split into `Board` and `All notes` sections.
+    pub fn board_open_tag_picker(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let targets: Vec<NodeId> = self
+            .board_selected_cards(&t, &model)
+            .into_iter()
+            .map(|i| t.nodes[i].id)
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        self.board_open_tag_picker_for(targets, tx);
+    }
+
+    /// Opens the Tag Picker modal for explicit card `targets`.
+    pub fn board_open_tag_picker_for(&mut self, targets: Vec<NodeId>, tx: &mut Tx) {
+        if !self.board_editable() || targets.is_empty() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let target_indices: Vec<usize> = targets.iter().filter_map(|&id| t.find(id)).filter(|&i| model.card(i).is_some()).collect();
+        if target_indices.is_empty() {
+            return;
+        }
+        // Tags present on all targeted cards form the initial checked state.
+        let mut initial = board::card_tags(&t, target_indices[0]);
+        for &idx in &target_indices[1..] {
+            let other: HashSet<String> = board::card_tags(&t, idx).into_iter().map(|s| s.to_ascii_lowercase()).collect();
+            initial.retain(|tg| other.contains(&tg.to_ascii_lowercase()));
+        }
+        let board_tags = model.all_board_tags(&t);
+        let board_set: HashSet<String> = board_tags.iter().map(|(tg, _)| tg.to_ascii_lowercase()).collect();
+        let active_rel = self.active.clone().unwrap_or_default();
+        let vault_tags: Vec<(String, usize)> = if let Some(vault) = self.vault.as_ref() {
+            self.search
+                .borrow_mut()
+                .all_tags_excluding(vault, &active_rel)
+                .into_iter()
+                .filter(|(tg, _)| !board_set.contains(&tg.to_ascii_lowercase()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let picker = crate::layer::TagPicker {
+            targets,
+            selected: initial.clone(),
+            initial,
+            board_tags,
+            vault_tags,
+            q: rune::TextEdit::new(""),
+            idx: 0,
+        };
+        self.open_layer(crate::layer::Layer::TagPicker(picker), tx);
+        tx.focus("tag-picker-input", false);
+    }
+
+    /// Returns the card indices currently targeted by card actions (selected card if it's a card).
+    pub(crate) fn board_selected_cards(&self, t: &map::Tree, model: &Board) -> Vec<usize> {
+        let Some(cur) = self.board_selected_index(t) else { return Vec::new() };
+        if model.card(cur).is_some() { vec![cur] } else { Vec::new() }
+    }
+
+    /// Toggles `tag` in the open Tag Picker's multiselect set (case-insensitive).
+    pub fn tag_picker_toggle(&mut self, tag: &str, clear_query: bool) {
+        let Some(tp) = self.tag_picker_mut() else { return };
+        let clean = sanitize_tag_input(tag);
+        if clean.is_empty() {
+            return;
+        }
+        if let Some(pos) = tp.selected.iter().position(|t| t.eq_ignore_ascii_case(&clean)) {
+            tp.selected.remove(pos);
+        } else {
+            tp.selected.push(clean);
+        }
+        if clear_query && !tp.q.text.is_empty() {
+            tp.q = rune::TextEdit::new("");
+            tp.idx = 0;
+        }
+    }
+
+    /// Tab in Tag Picker: autocompletes the highlighted tag name into the search input; if already
+    /// completed, toggles that tag and clears the input so multiple tags can be added in one pass.
+    pub fn tag_picker_tab(&mut self) {
+        let rows = self.tag_picker().map(tag_picker_rows).unwrap_or_default();
+        let Some(tp) = self.tag_picker_mut() else { return };
+        let Some(row) = rows.get(tp.idx.min(rows.len().saturating_sub(1))) else { return };
+        let raw_q = sanitize_tag_input(&tp.q.text);
+        if raw_q.eq_ignore_ascii_case(&row.tag) {
+            let tg = row.tag.clone();
+            self.tag_picker_toggle(&tg, true);
+        } else {
+            let mut next = rune::TextEdit::new(&row.tag);
+            next.anchor = row.tag.len();
+            next.focus = row.tag.len();
+            tp.q = next;
+            tp.idx = 0;
+        }
+    }
+
+    /// Commits all Tag Picker selections to the target card(s) as one undo step and closes the modal.
+    pub fn tag_picker_apply(&mut self, tx: &mut Tx) {
+        let Some((targets, initial, selected)) = self
+            .tag_picker()
+            .map(|tp| (tp.targets.clone(), tp.initial.clone(), tp.selected.clone()))
+        else {
+            return;
+        };
+        let init_low: HashSet<String> = initial.iter().map(|s| s.to_ascii_lowercase()).collect();
+        let sel_low: HashSet<String> = selected.iter().map(|s| s.to_ascii_lowercase()).collect();
+        let add: Vec<String> = selected
+            .iter()
+            .filter(|s| !init_low.contains(&s.to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        let remove: Vec<String> = initial
+            .iter()
+            .filter(|s| !sel_low.contains(&s.to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        self.close_layer(tx);
+        if add.is_empty() && remove.is_empty() {
+            return;
+        }
+        let t = self.map_tree();
+        let nodes: Vec<usize> = targets.iter().filter_map(|&id| t.find(id)).collect();
+        let src = self.active_text().to_string();
+        if let Some(sp) = board::set_cards_tags_splice(&src, &t, &nodes, &add, &remove) {
+            self.board_apply(&t, &sp, tx);
+        }
+    }
+}
+
+/// Strips a leading `#` and keeps only valid `#tag` characters (`A-Z`, `a-z`, `0-9`, `_`, `-`, `/`).
+pub fn sanitize_tag_input(raw: &str) -> String {
+    let trimmed = raw.trim().trim_start_matches('#');
+    trimmed
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+        .collect()
+}
+
+/// Which section a row in the Tag Picker belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagRowKind {
+    Board,
+    All,
+    Create,
+}
+
+/// One selectable row in the filtered Tag Picker list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagPickerRow {
+    pub tag: String,
+    pub count: Option<usize>,
+    pub kind: TagRowKind,
+}
+
+/// Computes the filtered, split selectable rows (`Board` section, `All notes` section, and optional
+/// `Create #tag` row) for the Tag Picker.
+pub fn tag_picker_rows(tp: &crate::layer::TagPicker) -> Vec<TagPickerRow> {
+    let q = sanitize_tag_input(&tp.q.text);
+    let q_low = q.to_ascii_lowercase();
+    let matches = |tg: &str| q_low.is_empty() || tg.to_ascii_lowercase().contains(&q_low);
+
+    let mut rows = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for (tg, n) in &tp.board_tags {
+        if matches(tg) && seen.insert(tg.to_ascii_lowercase()) {
+            rows.push(TagPickerRow { tag: tg.clone(), count: Some(*n), kind: TagRowKind::Board });
+        }
+    }
+    // Include any newly added/selected tags not already in board_tags when they match the filter.
+    for tg in &tp.selected {
+        let low = tg.to_ascii_lowercase();
+        let in_vault = tp.vault_tags.iter().any(|(v, _)| v.to_ascii_lowercase() == low);
+        if !in_vault && matches(tg) && seen.insert(low) {
+            rows.push(TagPickerRow { tag: tg.clone(), count: None, kind: TagRowKind::Board });
+        }
+    }
+    for (tg, n) in &tp.vault_tags {
+        if matches(tg) && seen.insert(tg.to_ascii_lowercase()) {
+            rows.push(TagPickerRow { tag: tg.clone(), count: Some(*n), kind: TagRowKind::All });
+        }
+    }
+    if !q.is_empty() && !seen.contains(&q_low) {
+        rows.push(TagPickerRow { tag: q, count: None, kind: TagRowKind::Create });
+    }
+    rows
 }
 
 /// Stable element key for a board column.

@@ -586,6 +586,7 @@ pub fn handler(id: &str) -> Option<Run> {
         "board.open" => |s, tx| s.board_open_selected(tx),
         "board.new-task" => |s, tx| s.board_new_card_in_active_column(tx),
         "board.move-to-column" => |s, tx| s.board_move_menu(tx),
+        "board.tags" => |s, tx| s.board_open_tag_picker(tx),
         "board.toggle-fold" => |s, tx| s.board_toggle_selected_fold(tx),
         "board.fold" => |s, tx| s.board_set_selected_fold(true, tx),
         "board.unfold" => |s, tx| s.board_set_selected_fold(false, tx),

@@ -1694,3 +1694,89 @@ fn zen_left_edge_hover_shows_floating_open_tabs_widget_capped_at_one_third() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn board_tag_picker_multiselect_tab_complete_split_sections_and_apply() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-board-tag-picker-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let vault = dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(
+        vault.join("Board.md"),
+        concat!(
+            "---\n",
+            "kanban-plugin: list\n",
+            "---\n\n",
+            "# Sprint\n\n",
+            "## Todo\n\n",
+            "- [ ] Ship tag picker #ui\n",
+            "- [ ] Another card #polish\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(vault.join("Other.md"), "# Other note\n\nSome text #vaultonly #archive\n").unwrap();
+    unsafe {
+        std::env::set_var("HOME", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+    }
+
+    let app = crate::app::init();
+    let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    rt.update_if(|s, tx| {
+        s.open_vault(vault.clone(), tx);
+        s.open_file("Board.md", None, tx);
+        true
+    });
+    settle(&mut rt);
+
+    // Press `t` to open tag multiselect on the selected first card ("Ship tag picker #ui").
+    rt.key(KeyEvent { key: Key::Text("t".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.layer_is(crate::layer::Kind::TagPicker), "t opens TagPicker layer");
+    let els = rt.elements();
+    assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("tag-sec-board")), "shows Board section");
+    assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("tag-sec-all")), "shows All notes section");
+    assert_eq!(rt.state.tag_picker().unwrap().selected, vec!["ui"]);
+
+    // Type "va", press Tab to autocomplete "vaultonly", press Enter to add it in the same pass.
+    for ch in ["v", "a"] {
+        rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::default() });
+    }
+    settle(&mut rt);
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(rt.state.tag_picker().unwrap().q.text, "vaultonly", "Tab completes highlighted tag");
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.layer_is(crate::layer::Kind::TagPicker), "Enter on non-empty query keeps modal open for multi-add");
+    assert!(rt.state.tag_picker().unwrap().q.text.is_empty(), "query clears after adding tag");
+    assert_eq!(rt.state.tag_picker().unwrap().selected, vec!["ui", "vaultonly"]);
+
+    // Add a brand-new tag in the exact same pass.
+    for ch in ["n", "e", "w", "t", "a", "g"] {
+        rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::default() });
+    }
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.tag_picker().unwrap().selected, vec!["ui", "vaultonly", "newtag"]);
+
+    // Empty Enter applies all tags in one undo step and closes.
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::TagPicker), "Enter on empty query applies and closes");
+    assert!(
+        rt.state.active_text().contains("- [ ] Ship tag picker #ui #vaultonly #newtag"),
+        "card updated with all newly added tags:\n{}",
+        rt.state.active_text()
+    );
+
+    // One undo reverts all tags added in that pass.
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    assert!(
+        rt.state.active_text().contains("- [ ] Ship tag picker #ui\n"),
+        "single Ctrl+Z reverts the entire multi-tag edit:\n{}",
+        rt.state.active_text()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

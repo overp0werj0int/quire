@@ -21,6 +21,7 @@ mod sheet;
 mod settings_mcp;
 pub mod settings_sync;
 mod sidebar;
+mod tag_picker;
 pub(crate) mod titlebar;
 pub mod tokens;
 mod trash;

@@ -278,6 +278,7 @@ const BOARD: &[Group] = &[
             h("Move card up / down", &["board.move-up", "board.move-down"]),
             h("Move card or column left / right", &["board.move-left", "board.move-right"]),
             h("Move card to column", &["board.move-to-column"]),
+            h("Edit card tags", &["board.tags"]),
             h("New task", &["board.new-task"]),
             h("Tick the task", &["board.toggle-task"]),
             h("Preview card or column", &["board.open"]),

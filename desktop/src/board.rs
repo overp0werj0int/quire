@@ -219,6 +219,100 @@ pub fn split_card_edge_tags(runs: &[Run]) -> (Vec<Run>, Vec<String>) {
     (mid, footer_tags)
 }
 
+/// Applies an exact set of added and removed tags to a single Markdown task line, preserving
+/// untouched text and existing tag casing/order where kept, and appending newly added tags at the
+/// end of the line.
+pub fn update_line_tags(line: &str, add: &[String], remove: &[String]) -> String {
+    let mut out = line.to_string();
+    for rem in remove {
+        out = retag_line(&out, Some(rem), None);
+    }
+    let existing: HashSet<String> = crate::md::note_tags(&out)
+        .into_iter()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let mut seen = existing;
+    for tag in add {
+        let low = tag.to_ascii_lowercase();
+        if !low.is_empty() && seen.insert(low) {
+            out = retag_line(&out, None, Some(tag));
+        }
+    }
+    out
+}
+
+/// Returns all unique `#tag` names appearing on task node `i` (preserving first-seen casing).
+pub fn card_tags(t: &Tree, i: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let raw: Vec<String> = match &t.nodes[i].body {
+        map::Body::Runs(runs) => runs
+            .iter()
+            .filter_map(|r| match &r.link {
+                Some(Link::Tag(tg)) => Some(tg.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => crate::md::note_tags(&t.nodes[i].label),
+    };
+    for tg in raw {
+        if seen.insert(tg.to_ascii_lowercase()) {
+            out.push(tg);
+        }
+    }
+    out
+}
+
+/// Builds a single undoable splice updating `#tag` tokens across one or more task card lines.
+pub fn set_cards_tags_splice(
+    src: &str,
+    t: &Tree,
+    nodes: &[usize],
+    add: &[String],
+    remove: &[String],
+) -> Option<map::Splice> {
+    if nodes.is_empty() || (add.is_empty() && remove.is_empty()) {
+        return None;
+    }
+    let src_lines: Vec<&str> = src.split('\n').collect();
+    let mut line_nums: Vec<usize> = nodes
+        .iter()
+        .filter_map(|&n| t.nodes.get(n).and_then(|nd| (!nd.own.is_empty()).then_some(nd.own.start)))
+        .filter(|&ln| ln < src_lines.len())
+        .collect();
+    line_nums.sort_unstable();
+    line_nums.dedup();
+    if line_nums.is_empty() {
+        return None;
+    }
+    let lo = *line_nums.first()?;
+    let hi = *line_nums.last()? + 1;
+    let target_set: HashSet<usize> = line_nums.iter().copied().collect();
+    let mut changed = false;
+    let mut replacement = Vec::with_capacity(hi - lo);
+    for (offset, orig) in src_lines[lo..hi].iter().enumerate() {
+        let ln = lo + offset;
+        if target_set.contains(&ln) {
+            let next = update_line_tags(orig, add, remove);
+            if next != *orig {
+                changed = true;
+            }
+            replacement.push(next);
+        } else {
+            replacement.push((*orig).to_string());
+        }
+    }
+    if !changed {
+        return None;
+    }
+    Some(map::Splice {
+        lines: lo..hi,
+        with: replacement,
+        focus: Some(lo),
+        moved: None,
+    })
+}
+
 /// Replaces, adds, or removes a `#tag` token on a single Markdown task line when dragging a card
 /// between horizontal swimlanes.
 pub fn retag_line(line: &str, old_tag: Option<&str>, new_tag: Option<&str>) -> String {
@@ -554,6 +648,32 @@ impl Board {
             }
         }
         (done, total)
+    }
+
+    /// All unique `#tag` names appearing anywhere across board cards (including subtasks), paired
+    /// with their card count and sorted by descending count then ascending name.
+    pub fn all_board_tags(&self, t: &Tree) -> Vec<(String, usize)> {
+        fn walk(card: &Card, t: &Tree, counts: &mut HashMap<String, (String, usize)>) {
+            for tg in card_tags(t, card.node) {
+                let low = tg.to_ascii_lowercase();
+                counts
+                    .entry(low)
+                    .and_modify(|e| e.1 += 1)
+                    .or_insert((tg, 1));
+            }
+            for sub in &card.subtasks {
+                walk(sub, t, counts);
+            }
+        }
+        let mut counts: HashMap<String, (String, usize)> = HashMap::new();
+        for col in &self.columns {
+            for card in &col.cards {
+                walk(card, t, &mut counts);
+            }
+        }
+        let mut out: Vec<(String, usize)> = counts.into_values().collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase())));
+        out
     }
 
     /// All unique primary `#tag` names appearing across top-level board cards in note order

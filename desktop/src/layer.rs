@@ -37,9 +37,29 @@ pub struct TrashModal {
     pub armed_at: Option<std::time::Instant>,
 }
 
+/// State of the Kanban card input-multiselect Tag Picker (`Layer::TagPicker`, `t`).
+pub struct TagPicker {
+    /// Card node IDs being tagged (1 for single selection, N for multi-selection).
+    pub targets: Vec<crate::map::NodeId>,
+    /// Tags initially present on all target cards when opened (used to compute add/remove delta).
+    pub initial: Vec<String>,
+    /// Tags currently toggled on in this pass.
+    pub selected: Vec<String>,
+    /// Tags appearing on the current board `(tag, card_count)`.
+    pub board_tags: Vec<(String, usize)>,
+    /// Tags appearing across other notes in the vault `(tag, note_count)` (excluding `board_tags`).
+    pub vault_tags: Vec<(String, usize)>,
+    /// Search / new-tag input.
+    pub q: rune::TextEdit,
+    /// Highlighted row index across the combined selectable list.
+    pub idx: usize,
+}
+
 pub enum Layer {
     /// The quick switcher or the command palette.
     Palette(Palette),
+    /// Kanban card tag multiselect picker (`t`).
+    TagPicker(TagPicker),
     Settings,
     /// The lock dialog: setting a password or confirming its removal.
     Lock(LockDialog),
@@ -109,6 +129,7 @@ pub enum MenuOf {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Palette,
+    TagPicker,
     Settings,
     Lock,
     Trash,
@@ -124,6 +145,7 @@ impl Layer {
     pub fn kind(&self) -> Kind {
         match self {
             Layer::Palette(_) => Kind::Palette,
+            Layer::TagPicker(_) => Kind::TagPicker,
             Layer::Settings => Kind::Settings,
             Layer::Lock(_) => Kind::Lock,
             Layer::Trash(_) => Kind::Trash,
@@ -238,6 +260,21 @@ impl App {
     pub fn pal_mut(&mut self) -> Option<&mut Palette> {
         self.layers.iter_mut().find_map(|o| match &mut o.layer {
             Layer::Palette(p) => Some(p),
+            _ => None,
+        })
+    }
+
+    /// The open Kanban card Tag Picker.
+    pub fn tag_picker(&self) -> Option<&TagPicker> {
+        self.open_layers().find_map(|l| match l {
+            Layer::TagPicker(tp) => Some(tp),
+            _ => None,
+        })
+    }
+
+    pub fn tag_picker_mut(&mut self) -> Option<&mut TagPicker> {
+        self.layers.iter_mut().find_map(|o| match &mut o.layer {
+            Layer::TagPicker(tp) => Some(tp),
             _ => None,
         })
     }

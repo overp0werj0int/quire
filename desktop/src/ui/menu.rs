@@ -639,6 +639,14 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             keys: key_of("board.edit"),
             ..item(&icons::PENCIL, "Edit", Box::new(move |s, tx| s.board_open_card(id, true, tx)))
         }),
+        entry(Item {
+            key: Some("menu-board-tags"),
+            keys: key_of("board.tags"),
+            ..item(&icons::TAG, "Tags…", Box::new(move |s, tx| {
+                s.board_select(id);
+                s.board_open_tag_picker_for(vec![id], tx);
+            }))
+        }),
     ];
     if !card.subtasks.is_empty() {
         let expanded = v.s.board_is_expanded(id);

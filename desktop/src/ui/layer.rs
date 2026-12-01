@@ -34,6 +34,7 @@ fn layer(v: V, l: &Layer, out: &mut Vec<El>) {
     let kind = l.kind();
     let card = match l {
         Layer::Palette(pal) => super::palette::palette(v, pal),
+        Layer::TagPicker(tp) => Some(super::tag_picker::tag_picker(v, tp)),
         Layer::Settings => Some(super::settings::settings(v)),
         Layer::Lock(dlg) => Some(super::lock::dialog(v, dlg)),
         Layer::Trash(m) => Some(super::trash::dialog(v, m)),
@@ -97,6 +98,7 @@ fn page_scrim(v: V, paint: i16) -> El {
 fn plane(kind: Kind) -> (&'static str, i16) {
     match kind {
         Kind::Palette => ("pal-layer", 50),
+        Kind::TagPicker => ("tag-picker-layer", 50),
         Kind::Settings => ("set-layer", 50),
         Kind::Lock => ("lock-layer", 50),
         Kind::Trash => ("trash-layer", 50),
