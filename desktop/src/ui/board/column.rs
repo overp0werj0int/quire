@@ -572,7 +572,14 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     let st = card_text_style(b, rc.cx.look.family);
     let checked = board::task_state(t, i) == Some(Task::Done);
     let ink = if checked { c.dim } else { c.text };
-    let mut rich = ui_map::label(rc.cx, n, st, ink);
+    let (mut rich, footer_tags) = match &n.body {
+        crate::map::Body::Runs(runs) => {
+            let (display_runs, tags) = board::split_card_edge_tags(runs);
+            let r = rc.cx.rich(&display_runs, super::super::preview::Tone::top(ink, st.size, 1.45));
+            (r, tags)
+        }
+        _ => (ui_map::label(rc.cx, n, st, ink), Vec::new()),
+    };
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, i);
     }
@@ -644,62 +651,100 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     };
 
     let has_subs = !card_data.subtasks.is_empty();
-    if !has_subs && !card_data.has_body {
+    let has_meta = has_subs || card_data.has_body;
+    let has_tags = !footer_tags.is_empty();
+    if !has_meta && !has_tags {
         return label_box;
     }
 
-    let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
-    let mut meta_row = row().key(format!("board-meta:{id}")).w_full().gap(space::PX_6).center_y();
+    let mut stack = col().w_full().gap(space::PX_4).child(label_box);
 
-    if has_subs {
-        let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
-        let chev = icon(&icons::CHEVRON_RIGHT, 10.0)
-            .color(dot_col)
-            .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-            .rotate_motion(rc.glide_spring());
-        let mut handle = row()
-            .key(format!("board-fold:{id}"))
-            .size(size::CONTROL_BAR, size::CONTROL_BAR)
-            .ml(-space::PX_6)
-            .radius(radius::INNER)
-            .center()
-            .role("button")
-            .label(if is_expanded { "Fold subtasks" } else { "Unfold subtasks" })
-            .help(fold_tip)
-            .child(chev);
-        if interactive {
-            handle = handle
-                .focusable(false)
-                .no_focus_ring()
-                .cursor(rune::Cursor::Pointer)
-                .hover(dot_col.alpha(0.16))
-                .hover_motion(hover_anim, hover_anim)
-                .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold(id, tx));
+    if has_meta {
+        let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
+        let mut meta_row = row().key(format!("board-meta:{id}")).w_full().gap(space::PX_6).center_y();
+
+        if has_subs {
+            let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
+            let chev = icon(&icons::CHEVRON_RIGHT, 10.0)
+                .color(dot_col)
+                .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .rotate_motion(rc.glide_spring());
+            let mut handle = row()
+                .key(format!("board-fold:{id}"))
+                .size(size::CONTROL_BAR, size::CONTROL_BAR)
+                .ml(-space::PX_6)
+                .radius(radius::INNER)
+                .center()
+                .role("button")
+                .label(if is_expanded { "Fold subtasks" } else { "Unfold subtasks" })
+                .help(fold_tip)
+                .child(chev);
+            if interactive {
+                handle = handle
+                    .focusable(false)
+                    .no_focus_ring()
+                    .cursor(rune::Cursor::Pointer)
+                    .hover(dot_col.alpha(0.16))
+                    .hover_motion(hover_anim, hover_anim)
+                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold(id, tx));
+            }
+            meta_row = meta_row.child(handle);
+
+            let dots_states = card_data.subtask_dots(t);
+            let dots_wrap = subtask_progress(&dots_states, dot_col, c.faint, format!("board-dots:{id}"))
+                .grow(1.0)
+                .min_w(0.0);
+            meta_row = meta_row.child(dots_wrap);
+        } else {
+            meta_row = meta_row.child(el().grow(1.0));
         }
-        meta_row = meta_row.child(handle);
 
-        let dots_states = card_data.subtask_dots(t);
-        let dots_wrap = subtask_progress(&dots_states, dot_col, c.faint, format!("board-dots:{id}"))
-            .grow(1.0)
-            .min_w(0.0);
-        meta_row = meta_row.child(dots_wrap);
-    } else {
-        meta_row = meta_row.child(el().grow(1.0));
+        if card_data.has_body {
+            meta_row = meta_row.child(
+                el().key(format!("board-body-mark:{id}"))
+                    .help("Has details · click card to preview")
+                    .child(icon(&icons::FILE_TEXT, 11.0).color(c.dim)),
+            );
+        }
+        stack = stack.child(meta_row);
     }
 
-    if card_data.has_body {
-        meta_row = meta_row.child(
-            el().key(format!("board-body-mark:{id}"))
-                .help("Has details · click card to preview")
-                .child(icon(&icons::FILE_TEXT, 11.0).color(c.dim)),
-        );
+    if has_tags {
+        let mut tags_row = row()
+            .key(format!("board-card-tags:{id}"))
+            .w_full()
+            .gap(space::PX_4)
+            .center_y()
+            .clip_fade_linear(0.0, 12.0, 0.0, 0.0);
+        for (ti, tg) in footer_tags.into_iter().enumerate() {
+            let label = format!("#{tg}");
+            let matched = rc.find.is_some_and(|f| !crate::md::find_in(&label, f.q).is_empty());
+            let chip_ink = if matched {
+                c.find_current_text
+            } else if checked {
+                c.dim
+            } else {
+                c.accent
+            };
+            let mut chip = ui_tag_chip(rc.cx.look, label.clone(), chip_ink, None)
+                .key(format!("board-card-tag:{id}:{ti}"))
+                .label(label);
+            if matched {
+                chip = chip.fill(c.find).border(1.0, c.accent);
+            }
+            if interactive {
+                let tag_click = tg;
+                chip = chip
+                    .cursor(rune::Cursor::Pointer)
+                    .role("link")
+                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx));
+            }
+            tags_row = tags_row.child(chip);
+        }
+        stack = stack.child(tags_row);
     }
 
-    col()
-        .w_full()
-        .gap(space::PX_4)
-        .child(label_box)
-        .child(meta_row)
+    stack
 }
 
 #[cfg(test)]

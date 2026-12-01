@@ -1114,8 +1114,10 @@ impl App {
         }
     }
 
-    /// Folds or unfolds node `i`, or its whole branch with `all` (MAP-041, MAP-058): all of it,
-    /// or what its ring on side `d` hides.
+    /// Folds or unfolds node `i` (`all = false`), or folds/unfolds sub-branches recursively
+    /// (`all = true`, MAP-041, MAP-058): when `all` is true and either `i` or any foldable
+    /// descendant is folded, unfolds `i` and every descendant; otherwise folds all foldable
+    /// descendants while keeping `i` open (falling back to folding `i` when it has only leaves).
     pub fn map_toggle(&mut self, i: usize, d: Option<Dir>, all: bool, tx: &mut Tx) {
         let Some(i) = self.map_press_node(i, tx) else { return };
         let t = self.map_tree();
@@ -1126,10 +1128,24 @@ impl App {
         let l = self.map_laid();
         let Some(v) = self.map_view_mut() else { return };
         let ring = l.rings(&t, i, &v.folds).into_iter().find(|r| Some(r.side.dir) == d);
-        let (fold, below) = ring.map_or((!v.folds.whole(t.nodes[i].id), i + 1..t.nodes[i].end), |r| (!r.folded, r.side.nodes));
-        v.folds.set(&t, &l.sides, i, d, fold);
-        for j in below.filter(|&j| all && !t.nodes[j].children.is_empty()) {
-            v.folds.set(&t, &l.sides, j, None, fold);
+        let (self_folded, below) = ring.map_or((v.folds.whole(t.nodes[i].id), i + 1..t.nodes[i].end), |r| (r.folded, r.side.nodes));
+        if all {
+            let sub_branches: Vec<usize> = below.filter(|&j| !t.nodes[j].children.is_empty()).collect();
+            let any_sub_folded = sub_branches.iter().any(|&j| v.folds.whole(t.nodes[j].id));
+            if self_folded || any_sub_folded {
+                v.folds.set(&t, &l.sides, i, d, false);
+                for j in sub_branches {
+                    v.folds.set(&t, &l.sides, j, None, false);
+                }
+            } else if !sub_branches.is_empty() {
+                for j in sub_branches {
+                    v.folds.set(&t, &l.sides, j, None, true);
+                }
+            } else {
+                v.folds.set(&t, &l.sides, i, d, true);
+            }
+        } else {
+            v.folds.set(&t, &l.sides, i, d, !self_folded);
         }
         v.fold_ver += 1;
         self.keep_selection_shown();

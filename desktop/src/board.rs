@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::blocks::{Doc, Kind, Task};
+use crate::blocks::{Doc, Kind, Link, Run, Task};
 use crate::map::{self, Add, NodeId, NodeKind, ROOT, Refused, Tree};
 
 fn is_kanban_entry(key: &str, value: &str) -> bool {
@@ -132,6 +132,91 @@ impl BoardFilters<'_> {
             || self.hide_untagged
             || self.hidden_tags.is_some_and(|set| !set.is_empty())
     }
+}
+
+/// Splits a task card's inline runs into `(display_runs, footer_tags)` for Kanban card display:
+/// strips `#tag` runs at the very beginning and very end of the task string (plus adjacent
+/// whitespace) into `footer_tags` (without leading `#`, preserving order and deduplicating
+/// case-insensitively), while leaving `#tag` tokens inside the middle of the text untouched.
+/// If stripping would leave no visible display text (a tag-only task), returns all runs intact
+/// with an empty footer so the card never renders blank.
+pub fn split_card_edge_tags(runs: &[Run]) -> (Vec<Run>, Vec<String>) {
+    let is_tag = |r: &Run| matches!(&r.link, Some(Link::Tag(_)));
+    let is_blank = |r: &Run| r.img.is_none() && r.link.is_none() && r.t.trim().is_empty();
+
+    let mut lo = 0usize;
+    let mut leading: Vec<String> = Vec::new();
+    while lo < runs.len() {
+        if let Some(Link::Tag(t)) = &runs[lo].link {
+            leading.push(t.clone());
+            lo += 1;
+        } else if is_blank(&runs[lo]) {
+            lo += 1;
+        } else {
+            break;
+        }
+    }
+
+    let mut hi = runs.len();
+    let mut trailing_rev: Vec<String> = Vec::new();
+    while hi > lo {
+        if let Some(Link::Tag(t)) = &runs[hi - 1].link {
+            trailing_rev.push(t.clone());
+            hi -= 1;
+        } else if is_blank(&runs[hi - 1]) {
+            hi -= 1;
+        } else {
+            break;
+        }
+    }
+
+    if leading.is_empty() && trailing_rev.is_empty() {
+        return (runs.to_vec(), Vec::new());
+    }
+
+    let mut mid: Vec<Run> = runs[lo..hi].to_vec();
+    if !leading.is_empty()
+        && let Some(first) = mid.first_mut()
+        && first.link.is_none()
+        && first.img.is_none()
+        && !first.code
+    {
+        let trimmed = first.t.trim_start();
+        if trimmed.len() != first.t.len() {
+            first.t = trimmed.to_string();
+        }
+    }
+    if !trailing_rev.is_empty()
+        && let Some(last) = mid.last_mut()
+        && last.link.is_none()
+        && last.img.is_none()
+        && !last.code
+    {
+        let trimmed = last.t.trim_end();
+        if trimmed.len() != last.t.len() {
+            last.t = trimmed.to_string();
+        }
+    }
+    while mid.first().is_some_and(|r| !is_tag(r) && r.img.is_none() && r.t.is_empty()) {
+        mid.remove(0);
+    }
+    while mid.last().is_some_and(|r| !is_tag(r) && r.img.is_none() && r.t.is_empty()) {
+        mid.pop();
+    }
+
+    let has_visible = mid.iter().any(|r| r.img.is_some() || !r.t.trim().is_empty());
+    if !has_visible {
+        return (runs.to_vec(), Vec::new());
+    }
+
+    let mut footer_tags: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for t in leading.into_iter().chain(trailing_rev.into_iter().rev()) {
+        if seen.insert(t.to_ascii_lowercase()) {
+            footer_tags.push(t);
+        }
+    }
+    (mid, footer_tags)
 }
 
 /// Replaces, adds, or removes a `#tag` token on a single Markdown task line when dragging a card
@@ -920,5 +1005,33 @@ mod tests {
         assert_eq!(retag_line("- [ ] Alpha #ui #polish", Some("ui"), Some("ux")), "- [ ] Alpha #ux #polish");
         assert_eq!(retag_line("- [ ] Alpha #ui", Some("ui"), None), "- [ ] Alpha");
         assert_eq!(retag_line("- [ ] Plain task", None, Some("ui")), "- [ ] Plain task #ui");
+    }
+
+    #[test]
+    fn split_card_edge_tags_strips_leading_and_trailing_but_keeps_middle_tags() {
+        let src = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] #ui #bug Fix #middle shadow #night #UI\n- [ ] #onlytag\n- [ ] Keep #mid inside sentence\n";
+        let (_, t) = doc_and_tree(src);
+        let b = build(&t);
+        let runs_of = |idx: usize| match &t.nodes[b.columns[0].cards[idx].node].body {
+            map::Body::Runs(r) => r.clone(),
+            _ => panic!("expected runs"),
+        };
+
+        let (mid0, tags0) = split_card_edge_tags(&runs_of(0));
+        let text0: String = mid0.iter().map(|r| r.t.as_str()).collect();
+        assert_eq!(text0, "Fix #middle shadow");
+        assert_eq!(tags0, vec!["ui", "bug", "night"]);
+
+        // Tag-only task stays intact in card text with empty footer.
+        let (mid1, tags1) = split_card_edge_tags(&runs_of(1));
+        let text1: String = mid1.iter().map(|r| r.t.as_str()).collect();
+        assert_eq!(text1, "#onlytag");
+        assert!(tags1.is_empty());
+
+        // Mid-sentence tag stays inline with no footer.
+        let (mid2, tags2) = split_card_edge_tags(&runs_of(2));
+        let text2: String = mid2.iter().map(|r| r.t.as_str()).collect();
+        assert_eq!(text2, "Keep #mid inside sentence");
+        assert!(tags2.is_empty());
     }
 }

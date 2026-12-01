@@ -71,8 +71,8 @@ Notes on reading this file:
 
 ## Reader
 
-- **KEY-24** [in] [verify: unit, script] reader.scroll-down (reader): `j` or `Down`. Glides down one line step (RD-20, RD-22).
-- **KEY-25** [in] [verify: unit, script] reader.scroll-up (reader): `k` or `Up`. Glides up one line step (RD-20, RD-22).
+- **KEY-24** [in] [verify: unit, script] reader.scroll-down (reader): `Down`. Glides down one line step (RD-20, RD-22).
+- **KEY-25** [in] [verify: unit, script] reader.scroll-up (reader): `Up`. Glides up one line step (RD-20, RD-22).
 - **KEY-26** [in] [verify: unit, script] reader.page-down (reader): `Space` or `PageDown`. Glides down one page step (RD-21).
 - **KEY-27** [in] [verify: unit, script] reader.page-up (reader): `Shift+Space` or `PageUp`. Glides up one page step (RD-21).
 - **KEY-28** [in] [verify: unit, script] reader.top (reader): `g g` or `Home`. Travels to the top of the note (RD-23, RD-24, KEY-04).
@@ -82,6 +82,7 @@ Notes on reading this file:
 - **KEY-31** [in] [verify: unit, script] reader.toggle-wide (reader): `w` or `W`. Switches between the reading measure and the wide measure (RD-51).
 - **KEY-163** [adapted: 0003] [verify: unit, script] reader.mode-preview (reader): `p`. Idempotent Preview mode key.
 - **KEY-164** [adapted: 0003] [verify: unit, script] reader.mode-map (reader): `m`. Switches to Map mode.
+- **KEY-243** [adapted: 0015] [verify: unit, script] reader.mode-board (reader): `k`. Switches to Board mode on a kanban note.
 - **KEY-165** [adapted: 0003] [verify: unit, script] reader.read-from-disk (reader): `r`. Runs `app.read-from-disk`.
 - **KEY-166** [adapted: 0003] [verify: unit, script] reader.focus-mode (reader): `z` or `.`. Runs `app.focus-mode`.
 - **KEY-167** [adapted: 0003] [verify: unit, script] reader.settings (reader): `,`. Runs `app.settings`.
@@ -186,10 +187,10 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 
 ## Map
 
-- **KEY-103** [adapted: 0014] [verify: unit, script] map.left (map): `Left` or `h`. Selects the neighbour to the left (MAP-056).
-- **KEY-104** [adapted: 0014] [verify: unit, script] map.right (map): `Right` or `l`. Selects the neighbour to the right (MAP-056).
-- **KEY-105** [adapted: 0014] [verify: unit, script] map.up (map): `Up` or `k`. Selects the neighbour above (MAP-056).
-- **KEY-106** [adapted: 0014] [verify: unit, script] map.down (map): `Down` or `j`. Selects the neighbour below (MAP-056).
+- **KEY-103** [adapted: 0014] [verify: unit, script] map.left (map): `Left`. Selects the neighbour to the left (MAP-056).
+- **KEY-104** [adapted: 0014] [verify: unit, script] map.right (map): `Right`. Selects the neighbour to the right (MAP-056).
+- **KEY-105** [adapted: 0014] [verify: unit, script] map.up (map): `Up`. Selects the neighbour above (MAP-056).
+- **KEY-106** [adapted: 0014] [verify: unit, script] map.down (map): `Down`. Selects the neighbour below (MAP-056).
 - **KEY-107** [adapted: 0014] [verify: unit, script] map.root (map): `Home` or `g g`. Selects the root node (MAP-056, KEY-04).
 - **KEY-233** [adapted: 0014] [verify: unit, script] map.page-down (map): `PageDown`. Smoothly pans the map canvas down by one viewport page.
 - **KEY-234** [adapted: 0014] [verify: unit, script] map.page-up (map): `PageUp`. Smoothly pans the map canvas up by one viewport page.
@@ -200,13 +201,13 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-111** [adapted: 0014] [verify: unit, script] map.add-sibling (map): `Enter`. Starts inline edit on a new sibling after the selected node, or adds a child when the root is selected (MAP-023).
 - **KEY-112** [adapted: 0014] [verify: unit, script] map.add-sibling-before (map): `Shift+Enter`. Starts inline edit on a new sibling before the selected node (MAP-023).
 - **KEY-113** [adapted: 0014] [verify: unit, script] map.delete (map): `Delete` or `Backspace`. Deletes the selected non-root node and its subtree as one undo step (MAP-025).
-- **KEY-239** [adapted: 0014] [verify: unit, script] map.fold (map): `{`. Folds the selected branch (MAP-058).
-- **KEY-240** [adapted: 0014] [verify: unit, script] map.unfold (map): `}`. Unfolds the selected branch (MAP-058).
+- **KEY-239** [adapted: 0014] [verify: unit, script] map.fold (map): `[`. Folds the selected branch (MAP-058).
+- **KEY-240** [adapted: 0014] [verify: unit, script] map.unfold (map): `]`. Unfolds the selected branch (MAP-058).
 - **KEY-114** [adapted: 0014] [verify: unit, script] map.toggle-fold (map): `f`. Toggles fold on the selected node (MAP-058).
-- **KEY-115** [adapted: 0014] [verify: unit, script] map.toggle-fold-recursive (map): `F`. Toggles fold recursively on the selected node and its descendants (MAP-058).
+- **KEY-115** [adapted: 0014] [verify: unit, script] map.toggle-fold-recursive (map): `F`. Unfolds the selected node and all descendants if any are folded, otherwise folds all foldable sub-branches under the selected node (MAP-058).
 - **KEY-116** [adapted: 0014] [verify: unit, script] map.toggle-task (map): `x`. Toggles the task checkbox on the selected task list item as one undo step (MAP-053).
-- **KEY-117** [adapted: 0014] [verify: unit, script] map.expand-all (map): `]`. Expands every folded node in the map (MAP-058).
-- **KEY-118** [adapted: 0014] [verify: unit, script] map.collapse-to-level (map): `[`. Folds all nodes at 1-based depth >= 2, or depth >= 1 when depth >= 2 is already folded (MAP-058).
+- **KEY-117** [adapted: 0014] [verify: unit, script] map.expand-all (map): `}`. Expands every folded node in the map (MAP-058).
+- **KEY-118** [adapted: 0014] [verify: unit, script] map.collapse-to-level (map): `{`. Folds all nodes at 1-based depth >= 2, or depth >= 1 when depth >= 2 is already folded (MAP-058).
 - **KEY-119** [adapted: 0014] [verify: unit, script] map.fit (map): `0`, `1` or `Shift+1`. Fits all unfolded nodes inside the free viewport (MAP-035).
 - **KEY-120** [dropped] [verify: -] map.zoom-reset (map): unbound. Unified into `app.zoom-reset` (`Ctrl+0`, KEY-40).
 - **KEY-121** [adapted: 0014] [verify: unit, script] map.center (map): `c`. Pans at the current zoom to centre the selected node in the free viewport (MAP-036).
@@ -239,6 +240,7 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-140** [adapted: 0014] [verify: unit, script] map.toggle-outline (map): `o` or `O`. Runs `app.toggle-outline` (MAP-067, RD-41).
 - **KEY-177** [adapted: 0003] [verify: unit, script] map.mode-preview (map): `p`. Switches to Preview mode.
 - **KEY-178** [adapted: 0003] [verify: unit, script] map.mode-map (map): `m`. Idempotent Map mode key.
+- **KEY-244** [adapted: 0015] [verify: unit, script] map.mode-board (map): `k`. Switches to Board mode on a kanban note.
 - **KEY-139** [adapted: 0003] [verify: unit, script] map.read-from-disk (map): `r`. Runs `app.read-from-disk`.
 - **KEY-179** [adapted: 0003] [verify: unit, script] map.focus-mode (map): `z` or `.`. Runs `app.focus-mode`.
 - **KEY-180** [adapted: 0003] [verify: unit, script] map.settings (map): `,`. Runs `app.settings`.
@@ -266,10 +268,10 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 
 ## Board
 
-- **KEY-196** [adapted: 0015] [verify: unit, script] board.left (board): `Left` or `h`. Selects the card at the same height in the previous column, else its last card, else its header (BRD-025).
-- **KEY-197** [adapted: 0015] [verify: unit, script] board.right (board): `Right` or `l`. Selects the card at the same height in the next column, else its last card, else its header (BRD-025).
-- **KEY-198** [adapted: 0015] [verify: unit, script] board.up (board): `Up` or `k`. Selects the previous card in the column, or from the first card its header (BRD-025).
-- **KEY-199** [adapted: 0015] [verify: unit, script] board.down (board): `Down` or `j`. Selects the next card in the column, or from the header its first card (BRD-025).
+- **KEY-196** [adapted: 0015] [verify: unit, script] board.left (board): `Left`. Selects the card at the same height in the previous column, else its last card, else its header (BRD-025).
+- **KEY-197** [adapted: 0015] [verify: unit, script] board.right (board): `Right`. Selects the card at the same height in the next column, else its last card, else its header (BRD-025).
+- **KEY-198** [adapted: 0015] [verify: unit, script] board.up (board): `Up`. Selects the previous card in the column, or from the first card its header (BRD-025).
+- **KEY-199** [adapted: 0015] [verify: unit, script] board.down (board): `Down`. Selects the next card in the column, or from the header its first card (BRD-025).
 - **KEY-200** [adapted: 0015] [verify: unit, script] board.home (board): `Home`. Selects the first column's header (BRD-025).
 - **KEY-230** [adapted: 0015] [verify: unit, script] board.end (board): `End`. Selects the last column's header and glides the board to it (BRD-025).
 - **KEY-231** [adapted: 0015] [verify: unit, script] board.page-down (board): `PageDown`. Smoothly scrolls the active column down one page, or the board right when the column fits (BRD-025).
@@ -283,8 +285,8 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-218** [adapted: 0015] [verify: unit, script] board.open (board): `Space`. Opens the card or column mini window in Preview mode (BRD-027).
 - **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the card mini editor for a new task in the active column, seeded with `- [ ] ` (BRD-009).
 - **KEY-236** [adapted: 0015] [verify: unit, script] board.move-to-column (board): `M`. Opens a quick-move column picker popup for the selected card with `1`..`9` shortcuts (BRD-028).
-- **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `{`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).
-- **KEY-242** [adapted: 0015] [verify: unit, script] board.unfold (board): `}`. Unfolds the selected folded column or unfolds the selected card's subtasks (BRD-004, BRD-033).
+- **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `[`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).
+- **KEY-242** [adapted: 0015] [verify: unit, script] board.unfold (board): `]`. Unfolds the selected folded column or unfolds the selected card's subtasks (BRD-004, BRD-033).
 - **KEY-219** [adapted: 0015] [verify: unit, script] board.toggle-fold (board): `f`. Folds or unfolds the selected column or task card's subtasks (BRD-004, BRD-027).
 - **KEY-207** [adapted: 0015] [verify: unit, script] board.delete (board): `Delete` or `Backspace`. Deletes the selected card as the map does, and refuses on a column header (BRD-027).
 - **KEY-208** [adapted: 0015] [verify: unit, script] board.copy (board): `Ctrl+C`. Copies the selected card's Markdown (BRD-027).
@@ -301,6 +303,7 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-221** [adapted: 0015] [verify: unit, script] board.toggle-outline (board): `o` or `O`. Runs `app.toggle-outline`.
 - **KEY-222** [adapted: 0015] [verify: unit, script] board.mode-preview (board): `p`. Switches to Preview mode.
 - **KEY-223** [adapted: 0015] [verify: unit, script] board.mode-map (board): `m`. Switches to Map mode.
+- **KEY-245** [adapted: 0015] [verify: unit, script] board.mode-board (board): `k`. Idempotent Board mode key.
 - **KEY-224** [adapted: 0015] [verify: unit, script] board.read-from-disk (board): `r`. Runs `app.read-from-disk`.
 - **KEY-225** [adapted: 0015] [verify: unit, script] board.focus-mode (board): `z` or `.`. Runs `app.focus-mode`.
 - **KEY-226** [adapted: 0015] [verify: unit, script] board.settings (board): `,`. Runs `app.settings`.

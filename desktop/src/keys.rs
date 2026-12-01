@@ -112,7 +112,14 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
                 && s.active_locked()
                 && !matches!(
                     a.id,
-                    "map.toggle-sidebar" | "map.toggle-outline" | "map.help" | "map.read-from-disk" | "map.mode-preview" | "map.mode-map" | "map.settings"
+                    "map.toggle-sidebar"
+                        | "map.toggle-outline"
+                        | "map.help"
+                        | "map.read-from-disk"
+                        | "map.mode-preview"
+                        | "map.mode-map"
+                        | "map.mode-board"
+                        | "map.settings"
                 )
             {
                 continue;
@@ -121,7 +128,14 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
                 && s.active_locked()
                 && !matches!(
                     a.id,
-                    "board.toggle-sidebar" | "board.toggle-outline" | "board.help" | "board.read-from-disk" | "board.mode-preview" | "board.mode-map" | "board.settings"
+                    "board.toggle-sidebar"
+                        | "board.toggle-outline"
+                        | "board.help"
+                        | "board.read-from-disk"
+                        | "board.mode-preview"
+                        | "board.mode-map"
+                        | "board.mode-board"
+                        | "board.settings"
                 )
             {
                 continue;
@@ -234,12 +248,6 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
                         s.board_toggle_task(card.node, tx);
                     }
                     return true;
-                }
-                rune::Key::Text(t) if t == "j" => {
-                    return s.scroll_sheet(rune::Key::Down, true, tx);
-                }
-                rune::Key::Text(t) if t == "k" => {
-                    return s.scroll_sheet(rune::Key::Up, true, tx);
                 }
                 rune::Key::Text(t) if t == " " => {
                     return s.scroll_sheet(rune::Key::PageDown, true, tx);
@@ -388,6 +396,7 @@ pub fn handler(id: &str) -> Option<Run> {
         "app.mode-source" => |s, tx| s.show_mode(Mode::Source, tx),
         "app.mode-preview" | "reader.mode-preview" | "map.mode-preview" | "board.mode-preview" => |s, tx| s.show_mode(Mode::Preview, tx),
         "app.mode-map" | "reader.mode-map" | "map.mode-map" | "board.mode-map" => |s, tx| s.show_mode(Mode::Map, tx),
+        "reader.mode-board" | "map.mode-board" | "board.mode-board" => |s, tx| s.show_mode(Mode::Board, tx),
         "app.mode-board" => |s, tx| s.toggle_board(tx),
         "app.settings" | "reader.settings" | "map.settings" | "board.settings" => |s, tx| s.toggle_settings(tx),
         "app.focus-mode" | "reader.focus-mode" | "map.focus-mode" | "board.focus-mode" => |s, tx| s.toggle_focus(tx),

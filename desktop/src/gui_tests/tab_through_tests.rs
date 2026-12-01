@@ -201,7 +201,6 @@ fn tab_through_preview_full_cycle_and_arrows() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// Kanban composite Tab-through:
 /// Top bar -> Kanban header (Right/Left unfold/fold preamble) -> Unfolded columns (arrows stay
 /// strictly inside unfolded columns) -> Folded columns dock (Left/Right across folded tiles,
@@ -302,7 +301,6 @@ Sprint scope notes that fold and unfold.
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// Map and Source modes keep their special Tab behavior untouched.
 #[test]
 fn tab_in_map_and_source_stays_special() {
@@ -369,7 +367,6 @@ fn tab_in_map_and_source_stays_special() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// Topbar `+`, sidebar toggle, and sidebar footer buttons share identical `IconButtonSize::Bar`
 /// (`24 × 24`) geometry, and `foot-trash` omits any numeric count badge even when trash is non-empty.
 #[test]
@@ -406,7 +403,6 @@ fn topbar_plus_and_footer_buttons_are_uniform_and_trash_has_no_count() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// Double-clicking an open Kanban column header opens the whole column's preview miniwindow
 /// (`card-sheet-preview`, `is_col = true`, `!editing`, `pick.lines == col.span`), matching
 /// double-clicking a folded column, in both normal and swimlane layouts.
@@ -501,7 +497,6 @@ kanban-plugin: board
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// Tabbable minibars (`sheet-actions`, `lightbox-actions`, `map-zoom-hud`, `zen-actions`) share
 /// the big top bar's composite toolbar spec: one Tab stop for the bar, Left/Right arrows move
 /// across buttons without activating them, and Enter activates the focused button.
@@ -643,7 +638,6 @@ kanban-plugin: board
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// Pasting an image works in the Kanban card mini editor (pasting inside the card, not at byte 0),
 /// in the new-task mini editor, in card preview & directly on the board, in Preview & Map edit
 /// sheets, in Preview mode with YAML front matter, and is refused on locked notes.
@@ -861,7 +855,6 @@ Second paragraph.
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 #[test]
 fn board_swimlanes_fold_by_click_keyboard_nav_and_find() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -997,7 +990,6 @@ kanban-plugin: board
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 #[test]
 fn card_preview_and_main_preview_render_inline_images_inside_tight_cards() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -1090,7 +1082,6 @@ kanban-plugin: list
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 #[test]
 fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -1240,7 +1231,6 @@ fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 #[test]
 fn unified_board_and_map_keyboard_preview_edit_and_brace_folding() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -1292,10 +1282,12 @@ Paragraph leaf with details.
     };
 
     let space = || KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() };
+    let bracket_open = || KeyEvent { key: Key::Text("[".into()), mods: Mods::default() };
+    let bracket_close = || KeyEvent { key: Key::Text("]".into()), mods: Mods::default() };
     let brace_open = || KeyEvent { key: Key::Text("{".into()), mods: Mods { shift: true, ..Default::default() } };
     let brace_close = || KeyEvent { key: Key::Text("}".into()), mods: Mods { shift: true, ..Default::default() } };
 
-    // --- 1. Board card: Space previews, Enter edits, } unfolds subtasks, { folds subtasks ---
+    // --- 1. Board card: Space previews, Enter edits, ] unfolds subtasks, [ folds subtasks ---
     rt.key(space());
     settle(&mut rt);
     assert!(
@@ -1313,20 +1305,20 @@ Paragraph leaf with details.
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
 
-    rt.key(brace_close());
+    rt.key(bracket_close());
     settle(&mut rt);
     assert!(
         rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs-stack:{parent_id}").as_str())),
-        "}} unfolds subtasks on Kanban card"
+        "] unfolds subtasks on Kanban card"
     );
-    rt.key(brace_open());
+    rt.key(bracket_open());
     settle(&mut rt);
     assert!(
         !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs-stack:{parent_id}").as_str())),
-        "{{ folds subtasks on Kanban card"
+        "[ folds subtasks on Kanban card"
     );
 
-    // --- 2. Board open column header: Space previews whole column, Enter edits whole column, { folds ---
+    // --- 2. Board open column header: Space previews whole column, Enter edits whole column, [ folds ---
     rt.update(|s, _| s.board_select(todo_id));
     settle(&mut rt);
     rt.key(space());
@@ -1344,11 +1336,26 @@ Paragraph leaf with details.
     );
     send_key(&mut rt, Key::Escape, Mods::default());
 
-    rt.key(brace_open());
+    rt.key(bracket_open());
     settle(&mut rt);
-    assert!(rt.state.board_is_col_folded(todo_id), "{{ folds open Kanban column");
+    assert!(rt.state.board_is_col_folded(todo_id), "[ folds open Kanban column");
 
-    // --- 3. Board folded column: Space previews, Enter edits, } unfolds ---
+    // Arrow isolation: Up/Down from open columns never enter folded dock, and Up from folded dock
+    // never jumps back to open columns.
+    send_key(&mut rt, Key::Down, Mods::default());
+    send_key(&mut rt, Key::Down, Mods::default());
+    send_key(&mut rt, Key::Down, Mods::default());
+    assert!(
+        rt.state.board_selected().is_some_and(|id| !rt.state.board_is_col_folded(id)),
+        "Down arrow from open columns must never jump into folded columns"
+    );
+    rt.update(|_, tx| tx.focus("board-folded", true));
+    settle(&mut rt);
+    assert_eq!(rt.state.board_selected(), Some(todo_id), "Tabbing into board-folded selects folded column");
+    send_key(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.board_selected(), Some(todo_id), "Up arrow inside board-folded must not jump back into open columns");
+
+    // --- 3. Board folded column: Space previews, Enter edits, ] unfolds ---
     rt.key(space());
     settle(&mut rt);
     assert!(
@@ -1364,9 +1371,29 @@ Paragraph leaf with details.
     );
     send_key(&mut rt, Key::Escape, Mods::default());
 
-    rt.key(brace_close());
+    rt.key(bracket_close());
     settle(&mut rt);
-    assert!(!rt.state.board_is_col_folded(todo_id), "}} unfolds folded Kanban column");
+    assert!(!rt.state.board_is_col_folded(todo_id), "] unfolds folded Kanban column");
+
+    // Single-key `k` switches from Preview/Map to Kanban Board, while `h`/`j`/`l` do not navigate.
+    rt.key(KeyEvent { key: Key::Text("p".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.mode, Mode::Preview, "p switches to Preview");
+    rt.key(KeyEvent { key: Key::Text("k".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.mode, Mode::Board, "k switches from Preview to Kanban Board");
+    rt.key(KeyEvent { key: Key::Text("m".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.mode, Mode::Map, "m switches to Map");
+    rt.key(KeyEvent { key: Key::Text("k".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.mode, Mode::Board, "k switches from Map to Kanban Board");
+    let before_hjkl = rt.state.board_selected();
+    for ch in ["h", "j", "l"] {
+        rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::default() });
+        settle(&mut rt);
+    }
+    assert_eq!(rt.state.board_selected(), before_hjkl, "h/j/l vim keys no longer navigate the board");
 
     // --- 4. MindMap branch with leaves & leaf node: Space previews, Enter inline-edits, { / } fold/unfold ---
     let (branch_id, leaf_id) = {
@@ -1415,24 +1442,50 @@ Paragraph leaf with details.
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.map.inline.is_none());
 
-    // Branch with leaves: { folds, } unfolds (explicit and idempotent).
-    rt.key(brace_open());
+    // Branch with leaves: [ folds, ] unfolds (explicit and idempotent); { collapses to level, } expands all.
+    rt.key(bracket_open());
     settle(&mut rt);
     assert!(
         rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
-        "{{ folds selected MindMap branch"
+        "[ folds selected MindMap branch"
+    );
+    rt.key(bracket_open());
+    settle(&mut rt);
+    assert!(
+        rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
+        "repeating [ keeps MindMap branch folded"
+    );
+    rt.key(bracket_close());
+    settle(&mut rt);
+    assert!(
+        !rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
+        "] unfolds selected MindMap branch"
     );
     rt.key(brace_open());
     settle(&mut rt);
     assert!(
         rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
-        "repeating {{ keeps MindMap branch folded"
+        "{{ collapses map to level"
     );
     rt.key(brace_close());
     settle(&mut rt);
     assert!(
         !rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
-        "}} unfolds selected MindMap branch"
+        "}} expands all folded branches in map"
+    );
+    // Distinct f vs F on root: F folds sub-branches while keeping root open; f folds root itself.
+    send_key(&mut rt, Key::Home, Mods::default());
+    rt.key(KeyEvent { key: Key::Text("F".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    assert!(
+        rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id) && !v.folds.whole(rt.state.map_tree().nodes[0].id)),
+        "F folds sub-branches under root while keeping root open"
+    );
+    rt.key(KeyEvent { key: Key::Text("F".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    assert!(
+        !rt.state.map_view().is_some_and(|v| v.folds.whole(branch_id)),
+        "second F unfolds sub-branches recursively"
     );
 
     // Leaf task node: Space opens mini-preview, x toggles task inside preview, Enter enters edit, Esc returns.
@@ -1471,6 +1524,85 @@ Paragraph leaf with details.
         "Enter on MindMap leaf adds a new sibling on the same level"
     );
     send_key(&mut rt, Key::Escape, Mods::default());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn board_card_strips_edge_tags_to_footer_below_dots_and_keeps_middle_tags() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-board-tag-footer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let vault = dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(
+        vault.join("Board.md"),
+        concat!(
+            "---\n",
+            "kanban-plugin: list\n",
+            "---\n\n",
+            "# Sprint\n\n",
+            "## Todo\n\n",
+            "- [ ] #ui Fix #inline shadow #night\n",
+            "  - [ ] Child subtask\n",
+            "- [ ] Plain #mid task\n",
+        ),
+    )
+    .unwrap();
+    unsafe {
+        std::env::set_var("HOME", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+    }
+
+    let app = crate::app::init();
+    let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    let (compound_id, plain_id) = {
+        let mut ids = (0u64, 0u64);
+        rt.update_if(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_file("Board.md", None, tx);
+            let t = s.map_tree();
+            let b = crate::board::build(&t);
+            ids = (t.nodes[b.columns[0].cards[0].node].id, t.nodes[b.columns[0].cards[1].node].id);
+            true
+        });
+        settle(&mut rt);
+        ids
+    };
+
+    let els = rt.elements();
+    let meta = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-meta:{compound_id}").as_str()))
+        .expect("compound card has dots meta row");
+    let tags_row = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags:{compound_id}").as_str()))
+        .expect("compound card has tag footer row");
+    assert!(
+        tags_row.rect[1] >= meta.rect[1] + meta.rect[3] - 1.0,
+        "tag footer row ({:?}) sits below the subtask dots row ({:?})",
+        tags_row.rect,
+        meta.rect
+    );
+    let tag0 = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tag:{compound_id}:0").as_str()))
+        .expect("leading #ui tag in footer");
+    let tag1 = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tag:{compound_id}:1").as_str()))
+        .expect("trailing #night tag in footer");
+    assert_eq!(tag0.label.as_deref(), Some("#ui"));
+    assert_eq!(tag1.label.as_deref(), Some("#night"));
+
+    // Plain card with only a mid-sentence tag has no tag footer row.
+    assert!(
+        !els.iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags:{plain_id}").as_str())),
+        "mid-sentence tag stays in card text without creating a tag footer"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

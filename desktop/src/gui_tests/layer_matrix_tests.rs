@@ -291,7 +291,7 @@ fn the_readers_keys_reach_the_reader() {
             press(rt, (700.0, 300.0), false);
         }),
     ];
-    let keys: [(&str, Key, bool); 4] = [("Space", Key::Text(" ".into()), true), ("j", Key::Text("j".into()), true), ("Enter", Key::Enter, false), ("n", Key::Text("n".into()), false)];
+    let keys: [(&str, Key, bool); 4] = [("Space", Key::Text(" ".into()), true), ("Down", Key::Down, true), ("Enter", Key::Enter, false), ("n", Key::Text("n".into()), false)];
     let mut fails = Vec::new();
     for (way, enter) in &ways {
         for (name, k, scrolls) in &keys {
@@ -4332,11 +4332,11 @@ fn every_stop_follows_the_focus_rule() {
         key(&mut rt, k, Mods::default());
     }
     let y0 = seen(&mut rt).page_y;
-    text_key(&mut rt, "j");
+    key(&mut rt, Key::Down, Mods::default());
     glide(&mut rt);
     let after = seen(&mut rt);
     if rt.elements().iter().any(|e| e.key.as_deref() == Some("file:Box|a.md")) || after.layers != 0 || after.page_y > y0 - 5.0 {
-        fails.push(format!("a note deleted from its row in preview: then j does nothing (focus {:?}, layers {}, page {y0} to {})", focused(&rt), after.layers, after.page_y));
+        fails.push(format!("a note deleted from its row in preview: then Down does nothing (focus {:?}, layers {}, page {y0} to {})", focused(&rt), after.layers, after.page_y));
     }
     // In the drawer too: a tree row focused in it, Ctrl+F closes the drawer and opens find.
     let mut rt = garden(&dir, Mode::Preview);
@@ -4407,7 +4407,7 @@ fn every_stop_follows_the_focus_rule() {
         }
         // However the stop goes away, the reader has its keys back.
         for (how, away) in aways.iter() {
-            for (label, press) in [("Space", " "), ("j", "j")] {
+            for (label, press) in [("Space", Key::Text(" ".into())), ("Down", Key::Down)] {
                 let mut rt = garden(&dir, Mode::Preview);
                 let k2 = k.to_string();
                 rt.update(move |_, tx| tx.focus(k2, true));
@@ -4415,7 +4415,7 @@ fn every_stop_follows_the_focus_rule() {
                 away(&mut rt);
                 glide(&mut rt);
                 let y0 = seen(&mut rt).page_y;
-                text_key(&mut rt, press);
+                key(&mut rt, press, Mods::default());
                 glide(&mut rt);
                 let y1 = seen(&mut rt).page_y;
                 if y1 > y0 - 5.0 {
@@ -4570,7 +4570,7 @@ fn every_stop_follows_the_focus_rule() {
             let before = seen(&mut rt);
             let at = focused(&rt);
             if mode == Mode::Preview {
-                text_key(&mut rt, "j");
+                key(&mut rt, Key::Down, Mods::default());
             } else {
                 text_key(&mut rt, "Q");
             }

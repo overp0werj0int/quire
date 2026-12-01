@@ -306,7 +306,30 @@ impl App {
             l.folded_col_rel.remove(&id);
         }
         if now_folded {
-            self.board_ensure_selection();
+            let t = self.map_tree();
+            let model = board::build(&t);
+            let folded = self.board_folded_cols();
+            let col_idx = model.columns.iter().position(|c| c.key_id(&t) == id);
+            let next_open = col_idx
+                .and_then(|ci| {
+                    model.columns[ci + 1..]
+                        .iter()
+                        .chain(model.columns[..ci].iter().rev())
+                        .find(|c| !folded.contains(&c.key_id(&t)))
+                        .map(|c| c.key_id(&t))
+                })
+                .or_else(|| {
+                    model
+                        .columns
+                        .iter()
+                        .find(|c| !folded.contains(&c.key_id(&t)))
+                        .map(|c| c.key_id(&t))
+                });
+            if let Some(open_id) = next_open {
+                self.board_select(open_id);
+            } else {
+                self.board_ensure_selection();
+            }
         } else {
             self.board_select(id);
             self.board.pending_reveal = Some(id);
@@ -544,8 +567,9 @@ impl App {
     }
 
     /// Key handler while the folded Kanban columns dock Tab stop (`board-folded`) has focus:
-    /// Left/Right move across folded column tiles, Enter/Space/Up unfolds the selected column,
-    /// and Tab / Shift+Tab leaves cleanly.
+    /// Left/Right move across folded column tiles, Up/Down stay within the folded dock (never
+    /// jumping back into open columns; Tab moves between open columns and folded columns),
+    /// Enter/e/F2 edit, Space previews, `]` or `f` unfolds, and Tab / Shift+Tab leaves cleanly.
     pub fn board_folded_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
             return false;
@@ -563,17 +587,7 @@ impl App {
                     self.board_move_sel_h(1, tx);
                     return true;
                 }
-                rune::Key::Text(t) if t == "h" => {
-                    self.board_move_sel_h(-1, tx);
-                    return true;
-                }
-                rune::Key::Text(t) if t == "l" => {
-                    self.board_move_sel_h(1, tx);
-                    return true;
-                }
-                rune::Key::Up => {
-                    self.board_move_sel_v(-1, tx);
-                    tx.focus("board-columns", true);
+                rune::Key::Up | rune::Key::Down => {
                     return true;
                 }
                 rune::Key::Enter => {
@@ -608,7 +622,7 @@ impl App {
                     }
                     return true;
                 }
-                rune::Key::Text(t) if t == "}" || t == "f" => {
+                rune::Key::Text(t) if t == "]" || t == "f" => {
                     if let Some(id) = self.board_selected()
                         && self.board_is_col_folded(id)
                     {
@@ -617,29 +631,13 @@ impl App {
                     }
                     return true;
                 }
-                rune::Key::Text(t) if t == "{" => {
+                rune::Key::Text(t) if t == "[" => {
                     return true;
                 }
                 rune::Key::Escape => {
                     if !self.esc_takes_notice() {
                         self.keys_to_note(tx);
                     }
-                    return true;
-                }
-                _ => {}
-            }
-        } else if ev.mods == (rune::Mods { shift: true, ..Default::default() }) {
-            match &ev.key {
-                rune::Key::Text(t) if t == "}" => {
-                    if let Some(id) = self.board_selected()
-                        && self.board_is_col_folded(id)
-                    {
-                        self.board_toggle_fold_column(id, tx);
-                        tx.focus("board-columns", true);
-                    }
-                    return true;
-                }
-                rune::Key::Text(t) if t == "{" => {
                     return true;
                 }
                 _ => {}
@@ -2072,78 +2070,11 @@ impl App {
     }
 
     /// `Up`/`k` (`dir = -1`) and `Down`/`j` (`dir = 1`) in Board mode (BRD-025), walking visible
-    /// top-level cards and unfolded sub-cards in visual order and stepping into/out of the
-    /// bottom folded-column dock.
+    /// `Up` (`dir = -1`) and `Down` (`dir = 1`) in Board mode (BRD-025): navigates strictly within
+    /// open columns (header, top-level cards, unfolded sub-cards) and never crosses into or out of
+    /// the bottom folded-column dock (Tab enters/leaves `board-folded`).
     pub fn board_move_sel_v(&mut self, dir: isize, tx: &mut Tx) {
-        if !self.board_editable() {
-            return;
-        }
-        let t = self.map_tree();
-        let model = board::build(&t);
-        let expanded = self.board_expanded();
-        let folded = self.board_folded_cols();
-        let filters = self.board_filters();
-        let tag_order = self.board_ordered_tags(&t, &model);
-        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
-        let col_vis = |ci: usize| -> Vec<(usize, usize)> {
-            match &lanes {
-                Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
-                None => model.columns[ci].visible_cards_filtered(&t, &expanded, None, filters),
-            }
-        };
-        let Some(cur) = self.board_selected_index(&t) else { return };
-        let open_cols: Vec<usize> = model
-            .columns
-            .iter()
-            .enumerate()
-            .filter_map(|(ci, c)| (!folded.contains(&c.key_id(&t))).then_some(ci))
-            .collect();
-        let folded_cols: Vec<usize> = model
-            .columns
-            .iter()
-            .enumerate()
-            .filter_map(|(ci, c)| folded.contains(&c.key_id(&t)).then_some(ci))
-            .collect();
-
-        if let Some(ci) = model.find_column(cur) {
-            if folded.contains(&model.columns[ci].key_id(&t)) {
-                if dir < 0 && !open_cols.is_empty() {
-                    let fi = folded_cols.iter().position(|&c| c == ci).unwrap_or(0);
-                    let target_ci = open_cols[fi.min(open_cols.len() - 1)];
-                    let vis = col_vis(target_ci);
-                    let target = vis.last().map_or(model.columns[target_ci].heading, |&(n, _)| n);
-                    self.board_select_and_show(target, &t, tx);
-                }
-                return;
-            }
-            if dir > 0 {
-                let vis = col_vis(ci);
-                if let Some(&(first, _)) = vis.first() {
-                    self.board_select_and_show(first, &t, tx);
-                } else if !folded_cols.is_empty() {
-                    let oi = open_cols.iter().position(|&c| c == ci).unwrap_or(0);
-                    let target_ci = folded_cols[oi.min(folded_cols.len() - 1)];
-                    self.board_select_and_show(model.columns[target_ci].heading, &t, tx);
-                }
-            }
-            return;
-        }
-        let Some(ci) = model.find_card_column(cur) else { return };
-        let vis = col_vis(ci);
-        let Some(pos) = vis.iter().position(|&(n, _)| n == cur) else { return };
-        if dir < 0 {
-            if pos > 0 {
-                self.board_select_and_show(vis[pos - 1].0, &t, tx);
-            } else {
-                self.board_select_and_show(model.columns[ci].heading, &t, tx);
-            }
-        } else if pos + 1 < vis.len() {
-            self.board_select_and_show(vis[pos + 1].0, &t, tx);
-        } else if !folded_cols.is_empty() {
-            let oi = open_cols.iter().position(|&c| c == ci).unwrap_or(0);
-            let target_ci = folded_cols[oi.min(folded_cols.len() - 1)];
-            self.board_select_and_show(model.columns[target_ci].heading, &t, tx);
-        }
+        self.board_move_sel_v_open(dir, tx);
     }
 
     /// `Left`/`h` (`dir = -1`) and `Right`/`l` (`dir = 1`) in Board mode (BRD-025):
