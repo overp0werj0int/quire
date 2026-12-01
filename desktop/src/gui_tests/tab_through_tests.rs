@@ -1723,8 +1723,25 @@ fn board_tag_picker_multiselect_tab_complete_split_sections_and_apply() {
     settle(&mut rt);
     assert!(rt.state.layer_is(crate::layer::Kind::TagPicker), "t opens TagPicker layer");
     let els = rt.elements();
-    assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("tag-sec-board")), "shows Board section");
-    assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("tag-sec-all")), "shows All notes section");
+    let card = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("tag-picker-card")).expect("tag-picker-card");
+    let head = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("tag-picker-head")).expect("tag-picker-head");
+    let board_sec = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("tag-sec-board")).expect("shows Board section");
+    let all_sec = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("tag-sec-all")).expect("shows All notes section");
+    let foot = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("tag-picker-foot")).expect("tag-picker-foot");
+    assert!(
+        board_sec.rect[1] >= head.rect[1] + head.rect[3] - 1.0 && foot.rect[1] >= all_sec.rect[1] + all_sec.rect[3] - 1.0,
+        "tag picker sections must stack vertically inside dialog: head={:?} board={:?} all={:?} foot={:?}",
+        head.rect,
+        board_sec.rect,
+        all_sec.rect,
+        foot.rect
+    );
+    assert!(
+        board_sec.rect[0] >= card.rect[0] && board_sec.rect[0] + board_sec.rect[2] <= card.rect[0] + card.rect[2] + 1.0,
+        "tag picker rows must stay horizontally inside dialog card: card={:?} board={:?}",
+        card.rect,
+        board_sec.rect
+    );
     assert_eq!(rt.state.tag_picker().unwrap().selected, vec!["ui"]);
 
     // Type "va", press Tab to autocomplete "vaultonly", press Enter to add it in the same pass.

@@ -15,7 +15,6 @@ use crate::board_app::{TagPickerRow, TagRowKind, sanitize_tag_input, tag_picker_
 use crate::layer::TagPicker;
 use crate::roles::Roles;
 
-const CARD_W: f32 = 520.0;
 const ROW_H: f32 = size::MENU_ROW;
 const ROW_GAP: f32 = space::GAP_MICRO;
 const LIST_PAD: f32 = space::PX_4;
@@ -159,21 +158,21 @@ pub(super) fn tag_picker(v: V, tp: &TagPicker) -> Card {
                 .on_press(|s: &mut App, tx| s.tag_picker_apply(tx)),
         );
 
-    let card = dialog_frame(p, "tag-picker-card", Some(CARD_W.min((v.vw - 32.0).max(280.0))))
-        .w(CARD_W.min((v.vw - 32.0).max(280.0)))
-        .child(input_row)
-        .child(scroll)
-        .child(foot)
-        .role("dialog")
-        .label("Edit card tags");
+    let top = (v.vh * 0.14).round();
+    let card = dialog_frame(p, "tag-picker-card", Some(size::DIALOG_W_PALETTE)).child(
+        col()
+            .key("tag-picker")
+            .w_full()
+            .radius(radius::DIALOG)
+            .clip_rounded(radius::DIALOG)
+            .role("dialog")
+            .label("Edit card tags")
+            .child(input_row)
+            .child(scroll)
+            .child(foot),
+    );
 
-    let plane = col()
-        .w_full()
-        .h_full()
-        .pt((v.vh * 0.14).round())
-        .pb(LAYER_BOTTOM)
-        .px(space::PX_16)
-        .items_center();
+    let plane = col().items_center().pt(top).px(space::DIALOG_MARGIN).pb(LAYER_BOTTOM);
 
     Card { el: card, plane: Some(plane) }
 }
