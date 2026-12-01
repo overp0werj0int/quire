@@ -1,40 +1,46 @@
-//! The two lists: the Open shelf over the vault, each under its label, with the handle between
-//! them (SB-14, SB-33 to SB-48). A label folds its section; the handle moves the split. Both
-//! are kept once for the app in `state.json` (`crate::sidebar::Layout`).
+//! The two lists: the elevated inset Open tabs card over the vault, each under its label, with
+//! a quiet hover-revealed resize lip between them (SB-14, SB-33 to SB-48). The card shares the
+//! sidebar's flat background and lifts via border + elevation shadow, auto-capping at 4 tabs
+//! with smooth scrolling for additional tabs.
 
-use rune::{El, Phase, ScrollSpec, col, el, icon};
+use rune::{El, Phase, ScrollSpec, col, el, icon, row, text};
 
 use super::super::V;
 use super::super::panel;
+use super::super::styles::{INTER_FEATURES_TNUM, medium, nav};
+use super::super::tokens::{Elevation, radius, space};
 use super::super::icons::CHEVRON_DOWN;
 use super::super::components::Control;
-use super::parts::{GAP, LABEL_H, ROW_H, label_row};
+use super::parts::{COUNT_TEXT, GAP, LABEL_H, ROW_H, ROW_TEXT, label_row};
 use super::{BAR_PAD, BUTTON, shelf, tree};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::sidebar::{Section, split};
 
-/// The room above the Open shelf's label, matching `.shelf`'s 8 pt top padding.
-const SHELF_TOP: f32 = 8.0;
-/// The room above the vault's label: 5 pt clears the focus ring below the handle and puts the
-/// 10 pt label text 12 pt below the handle, matching `.body 8 + .lab 4`.
-const VAULT_TOP: f32 = 5.0;
-/// The handle: 16 pt vertical hit-apron with a subtle centered 24 × 2 pt grip pill (SB-33).
-const HANDLE: f32 = 16.0;
-/// The room under the shelf's last row, matching `.shelf`'s 8 pt bottom padding.
-const SHELF_END: f32 = 8.0;
+/// Outer top margin above the elevated Open card.
+const CARD_MT: f32 = 2.0;
+/// Outer border thickness of the elevated Open card (top + bottom = 2 pt).
+const CARD_BORDER: f32 = 1.0;
+/// Header height inside the elevated Open card ("Open  4 open" + fold chevron).
+const CARD_HEAD_H: f32 = 34.0;
+/// Maximum tabs shown before the elevated Open card scrolls automatically.
+pub(super) const MAX_AUTO_TABS: usize = 4;
+/// The room above the vault's label under the resize lip.
+const VAULT_TOP: f32 = 2.0;
+/// Quiet hover-revealed resize lip under the elevated Open card (SB-33).
+const HANDLE: f32 = 10.0;
 
-/// The height the shelf and the vault share: the window less its header, the search bar and the
-/// footer.
+/// The height the shelf card and the vault share: the window less its header, the search bar and
+/// the footer.
 fn room(v: V) -> f32 {
-    let top_bar = BUTTON + BAR_PAD + 1.0;
+    let top_bar = BUTTON + BAR_PAD;
     let foot_bar = BUTTON + 12.0 + 1.0;
-    (v.vh - super::super::titlebar::BAR_H - top_bar - foot_bar).max(0.0)
+    (v.vh - super::super::titlebar::BAR_H - top_bar - foot_bar - CARD_MT).max(0.0)
 }
 
-/// The shelf's height for rows `rows` tall.
+/// The elevated card's outer height for inner list content `rows` tall.
 fn shelf_h(rows: f32) -> f32 {
-    SHELF_TOP + LABEL_H + panel::RING_ROOM + rows + SHELF_END
+    2.0 * CARD_BORDER + CARD_HEAD_H + rows
 }
 
 /// The vault's least height: its label and two rows (SB-36).
@@ -42,45 +48,56 @@ fn vault_min() -> f32 {
     VAULT_TOP + LABEL_H + panel::RING_ROOM + 2.0 * ROW_H + GAP
 }
 
-/// The shelf over the vault. With no note open the vault takes the whole room and its label
-/// does not fold, since there is nothing to give the room to (SB-125). In Note mode the shelf
-/// alone, its label with no chevron (SB-119).
+/// The elevated Open card over the vault. With no note open the vault takes the whole room and
+/// its label does not fold (SB-125). In Note mode the card takes the room alone (SB-119).
 pub(super) fn lists(v: V) -> El {
     let s = v.s;
     let n = shelf::count(v);
     let out = col().key("lists").w_full().grow(1.0).min_h(0.0);
     if s.note_mode() {
-        // The shelf takes the room down to the footer, its label fixed (SB-119).
-        return out.child(shelf_el(v, n, None, false).grow(1.0));
+        return out.child(shelf_el(v, n, None, false).grow(1.0).mb(space::PX_8));
     }
     if n == 0 {
         return out.child(vault_el(v, false, false));
     }
     match s.persist.sidebar.folded {
-        Some(Section::Vault) => out.child(shelf_el(v, n, None, true).grow(1.0)).child(vault_el(v, true, true)),
-        Some(Section::Shelf) => out.child(shelf_el(v, n, None, true)).child(vault_el(v, true, false)),
+        Some(Section::Vault) => out.child(shelf_el(v, n, None, true).grow(1.0).mb(space::PX_8)).child(vault_el(v, true, true)),
+        Some(Section::Shelf) => out.child(shelf_el(v, n, None, true).mb(space::PX_8)).child(vault_el(v, true, false)),
         None => {
             let room = room(v) - HANDLE;
-            let least = shelf_h(shelf::height(1));
-            let h = split(s.persist.sidebar.shelf_h, room, shelf_h(shelf::fit(v)), least, vault_min());
+            let least = shelf_h(shelf::first_row_h(v));
+            let auto_fit = shelf_h(shelf::fit_capped(v, MAX_AUTO_TABS));
+            let h = split(s.persist.sidebar.shelf_h, room, auto_fit, least, vault_min());
             let (lo, hi) = (least, (room - vault_min()).max(least));
             out.child(shelf_el(v, n, Some(h), true)).child(handle(v, h, lo, hi)).child(vault_el(v, true, false))
         }
     }
 }
 
-/// The shelf on its darker surface. `h` is its height under the handle; None lets it fit its
-/// rows or grow. Folded, it shows only the active tab, with a line under it (SB-44).
+/// The elevated Open card: shares the flat sidebar background (`p.side`), inset `8 pt` on each
+/// side with a `12 pt` radius, `1 pt` rim border, and `Elevation::Card` shadow.
 fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
     let p = v.p;
     let c = Roles::panel(p);
     let folded = folds && v.s.persist.sidebar.folded == Some(Section::Shelf);
-    let count = if folded { format!("{n} {}", if n == 1 { "tab" } else { "tabs" }) } else { n.to_string() };
-    let head = label(v, Section::Shelf, "Open", count, folds.then_some(folded));
-    let out = col().key("shelf").w_full().min_h(0.0).fill(c.shelf).pt(SHELF_TOP).child(head);
+    let head = card_header(v, n, folds.then_some(folded));
+    let out = Elevation::Card.apply(
+        col()
+            .key("shelf")
+            .mx(space::PX_8)
+            .mt(CARD_MT)
+            .min_h(0.0)
+            .fill(p.side)
+            .radius(radius::DIALOG)
+            .border(CARD_BORDER, c.hairline)
+            .border_layout(),
+        p,
+        1.0,
+    );
+    let inner_r = (radius::DIALOG - CARD_BORDER).max(0.0);
     if folded {
-        let max_rows = (room(v) - vault_min() - SHELF_TOP - LABEL_H - SHELF_END - 1.0)
-            .max(super::parts::TWO_ROWS_H + panel::RING_ROOM);
+        let max_rows = (room(v) - vault_min() - CARD_HEAD_H - 2.0 * CARD_BORDER - space::PX_8)
+            .max(shelf::first_row_h(v));
         let folded_rows = col()
             .key("shelf-scroll")
             .w_full()
@@ -89,11 +106,14 @@ fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .scroll_fade(super::scroll_fade())
             .scroll_margin(panel::RING_ROOM)
-            .child(col().w_full().pt(panel::RING_ROOM).pb(SHELF_END).child(shelf::rows(v, true)));
-        return out
-            .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
-            .border_layout()
+            .child(shelf::rows(v, true));
+        let body = col()
+            .w_full()
+            .min_h(0.0)
+            .clip_rounded(inner_r)
+            .child(head)
             .child(folded_rows);
+        return out.child(body);
     }
     let rows = col()
         .key("shelf-scroll")
@@ -103,11 +123,62 @@ fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_fade(super::scroll_fade())
         .scroll_margin(panel::RING_ROOM)
-        .child(col().w_full().pt(panel::RING_ROOM).pb(SHELF_END).child(shelf::rows(v, false)));
+        .child(shelf::rows(v, false));
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .clip_rounded(inner_r)
+        .child(head)
+        .child(rows);
     match h {
-        Some(h) => out.h(h).child(rows),
-        None => out.child(rows),
+        Some(h) => out.h(h).child(body),
+        None => out.child(body),
     }
+}
+
+/// The card's internal header: sentence-case "Open" + inline quiet count ("4 open" / "4 tabs")
+/// on the left, spring-rotated fold chevron on the right, separated by a 1 pt internal hairline.
+fn card_header(v: V, n: usize, folded: Option<bool>) -> El {
+    let p = v.p;
+    let c = Roles::panel(p);
+    let count_text = match folded {
+        Some(true) => format!("{n} {}", if n == 1 { "tab" } else { "tabs" }),
+        _ => format!("{n} open"),
+    };
+    let mut head = row()
+        .key("label-shelf")
+        .w_full()
+        .h(CARD_HEAD_H)
+        .px(12.0)
+        .gap(6.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
+        .border_layout()
+        .child(text("Open").font(medium(ROW_TEXT)).color(c.text))
+        .child(text(count_text).font(nav(COUNT_TEXT, false).features(INTER_FEATURES_TNUM)).color(c.faint))
+        .child(el().grow(1.0));
+    let Some(folded) = folded else {
+        return head;
+    };
+    let (rw, rg, rc) = super::super::tokens::FocusRing::Inset.spec(p);
+    let turn = if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 };
+    let chevron = icon(&CHEVRON_DOWN, 10.0)
+        .color(c.faint)
+        .rotate(turn)
+        .rotate_motion(rune::Spring::new(0.12, 0.0));
+    head = head.child(chevron);
+    super::super::focus::stop(head)
+        .hover(c.hover)
+        .role("button")
+        .expanded(!folded)
+        .label("Open".to_string())
+        .focus_ring(rw, rg, rc)
+        .keeps_text_selection()
+        .control(|s: &mut App, _| {
+            s.persist.sidebar.toggle(Section::Shelf);
+            s.persist_later();
+        })
 }
 
 /// The vault: its label, then its tree, or the label alone on one row above the footer when it
@@ -132,9 +203,7 @@ fn vault_el(v: V, folds: bool, folded: bool) -> El {
 }
 
 /// A section's label: a chevron, the name in small capitals and a count (SB-05). `folded` is
-/// None for a label that does not fold: no chevron and no Tab stop. One that folds is a
-/// button, expanded while its section shows; Enter or Space folds it and the keyboard stays
-/// (SB-39, SB-41).
+/// None for a label that does not fold: no chevron and no Tab stop.
 fn label(v: V, of: Section, name: &str, count: String, folded: Option<bool>) -> El {
     let p = v.p;
     let c = Roles::panel(p);
@@ -161,19 +230,16 @@ fn label(v: V, of: Section, name: &str, count: String, folded: Option<bool>) -> 
         })
 }
 
-/// The handle between the shelf and the vault, under a shelf `h` tall: a drag moves the split
-/// between `lo` and `hi`, the shelf's limits (SB-33, SB-34, SB-36). A drag that is called off puts it back. Not a Tab
-/// stop: from the keyboard a section folds instead (SB-37).
+/// Quiet resize lip directly under the elevated Open card: invisible at rest so the card floats
+/// cleanly over the flat sidebar, revealing a subtle 22×2 grip pill and row-resize cursor on
+/// hover so power users can still adjust the split height (SB-33, SB-34, SB-36).
 fn handle(v: V, h: f32, lo: f32, hi: f32) -> El {
-    let p = v.p;
-    let c = Roles::panel(p);
+    let c = Roles::panel(v.p);
     el().key("handle")
         .w_full()
         .h(HANDLE)
         .center()
-        .border_sides([1.0, 0.0, 1.0, 0.0], c.hairline)
-        .border_layout()
-        .hover(c.hover)
+        .hover_group()
         .cursor(rune::Cursor::ResizeRow)
         .on_drag(move |s: &mut App, d: &mut rune::Drag, _| {
             if d.cancelled() {
@@ -184,7 +250,6 @@ fn handle(v: V, h: f32, lo: f32, hi: f32) -> El {
             }
             match d.phase {
                 Phase::Down => {
-                    // The shelf's height as drawn, which a drag moves from.
                     d.data = h;
                     s.handle = Some(s.persist.sidebar.shelf_h);
                 }
@@ -195,5 +260,5 @@ fn handle(v: V, h: f32, lo: f32, hi: f32) -> El {
                 }
             }
         })
-        .child(el().key("grip").size(24.0, 2.0).radius(1.0).fill(c.faint))
+        .child(el().key("grip").size(22.0, 2.0).radius(1.0).fill(c.faint).group_opacity(0.0, 1.0))
 }

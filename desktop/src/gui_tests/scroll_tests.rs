@@ -159,9 +159,9 @@ fn new_notes_follow_the_open_note() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SB-05, SB-14, SB-48, SB-125: both section labels have one style, a chevron, the name in
-/// small capitals and a count: Open with its tabs, the vault's name with its notes. With no
-/// note open the Open label goes with its list.
+/// SB-05, SB-14, SB-48, SB-125: the elevated Open card has a sentence-case "Open" header with
+/// an inline count ("1 open") and fold chevron; the vault label below is uppercase with its note
+/// count and chevron. With no note open the Open card and its handle disappear.
 #[test]
 fn section_labels_share_one_style() {
     use crate::bench::DT;
@@ -175,26 +175,25 @@ fn section_labels_share_one_style() {
     }
     let els = rt.elements();
     let under = |key: &str| -> Vec<rune::ElementInfo> { els.iter().filter(|e| !e.exiting && e.path.split('/').any(|seg| seg == key)).cloned().collect() };
-    let mut looks = Vec::new();
-    for (key, title, count) in [("label-shelf", "OPEN", "1"), ("label-vault", "", "2")] {
-        let parts = under(key);
-        let texts: Vec<&rune::ElementInfo> = parts.iter().filter(|e| e.text.is_some()).collect();
-        assert_eq!(texts.len(), 2, "{key}: a name and a count: {:?}", texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
-        let (t, n) = (texts[0], texts[1]);
-        if !title.is_empty() {
-            assert_eq!(t.text.as_deref(), Some(title), "{key}'s name");
-        }
-        assert_eq!(t.text.clone().map(|x| x.to_uppercase()), t.text.clone(), "{key}: the name is in capitals");
-        assert_eq!(n.text.as_deref(), Some(count), "{key}'s count");
-        assert!(parts.iter().any(|e| e.role == "icon"), "{key} has a chevron");
-        looks.push((t.rect[3], t.text_color, n.text_color, parts[0].rect[3]));
-    }
-    assert_eq!(looks[0], looks[1], "both labels look the same");
+    // Open card header: sentence-case "Open" + inline "1 open" + chevron.
+    let shelf_parts = under("label-shelf");
+    let shelf_texts: Vec<&rune::ElementInfo> = shelf_parts.iter().filter(|e| e.text.is_some()).collect();
+    assert_eq!(shelf_texts.len(), 2, "label-shelf: title and inline count: {:?}", shelf_texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert_eq!(shelf_texts[0].text.as_deref(), Some("Open"));
+    assert_eq!(shelf_texts[1].text.as_deref(), Some("1 open"));
+    assert!(shelf_parts.iter().any(|e| e.role == "icon"), "label-shelf has a chevron");
+    // Vault section header: uppercase vault name + count + chevron.
+    let vault_parts = under("label-vault");
+    let vault_texts: Vec<&rune::ElementInfo> = vault_parts.iter().filter(|e| e.text.is_some()).collect();
+    assert_eq!(vault_texts.len(), 2, "label-vault: a name and a count: {:?}", vault_texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert_eq!(vault_texts[0].text.clone().map(|x| x.to_uppercase()), vault_texts[0].text.clone(), "label-vault: the name is in capitals");
+    assert_eq!(vault_texts[1].text.as_deref(), Some("2"), "label-vault's count");
+    assert!(vault_parts.iter().any(|e| e.role == "icon"), "label-vault has a chevron");
     rt.update(|s, _| s.close_tab("note.md"));
     for _ in 0..20 {
         rt.frame(DT);
     }
-    assert!(!rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("OPEN")), "no Open label over an empty shelf");
+    assert!(!rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("label-shelf")), "no Open card header over an empty shelf");
     assert!(rt.find("handle").is_none(), "nor a handle");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -380,7 +379,7 @@ fn sidebar_targets_are_large_enough() {
             assert_eq!(e.rect[3], crate::ui::tokens::size::CONTROL_PANEL, "{k} keeps its height");
         }
         if k.starts_with("tab:") {
-            assert_eq!(e.rect[3], 38.0, "{k}, a tab of two rows, keeps its height");
+            assert!(e.rect[3] == 34.0 || e.rect[3] == 38.0, "{k} keeps its single-line (34) or two-line (38) height: {:?}", e.rect);
         }
     }
     assert_eq!(seen.len(), 7, "every kind was measured: {seen:?}");

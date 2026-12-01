@@ -1587,7 +1587,7 @@ fn the_handle_moves_the_split() {
     let rect = |rt: &Runtime<App>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).map(|e| e.rect);
     let handle = rect(&rt, "handle").expect("the handle");
     let shelf = rect(&rt, "shelf").expect("the shelf");
-    assert_eq!(handle[3], 16.0, "the handle is 16 pt tall");
+    assert_eq!(handle[3], 10.0, "the handle is 10 pt tall");
     assert!((handle[1] - (shelf[1] + shelf[3])).abs() < 0.5, "the handle sits under the shelf: {handle:?} {shelf:?}");
     let drag = |rt: &mut Runtime<App>, dy: f32| {
         let h = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("handle")).unwrap().rect;
@@ -1971,7 +1971,7 @@ fn the_active_tab_counts_its_sections() {
     assert_eq!((sections_of(&rt, "tab:note.md"), sections_of(&rt, "tab:Box|none.md")), (None, None), "no other tab has a count");
     rt.update(|s, tx| s.open_file("note.md", None, tx));
     settle(&mut rt);
-    assert_eq!(sections_of(&rt, "tab:note.md").as_deref(), Some("· 1 section"));
+    assert_eq!(sections_of(&rt, "tab:note.md").as_deref(), Some("1 section"));
     assert_eq!(sections_of(&rt, "tab:Box|many.md"), None);
     rt.update(|s, tx| s.open_file("Box/none.md", None, tx));
     settle(&mut rt);
@@ -2007,7 +2007,7 @@ fn the_active_tab_folds_its_outline_out() {
     assert_eq!(entries(&rt), ["One", "Two", "Three"], "its H1s, in order");
     assert_eq!(focused(&rt), before, "the keyboard stays where it was");
     let (tab, toc, first) = (rect_of(&rt, "tab:Box|many.md"), rect_of(&rt, "toc"), rect_of(&rt, "toc:0"));
-    assert!(toc[1] >= tab[1] + tab[3] && toc[1] - (tab[1] + tab[3]) < 2.0, "right under its tab: {toc:?} under {tab:?}");
+    assert!(toc[1] >= tab[1] + tab[3] && toc[1] - (tab[1] + tab[3]) <= 5.0, "right under its tab: {toc:?} under {tab:?}");
     assert!((toc[0] - (tab[0] + 16.0)).abs() < 0.5, "its guide 16 in from the tab: {toc:?}, tab {tab:?}");
     assert!(first[0] - 5.0 > toc[0] + 1.0, "the entry's 5 pt focus ring clears the 1 pt guide line: entry {first:?}, toc {toc:?}");
     assert!(first[3] >= 24.0, "an entry is a pointer target: {first:?}");
@@ -2222,7 +2222,7 @@ fn the_folded_shelf_folds_its_outline_out() {
     let shelf_open = rect_of(&rt, "shelf");
     let vault_open = rect_of(&rt, "vault");
     assert!(shelf_open[3] > shelf_closed[3] + 70.0, "the folded shelf grows for the three entries: {shelf_closed:?} -> {shelf_open:?}");
-    assert!((vault_open[1] - (shelf_open[1] + shelf_open[3])).abs() < 0.5, "the vault sits directly under the folded shelf: {vault_open:?} under {shelf_open:?}");
+    assert!((vault_open[1] - (shelf_open[1] + shelf_open[3] + crate::ui::tokens::space::PX_8)).abs() < 0.5, "the vault sits 8 pt under the elevated folded card: {vault_open:?} under {shelf_open:?}");
     assert_eq!(tab_order(&mut rt), ["tab:Box|many.md"], "the shelf stays folded");
     click(&mut rt, "tab:Box|many.md");
     glide(&mut rt);

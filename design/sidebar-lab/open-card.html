@@ -1,0 +1,790 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quire — Open Tabs Elevated Card Canvas</title>
+<style>
+  @font-face {
+    font-family: "Inter Variable";
+    src: url("../../assets/fonts/InterVariable.ttf") format("truetype");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: block;
+  }
+  @font-face {
+    font-family: "JetBrains Mono";
+    src: url("../../assets/fonts/JetBrainsMono-VF.ttf") format("truetype");
+    font-weight: 100 800;
+    font-style: normal;
+    font-display: block;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: "Inter Variable", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv01" 1, "ss03" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: #111110;
+    color: #e9e3d8;
+  }
+
+  body { padding: 24px 28px 32px; }
+
+  .board-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #282623;
+  }
+  .board-head h1 { font-size: 17px; font-weight: 590; letter-spacing: -0.015em; color: #f4f0e8; }
+  .board-head .sub { font-size: 12px; color: #9c968b; }
+
+  .row-label {
+    font-size: 11px;
+    font-weight: 590;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8f897e;
+    margin: 16px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .row-label::after { content: ""; flex: 1; height: 1px; background: #24221f; }
+  .row-label:first-of-type { margin-top: 0; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 304px);
+    gap: 18px;
+  }
+
+  .card-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 2px;
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 590;
+    color: #f0ece4;
+  }
+  .card-title .pill {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    background: rgba(181,151,232,0.16);
+    color: #d4c3f5;
+    border: 1px solid rgba(181,151,232,0.28);
+  }
+  .card-specs {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10px;
+    color: #8c867c;
+    letter-spacing: -0.01em;
+  }
+
+  /* Theme scopes */
+  .win {
+    width: 304px;
+    height: 620px;
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    border: 1px solid rgba(255,255,255,0.09);
+    box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+    user-select: none;
+  }
+
+  .win.dark {
+    --side: #141311;
+    --page: #1c1a17;
+    --hair: rgba(255,255,255,0.08);
+    --hair-soft: rgba(255,255,255,0.055);
+    --guide: rgba(255,255,255,0.12);
+    --guide-act: rgba(181,151,232,0.52);
+    --text: #ece7de;
+    --dim: #b4aea3;
+    --faint: #847e74;
+    --acc: #b597e8;
+    --acc-text: #c2a8ee;
+    --hover: rgba(255,255,255,0.055);
+    --sel: rgba(255,255,255,0.095);
+    --input-bg: #100f0d;
+    --input-line: rgba(255,255,255,0.10);
+    /* Elevated Open Card (SAME bg as flat sidebar #141311; border + elevation shadow only) */
+    --card-bg: var(--side);
+    --card-border: rgba(255,255,255,0.11);
+    --card-top-rim: inset 0 1px 0 rgba(255,255,255,0.05);
+    --card-shadow: 0 4px 12px rgba(0,0,0,0.42), 0 1px 2px rgba(0,0,0,0.32);
+    --card-div: rgba(255,255,255,0.08);
+    --card-row-div: rgba(255,255,255,0.045);
+    --card-active-bg: rgba(255,255,255,0.085);
+    --card-hover-bg: rgba(255,255,255,0.05);
+    --err: #e06c65;
+  }
+
+  .win.light {
+    --side: #efebe3;
+    --page: #f8f5ef;
+    --hair: rgba(42,39,35,0.12);
+    --hair-soft: rgba(42,39,35,0.075);
+    --guide: rgba(42,39,35,0.17);
+    --guide-act: rgba(122,79,186,0.48);
+    --text: #22201c;
+    --dim: #4c4841;
+    --faint: #6c665d;
+    --acc: #7a4fba;
+    --acc-text: #6a42a8;
+    --hover: rgba(42,39,35,0.06);
+    --sel: rgba(42,39,35,0.10);
+    --input-bg: #e7e2d8;
+    --input-line: rgba(42,39,35,0.13);
+    /* Elevated Open Card (SAME bg as flat sidebar #efebe3; border + elevation shadow only) */
+    --card-bg: var(--side);
+    --card-border: rgba(42,39,35,0.14);
+    --card-top-rim: inset 0 1px 0 rgba(255,255,255,0.55);
+    --card-shadow: 0 3px 10px rgba(42,39,35,0.09), 0 1px 2px rgba(42,39,35,0.06);
+    --card-div: rgba(42,39,35,0.10);
+    --card-row-div: rgba(42,39,35,0.06);
+    --card-active-bg: rgba(42,39,35,0.085);
+    --card-hover-bg: rgba(42,39,35,0.05);
+    --err: #b83a34;
+    border-color: rgba(42,39,35,0.16);
+  }
+
+  /* Sidebar column (252px) + editor peek strip (52px) */
+  .sidebar {
+    width: 252px;
+    height: 100%;
+    background: var(--side);
+    border-right: 1px solid var(--hair);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .page-peek {
+    flex: 1;
+    background: var(--page);
+    padding: 13px 12px;
+    overflow: hidden;
+  }
+  .peek-title { font-size: 12px; font-weight: 510; color: var(--dim); white-space: nowrap; margin-bottom: 22px; }
+  .peek-h1 { font-size: 16px; font-weight: 600; color: var(--text); white-space: nowrap; margin-bottom: 10px; }
+  .peek-h1 span { color: var(--acc); font-weight: 500; }
+  .peek-p { font-size: 11px; line-height: 1.55; color: var(--faint); white-space: nowrap; }
+
+  /* 40px Header + Full-width Search */
+  .s-head {
+    height: 40px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--faint);
+    flex-shrink: 0;
+  }
+  .icon-btn.outlined {
+    border: 1px solid var(--input-line);
+    background: var(--hover);
+    color: var(--dim);
+  }
+  .switcher {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 510;
+    color: var(--text);
+  }
+  .switcher span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .s-search-wrap {
+    padding: 0 8px 8px;
+    flex-shrink: 0;
+  }
+  .s-search {
+    height: 28px;
+    border-radius: 7px;
+    background: var(--input-bg);
+    border: 1px solid var(--input-line);
+    padding: 0 6px 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--faint);
+    font-size: 12px;
+  }
+  .s-search .ph { flex: 1; }
+  .kbd {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 9.5px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--input-line);
+    color: var(--faint);
+    background: var(--hover);
+    line-height: 1;
+  }
+
+  /* =====================================================================
+     ELEVATED OPEN TABS CARD (Reference-matched floating panel on flat bg)
+     ===================================================================== */
+  .open-zone {
+    padding: 2px 8px 10px;
+    flex-shrink: 0;
+  }
+  .open-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-top-rim), var(--card-shadow);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Card Header ("Open  4 open" + fold chevron — mirrors "Needs you  1 waiting") */
+  .oc-head {
+    height: 34px;
+    padding: 0 11px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-bottom: 1px solid var(--card-div);
+    cursor: pointer;
+  }
+  .oc-head.folded-only { border-bottom: none; }
+  .oc-title {
+    font-size: 12.5px;
+    font-weight: 590;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .oc-meta {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .oc-spacer { flex: 1; }
+  .oc-chev {
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--faint);
+    border-radius: 4px;
+  }
+
+  /* Variant A: Hairline-divided full-bleed rows inside 12px card (1:1 reference) */
+  .var-a .open-zone { padding: 2px 9px 10px; }
+  .var-a .oc-body { display: flex; flex-direction: column; }
+  .var-a .oc-tab {
+    position: relative;
+    padding: 7px 8px 7px 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-bottom: 1px solid var(--card-row-div);
+  }
+  .var-a .oc-tab:last-child { border-bottom: none; }
+  .var-a .oc-tab.active { background: var(--card-active-bg); }
+  .var-a .oc-tab.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 0 2px 2px 0;
+    background: var(--acc);
+  }
+
+  /* Variant B: Concentric Pill Card (12px outer, 4px inset pad, 8px inner rows!) */
+  .var-b .open-zone { padding: 2px 8px 10px; }
+  .var-b .oc-head { height: 34px; padding: 0 11px; }
+  .var-b .oc-body {
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .var-b .oc-tab {
+    position: relative;
+    padding: 6px 6px 6px 10px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .var-b .oc-tab.active { background: var(--card-active-bg); }
+  .var-b .oc-tab.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+
+  /* Variant C: Compact Dense Card (10px radius, 30px header, single-line root tabs, bottom resize lip) */
+  .var-c .open-zone { padding: 2px 8px 8px; }
+  .var-c .open-card { border-radius: 10px; }
+  .var-c .oc-head { height: 30px; padding: 0 10px; }
+  .var-c .oc-title { font-size: 12px; }
+  .var-c .oc-meta { font-size: 11px; }
+  .var-c .oc-body {
+    padding: 3px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .var-c .oc-tab {
+    position: relative;
+    padding: 5px 5px 5px 9px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .var-c .oc-tab.single { height: 28px; padding-top: 0; padding-bottom: 0; }
+  .var-c .oc-tab.active { background: var(--card-active-bg); }
+  .var-c .oc-tab.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+  .oc-resize-lip {
+    height: 10px;
+    border-top: 1px solid var(--card-row-div);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: ns-resize;
+  }
+  .oc-resize-pill {
+    width: 22px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--guide);
+  }
+
+  /* Tab text typography */
+  .t-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.5px; }
+  .t-name {
+    font-size: 12.5px;
+    line-height: 1.2;
+    font-weight: 400;
+    color: var(--dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oc-tab.active .t-name { font-weight: 590; color: var(--text); }
+  .t-sub {
+    font-size: 10.5px;
+    line-height: 1.15;
+    color: var(--faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .t-close {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--faint);
+    flex-shrink: 0;
+  }
+  .oc-tab.active .t-close { color: var(--dim); }
+
+  /* Inline outline inside elevated card */
+  .oc-toc {
+    margin: 2px 6px 4px 16px;
+    padding-left: 11px;
+    border-left: 1px solid var(--guide);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .oc-toc-row {
+    position: relative;
+    height: 23px;
+    padding: 0 6px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oc-toc-row.cur { color: var(--acc-text); font-weight: 510; }
+  .oc-toc-row.cur::before {
+    content: "";
+    position: absolute;
+    left: -12.5px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+
+  /* Folded preview banner inside card */
+  .folded-note {
+    margin: 4px;
+    padding: 5px 8px 5px 10px;
+    border-radius: 8px;
+    background: var(--card-active-bg);
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .folded-note::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+
+  /* Vault / Files section sitting directly on flat sidebar bg below elevated card */
+  .files-zone {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-top: 2px;
+    overflow: hidden;
+  }
+  .sec-head {
+    height: 26px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  /* Match Image 2's clean calm section label ("Runs  4 unread" style or uppercase quiet label) */
+  .sec-title-uc {
+    font-size: 10px;
+    font-weight: 590;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .sec-cnt {
+    font-size: 10.5px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .tree-list {
+    padding: 2px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    overflow: hidden;
+  }
+  .tr {
+    position: relative;
+    height: 27px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+  .tr.dir { font-weight: 510; color: var(--text); }
+  .tr.act { font-weight: 590; color: var(--text); }
+  .tr.act::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--acc);
+  }
+  .tr .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr .cnt { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .tr .ic { color: var(--faint); display: inline-flex; flex-shrink: 0; }
+  .tr.open-dir .ic { color: var(--dim); }
+  .tr.d1 { padding-left: 24px; }
+  .tr.d2 { padding-left: 40px; }
+  .tr.d1::after {
+    content: "";
+    position: absolute;
+    left: 14px;
+    top: 0;
+    bottom: -1px;
+    width: 1px;
+    background: var(--guide);
+  }
+  .tr.d2::after {
+    content: "";
+    position: absolute;
+    left: 14px;
+    top: 0;
+    bottom: -1px;
+    width: 1px;
+    background: var(--guide);
+  }
+  .tr.d2 .g2 {
+    position: absolute;
+    left: 30px;
+    top: 0;
+    bottom: -1px;
+    width: 1px;
+    background: var(--guide);
+  }
+
+  /* Footer */
+  .s-foot {
+    height: 40px;
+    padding: 0 8px;
+    border-top: 1px solid var(--hair);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .foot-trash {
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--faint);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+  <div class="board-head">
+    <h1>Open Tabs — Elevated Inset Card Explorations</h1>
+    <span class="sub">Elevated floating panel on flat sidebar background · Compare sizing, radii, header density &amp; states</span>
+  </div>
+
+  <div class="row-label">Dark · Ink Theme (#141311 same bg · border + elevation shadow only)</div>
+  <div class="grid" id="row-dark"></div>
+
+  <div class="row-label">Light · Paper Theme (#efebe3 same bg · border + elevation shadow only)</div>
+  <div class="grid" id="row-light"></div>
+
+<script>
+const IC = {
+  sidebar: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>',
+  search: '<svg width="13" height="13" viewBox="0 0 256 256" fill="currentColor"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg>',
+  chevDown: '<svg width="11" height="11" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg>',
+  chevRight: '<svg width="10" height="10" viewBox="0 0 256 256" fill="currentColor"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>',
+  close: '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>',
+  folder: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"/></svg>',
+  folderOpen: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M245,110.64A16,16,0,0,0,232,104H216V88a16,16,0,0,0-16-16H130.67L102.94,51.2a16.14,16.14,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V208h0a8,8,0,0,0,8,8H211.1a8,8,0,0,0,7.59-5.47l28.49-85.47A16.05,16.05,0,0,0,245,110.64ZM93.34,64,123.2,86.4A8,8,0,0,0,128,88h72v16H69.77a16,16,0,0,0-15.18,10.94L40,158.7V64Zm112,136H43.1l26.67-80H232Z"/></svg>',
+  tag: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M243.31,136,144,36.69A15.86,15.86,0,0,0,132.69,32H40a8,8,0,0,0-8,8v92.69A15.86,15.86,0,0,0,36.69,144L136,243.31a16,16,0,0,0,22.63,0l84.68-84.68a16,16,0,0,0,0-22.63ZM147.31,232,48,132.69V48h84.69L232,147.31ZM96,84A12,12,0,1,1,84,72,12,12,0,0,1,96,84Z"/></svg>',
+  trash: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>',
+  gear: '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z"/></svg>',
+  warn: '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z"/></svg>',
+  lock: '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z"/></svg>',
+};
+
+const TABS = [
+  { title: "Field Guide", sub: "5 sections", active: true, hasSec: true },
+  { title: "Design System Notes", sub: "", active: false },
+  { title: "Weekly Roadmap & Planning Sp…", sub: "", active: false },
+  { title: "Architecture", sub: "Projects/Quire", active: false },
+];
+
+function renderCard({ theme, cls, title, badge, specs, mode }) {
+  const isCompact = cls === "var-c";
+  const isOutline = mode === "outline";
+  const isFolded = mode === "folded";
+
+  let cardInner = "";
+  if (isFolded) {
+    cardInner = `
+      <div class="oc-head">
+        <span class="oc-title">Open</span>
+        <span class="oc-meta">4 tabs</span>
+        <span class="oc-spacer"></span>
+        <span class="oc-chev">${IC.chevRight}</span>
+      </div>
+      <div class="folded-note">
+        <div class="t-col">
+          <div class="t-name" style="font-weight:590;color:var(--text)">Field Guide</div>
+          <div class="t-sub">5 sections ${IC.chevRight}</div>
+        </div>
+        <span class="t-close">${IC.close}</span>
+      </div>`;
+  } else {
+    const tabRows = TABS.map(t => {
+      const showSub = isCompact ? Boolean(t.sub) : Boolean(t.sub || t.active);
+      const subText = t.hasSec
+        ? `<span>${t.sub}</span>${isOutline ? IC.chevDown : IC.chevRight}`
+        : t.sub;
+      const row = `
+        <div class="oc-tab${t.active ? " active" : ""}${isCompact && !showSub ? " single" : ""}">
+          <div class="t-col">
+            <div class="t-name">${t.title}</div>
+            ${showSub ? `<div class="t-sub">${subText}</div>` : ""}
+          </div>
+          ${t.active ? `<span class="t-close">${IC.close}</span>` : ""}
+        </div>`;
+      const toc = (t.active && isOutline) ? `
+        <div class="oc-toc">
+          <div class="oc-toc-row cur">Overview</div>
+          <div class="oc-toc-row">Navigation &amp; Structure</div>
+          <div class="oc-toc-row">Keyboard Ergonomics</div>
+          <div class="oc-toc-row">Typography &amp; Spacing</div>
+        </div>` : "";
+      return row + toc;
+    }).join("");
+
+    cardInner = `
+      <div class="oc-head">
+        <span class="oc-title">Open</span>
+        <span class="oc-meta">${isCompact ? "4" : "4 open"}</span>
+        <span class="oc-spacer"></span>
+        <span class="oc-chev">${IC.chevDown}</span>
+      </div>
+      <div class="oc-body">${tabRows}</div>
+      ${isCompact ? `<div class="oc-resize-lip"><div class="oc-resize-pill"></div></div>` : ""}`;
+  }
+
+  return `
+    <div class="card-wrap">
+      <div class="card-meta">
+        <div class="card-title"><span>${title}</span>${badge ? `<span class="pill">${badge}</span>` : ""}</div>
+        <div class="card-specs">${specs}</div>
+      </div>
+      <div class="win ${theme} ${cls}">
+        <aside class="sidebar">
+          <div class="s-head">
+            <span class="icon-btn">${IC.sidebar}</span>
+            <div class="switcher"><span>Field Notes</span>${IC.chevDown}</div>
+            <span class="icon-btn outlined">${IC.plus}</span>
+          </div>
+          <div class="s-search-wrap">
+            <div class="s-search">
+              ${IC.search}
+              <span class="ph">Search notes</span>
+              <span class="kbd">^ ⇧ F</span>
+            </div>
+          </div>
+
+          <div class="open-zone">
+            <div class="open-card">${cardInner}</div>
+          </div>
+
+          <div class="files-zone">
+            <div class="sec-head">
+              <span style="color:var(--faint);display:inline-flex">${IC.chevDown}</span>
+              <span class="sec-title-uc">Field Notes</span>
+              <span class="oc-spacer"></span>
+              <span class="sec-cnt">12</span>
+            </div>
+            <div class="tree-list">
+              <div class="tr dir"><span class="ic">${IC.folder}</span><span class="lbl">Journal</span><span class="cnt">2</span></div>
+              <div class="tr dir open-dir"><span class="ic">${IC.folderOpen}</span><span class="lbl">Projects</span><span class="cnt">3</span></div>
+              <div class="tr dir d1"><span class="ic">${IC.folder}</span><span class="lbl">Empty Subfolder</span></div>
+              <div class="tr dir open-dir d1"><span class="ic">${IC.folderOpen}</span><span class="lbl">Quire</span><span class="cnt">3</span></div>
+              <div class="tr d2"><span class="g2"></span><span class="lbl">Architecture</span></div>
+              <div class="tr d2"><span class="g2"></span><span class="lbl">Design System Notes</span></div>
+              <div class="tr dir"><span class="ic">${IC.folder}</span><span class="lbl">Reading</span><span class="cnt">2</span></div>
+              <div class="tr"><span class="lbl">Design System Notes</span></div>
+              <div class="tr act"><span class="lbl">Field Guide</span></div>
+              <div class="tr"><span class="lbl">Field Guide (conflict)</span><span style="color:var(--err);display:inline-flex">${IC.warn}</span></div>
+              <div class="tr"><span class="lbl">Private Vault Key</span><span class="ic">${IC.lock}</span></div>
+            </div>
+          </div>
+
+          <div class="s-foot">
+            <span class="icon-btn">${IC.tag}</span>
+            <span class="foot-trash">${IC.trash}<span>2</span></span>
+            <span class="oc-spacer"></span>
+            <span class="icon-btn">${IC.gear}</span>
+          </div>
+        </aside>
+        <div class="page-peek">
+          <div class="peek-title">Field Guide.md</div>
+          <div class="peek-h1"><span>#</span> Overview</div>
+          <div class="peek-p">Warm paper, crisp</div>
+          <div class="peek-p">hierarchy, quiet</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+const DARK_CARDS = [
+  { theme: "dark", cls: "var-a", title: "A · Hairline Card", badge: "1:1 Ref", specs: "mx:9  r:12  head:34  row:36  div:1px", mode: "default" },
+  { theme: "dark", cls: "var-b", title: "B · Concentric Pill", badge: "Recommended", specs: "mx:8  r:12/8  pad:4  head:34  row:34", mode: "default" },
+  { theme: "dark", cls: "var-c", title: "C · Compact + Lip", badge: "Dense", specs: "mx:8  r:10/7  pad:3  head:30  row:28", mode: "default" },
+  { theme: "dark", cls: "var-b", title: "B · Outline Inside Card", badge: "State", specs: "active outline nested inside 12px card", mode: "outline" },
+];
+const LIGHT_CARDS = [
+  { theme: "light", cls: "var-a", title: "A · Hairline Card", badge: "1:1 Ref", specs: "mx:9  r:12  head:34  row:36  div:1px", mode: "default" },
+  { theme: "light", cls: "var-b", title: "B · Concentric Pill", badge: "Recommended", specs: "mx:8  r:12/8  pad:4  head:34  row:34", mode: "default" },
+  { theme: "light", cls: "var-c", title: "C · Compact + Lip", badge: "Dense", specs: "mx:8  r:10/7  pad:3  head:30  row:28", mode: "default" },
+  { theme: "light", cls: "var-b", title: "B · Folded Card", badge: "State", specs: "folded: header + active tab only", mode: "folded" },
+];
+
+document.getElementById("row-dark").innerHTML = DARK_CARDS.map(renderCard).join("");
+document.getElementById("row-light").innerHTML = LIGHT_CARDS.map(renderCard).join("");
+</script>
+</body>
+</html>

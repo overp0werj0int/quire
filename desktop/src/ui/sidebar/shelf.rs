@@ -1,9 +1,10 @@
-//! The Open shelf's tabs on the shelf's darker surface (SB-02, SB-14 to SB-24). Each tab is two
-//! rows, the note's name over its folder, with a close button on hover and always on the
-//! active tab. A click on the active tab folds its note's outline out under it, its H1s one
-//! entry each, and the next folds it back. A tab dragged up or down moves within the shelf;
-//! Alt+Up and Alt+Down move the focused one, Delete and Backspace close it. In Folder mode a
-//! tab per open note, in Note mode one per note opened as a file.
+//! The elevated Open tabs card's rows on the flat sidebar surface (`p.side`). Active tabs show
+//! their section count (and outline toggle) plus folder path when nested/duplicated; inactive root
+//! tabs without duplicate names collapse to a calm single-line row to save space. Tabs sit inside
+//! the clipped 12 pt card separated by 1 pt internal hairlines, auto-capped at 4 visible tabs
+//! with smooth scrolling for additional tabs.
+
+use std::collections::HashMap;
 
 use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerButton, Spring, Tx, col, icon, row, text};
 
@@ -12,8 +13,8 @@ use super::super::lists;
 use super::super::styles::nav;
 use super::super::icons::{CHEVRON_DOWN, CLOSE, LOCK, WARNING};
 use super::super::components::name_tip;
-use super::{BUTTON_END, ICON};
-use super::parts::{GAP, INNER_RADIUS, INSET, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style, two_rows};
+use super::ICON;
+use super::parts::{GAP, INNER_RADIUS, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
 use super::tree::last_part;
 use crate::app::{App, Shelved};
 use crate::md;
@@ -22,20 +23,21 @@ use crate::sidebar::Reorder;
 
 /// The size of a tab's close button: the smallest pointer target. The drawn icon stays 14 pt.
 const TARGET: f32 = 24.0;
-/// A tab's height.
+/// Single-line tab row height (inactive root tab with unique name, or active root tab with no sections).
+pub(super) const SINGLE_TAB_H: f32 = 34.0;
+/// Two-line tab row height (active tab with sections, or subfolder/duplicate-name tab).
 const TAB_H: f32 = TWO_ROWS_H;
 /// The spring the tabs a lifted tab passes step aside on.
 const STEP: Spring = Spring::new(0.18, 0.0);
-/// An outline entry's height: its 11.5 pt line and the room above and below it. The drawing's
-/// is about 22, but an entry has no fill to show where it ends, so it takes the least pointer
-/// target (SB-08, SB-30).
+/// An outline entry's height: its 11.5 pt line and the room above and below it (SB-08, SB-30).
 const ENTRY_H: f32 = 24.0;
-/// The outline's guide line, in from the tab's edge (SB-30).
+/// The outline's guide line, in from the card's inner edge.
 const GUIDE_X: f32 = 16.0;
-/// An entry's edge in from the guide line (7 pt clears the 5 pt focus ring by 2 pt) and its
-/// text padding (5 pt), keeping the text at the spec's 12 pt past the guide line.
+/// An entry's edge in from the guide line and its text padding.
 const ENTRY_IN: f32 = 7.0;
 const ENTRY_PAD: f32 = 5.0;
+/// Vertical padding around the inline outline block inside the elevated card.
+const OUTLINE_PY: f32 = 4.0;
 
 /// The active note's H1 headings, in order: the outline under its tab (SB-17, SB-27). Setext
 /// headings and headings in code blocks are left out, as the outline panel leaves them out. A
@@ -44,8 +46,7 @@ pub(super) fn sections(v: V) -> std::rc::Rc<Vec<md::Heading>> {
     v.s.headings_cached().1
 }
 
-/// "N sections", which the active tab's caption adds after its folder and a middle dot; nothing
-/// for a note with no H1 (SB-17).
+/// "N sections", shown ONLY for the active/selected tab; nothing for a note with no H1 (SB-17).
 fn count_text(n: usize) -> Option<String> {
     match n {
         0 => None,
@@ -62,21 +63,88 @@ pub(super) fn count(v: V) -> usize {
     v.s.shelf().len()
 }
 
-/// The height of `n` tabs.
-pub(super) fn height(n: usize) -> f32 {
-    n as f32 * TAB_H + n.saturating_sub(1) as f32 * GAP
+/// Base filename of a shelved tab for duplicate detection.
+fn tab_base(t: &Shelved) -> String {
+    match t {
+        Shelved::Tab(p) => md::base(p).to_lowercase(),
+        Shelved::File(f) => f
+            .file_name()
+            .map_or_else(String::new, |n| md::base(&n.to_string_lossy()).to_lowercase()),
+    }
 }
 
-/// The height of the shelf's rows: its tabs, and the active tab's outline while it is out
-/// (SB-35).
-pub(super) fn fit(v: V) -> f32 {
-    let n = sections(v).len();
-    height(count(v)) + if is_out(v, n) { outline_h(n) } else { 0.0 }
+/// Counts how many open tabs share each lowercased base filename so duplicate names always show
+/// their disambiguating folder caption.
+fn base_counts(shelf: &[Shelved]) -> HashMap<String, usize> {
+    let mut m = HashMap::new();
+    for t in shelf {
+        *m.entry(tab_base(t)).or_default() += 1;
+    }
+    m
 }
 
-/// The height an outline of `n` entries adds under its tab.
+/// Whether `t` needs a folder caption line (lives in a subfolder, is a standalone file in Note
+/// mode, or shares a base filename with another open tab).
+fn needs_folder_caption(t: &Shelved, dup_counts: &HashMap<String, usize>) -> bool {
+    let dup = dup_counts.get(&tab_base(t)).copied().unwrap_or(0) > 1;
+    match t {
+        Shelved::Tab(p) => !md::dir(p).is_empty() || dup,
+        Shelved::File(_) => true,
+    }
+}
+
+/// Exact rendered height of tab `t`.
+fn tab_row_h(t: &Shelved, on: bool, active_sections: usize, dup_counts: &HashMap<String, usize>) -> f32 {
+    let show_sec = on && active_sections > 0;
+    let show_dir = needs_folder_caption(t, dup_counts);
+    if show_sec || show_dir { TAB_H } else { SINGLE_TAB_H }
+}
+
+/// Height of the first tab row (minimum card body height).
+pub(super) fn first_row_h(v: V) -> f32 {
+    let shelf = v.s.shelf();
+    let Some(first) = shelf.first() else { return SINGLE_TAB_H };
+    let on = v.s.shelved().as_ref() == Some(first);
+    let secs = if on { sections(v).len() } else { 0 };
+    let dups = base_counts(&shelf);
+    tab_row_h(first, on, secs, &dups)
+}
+
+/// Height of up to `max_tabs` open tabs (plus the active tab's expanded outline if open).
+/// When more than `max_tabs` tabs are open, the card stays capped at `max_tabs` and scrolls,
+/// keeping a steady viewport height even when the active tab lies past slot `max_tabs`.
+pub(super) fn fit_capped(v: V, max_tabs: usize) -> f32 {
+    let shelf = v.s.shelf();
+    let on = v.s.shelved();
+    let heads = sections(v);
+    let out = is_out(v, heads.len());
+    let dups = base_counts(&shelf);
+    let mut total = 0.0;
+    let mut active_in_head = false;
+    let mut has_single_in_head = false;
+    for t in shelf.iter().take(max_tabs) {
+        let active = on.as_ref() == Some(t);
+        if active {
+            active_in_head = true;
+        }
+        let h = tab_row_h(t, active, if active { heads.len() } else { 0 }, &dups);
+        if h == SINGLE_TAB_H {
+            has_single_in_head = true;
+        }
+        total += h;
+    }
+    if shelf.len() > max_tabs && !active_in_head && has_single_in_head && heads.len() > 0 {
+        total += TAB_H - SINGLE_TAB_H;
+    }
+    if out {
+        total += outline_h(heads.len());
+    }
+    total
+}
+
+/// The height an outline of `n` entries adds under its tab inside the card.
 fn outline_h(n: usize) -> f32 {
-    GAP + n as f32 * ENTRY_H + n.saturating_sub(1) as f32 * GAP
+    2.0 * OUTLINE_PY + n as f32 * ENTRY_H + n.saturating_sub(1) as f32 * GAP
 }
 
 /// Whether the active tab's outline, of `n` entries, is out (SB-26, SB-27).
@@ -84,43 +152,48 @@ fn is_out(v: V, n: usize) -> bool {
     n > 0 && v.s.outline_out.is_some() && v.s.outline_out == v.s.shelved()
 }
 
-/// The shelf's tabs, one Tab stop that enters at the active tab, with its outline's entries
-/// after it while it is out (SB-82). With no note open there are none. Folded, the active tab's
-/// alone, which has nowhere to move, and still folds its outline out (SB-44).
+/// The shelf's tabs inside the elevated Variant A card: hairline-divided rows, one Tab stop that
+/// enters at the active tab, with its outline nested beneath it while expanded (SB-82).
 pub(super) fn rows(v: V, folded: bool) -> El {
     let s = v.s;
     let shelf = s.shelf();
     let on = s.shelved();
+    let dups = base_counts(&shelf);
     // A drag the shelf's tabs changed under is let go of (`App::reorder`).
     let drag = s.reorder.filter(|r| !folded && r.len() == shelf.len());
     let heads = sections(v);
     let out = is_out(v, heads.len());
     let at = shelf.iter().position(|t| on.as_ref() == Some(t));
-    let mut list = lists::list(col().key("open-notes").w_full().gap(GAP), "list");
+    let mut list = lists::list(col().key("open-notes").w_full().gap(0.0), "list");
+    let visible_len = if folded { 1 } else { shelf.len() };
+    let mut shown_idx = 0usize;
     for (i, t) in shelf.iter().enumerate() {
         if folded && on.as_ref() != Some(t) {
             continue;
         }
         let active = on.as_ref() == Some(t);
-        let tab = tab(v, t, active, if active { heads.len() } else { 0 }, active && out).position_in_set(i + 1, shelf.len());
+        let is_last = shown_idx + 1 >= visible_len;
+        shown_idx += 1;
+        let show_dir = needs_folder_caption(t, &dups);
+        let row_h = tab_row_h(t, active, if active { heads.len() } else { 0 }, &dups);
+        let has_divider = !is_last && !(active && out);
+        let tab = tab(v, t, active, if active { heads.len() } else { 0 }, active && out, show_dir, row_h, has_divider)
+            .position_in_set(i + 1, shelf.len());
         // A tab under the outline moves up by it when a lift folds it (SB-22).
         let lead = if out && at.is_some_and(|a| i > a) { outline_h(heads.len()) } else { 0.0 };
-        list = list.child(if folded { tab } else { reorder(v, tab, i, shelf.len(), drag, lead) });
+        list = list.child(if folded { tab } else { reorder(v, tab, i, shelf.len(), drag, lead, row_h) });
         if active && out {
-            list = list.child(outline(v, t, &heads));
+            list = list.child(outline(v, t, &heads, !is_last));
         }
     }
     list
 }
 
-/// A tab's two rows: the note's name, cut at its end, over its folder's path, cut at its start
-/// (SB-15, SB-128). The active tab has the selected fill and its close button always shows;
-/// another shows its button under the pointer (SB-16). The active tab's caption ends with the
-/// count of its note's `sections`, shown whole (SB-17, SB-128). A click on another tab switches
-/// to it, a click on the active tab folds its outline out or back, `out` while it is, and a
-/// middle click closes either (SB-19, SB-26). A note with no H1 has no outline to fold
-/// (SB-27).
-fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
+/// A tab row inside the elevated Variant A card: full-bleed inside the clipped 12 pt card with a
+/// 1 pt internal hairline divider below non-last rows. Shows section count ONLY for the active tab
+/// and hides redundant root folder captions on inactive tabs to save space.
+#[allow(clippy::too_many_arguments)]
+fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, row_h: f32, has_divider: bool) -> El {
     let s = v.s;
     let c = Roles::panel(v.p);
     let (title, folder, tip) = match t {
@@ -188,37 +261,57 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
         Shelved::Tab(p) => p.clone(),
         Shelved::File(f) => f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
     };
-    let folder_el = text(folder.clone()).font(small).color(c.faint).truncate_head().shrink().min_w(last_part(&folder, small)).help_when_truncated(folder);
-    let caption = row().key("caption").shrink().min_w(0.0).child(folder_el).children(count_text(sections).map(|n| {
-        let mut sec = row()
-            .key("sections")
-            .ml(DOT_GAP)
-            .gap(DOT_GAP)
-            .center_y()
-            .child(text("·").key("sections-dot").font(small).color(c.faint))
-            .child(text(n).key("sections-count").font(small).color(c.faint));
-        if on {
+    let show_sec = on && sections > 0;
+    let has_caption = show_dir || show_sec;
+    let names = if has_caption {
+        let mut cap = row().key("caption").shrink().min_w(0.0).center_y();
+        if show_dir {
+            let folder_el = text(folder.clone()).font(small).color(c.faint).truncate_head().shrink().min_w(last_part(&folder, small)).help_when_truncated(folder);
+            cap = cap.child(folder_el);
+        }
+        if let Some(n) = show_sec.then(|| count_text(sections)).flatten() {
             let tip_text = if out { "Collapse outline" } else { "Expand outline" };
             let turn = if out { 0.0 } else { -std::f32::consts::FRAC_PI_2 };
-            sec = sec.child(
-                icon(&CHEVRON_DOWN, 10.0)
-                    .key(format!("tab-chev:{chev_id}"))
-                    .color(c.dim)
-                    .rotate(turn)
-                    .rotate_motion(Spring::new(0.12, 0.0))
-                    .label(tip_text)
-                    .help(tip_text),
-            );
+            let mut sec = row().key("sections").gap(DOT_GAP).center_y();
+            if show_dir {
+                sec = sec.ml(DOT_GAP).child(text("·").key("sections-dot").font(small).color(c.faint));
+            }
+            sec = sec
+                .child(text(n).key("sections-count").font(small).color(c.faint))
+                .child(
+                    icon(&CHEVRON_DOWN, 10.0)
+                        .key(format!("tab-chev:{chev_id}"))
+                        .color(c.dim)
+                        .rotate(turn)
+                        .rotate_motion(Spring::new(0.12, 0.0))
+                        .label(tip_text)
+                        .help(tip_text),
+                );
+            cap = cap.child(sec);
         }
-        sec
-    }));
-    let mut el = two_rows(t.key(), title_el, caption)
-        .pr(BUTTON_END)
+        col().grow(1.0).shrink().min_w(0.0).gap(1.5).child(title_el).child(row().w_full().child(cap))
+    } else {
+        col().grow(1.0).shrink().min_w(0.0).child(title_el)
+    };
+
+    let (rw, rg, rc) = super::super::tokens::FocusRing::Inset.spec(v.p);
+    let mut el = row()
+        .key(t.key())
+        .w_full()
+        .h(row_h)
+        .pl(12.0)
+        .pr(4.0)
+        .gap(4.0)
+        .center_y()
         .hover_group()
         .role("listitem")
         .checked(on)
         .label(title)
-        .pointer_buttons([PointerButton::Primary, PointerButton::Middle]);
+        .pointer_buttons([PointerButton::Primary, PointerButton::Middle])
+        .child(names);
+    if has_divider {
+        el = el.border_sides([0.0, 0.0, 1.0, 0.0], c.hairline_soft).border_layout();
+    }
     if sections > 0 {
         el = el.expanded(out);
     }
@@ -226,7 +319,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
         el.fill(c.selected).child(
             rune::el()
                 .key("active-tab-bar")
-                .pin(Some(0.0), Some(11.0), None, Some(11.0))
+                .pin(Some(0.0), Some(8.0), None, Some(8.0))
                 .w(2.0)
                 .radius(1.0)
                 .fill(v.p.acc)
@@ -268,7 +361,8 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool) -> El {
         }
         s.close_drawer(tx);
         s.keys_to_note(tx);
-    });
+    })
+    .focus_ring(rw, rg, rc);
     el.on_key(move |s: &mut App, ev: &KeyEvent, tx| tab_key(s, &key_t, sections, ev, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Tab(menu_t.clone()), (at.x, at.y), tx))
         .child(close)
@@ -284,13 +378,9 @@ fn fold(s: &mut App, t: &Shelved, out: bool, tx: &mut Tx) {
     }
 }
 
-/// The active tab `t`'s outline: its note's H1s, one entry each, indented under the tab beside
-/// a guide line, in faint and never filled; the entry of the section in view in the accent
-/// (SB-27, SB-29, SB-30). In the writer that is the last H1 at or before the caret's line. In
-/// the reader it is the last H1 at or above the view's top, by the outline panel's rule, and
-/// the page's scroll handler moves it through live colours with no view run
-/// (`reader::PageMap::mark`). Above the first H1 no entry is marked.
-fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
+/// The active tab `t`'s outline nested cleanly inside the elevated card, separated from any
+/// following tab row by a 1 pt hairline when `has_divider` is true.
+fn outline(v: V, t: &Shelved, heads: &[md::Heading], has_divider: bool) -> El {
     let s = v.s;
     let c = Roles::panel(v.p);
     let mut map = s.reader.map.borrow_mut();
@@ -326,7 +416,7 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
     } else {
         None
     };
-    let mut out = col().key("toc").ml(INSET + GUIDE_X).mr(INSET).gap(GAP).border_sides([0.0, 0.0, 0.0, 1.0], c.guide).border_layout();
+    let mut inner = col().key("toc").ml(GUIDE_X).mr(8.0).gap(GAP).border_sides([0.0, 0.0, 0.0, 1.0], c.guide).border_layout();
     for (n, h) in heads.iter().enumerate() {
         let on = cur == Some(n);
         let ink = |on: bool| if on { c.accent_text } else { c.faint };
@@ -351,17 +441,19 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading]) -> El {
             tick = tick.live_fill(&mark.fill);
             map.shelf.marks.push(mark);
         }
-        out = out.child(entry(v, t, n, h, name, tick));
+        inner = inner.child(entry(v, t, n, h, name, tick));
     }
-    out
+    let mut wrap = col().w_full().py(OUTLINE_PY).child(inner);
+    if has_divider {
+        wrap = wrap.border_sides([0.0, 0.0, 1.0, 0.0], c.hairline_soft);
+    }
+    wrap
 }
 
-/// Entry `n` of tab `t`'s outline, for heading `h`, its text `name`. A row of the shelf's list:
-/// a click scrolls the note to its heading, as the outline panel's rows do, and Enter or Space
-/// does too and gives the note the keyboard (SB-28, SB-83). Left moves the keyboard to its tab
-/// (SB-84). Subtle background hover keeps the live accent ink legible.
+/// Entry `n` of tab `t`'s outline, for heading `h`, its text `name`.
 fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, tick: El) -> El {
     let c = Roles::panel(v.p);
+    let (rw, rg, rc) = super::super::tokens::FocusRing::Inset.spec(v.p);
     let line = h.line;
     let row_el = row()
         .key(format!("toc:{n}"))
@@ -382,6 +474,7 @@ fn entry(v: V, t: &Shelved, n: usize, h: &md::Heading, name: El, tick: El) -> El
             s.keys_to_note(tx);
         }
     })
+    .focus_ring(rw, rg, rc)
     .on_key(move |_: &mut App, ev: &KeyEvent, tx| {
         if ev.key != Key::Left || ev.mods != Mods::default() {
             return false;
@@ -434,21 +527,17 @@ fn tab_key(s: &mut App, t: &Shelved, sections: usize, ev: &KeyEvent, tx: &mut ru
     }
 }
 
-/// A tab the pointer can drag to a new place, `i` of `len` (SB-21). Past a few points it lifts
-/// and follows the pointer, over the others, and the tabs it passes step aside on springs. The
-/// drop puts it there; Esc, or the window losing focus, puts it back.
-/// A lift folds the active tab's outline back, so every tab is one height while it moves; a tab
-/// under it takes `lead`, how far that moves it up (SB-22).
-fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32) -> El {
+/// A tab the pointer can drag to a new place, `i` of `len` (SB-21).
+fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32, pitch: f32) -> El {
     let c = Roles::panel(v.p);
     let el = match drag {
         Some(r) if r.lifted() == Some(i) => {
-            // Opaque, so the tabs it passes do not show through.
+            // Opaque over `v.p.side` (matching the elevated card's surface).
             let fill = if v.s.shelved().is_some_and(|t| v.s.shelf().get(i) == Some(&t)) { c.selected } else { c.hover };
             el.raise()
                 .offset(0.0, r.shift(i))
                 .offset_motion(Anim::INSTANT)
-                .fill(crate::roles::mix(c.shelf, Color { a: 1.0, ..fill }, fill.a))
+                .fill(crate::roles::mix(v.p.side, Color { a: 1.0, ..fill }, fill.a))
                 .shadow(2.0, 8.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.25 })
                 .cursor(Cursor::Grabbing)
         }
@@ -463,7 +552,7 @@ fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32)
         match d.phase {
             Phase::Down => {
                 s.dropped = false;
-                s.reorder = Some(Reorder::press(i, len, TAB_H + GAP));
+                s.reorder = Some(Reorder::press(i, len, pitch));
             }
             Phase::Move => {
                 if let Some(r) = &mut s.reorder {
@@ -501,6 +590,8 @@ mod tests {
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 720.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
+            s.persist.sidebar.shelf_h = None;
+            s.persist.sidebar.folded = None;
             s.open_vault(dir.clone(), tx);
             s.open_file("Alpha.md", None, tx);
             s.mode = crate::app::Mode::Source;
@@ -547,6 +638,8 @@ mod tests {
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 520.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.on_key = Some(crate::keys::on_key);
         rt.update(|s, tx| {
+            s.persist.sidebar.shelf_h = None;
+            s.persist.sidebar.folded = None;
             s.open_vault(dir.clone(), tx);
             s.open_file("Nested/Long.md", None, tx);
             s.expanded.remove("Nested");
@@ -583,6 +676,88 @@ mod tests {
         assert!(tick0.fill.a > 0.5, "active heading tick starts visible: {:?}", tick0.fill);
         let tick1 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:1") && !e.exiting).expect("toc-tick:1");
         assert!(tick1.fill.a < 0.01, "inactive heading tick starts transparent: {:?}", tick1.fill);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_card_caps_at_four_tabs_and_shows_sections_only_on_active_tab() {
+        use super::{SINGLE_TAB_H, TAB_H};
+        let dir = std::env::temp_dir().join(format!("quire-open-card-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Docs")).unwrap();
+        std::fs::write(dir.join("Alpha.md"), "# One\n\n# Two\n").unwrap();
+        std::fs::write(dir.join("Beta.md"), "# B1\n\n# B2\n\n# B3\n").unwrap();
+        std::fs::write(dir.join("Docs/Guide.md"), "# G1\n").unwrap();
+        std::fs::write(dir.join("Delta.md"), "# D1\n").unwrap();
+        std::fs::write(dir.join("Echo.md"), "# E1\n").unwrap();
+        std::fs::write(dir.join("Foxtrot.md"), "# F1\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 900.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.persist.sidebar.shelf_h = None;
+            s.persist.sidebar.folded = None;
+            s.open_vault(dir.clone(), tx);
+            for p in ["Alpha.md", "Beta.md", "Docs/Guide.md", "Delta.md", "Echo.md", "Foxtrot.md"] {
+                s.open_file(p, None, tx);
+            }
+            s.open_file("Alpha.md", None, tx);
+        });
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let find = |k: &str| els.iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).unwrap_or_else(|| panic!("missing {k}")).rect;
+
+        // 1. Active root note with 2 headings is two-line (38 pt); inactive unique root note is
+        // single-line (34 pt); inactive subfolder note keeps its folder caption (38 pt).
+        let r_alpha = find("tab:Alpha.md");
+        let r_beta = find("tab:Beta.md");
+        let r_guide = find("tab:Docs|Guide.md");
+        let r_delta = find("tab:Delta.md");
+        assert_eq!(r_alpha[3], TAB_H, "active tab with sections is two-line");
+        assert_eq!(r_beta[3], SINGLE_TAB_H, "inactive unique root tab collapses to single-line");
+        assert_eq!(r_guide[3], TAB_H, "inactive subfolder tab keeps its folder caption");
+        assert_eq!(r_delta[3], SINGLE_TAB_H, "inactive unique root tab collapses to single-line");
+
+        // 2. Card auto-height is capped to 4 tabs (38 + 34 + 38 + 34 = 144 pt), so tabs 5 & 6
+        // sit below the scroll viewport and scroll into view when selected.
+        let scroll = find("shelf-scroll");
+        let expected_four = TAB_H + SINGLE_TAB_H + TAB_H + SINGLE_TAB_H;
+        assert!((scroll[3] - expected_four).abs() < 0.5, "shelf-scroll caps at 4 tabs ({expected_four}), got {}", scroll[3]);
+        let r_fox = find("tab:Foxtrot.md");
+        assert!(r_fox[1] >= scroll[1] + scroll[3] - 0.5, "6th tab starts below the 4-tab scroll fold");
+
+        // 3. Section count + chevron renders ONLY on the active tab.
+        let sec_texts: Vec<_> = els
+            .iter()
+            .filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("section")))
+            .map(|e| e.text.clone().unwrap())
+            .collect();
+        assert_eq!(sec_texts, vec!["2 sections".to_string()], "only the active tab renders a section count");
+        let chevrons = els
+            .iter()
+            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("tab-chev:")))
+            .count();
+        assert_eq!(chevrons, 1, "only the active tab renders an outline chevron");
+
+        // 4. Switching active tab to Foxtrot scrolls it into view and moves the section count there.
+        rt.update(|s, tx| s.open_file("Foxtrot.md", None, tx));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els2 = rt.elements();
+        let scroll2 = els2.iter().find(|e| e.key.as_deref() == Some("shelf-scroll") && !e.exiting).unwrap().rect;
+        let fox2 = els2.iter().find(|e| e.key.as_deref() == Some("tab:Foxtrot.md") && !e.exiting).unwrap().rect;
+        assert!(fox2[1] >= scroll2[1] - 0.5 && fox2[1] + fox2[3] <= scroll2[1] + scroll2[3] + 0.5, "selecting 6th tab scrolls it cleanly into view");
+        let sec_texts2: Vec<_> = els2
+            .iter()
+            .filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("section")))
+            .map(|e| e.text.clone().unwrap())
+            .collect();
+        assert_eq!(sec_texts2, vec!["1 section".to_string()], "section count moved to Foxtrot only");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

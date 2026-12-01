@@ -147,18 +147,21 @@ pub(super) fn scroll(key: &str, body: El) -> El {
         .child(col().w_full().pt(panel::RING_ROOM).pb(12.0).child(body))
 }
 
-/// The search bar below the header: spans full sidebar width with a subtle bottom hairline.
+/// The search bar below the header: spans full sidebar width; shows a bottom hairline only while
+/// search results replace the lists so the elevated Open card floats cleanly on the flat sidebar.
 fn top_bar(v: V) -> El {
     let c = Roles::panel(v.p);
-    row()
+    let mut bar = row()
         .key("side-top")
         .w_full()
         .px(BAR_PAD)
         .pb(BAR_PAD)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
-        .border_layout()
-        .child(search_field(v))
+        .child(search_field(v));
+    if v.s.results().is_some() {
+        bar = bar.border_sides([0.0, 0.0, 1.0, 0.0], c.hairline).border_layout();
+    }
+    bar
 }
 
 /// The search field: a magnifier, the field, and a clear button while it holds text (SB-10).

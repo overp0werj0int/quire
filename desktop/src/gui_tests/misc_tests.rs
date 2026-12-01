@@ -1053,7 +1053,7 @@ mod note_mode_tests {
         assert!(!folds, "the Open label does not fold in Note mode");
         let rect = |k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).map(|e| e.rect).unwrap_or_else(|| panic!("{k}"));
         let (shelf, foot) = (rect("shelf"), rect("side-foot"));
-        assert!((shelf[1] + shelf[3] - foot[1]).abs() < 0.5, "the shelf {shelf:?} reaches the footer {foot:?}");
+        assert!((shelf[1] + shelf[3] + crate::ui::tokens::space::PX_8 - foot[1]).abs() < 0.5, "the elevated Open card {shelf:?} sits 8 pt above the footer {foot:?}");
 
         // Edits save to the file; nothing is added to, renamed in, or deleted from its folder.
         rt.update(|s, tx| {

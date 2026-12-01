@@ -258,6 +258,8 @@ pub mod motion {
 pub enum Elevation {
     /// Floating mini-bars, formatting toolbar, toasts and canvas HUDs.
     Toolbar,
+    /// Elevated inset panel cards (e.g. sidebar Open tabs card on flat sidebar bg).
+    Card,
     /// Menus, find bar and lightweight popups.
     Popup,
     /// Modal dialogs: Settings, Lock, Trash, Palette, Help and Edit sheet.
@@ -282,6 +284,24 @@ impl Elevation {
                 color: Color::BLACK.alpha(if p.dark { 0.5 } else { 0.12 }),
                 inset: false,
             }],
+            Elevation::Card => vec![
+                Shadow {
+                    x: 0.0,
+                    y: 3.0 * k,
+                    blur: 10.0 * k,
+                    spread: 0.0,
+                    color: if p.dark { Color::BLACK.alpha(0.38) } else { rgba("#1e1405", 0.085) },
+                    inset: false,
+                },
+                Shadow {
+                    x: 0.0,
+                    y: 1.0 * k,
+                    blur: 2.0 * k,
+                    spread: 0.0,
+                    color: if p.dark { Color::BLACK.alpha(0.28) } else { rgba("#1e1405", 0.055) },
+                    inset: false,
+                },
+            ],
             Elevation::Popup => vec![
                 Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0 * k, color: ring, inset: false },
                 Shadow {
