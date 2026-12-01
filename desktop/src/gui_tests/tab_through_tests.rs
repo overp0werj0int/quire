@@ -1097,7 +1097,38 @@ fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
     let dir = std::env::temp_dir().join(format!("quire-map-golden-cap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let long_task = "Multiple selection for kanban cards with shift and arrows and ctrl+shift for single select deselect and mouse support, with drop support for a whole stack of cards on move with fast animation to stack. Columns should also be selectable for multiple column folding, unfolding, and rearrangement. In a similar vein, design multiple selection for map nodes to be moved together with area selection, keyboard navigation, drag preview ghosts, undo grouping, and visual polish across themes so every flow feels cohesive and crisp.";
-    let md = format!("# Root\n\n## Section\n\n- [ ] Short task\n- [ ] {long_task}\n");
+    let md = format!(
+        concat!(
+            "# Root\n\n",
+            "## Section\n\n",
+            "- [ ] Short task\n",
+            "- [ ] {}\n",
+            "- [ ] Card with nested table\n\n",
+            "  | ACTION | MOUSE | KEYBOARD |\n",
+            "  | --- | --- | --- |\n",
+            "  | Open mini window | Click card body | `Enter` |\n",
+            "  | Edit card | Click Edit | `e` |\n",
+            "  | Toggle check | Click box | `x` |\n",
+            "  | Preview full card | Click card | `Space` |\n",
+            "  | Reorder card | Drag card | `Alt+Arrows` |\n",
+            "  | Navigate board | Click card | `h` `j` `k` `l` |\n",
+            "  | Search | Titlebar | `Ctrl+F` |\n",
+            "  | Fold | Click dot | `{{` / `}}` |\n\n",
+            "## Feature Comparison Matrix (Typora vs Quire)\n\n",
+            "| PRIORITY | GAP | TYPORA | QUIRE TODAY |\n",
+            "| --- | --- | --- | --- |\n",
+            "| 1 | Export and print | PDF (theme, margins, headers, page breaks, bookmarks), HTML, image, Word, EPUB, LaTeX | none |\n",
+            "| 2 | Find and replace | replace with regex capture groups | find only, literal |\n",
+            "| 3 | Math | inline and block, MathJax 4, numbering, chemistry | none |\n",
+            "| 4 | Diagrams | Mermaid, sequence, flowchart | code |\n",
+            "| 5 | Small syntax | highlight, sub/superscript, emoji codes | literal |\n",
+            "| 6 | Copy and paste | pasted HTML becomes Markdown | Markdown only |\n",
+            "| 7 | Image sizing | img width and zoom factor | capped at column |\n",
+            "| 8 | Recovery | unsaved-draft recovery | none |\n",
+            "| 9 | Extra | another row past cap | faded |\n"
+        ),
+        long_task
+    );
     let mut rt = vault(&dir, &[("note.md", md.as_str())], crate::watch::EVERY);
     rt.on_key = Some(crate::keys::on_key);
     rt.update(|s, tx| {
@@ -1106,27 +1137,44 @@ fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
         crate::commands::show(Mode::Map)(s, tx);
     });
     settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("0".into()), mods: Mods::default() });
+    settle(&mut rt);
 
-    let (short_key, long_key, long_tail) = {
+    let (short_key, long_key, long_tail, nested_table_id, nested_table_card, tall_heading_key, tall_table_card) = {
         let t = rt.state.map_tree();
         let short_i = t.nodes.iter().position(|n| n.label == "Short task").unwrap();
         let long_i = t.nodes.iter().position(|n| n.label.starts_with("Multiple selection")).unwrap();
+        let parent_i = t.nodes.iter().position(|n| n.label == "Card with nested table").unwrap();
+        let nested_ti = t.nodes[parent_i].children[0];
+        let tall_h = t.nodes.iter().position(|n| n.label == "Feature Comparison Matrix (Typora vs Quire)").unwrap();
+        let tall_ti = t.nodes[tall_h].children[0];
         let sk = format!("map-node:{}", t.nodes[short_i].own.start + 1);
         let lk = format!("map-node:{}", t.nodes[long_i].own.start + 1);
         let lt = lk.strip_prefix("map-node:").unwrap().to_string();
-        (sk, lk, lt)
+        let ntc = format!("map-card:{}", t.nodes[nested_ti].own.start + 1);
+        let thk = format!("map-node:{}", t.nodes[tall_h].own.start + 1);
+        let ttc = format!("map-card:{}", t.nodes[tall_ti].own.start + 1);
+        (sk, lk, lt, t.nodes[nested_ti].id, ntc, thk, ttc)
     };
+    let zoom = rt.state.map_target_zoom().max(0.01);
     let short_r = rect(&rt, &short_key);
     let long_r = rect(&rt, &long_key);
-    let zoom = rt.state.map_target_zoom().max(0.01);
+    let world_w = long_r[2] / zoom;
     let world_h = long_r[3] / zoom;
+    let clip_r = rect(&rt, &format!("map-text-clip:{long_tail}"));
+    let clip_w = clip_r[2] / zoom;
+    let clip_h = clip_r[3] / zoom;
     assert!(
-        world_h <= 210.0,
-        "long text node world height {world_h} must be capped to golden-ratio card bounds (rect={long_r:?}, zoom={zoom})"
+        clip_w <= 351.0 && clip_h <= 145.0,
+        "long text clip world size ({clip_w}×{clip_h}) must cap to 7-line card bounds 350×140 (rect={clip_r:?}, zoom={zoom})"
     );
     assert!(
-        long_r[2] / long_r[3] >= 1.5,
-        "capped long text node should stay landscape golden-ratio (w={}, h={})",
+        world_w <= 390.0 && world_h <= 150.0,
+        "long text node world size ({world_w}×{world_h}) must stay compact (rect={long_r:?}, zoom={zoom})"
+    );
+    assert!(
+        long_r[2] / long_r[3] >= 2.0,
+        "capped long text node should stay wide landscape (~2.5:1) (w={}, h={})",
         long_r[2],
         long_r[3]
     );
@@ -1138,6 +1186,56 @@ fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
     assert!(
         !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-clip:{short_tail}").as_str())),
         "short text node ({short_r:?}) must not mount overflow clip"
+    );
+    // Unselected node hover highlight matches selection glass padding (`GLASS_PAD = [12, 10]`).
+    let hover_r = rect(&rt, &format!("map-hover:{short_tail}"));
+    let [gx, gy] = crate::map_layout::GLASS_PAD;
+    assert!(
+        ((hover_r[2] - short_r[2]) / zoom - 2.0 * gx).abs() < 1.5
+            && ((hover_r[3] - short_r[3]) / zoom - 2.0 * gy).abs() < 1.5,
+        "map-hover ({hover_r:?}) must match selection glass padding around map-node ({short_r:?}) at zoom {zoom}"
+    );
+
+    // A medium-long heading on a horizontal layout stays on a single line (wider than leaf wrap 350, <= 490).
+    let head_r = rect(&rt, &tall_heading_key);
+    let head_w = head_r[2] / zoom;
+    let head_h = head_r[3] / zoom;
+    assert!(
+        head_w > 350.0 && head_h <= 36.0,
+        "horizontal heading should stay single-line past leaf wrap (world {head_w}×{head_h}, rect={head_r:?}, zoom={zoom})"
+    );
+
+    // Tall 9-row table card and nested table card must both cap strictly to 7-line wide card bounds (350 × 140).
+    for (label, card_key) in [("nested table", &nested_table_card), ("tall table", &tall_table_card)] {
+        let cr = rect(&rt, card_key);
+        let cw = cr[2] / zoom;
+        let ch = cr[3] / zoom;
+        assert!(
+            cw <= 351.0 && ch <= 141.0,
+            "{label} card world size ({cw}×{ch}) must cap to 350×140 card bounds (rect={cr:?}, zoom={zoom})"
+        );
+    }
+
+    // Pressing Space on the nested table leaf inside a list item must render the table in card-sheet-preview (not empty!).
+    rt.update(|s, _| {
+        if let Some(v) = s.map_view_mut() {
+            v.selected = nested_table_id;
+        }
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+        "Space on nested table leaf opens card-sheet-preview"
+    );
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-empty")),
+        "Space on nested table leaf must show the table, not the empty placeholder"
+    );
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("r-7")),
+        "Space preview of nested 8-row table renders all body rows (including r-7)"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -1299,9 +1397,21 @@ Paragraph leaf with details.
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
 
-    // Branch with leaves: Enter starts in-place inline edit.
+    // Branch with leaves: e starts in-place inline edit; Enter starts a new sibling node.
+    rt.key(KeyEvent { key: Key::Text("e".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.map.inline.is_some() && rt.state.map_new_node().is_none(),
+        "e on MindMap branch starts in-place inline edit on the existing node"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.map.inline.is_none());
+
     send_key(&mut rt, Key::Enter, Mods::default());
-    assert!(rt.state.map.inline.is_some(), "Enter on MindMap branch starts in-place inline edit");
+    assert!(
+        rt.state.map_new_node().is_some(),
+        "Enter on MindMap branch adds a new sibling on the same level"
+    );
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.map.inline.is_none());
 
@@ -1346,9 +1456,20 @@ Paragraph leaf with details.
     );
     send_key(&mut rt, Key::Escape, Mods::default());
 
-    // Leaf node: Enter opens in-place inline edit.
+    // Leaf node: e opens in-place inline edit; Enter adds a sibling on the same level.
+    rt.key(KeyEvent { key: Key::Text("e".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.map.inline.is_some() && rt.state.map_new_node().is_none(),
+        "e on MindMap leaf starts in-place inline edit on the existing node"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
     send_key(&mut rt, Key::Enter, Mods::default());
-    assert!(rt.state.map.inline.is_some(), "Enter on MindMap leaf starts in-place inline edit");
+    assert!(
+        rt.state.map_new_node().is_some(),
+        "Enter on MindMap leaf adds a new sibling on the same level"
+    );
     send_key(&mut rt, Key::Escape, Mods::default());
 
     let _ = std::fs::remove_dir_all(&dir);

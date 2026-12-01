@@ -1617,6 +1617,38 @@ pub fn item_first_paragraph(blocks: &[Block], line: usize) -> Option<&Block> {
     None
 }
 
+/// Recursively collects the narrowest blocks whose line range falls inside `span` (used by Map
+/// mode's mini-preview when a block leaf such as a table, code block, or paragraph sits nested
+/// inside a list item or blockquote).
+pub fn find_blocks_in_span(blocks: &[Block], span: &Range<usize>) -> Vec<Block> {
+    let mut direct = Vec::new();
+    for bl in blocks {
+        if bl.lines.start >= span.start && bl.lines.end <= span.end {
+            direct.push(bl.clone());
+        } else if bl.lines.start <= span.start && bl.lines.end >= span.end {
+            let nested = match &bl.kind {
+                Kind::List(l) => l
+                    .items
+                    .iter()
+                    .flat_map(|it| find_blocks_in_span(&it.blocks, span))
+                    .collect(),
+                Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => {
+                    find_blocks_in_span(inner, span)
+                }
+                Kind::Footnotes { items } => items
+                    .iter()
+                    .flat_map(|it| find_blocks_in_span(&it.blocks, span))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !nested.is_empty() {
+                return nested;
+            }
+        }
+    }
+    direct
+}
+
 fn front_matter_block(f: &crate::front_matter::Split) -> Block {
     let mut title = String::new();
     let mut fields = Vec::new();

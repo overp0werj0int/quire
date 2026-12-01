@@ -81,11 +81,6 @@ impl<'t> Grid<'t> {
         }
     }
 
-    /// How many body rows the table has.
-    pub(in crate::ui) fn rows(&self) -> usize {
-        self.body.len()
-    }
-
     /// The header's height, then each body row's, as the frame lays them out.
     pub(in crate::ui) fn heights(&self) -> Vec<f32> {
         let anywhere = || RichLayoutOptions::new().wrap_anywhere();

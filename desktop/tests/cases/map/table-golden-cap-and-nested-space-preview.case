@@ -1,0 +1,39 @@
+A table leaf nested inside a list item caps to 350x140 bounds on the map and shows the full table in the Space mini-preview.
+state: {"mode": "map", "left_open": false, "right_open": false}
+events: key:0+cmd@0.2 key:Right@0.4 key:Right@0.6 key:Right@0.8 type:_@1.1
+expect: rect:map-card:7: [880.17, 346.92, 355.66, 143.08]
+expect: rect:r-7: [335.0, 517.83, 414.0, 35.53]
+--- before
+# Root
+
+## Nested Table
+
+- [ ] Click this card to open the Card Mini Window
+
+  | ACTION | MOUSE / GESTURE | KEYBOARD |
+  | --- | --- | --- |
+  | Open mini window | Click card body | `Enter` |
+  | Edit card | Click Edit in mini | `e` or `F2` |
+  | Toggle check | Click checkbox | `x` |
+  | Preview full card | Click card | `Space` |
+  | Reorder card | Drag card | `Alt+Arrows` |
+  | Navigate board | Click card or header | `h` `j` `k` `l` |
+  | Card menu | Right-click card | — |
+  | Search (incl. folded) | Titlebar search | `Ctrl+F` or `/` |
+--- after
+# Root
+
+## Nested Table
+
+- [ ] Click this card to open the Card Mini Window
+
+  | ACTION | MOUSE / GESTURE | KEYBOARD |
+  | --- | --- | --- |
+  | Open mini window | Click card body | `Enter` |
+  | Edit card | Click Edit in mini | `e` or `F2` |
+  | Toggle check | Click checkbox | `x` |
+  | Preview full card | Click card | `Space` |
+  | Reorder card | Drag card | `Alt+Arrows` |
+  | Navigate board | Click card or header | `h` `j` `k` `l` |
+  | Card menu | Right-click card | — |
+  | Search (incl. folded) | Titlebar search | `Ctrl+F` or `/` |

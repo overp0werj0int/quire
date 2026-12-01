@@ -182,7 +182,7 @@ fn schematic(p: &'static crate::theme::Pal, l: Layout) -> El {
         let tree: Tree = crate::map::build(&crate::blocks::build(&src), &src, "");
         // A bar sits on its underline, and clear of its bracket.
         let pad_b = if matches!(l, Layout::Down | Layout::Up) { 3.0 } else { 0.0 };
-        let m = Metrics { sh: 26.0, sv: 7.0, pad_x: 0.0, pad_b, min_h: 0.0, max_w: 1000.0 };
+        let m = Metrics { sh: 26.0, sv: 7.0, pad_x: 0.0, pad_b, min_h: 0.0, max_w: 1000.0, heading_max_w: 1000.0 };
         let size = |i: usize| match tree.nodes[i].depth {
             0 => [44.0, 13.0],
             1 => [30.0, 9.0],

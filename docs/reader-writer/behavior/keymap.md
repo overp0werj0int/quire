@@ -193,11 +193,11 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-107** [adapted: 0014] [verify: unit, script] map.root (map): `Home` or `g g`. Selects the root node (MAP-056, KEY-04).
 - **KEY-233** [adapted: 0014] [verify: unit, script] map.page-down (map): `PageDown`. Smoothly pans the map canvas down by one viewport page.
 - **KEY-234** [adapted: 0014] [verify: unit, script] map.page-up (map): `PageUp`. Smoothly pans the map canvas up by one viewport page.
-- **KEY-108** [adapted: 0014] [verify: unit, script] map.edit (map): `Enter`, `F2` or `e`. Starts inline edit on a text node, opens the Edit Sheet on a non-image card or multi-line setext heading, or opens the lightbox on an image card (MAP-016, MAP-020, MAP-047).
+- **KEY-108** [adapted: 0014] [verify: unit, script] map.edit (map): `F2` or `e`. Starts inline edit on a text node, opens the Edit Sheet on a non-image card or multi-line setext heading, or opens the lightbox on an image card (MAP-016, MAP-020, MAP-047).
 - **KEY-238** [adapted: 0014] [verify: unit, script] map.preview (map): `Space`. Opens the mini-preview window on the selected node or branch (or the lightbox on an image card), matching Board's `Space` preview.
 - **KEY-109** [adapted: 0014] [verify: unit, script] map.edit-subtree (map): `E`. Opens the Edit Sheet scoped to the selected node's `subtree_lines` (MAP-020).
 - **KEY-110** [adapted: 0014] [verify: unit, script] map.add-child (map): `Tab`. Unfolds the selected container node if folded and starts inline edit on a new child at the end of its children (MAP-021, MAP-022).
-- **KEY-111** [adapted: 0014] [verify: unit, script] map.add-sibling (map): `Alt+Enter`. Starts inline edit on a new sibling after the selected node, or adds a child when the root is selected (MAP-023).
+- **KEY-111** [adapted: 0014] [verify: unit, script] map.add-sibling (map): `Enter`. Starts inline edit on a new sibling after the selected node, or adds a child when the root is selected (MAP-023).
 - **KEY-112** [adapted: 0014] [verify: unit, script] map.add-sibling-before (map): `Shift+Enter`. Starts inline edit on a new sibling before the selected node (MAP-023).
 - **KEY-113** [adapted: 0014] [verify: unit, script] map.delete (map): `Delete` or `Backspace`. Deletes the selected non-root node and its subtree as one undo step (MAP-025).
 - **KEY-239** [adapted: 0014] [verify: unit, script] map.fold (map): `{`. Folds the selected branch (MAP-058).

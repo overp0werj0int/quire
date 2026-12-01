@@ -60,10 +60,12 @@ pub(super) fn branch_color(c: &Roles, branch: usize) -> Color {
     Roles::readable_on(pal[(branch - 1) % pal.len()], c.bg, GRAPHIC)
 }
 
-/// The look the map's labels and cards draw in: the page's, at a card's widest (MAP-038), with
-/// dim and faint lifted to read on the canvas, cards and placeholders across all themes (MAP-074).
+/// The look the map's labels and cards draw in: the page's, at the golden-ratio card width
+/// (`map_layout::card_max_w`), with dim and faint lifted to read on the canvas, cards and
+/// placeholders across all themes (MAP-074).
 fn map_look(v: V) -> Look {
-    let mut look = look_ui_at(v, page::r(v.s.settings().size as f32 * 30.0));
+    let b = v.s.settings().size as f32;
+    let mut look = look_ui_at(v, crate::map_layout::card_max_w(b));
     look.c.dim = look.c.readable_dim();
     let bg_card = look.c.on_page(look.c.card);
     let panel = look.c.on_page(look.c.panel);
@@ -92,12 +94,12 @@ pub(super) fn label(cx: &Cx, n: &Node, st: TextStyle, color: Color) -> Rich {
 /// dissolves smoothly into the card).
 const TEXT_BOTTOM_FADE: f32 = 22.0;
 
-/// Maximum height of a displayed (non-editing) mindmap text node: `max_w / φ` (bounded by the
-/// default sideways wrap width when `maxWidth: 0` disables wrapping), snapped down to whole lines
-/// (at least 3 lines) so the final visible line is never sliced horizontally.
-pub(crate) fn text_max_h(max_w: f32, b: f32, lh: f32) -> f32 {
-    let ref_w = max_w.min(page::r(b * crate::map_layout::SIDE_WRAP));
-    let lines = (ref_w / std::f32::consts::GOLDEN_RATIO / lh.max(1.0)).floor().max(3.0);
+/// Maximum height of a displayed (non-editing) mindmap text node: at most 7 lines of body text
+/// (`map_layout::card_max_h(b)`), snapped down to whole lines (at least 3 lines) so the final
+/// visible line is never sliced horizontally.
+pub(crate) fn text_max_h(b: f32, lh: f32) -> f32 {
+    let cap_h = crate::map_layout::card_max_h(b);
+    let lines = (cap_h / lh.max(1.0)).floor().max(3.0);
     (lines * lh).ceil()
 }
 
@@ -131,7 +133,7 @@ impl<'a> Sizer<'a> {
         }
         let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
         let (w, h) = rune::text::measure_with(&rich.text, &rich.spans, st, Some(max_w), anywhere);
-        let cap = text_max_h(max_w, self.look.b, lh);
+        let cap = text_max_h(self.look.b, lh);
         [w.min(max_w).ceil(), h.max(lh).min(cap).ceil()]
     }
 }
@@ -205,7 +207,7 @@ pub(super) fn canvas(v: V) -> El {
         let (e, p) = (s.map.inline.as_ref()?, l.at[i]?);
         let room = map_app::task_room(&t.nodes[i], b);
         let st = map_app::style(map_app::tier(&t, i), b, prose, mono);
-        Some((i, p, room, st, map_app::field_size(&e.edit.text, p.w - 2.0 * l.metrics.pad_x - room, st, l.metrics.max_w)))
+        Some((i, p, room, st, map_app::field_size(&e.edit.text, p.w - 2.0 * l.metrics.pad_x - room, st, l.metrics.wrap_w(&t.nodes[i].kind))))
     });
     // The selected node sits under a glass card (MAP-055). Only its content grows under the glass
     // (`node`); its underline, links and fold ring stay put, so no line moves or breaks there.
@@ -812,26 +814,40 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         .level(n.depth as u32 + 1)
         .focus_selected(selected)
         .opacity(alpha);
-    if !selected && !editing && !no_hover {
-        e = e.radius(4.0).hover(c.hover).hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
-    }
+    let show_hover = !selected && !editing && !no_hover;
     let show_task_actions = room > 0.0 && !n.card() && !editing && !lite && !no_hover && !cx.v.s.active_locked();
     if !n.children.is_empty() {
         e = e.expanded(!folded);
         if !folded && !editing && !lite {
-            e = e.hover_group_shared(format!("map-row:{tail}"));
-        } else if show_task_actions {
+            e = e.hover_group_shared(format!("map-row:{tail}")).hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
+        } else if show_hover || show_task_actions {
             e = e.hover_group().hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
         }
-    } else if show_task_actions {
+    } else if show_hover || show_task_actions {
         e = e.hover_group().hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
     }
     e = e
         .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
         .on_double_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx))
-        .child(body);
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx));
+    if show_hover {
+        // Match the selection outline's exact padding (`GLASS_PAD`) and radius (`GLASS_R`) so
+        // hovering previews the exact card footprint that selecting outlines.
+        let [px, py] = crate::map_layout::GLASS_PAD;
+        let [hw, hh] = [p.w + 2.0 * px, p.h + line_h + 2.0 * py];
+        let hrad = super::components::GLASS_R.min(hh / 2.0);
+        e = e.child(
+            el().key(format!("map-hover:{tail}"))
+                .pin(Some(-px), Some(-py), None, None)
+                .size(hw, hh)
+                .radius(hrad)
+                .fill(c.hover)
+                .group_opacity(0.0, 1.0)
+                .inert(),
+        );
+    }
+    e = e.child(body);
     if show_task_actions {
         let k = chip_compact
             .unwrap_or(1.0)
@@ -1004,9 +1020,13 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
     }
     if !editing {
         let fk = key("map-fold");
-        let mut hit_el = super::components::Highlight::chrome(pal, super::tokens::Zone::Page)
-            .key(fk.clone())
-            .apply(
+        let mut fold_hl = super::components::Highlight::chrome(pal, super::tokens::Zone::Page).key(fk.clone());
+        if !folded {
+            // The expanded fold dot paints its own circular branch-colored halo on hover, so keep
+            // pointer hover off the square 24×24 hit target to avoid colliding with the node's hover pill.
+            fold_hl = fold_hl.hover_fill(rune::Color::TRANSPARENT);
+        }
+        let mut hit_el = fold_hl.apply(
                 super::focus::stop(
                     el().key(fk)
                         .pin(Some(x0 + W), Some(y0 + W), None, None)

@@ -413,6 +413,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .tab_index(-1)
         .no_focus_ring();
 
+    let mut owned_blocks: Option<Vec<crate::blocks::Block>> = None;
     let extra_blocks: &[crate::blocks::Block] = if !card.editing {
         if is_col || (is_map && is_heading_branch) {
             if let Some(i) = node_idx {
@@ -429,12 +430,14 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             }
         } else if is_block_node {
             if let Some(i) = node_idx {
-                let span = &tree.nodes[i].span;
-                let first = doc.blocks.iter().position(|b| b.lines.start >= span.start && b.lines.start < span.end);
-                let last = doc.blocks.iter().rposition(|b| b.lines.start >= span.start && b.lines.start < span.end);
-                match (first, last) {
-                    (Some(a), Some(b)) if a <= b => &doc.blocks[a..=b],
-                    _ => &[],
+                if let crate::map::Body::Card(bl) = &tree.nodes[i].body {
+                    std::slice::from_ref(bl)
+                } else {
+                    let found = crate::blocks::find_blocks_in_span(&doc.blocks, &tree.nodes[i].span);
+                    if !found.is_empty() {
+                        owned_blocks = Some(found);
+                    }
+                    owned_blocks.as_deref().unwrap_or(&[])
                 }
             } else {
                 &[]

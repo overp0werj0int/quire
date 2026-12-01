@@ -24,18 +24,24 @@ pub struct Metrics {
     pub pad_x: f32,
     pub pad_b: f32,
     pub min_h: f32,
-    /// Where node text wraps.
+    /// Where body node text wraps (leaves and cards).
     pub max_w: f32,
+    /// Where heading and root labels wrap (wider in horizontal layouts so headings stay single-line).
+    pub heading_max_w: f32,
 }
 
 impl Metrics {
     /// The spacings at body size `b`, scaled by B / 14, with the note's own options.
     pub fn new(b: f32, o: &Options) -> Metrics {
         let rows = root_dir(o.layout).vertical();
-        let max_w = match o.max_width {
-            Some(w) if w <= 0.0 => 1200.0,
-            Some(w) => w,
-            None => r(b * if rows { ROW_WRAP } else { SIDE_WRAP }),
+        let (max_w, heading_max_w) = match o.max_width {
+            Some(w) if w <= 0.0 => (1200.0, 1200.0),
+            Some(w) => (w, w),
+            None if rows => {
+                let w = r(b * ROW_WRAP).min(card_max_w(b));
+                (w, w)
+            }
+            None => (card_max_w(b), heading_max_w(b)),
         };
         let level = r(b * 80.0 / 14.0);
         Metrics {
@@ -45,8 +51,38 @@ impl Metrics {
             pad_b: r(b * 4.0 / 14.0),
             min_h: r(b * 16.0 / 14.0),
             max_w,
+            heading_max_w,
         }
     }
+
+    /// Wrap width for a node of `kind`: headings stay wider on horizontal layouts so branch titles
+    /// remain single-line instead of inflating vertical height.
+    pub fn wrap_w(&self, kind: &crate::map::NodeKind) -> f32 {
+        match kind {
+            crate::map::NodeKind::Root | crate::map::NodeKind::Heading { .. } => self.heading_max_w,
+            _ => self.max_w,
+        }
+    }
+}
+
+/// Maximum height of any mindmap node or block card: 7 lines of body text (`7 × round(B × 1.45)`,
+/// 140 pt at `B = 14`). Keeping height compact prevents vertical branch distortion on horizontal
+/// mindmap layouts.
+pub fn card_max_h(b: f32) -> f32 {
+    7.0 * crate::page::line(b, 1.45)
+}
+
+/// Maximum width of a mindmap leaf or block card: `2.5 × card_max_h(B)` (350 pt at `B = 14`),
+/// giving horizontal leaves and cards generous reading width while keeping height strictly capped
+/// at 7 lines.
+pub fn card_max_w(b: f32) -> f32 {
+    r(card_max_h(b) * 2.5)
+}
+
+/// Maximum width of a heading or root node on horizontal layouts: `3.5 × card_max_h(B)`
+/// (490 pt at `B = 14`), so typical branch headings stay on a single line within a sane bound.
+pub fn heading_max_w(b: f32) -> f32 {
+    r(card_max_h(b) * 3.5)
 }
 
 /// How far the selection glass (MAP-055) reaches past its node's box: left and right, then
@@ -66,8 +102,6 @@ const ROW_GAP_APART: f32 = 2.6;
 /// siblings is as wide as its labels together, so both are tighter.
 const ROW_LEVEL: f32 = 0.75;
 const ROW_WRAP: f32 = 15.0;
-/// How many body sizes wide a node's text runs before it wraps where branches grow sideways.
-pub(crate) const SIDE_WRAP: f32 = 22.0;
 
 pub struct Laid {
     /// Each node's box by index, None while a fold hides it.

@@ -218,8 +218,8 @@ impl Rich {
         self.text.push('\u{a0}');
         let d = self.text.len();
         self.spans.push(Span { mono: true, size: Some(side), bg: Some(bg), bg_pad: pad_y, ..Span::new(a, b) });
-        self.spans.push(Span { mono: true, size: Some(side), bg: Some(bg), bg_pad: pad_y, ..Span::new(c, d) });
         self.spans.push(Span { mono: true, size: Some(size), color, bg: Some(bg), bg_pad: pad_y, ..Span::new(b, c) });
+        self.spans.push(Span { mono: true, size: Some(side), bg: Some(bg), bg_pad: pad_y, ..Span::new(c, d) });
         self.chips.push((a, d, look.c.chip_edge));
         self.uncopied.push(a..b);
         self.uncopied.push(c..d);
@@ -1008,63 +1008,6 @@ impl Cx<'_> {
         [w, 2.0 * pad + title_h + gap + self.stack_h(blocks, inner, w - 2.0 * pad)]
     }
 
-    /// Counts actual content lines of `blocks` clipped past `cap` (ignoring blank inter-block
-    /// gaps) for map card `"+N more lines"` footers.
-    pub(super) fn hidden_lines(&self, blocks: &[Block], tone: Tone, w: f32, cap: f32) -> usize {
-        let mut y = 0.0;
-        self.hidden_lines_in(blocks, tone, w, false, &mut y, cap)
-    }
-
-    fn hidden_lines_in(&self, blocks: &[Block], tone: Tone, w: f32, tight: bool, y: &mut f32, cap: f32) -> usize {
-        let b = self.look.b;
-        let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
-        let mut prev = None;
-        let mut hidden = 0usize;
-        for bl in blocks {
-            let k = page::rk(&bl.kind);
-            *y += page::inner_gap(b, prev, k, tight);
-            match &bl.kind {
-                Kind::List(l) => {
-                    let (_, _, indent, item_gap) = list::layout_metrics(self, l, tone);
-                    let inner_w = (w - indent).max(1.0);
-                    for (idx, it) in l.items.iter().enumerate() {
-                        if idx > 0 {
-                            *y += item_gap;
-                        }
-                        hidden += self.hidden_lines_in(&it.blocks, tone, inner_w, l.tight, y, cap);
-                    }
-                }
-                Kind::Quote { blocks } => {
-                    let (_, inset, inner) = self.quote_parts(tone);
-                    hidden += self.hidden_lines_in(blocks, inner, (w - inset).max(1.0), false, y, cap);
-                }
-                _ => {
-                    let (bh, lh, lines) = match self.text_block(bl, tone) {
-                        Some((rich, style)) => {
-                            let h = rune::text::measure_with(if rich.text.is_empty() { " " } else { &rich.text }, &rich.spans, style, Some(w), anywhere).1;
-                            let lh = style.line_height.max(1.0);
-                            (h, lh, (h / lh).round().max(1.0) as usize)
-                        }
-                        None => {
-                            let lh = line(tone.size, tone.lead).max(1.0);
-                            let lines = bl.lines.len().max(1);
-                            (lines as f32 * lh, lh, lines)
-                        }
-                    };
-                    if *y >= cap - 0.5 {
-                        hidden += lines;
-                    } else if *y + bh > cap + 0.5 {
-                        let shown = ((cap - *y) / lh).floor().max(0.0) as usize;
-                        hidden += lines.saturating_sub(shown);
-                    }
-                    *y += bh;
-                }
-            }
-            prev = Some(k);
-        }
-        hidden
-    }
-
     /// Raw HTML's natural size, at most `max_w` wide: `[w, h]`.
     pub(super) fn html_size(&self, t: &str, max_w: f32) -> [f32; 2] {
         let style = self.html_style();
@@ -1072,35 +1015,6 @@ impl Cx<'_> {
         let w = (ml + rune::text::measure(t, &[], style, None).0).ceil().min(max_w);
         let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
         [w, rune::text::measure_with(if t.is_empty() { " " } else { t }, &[], style, Some(w - ml), anywhere).1]
-    }
-
-    /// Counts non-empty wrapped lines of raw HTML `t` clipped past `cap`.
-    pub(super) fn html_hidden_lines(&self, t: &str, w: f32, cap: f32) -> usize {
-        let style = self.html_style();
-        let lh = style.line_height.max(1.0);
-        let ml = 1.0 + r(self.look.b * 0.9);
-        let inner_w = (w - ml).max(1.0);
-        let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
-        let mut y = 0.0;
-        let mut hidden = 0usize;
-        for raw in t.split('\n') {
-            let bh = if raw.is_empty() {
-                lh
-            } else {
-                rune::text::measure_with(raw, &[], style, Some(inner_w), anywhere).1.max(lh)
-            };
-            if !raw.trim().is_empty() {
-                let lines = (bh / lh).round().max(1.0) as usize;
-                if y >= cap - 0.5 {
-                    hidden += lines;
-                } else if y + bh > cap + 0.5 {
-                    let shown = ((cap - y) / lh).floor().max(0.0) as usize;
-                    hidden += lines.saturating_sub(shown);
-                }
-            }
-            y += bh;
-        }
-        hidden.max(1)
     }
 
     /// Where image `img` stands: its pixels, still on its way, or why it is not there.
@@ -1462,4 +1376,54 @@ fn tag_line(cx: &Cx, runs: &[Run], tone: Tone) -> El {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Color, Cx, El, Env, Runtime, Span, TextStyle, rich};
+
+    #[test]
+    fn footnote_superscript_stays_raised_beside_code_chip() {
+        const RED: Color = Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+        const BG: Color = Color { r: 0.2, g: 0.2, b: 0.2, a: 1.0 };
+        const EDGE: Color = Color { r: 0.4, g: 0.4, b: 0.4, a: 1.0 };
+        let red_y = |el_fn: fn(&(), &mut Cx<()>) -> El| {
+            let mut rt = Runtime::new((), el_fn, (300.0, 60.0), Env { system_dark: true, scale: 1.0 });
+            rt.frame(0.0);
+            rt.instances
+                .iter()
+                .find(|q| q.fill[0] > 0.8 && q.fill[1] < 0.2 && q.fill[2] < 0.2)
+                .expect("footnote glyph quad")
+                .rect[1]
+        };
+        let baseline_y = red_y(|_, _| {
+            let s = "Press code for footnote1.";
+            let i = s.find('1').unwrap();
+            rich(s, vec![Span { size: Some(10.0), color: Some(RED), ..Span::new(i, i + 1) }])
+                .font(TextStyle::new(14.0, 400.0).lh(20.0))
+                .color(Color::WHITE)
+        });
+        let chip_sup_y = red_y(|_, _| {
+            let s = "Press \u{a0}code\u{a0} for footnote1.";
+            let (a, b, c, d, i) = (6, 8, 12, 14, s.find('1').unwrap());
+            rich(
+                s,
+                vec![
+                    Span { mono: true, size: Some(5.8), bg: Some(BG), bg_pad: 2.0, ..Span::new(a, b) },
+                    Span { mono: true, size: Some(12.0), bg: Some(BG), bg_pad: 2.0, ..Span::new(b, c) },
+                    Span { mono: true, size: Some(5.8), bg: Some(BG), bg_pad: 2.0, ..Span::new(c, d) },
+                    Span { size: Some(10.0), sup: true, color: Some(RED), ..Span::new(i, i + 1) },
+                ],
+            )
+            .font(TextStyle::new(14.0, 400.0).lh(20.0))
+            .color(Color::WHITE)
+            .span_rings([(a, d, EDGE, 1.0)])
+            .uncopied(a..b)
+            .uncopied(c..d)
+        });
+        assert!(
+            baseline_y - chip_sup_y >= 3.0,
+            "footnote superscript next to inline code chip must sit raised above baseline (baseline_y={baseline_y}, sup_y={chip_sup_y})"
+        );
+    }
 }

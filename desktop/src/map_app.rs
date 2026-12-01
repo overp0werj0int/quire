@@ -472,8 +472,9 @@ impl App {
             if let Some(sz) = fast_sizes[i] {
                 return sz;
             }
-            let key = (n.src, tier(&t, i), b.to_bits(), m.max_w.to_bits(), if n.pictures() { pics } else { 0 });
-            let [w, h] = *cache.entry(key).or_insert_with(|| sizer.get_or_insert_with(|| crate::ui::MapSizer::new(self)).size(&t, i, m.max_w));
+            let nw = m.wrap_w(&n.kind);
+            let key = (n.src, tier(&t, i), b.to_bits(), nw.to_bits(), if n.pictures() { pics } else { 0 });
+            let [w, h] = *cache.entry(key).or_insert_with(|| sizer.get_or_insert_with(|| crate::ui::MapSizer::new(self)).size(&t, i, nw));
             let full = [w + task_room(n, b), h];
             fast_sizes[i] = Some(full);
             full
@@ -482,15 +483,16 @@ impl App {
         // the text grows (MAP-016). A node already named keeps at least its own size.
         let field = self.map.inline.as_ref().filter(|e| e.rel == active).and_then(|e| {
             let i = self.map_editing().filter(|&i| i < t.nodes.len())?;
+            let nw = m.wrap_w(&t.nodes[i].kind);
             let room = task_room(&t.nodes[i], b);
             let (least, floor) = match e.what {
-                Editing::New(_) => (220.0f32.min(m.max_w), 0.0),
+                Editing::New(_) => (220.0f32.min(nw), 0.0),
                 Editing::Node(_) => {
                     let [w, h] = size(i);
                     (w - room, h)
                 }
             };
-            let [fw, fh] = field_size(&e.edit.text, least, style(tier(&t, i), b, prose, mono), m.max_w);
+            let [fw, fh] = field_size(&e.edit.text, least, style(tier(&t, i), b, prose, mono), nw);
             Some((i, fw + room, fh.max(floor)))
         });
         let field_key = field.map(|(i, w, h)| (i, w.to_bits(), h.to_bits()));
@@ -2304,7 +2306,7 @@ impl App {
         let (prose, mono, _, _) = self.fonts();
         let room = task_room(&t.nodes[i], b);
         let st = style(tier(&t, i), b, prose, mono);
-        let [fw, fh] = field_size(&e.edit.text, p.w - 2.0 * l.metrics.pad_x - room, st, l.metrics.max_w);
+        let [fw, fh] = field_size(&e.edit.text, p.w - 2.0 * l.metrics.pad_x - room, st, l.metrics.wrap_w(&t.nodes[i].kind));
         let w = p.w.max(fw + room + 2.0 * l.metrics.pad_x);
         let h = p.h.max(fh + l.metrics.pad_b) + p.line_room();
         let ([px, py], z) = self.map.glide.as_ref().map_or_else(|| self.map_camera(), |g| g.to);
