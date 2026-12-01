@@ -543,15 +543,20 @@ impl App {
         (links, ver)
     }
 
+    /// True when an edit sheet (or Board card/column mini window in Edit mode) is open for editing.
+    pub(crate) fn sheet_editing(&self) -> bool {
+        self.sheet().is_some_and(|sh| sh.card.is_none_or(|c| c.editing))
+    }
+
     /// The writer's editing keys act: in the edit sheet, or on an open note in source mode.
     pub(crate) fn writing(&self) -> bool {
-        self.sheet().is_some() || (self.mode == Mode::Source && self.active.as_deref().is_some_and(|a| !self.note_locked(a)))
+        self.sheet_editing() || (self.mode == Mode::Source && self.active.as_deref().is_some_and(|a| !self.note_locked(a)))
     }
 
     /// The editor the editing keys change: the edit sheet's while it is open (SHEET-035), else
     /// the open note's.
     pub(crate) fn target_edit(&mut self) -> &mut TextEdit {
-        if self.sheet().is_some() {
+        if self.sheet_editing() {
             return self.sheet_edit().expect("the sheet is open");
         }
         self.cur_edit()
@@ -560,7 +565,7 @@ impl App {
     /// The target editor's text changed: the note saves soon, and the sheet keeps its text
     /// until it saves.
     pub(crate) fn target_changed(&mut self, tx: &mut Tx) {
-        if self.sheet().is_some() {
+        if self.sheet_editing() {
             tx.focus(crate::sheet::EDITOR, false);
         } else {
             self.after_edit();

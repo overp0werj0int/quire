@@ -437,7 +437,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     } else {
         node_idx.map_or_else(|| "Card details".to_string(), |i| tree.nodes[i].label.clone())
     };
-    let frame = MiniCard::new(v.p, "sheet-pop", "sheet-chrome", aria)
+    let mut frame = MiniCard::new(v.p, "sheet-pop", "sheet-chrome", aria)
         .card_key("card-sheet")
         .width(w)
         .bar_inset(space::PX_16 - 2.0, space::PX_12)
@@ -445,7 +445,17 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .anchor(focus_anchor)
         .action(leading_btn)
         .close(close_btn)
-        .build(header, body, footer);
+        .build(header, body, footer)
+        .on_drop_files(|s: &mut App, files, tx| {
+            s.drop_over = false;
+            s.insert_images(files, tx);
+        })
+        .accepts_extensions(&crate::md::IMAGE_EXT);
+    if !card.editing {
+        frame = frame.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {
+            s.paste_content(content, tx);
+        });
+    }
 
     let drag = row()
         .key("sheet-drag")
@@ -544,7 +554,12 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
         .pin_actions(armed || sh.problem.is_some())
         .action(leading_btn)
         .close(close_btn)
-        .build(header, body, footer);
+        .build(header, body, footer)
+        .on_drop_files(|s: &mut App, files, tx| {
+            s.drop_over = false;
+            s.insert_images(files, tx);
+        })
+        .accepts_extensions(&crate::md::IMAGE_EXT);
 
     // SHEET-015: the scrim takes every click and wheel, and only moving the window stays live.
     let drag = row()
@@ -583,6 +598,10 @@ fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             sh.edit.set_selection(pos, pos);
         }
         s.scroll_sheet(ev.key.clone(), false, tx);
+        return true;
+    }
+    if s.keymap.lookup(Ctx::Global, ev).iter().any(|a| a.id == "app.insert-image") {
+        s.pick_image(tx);
         return true;
     }
     match s.keymap.lookup(Ctx::Sheet, ev).iter().find_map(|a| crate::keys::handler(a.id)) {

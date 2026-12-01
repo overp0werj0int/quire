@@ -30,6 +30,8 @@ pub fn toolbar_surface(e: El, p: &Pal, k: f32) -> El {
 }
 
 /// Shared floating mini-toolbar container (preview blocks, map cards, edit sheet, HUD), scaled by `k`.
+/// Uses `role("toolbar").focus_group()` so any tabbable mini-bar acts as one composite Tab stop
+/// with Left/Right arrow navigation between its buttons, matching the top bar (`right-zone`).
 pub fn mini_bar_at(p: &Pal, key: &str, k: f32) -> El {
     toolbar_surface(
         row()
@@ -38,7 +40,9 @@ pub fn mini_bar_at(p: &Pal, key: &str, k: f32) -> El {
             .px(MINI_BAR_PX * k)
             .gap(MINI_BAR_GAP * k)
             .center_y()
-            .radius(MINI_BAR_RADIUS * k),
+            .radius(MINI_BAR_RADIUS * k)
+            .role("toolbar")
+            .focus_group(),
         p,
         k,
     )

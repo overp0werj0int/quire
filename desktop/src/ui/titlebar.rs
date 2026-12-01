@@ -357,6 +357,7 @@ fn focus_bar(v: V) -> El {
         .gap(8.0)
         .center_y()
         .group_opacity(0.0, 1.0)
+        .group_focus_within("titlebar")
         .child(dots(p))
         .child(el().grow(1.0))
         .child(
@@ -364,7 +365,16 @@ fn focus_bar(v: V) -> El {
             actions(
                 v,
                 super::components::toolbar_surface(
-                    row().key("zen-actions").h(super::tokens::size::CONTROL_DIALOG).px(4.0).gap(4.0).center_y().radius(super::tokens::radius::FIELD),
+                    row()
+                        .key("zen-actions")
+                        .h(super::tokens::size::CONTROL_DIALOG)
+                        .px(4.0)
+                        .gap(4.0)
+                        .center_y()
+                        .radius(super::tokens::radius::FIELD)
+                        .role("toolbar")
+                        .label("View controls")
+                        .focus_group(),
                     p,
                     1.0,
                 )

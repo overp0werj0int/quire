@@ -298,10 +298,11 @@ by `chrome_highlights_use_unified_highlight_codepath` and
   and focus goes back where it was. The palette, Settings, lock, trash, help, edit sheet and
   lightbox are heavy: they sit on the scrim and keep Tab inside.
 - Focus & composite Tab-through. Every dialog names its initial focus target. Large composite
-  regions are single Tab stops with arrow navigation inside: Sidebar header (`toggle-left` →
+  regions and tabbable mini-bars (`mini_bar`, `zen-actions`, `map-zoom-hud`, `MiniCard` top-right
+  action bars) are single Tab stops with arrow navigation inside: Sidebar header (`toggle-left` →
   `vault-switcher` → `new-note`), Open tabs list, Vault tree, Search input (arrows navigate
   results), Sidebar footer toolbar, Topbar breadcrumb (`crumb`), Topbar right-side controls
-  (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll), Kanban header
+  (`right-zone` / `zen-actions`), Preview sections (`preview-sec:*`, arrows scroll), Kanban header
   (`board-title-fold`), Kanban unfolded columns (`board-columns`), Kanban folded dock
   (`board-folded`), and Outline `Contents` / `Linked from` lists. Map and Source preserve their
   special `Tab`/`Enter` behaviors; `F6` moves between panes.

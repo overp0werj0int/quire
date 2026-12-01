@@ -1394,13 +1394,14 @@ impl App {
     }
 
     /// Clicks a card (opens card mini window in Preview mode) or a column header (selects, or
-    /// edits on double-click). Rune drops the synthetic press after a moved drag.
+    /// opens the whole column preview mini window on double-click, matching folded columns). Rune
+    /// drops the synthetic press after a moved drag.
     pub fn board_click(&mut self, id: NodeId, is_head: bool, double: bool, tx: &mut Tx) {
         self.board_select(id);
         self.keys_to_note(tx);
         if is_head {
             if double {
-                self.board_edit_selected(tx);
+                self.board_open_column(id, false, tx);
             }
         } else if !double {
             self.board_open_card(id, false, tx);
@@ -1572,6 +1573,85 @@ impl App {
                 sh.base = new_text;
             }
         }
+    }
+
+    /// Inserts image Markdown lines into the open card/column preview mini-window or the selected
+    /// Board card/column, keeping task card images indented inside the card's body.
+    pub(crate) fn board_insert_images(&mut self, lines: &[String], tx: &mut Tx) -> bool {
+        if !self.board_editable() || lines.is_empty() {
+            return false;
+        }
+        let preview_node = self
+            .sheet()
+            .and_then(|sh| sh.card)
+            .filter(|c| !c.editing)
+            .map(|c| c.node);
+        let old_tree = self.map_tree();
+        let old_text = self.active_text().to_string();
+        let target_id = preview_node.or_else(|| self.board_selected());
+        let i = target_id.and_then(|id| old_tree.find(id)).unwrap_or(map::ROOT);
+        let target_node_id = old_tree.nodes[i].id;
+
+        let splice = if board::is_task(&old_tree, i) {
+            let n = &old_tree.nodes[i];
+            let src_lines: Vec<&str> = old_text.split('\n').collect();
+            let first = src_lines.get(n.own.start).copied().unwrap_or("");
+            let item_indent = &first[..first.len() - first.trim_start_matches([' ', '\t']).len()];
+            let body_indent = format!("{item_indent}  ");
+            let mut with: Vec<String> = n
+                .span
+                .clone()
+                .map(|l| src_lines.get(l).copied().unwrap_or("").to_string())
+                .collect();
+            if with.last().is_some_and(|l| !l.trim().is_empty()) {
+                with.push(String::new());
+            }
+            for l in lines {
+                with.push(format!("{body_indent}{l}"));
+            }
+            map::Splice {
+                focus: Some(n.own.start),
+                lines: n.span.clone(),
+                with,
+                moved: None,
+            }
+        } else {
+            match map::add_block(&old_text, &old_tree, map::Add::Child(i), &lines.join("\n")) {
+                Ok(s) => s,
+                Err(why) => {
+                    if let Some(why) = why {
+                        self.toast(why, tx);
+                    }
+                    return false;
+                }
+            }
+        };
+
+        self.board_apply(&old_tree, &splice, tx);
+        self.flush_notes();
+        let new_tree = self.map_tree();
+        let new_text = self.active_text().to_string();
+        let next_id = map::follow(&old_tree, &new_tree, &splice, target_node_id).unwrap_or(target_node_id);
+        if let Some(ni) = new_tree.find(next_id) {
+            self.board_select(new_tree.nodes[ni].id);
+            if preview_node.is_some() {
+                let next_lines = new_tree.nodes[ni].span.clone();
+                let next_orig = new_text[crate::sheet::line_bytes(&new_text, &next_lines)].to_string();
+                let doc = self.doc();
+                if let Some(sh) = self.sheet_mut()
+                    && let Some(card) = sh.card.as_mut()
+                    && !card.editing
+                {
+                    card.node = new_tree.nodes[ni].id;
+                    sh.pick.lines = next_lines;
+                    sh.doc = doc;
+                    sh.base = new_text;
+                    sh.orig = next_orig.clone();
+                    sh.edit = rune::TextEdit::new(next_orig);
+                }
+            }
+        }
+        true
     }
 
     /// Applies a `map::Splice` from Board mode through `App::map_apply_splice` and reconciles

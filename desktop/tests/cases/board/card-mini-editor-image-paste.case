@@ -1,0 +1,27 @@
+Pasting an image inside a Kanban card mini edit window inserts the image link indented inside the card body instead of at the top of the file, and saves cleanly without corrupting YAML front matter.
+state: {"mode": "board", "right_open": false}
+events: tap:board-card:9399331354417882438@0.2 tap:card-sheet-edit@0.6 pastepng:tests/cases/map/fixtures/small.png@1.0 key:s+cmd@1.8
+expect: file:attachments/*: attachments/Pasted image {any}.png (128 bytes)
+expect: rect:card-sheet-preview: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Write board spec
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Write board spec
+
+  ![Pasted image {any}](attachments/Pasted%20image%20{any}.png)

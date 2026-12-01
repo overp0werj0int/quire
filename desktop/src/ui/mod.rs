@@ -204,6 +204,13 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 s.map_paste(content.text(), tx);
             }
         });
+    } else if s.layer().is_none()
+        && (s.board_editable() || (s.mode == crate::app::Mode::Preview && s.active.is_some() && !s.active_locked()))
+    {
+        // On the Kanban board or unlocked Preview page, pasting an image attaches it directly.
+        root = root.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {
+            s.paste_content(content, tx);
+        });
     }
     root = match s.screen {
         Screen::Welcome => root.child(welcome::welcome(v)),

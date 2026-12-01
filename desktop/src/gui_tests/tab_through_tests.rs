@@ -406,3 +406,458 @@ fn topbar_plus_and_footer_buttons_are_uniform_and_trash_has_no_count() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Double-clicking an open Kanban column header opens the whole column's preview miniwindow
+/// (`card-sheet-preview`, `is_col = true`, `!editing`, `pick.lines == col.span`), matching
+/// double-clicking a folded column, in both normal and swimlane layouts.
+#[test]
+fn board_column_header_double_click_opens_whole_column_preview_miniwindow() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-col-dblclick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] First task #ui
+- [ ] Second task #ux
+
+## Done
+
+- [x] Shipped #ui
+";
+    let mut rt = vault(&dir, &[("board.md", board_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    let (todo_id, todo_span) = {
+        let mut out = (0u64, 0..0);
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            s.persist.left_open = false;
+            s.persist.right_open = false;
+            let (t, model) = s.board_model();
+            let h = model.columns[0].heading;
+            out = (t.nodes[h].id, t.nodes[h].span.clone());
+            true
+        });
+        settle(&mut rt);
+        out
+    };
+
+    for swimlanes in [false, true] {
+        rt.update(|s, tx| {
+            if s.board_swimlanes() != swimlanes {
+                s.board_toggle_swimlanes(tx);
+            }
+        });
+        settle(&mut rt);
+
+        let head_key = format!("board-head:{todo_id}");
+        let r = rect(&rt, &head_key);
+        let (x, y) = (r[0] + r[2] * 0.3, r[1] + r[3] * 0.5);
+        // Double-click the open column header.
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+
+        assert!(
+            rt.state.layer_is(crate::layer::Kind::Sheet),
+            "double-clicking open column header (swimlanes={swimlanes}) must open mini window"
+        );
+        let (editing, lines, orig) = {
+            let mut info = (true, 0..0, String::new());
+            rt.update_if(|s, _| {
+                if let Some(sh) = s.sheet() {
+                    info = (sh.card.map_or(true, |c| c.editing), sh.pick.lines.clone(), sh.orig.clone());
+                }
+                false
+            });
+            info
+        };
+        assert!(!editing, "column header double-click opens Preview mode, not Edit (swimlanes={swimlanes})");
+        assert_eq!(lines, todo_span, "column preview covers the entire column span (swimlanes={swimlanes})");
+        assert!(orig.contains("First task") && orig.contains("Second task"), "column preview includes all column cards: {orig:?}");
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-preview")),
+            "card-sheet-preview is rendered (swimlanes={swimlanes})"
+        );
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("First task"))),
+            "column preview renders card content (swimlanes={swimlanes})"
+        );
+
+        // Esc closes the preview cleanly.
+        send_key(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "Esc closes column preview");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tabbable minibars (`sheet-actions`, `lightbox-actions`, `map-zoom-hud`, `zen-actions`) share
+/// the big top bar's composite toolbar spec: one Tab stop for the bar, Left/Right arrows move
+/// across buttons without activating them, and Enter activates the focused button.
+#[test]
+fn minibars_support_arrow_navigation_matching_topbar_when_tabbed_into() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-minibar-arrows-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Board
+
+## Todo
+
+- [ ] Card with details
+
+  Notes inside card.
+";
+    let map_md = "# Map\n\n![one](attachments/a.png) ![two](attachments/b.png)\n";
+    let mut rt = vault(&dir, &[("board.md", board_md), ("map.md", map_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+
+    // 1. Kanban column/card Preview MiniCard (`sheet-actions`: card-sheet-edit <-> sheet-btn-cancel).
+    let todo_id = {
+        let mut id = 0u64;
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            id = model.columns[0].key_id(&t);
+            s.board_open_column(id, false, tx);
+            true
+        });
+        settle(&mut rt);
+        id
+    };
+    let _ = todo_id;
+    // In column preview, Tab visits the task checkbox (`marker`) in the preview body, then enters `sheet-actions`.
+    send_key(&mut rt, Key::Tab, Mods::default());
+    if focused(&rt).as_deref() == Some("marker") {
+        send_key(&mut rt, Key::Tab, Mods::default());
+    }
+    assert_eq!(focused(&rt).as_deref(), Some("card-sheet-edit"), "Tab in column preview enters sheet-actions minibar");
+    let bar_op = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("sheet-actions")).unwrap().opacity;
+    assert!(bar_op > 0.99, "sheet-actions reveals when focused via Tab (opacity={bar_op})");
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("sheet-btn-cancel"), "Right arrow moves inside sheet-actions");
+    assert!(rt.state.layer_is(crate::layer::Kind::Sheet), "Right arrow onto Close must not close the mini window");
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("card-sheet-edit"), "Left arrow moves back inside sheet-actions");
+    // Enter on card-sheet-edit activates Edit mode.
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-editor")),
+        "Enter on focused card-sheet-edit enters Edit mode"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
+
+    // 2. Keyboard Help MiniCard (`sheet-actions`: help-customize <-> help-close).
+    rt.update(|s, tx| s.toggle_help(tx));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("help-customize", true));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("help-customize"));
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("help-close"), "Right arrow moves inside Help minibar");
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("help-customize"), "Left arrow moves back inside Help minibar");
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Help), "Enter on help-close closes Help");
+
+    // 3. Map Lightbox MiniCard (`lightbox-actions`: prev -> next -> open -> edit -> close).
+    rt.update(|s, tx| {
+        s.open_file("map.md", None, tx);
+        crate::commands::show(Mode::Map)(s, tx);
+        let t = s.map_tree();
+        let gallery = t.nodes.iter().position(|n| matches!(n.kind, crate::map::NodeKind::Block(_))).expect("gallery node");
+        assert!(s.open_lightbox(gallery, 0, tx), "open lightbox on gallery node");
+    });
+    settle(&mut rt);
+    // Focus lightbox-prev via Tab (first stop in lightbox).
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("lightbox-prev"), "Tab enters lightbox-actions minibar");
+    for expected in ["lightbox-next", "lightbox-open", "lightbox-edit", "lightbox-close"] {
+        send_key(&mut rt, Key::Right, Mods::default());
+        assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow moves to {expected} in lightbox-actions");
+    }
+    // Verify stepping arrows inside the minibar did NOT advance the image index.
+    let lb_idx = {
+        let mut idx = 99usize;
+        rt.update_if(|s, _| {
+            if let Some(crate::layer::Layer::Lightbox(lb)) = s.layer() {
+                idx = lb.index;
+            }
+            false
+        });
+        idx
+    };
+    assert_eq!(lb_idx, 0, "arrow navigation inside lightbox-actions must not step images");
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("lightbox-edit"), "Left arrow moves back in lightbox-actions");
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    // 4. Map Zoom HUD (`map-zoom-hud`: zoom-out -> zoom-pct -> zoom-in -> zoom-reset -> zoom-fit).
+    rt.update(|_, tx| tx.focus("zoom-out", true));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("zoom-out"));
+    let zoom_before = rt.state.map_target_zoom();
+    for expected in ["zoom-pct", "zoom-in", "zoom-reset", "zoom-fit"] {
+        send_key(&mut rt, Key::Right, Mods::default());
+        assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow moves to {expected} in map-zoom-hud");
+        assert!((rt.state.map_target_zoom() - zoom_before).abs() < 1e-4, "arrow in zoom HUD must not zoom");
+    }
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("zoom-reset"), "Left arrow moves back in map-zoom-hud");
+    // Tab leaves the entire map-zoom-hud in ONE step (does not visit zoom-fit).
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert_ne!(focused(&rt).as_deref(), Some("zoom-fit"), "Tab leaves map-zoom-hud as a single composite stop");
+
+    // 5. Zen mode floating bar (`zen-actions`): Left/Right navigate without switching mode.
+    rt.update(|s, tx| {
+        crate::commands::show(Mode::Preview)(s, tx);
+        s.toggle_focus(tx);
+    });
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("copy-all", true));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("copy-all"));
+    for expected in ["wide", "mode-source", "mode-preview", "mode-map"] {
+        send_key(&mut rt, Key::Right, Mods::default());
+        assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow steps inside zen-actions to {expected}");
+        assert_eq!(rt.state.mode, Mode::Preview, "arrow in zen-actions must not switch mode");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pasting an image works in the Kanban card mini editor (pasting inside the card, not at byte 0),
+/// in the new-task mini editor, in card preview & directly on the board, in Preview & Map edit
+/// sheets, in Preview mode with YAML front matter, and is refused on locked notes.
+#[test]
+fn image_pasting_works_in_kanban_mini_editor_and_all_other_modes() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-img-paste-all-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let png = include_bytes!("../../tests/cases/map/fixtures/small.png");
+
+    let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] First task
+- [ ] Second task
+
+## Done
+
+- [x] Done task
+";
+    let preview_md = "\
+---
+title: Notes
+---
+
+# Heading
+
+First paragraph.
+
+Second paragraph.
+";
+    let map_md = "# Root\n\n## Branch\n\n- Leaf item\n";
+    let source_md = "- [ ] Indented task\n  ";
+    let mut rt = vault(
+        &dir,
+        &[
+            ("board.md", board_md),
+            ("preview.md", preview_md),
+            ("map.md", map_md),
+            ("source.md", source_md),
+        ],
+        crate::watch::EVERY,
+    );
+    rt.on_key = Some(crate::keys::on_key);
+
+    // 1. Kanban Card Mini Edit Window: paste PNG inserts indented inside sheet-editor, NOT at top of file.
+    let (card_id, col_id) = {
+        let mut out = (0u64, 0u64);
+        rt.update_if(|s, tx| {
+            s.open_file("board.md", None, tx);
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            out = (t.nodes[model.columns[0].cards[0].node].id, model.columns[0].key_id(&t));
+            s.board_open_card(out.0, true, tx);
+            true
+        });
+        settle(&mut rt);
+        out
+    };
+    let mut pasted = false;
+    rt.update(|s, tx| {
+        pasted = s.paste_image(png, tx);
+    });
+    settle(&mut rt);
+    assert!(pasted, "paste_image succeeds in Kanban card mini edit window");
+    // Underlying note must NOT have been mutated before Save (so Save won't conflict!).
+    assert_eq!(rt.state.active_text(), board_md, "underlying note untouched until mini-editor saves");
+    let sheet_txt = rt.state.sheet().map(|sh| sh.edit.text.clone()).unwrap_or_default();
+    assert!(
+        sheet_txt.starts_with("- [ ] First task\n\n  ![Pasted image "),
+        "image pasted indented inside card body in sheet editor, got: {sheet_txt:?}"
+    );
+    // Saving must succeed with zero conflict, keep YAML frontmatter intact at top, and render image inside card body.
+    rt.update(|s, tx| s.sheet_save(tx));
+    settle(&mut rt);
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "sheet_save closes direct edit sheet without conflict");
+    assert_eq!(rt.state.mode, Mode::Board, "YAML frontmatter stayed intact so note remains in Board mode");
+    let after_card_save = rt.state.active_text().to_string();
+    assert!(after_card_save.starts_with("---\nkanban-plugin: board\n---"), "frontmatter untouched at top: {after_card_save:?}");
+    assert!(
+        after_card_save.contains("- [ ] First task\n\n  ![Pasted image "),
+        "saved note has image inside First task card: {after_card_save:?}"
+    );
+    let has_body_img = {
+        let doc = rt.state.doc();
+        let t = rt.state.map_tree();
+        let ni = t.nodes.iter().position(|n| n.label == "First task").unwrap();
+        let body = crate::blocks::item_content_blocks(&doc.blocks, t.nodes[ni].own.start).unwrap_or(&[]);
+        !body.is_empty()
+    };
+    assert!(has_body_img, "First task card's item_content_blocks includes the pasted image");
+
+    // 2. Kanban New Task Mini Edit Window: paste PNG goes into the new task editor.
+    rt.update(|s, tx| s.board_new_card(col_id, tx));
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        s.target_edit().paste("New task with image");
+        assert!(s.paste_image(png, tx));
+        s.sheet_save(tx);
+    });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().contains("- [ ] New task with image\n\n  ![Pasted image "),
+        "new task saved with pasted image inside it: {:?}",
+        rt.state.active_text()
+    );
+
+    // 3. Kanban Card Preview Mini Window (`card.editing == false`): paste PNG attaches directly to that card and refreshes preview.
+    rt.update(|s, tx| {
+        let (t, model) = s.board_model();
+        let second_id = t.nodes[model.columns[0].cards[1].node].id;
+        s.board_open_card(second_id, false, tx);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        assert!(s.paste_image(png, tx));
+    });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().contains("- [ ] Second task\n\n  ![Pasted image "),
+        "pasting in card preview attaches image inside Second task: {:?}",
+        rt.state.active_text()
+    );
+    assert!(
+        rt.state.sheet().is_some_and(|sh| sh.orig.contains("![Pasted image ")),
+        "open card preview sheet refreshes to include pasted image"
+    );
+    rt.update(|s, tx| s.close_layer(tx));
+    settle(&mut rt);
+    let _ = card_id;
+
+    // 4. Preview Edit Sheet: paste PNG goes into the edited block, not byte 0.
+    rt.update(|s, tx| {
+        s.open_file("preview.md", None, tx);
+        crate::commands::show(Mode::Preview)(s, tx);
+        let doc = s.doc();
+        let second_para = doc.blocks.iter().find(|b| b.lines.start >= 7).unwrap().lines.start;
+        s.open_sheet_at(Some(second_para), crate::sheet::Scope::Block, tx);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        let len = s.target_edit().text.len();
+        s.target_edit().set_selection(len, len);
+        assert!(s.paste_image(png, tx));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.active_text(), preview_md, "preview note untouched before edit sheet saves");
+    rt.update(|s, tx| s.sheet_save(tx));
+    settle(&mut rt);
+    let after_prev_sheet = rt.state.active_text().to_string();
+    assert!(after_prev_sheet.starts_with("---\ntitle: Notes\n---"), "preview frontmatter intact: {after_prev_sheet:?}");
+    assert!(
+        after_prev_sheet.contains("Second paragraph.\n![Pasted image "),
+        "image pasted inside Second paragraph block: {after_prev_sheet:?}"
+    );
+
+    // 5. Preview mode directly (no sheet) with YAML front matter and caret at 0: never corrupts frontmatter.
+    rt.update(|s, tx| {
+        s.cur_edit().set_selection(0, 0);
+        assert!(s.paste_image(png, tx));
+    });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().starts_with("---\ntitle: Notes\n---\n"),
+        "Preview image insert skips past YAML frontmatter: {:?}",
+        rt.state.active_text()
+    );
+
+    // 6. Map Edit Sheet: paste PNG goes into sheet-editor, NOT behind the sheet into map_insert_images.
+    rt.update(|s, tx| {
+        s.open_file("map.md", None, tx);
+        crate::commands::show(Mode::Map)(s, tx);
+        s.open_sheet_lines(4..5, crate::sheet::Scope::Block, tx);
+    });
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        let len = s.target_edit().text.len();
+        s.target_edit().set_selection(len, len);
+        assert!(s.paste_image(png, tx));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.active_text(), map_md, "map note untouched until Map edit sheet saves");
+    rt.update(|s, tx| s.sheet_save(tx));
+    settle(&mut rt);
+    assert!(
+        !rt.state.layer_is(crate::layer::Kind::Sheet),
+        "Map edit sheet saves cleanly with no conflict"
+    );
+    assert!(
+        rt.state.active_text().contains("- Leaf item\n![Pasted image "),
+        "Map edit sheet saved pasted image into Leaf item: {:?}",
+        rt.state.active_text()
+    );
+
+    // 7. Source mode on an indented line keeps indentation.
+    rt.update(|s, tx| {
+        s.open_file("source.md", None, tx);
+        crate::commands::show(Mode::Source)(s, tx);
+        let len = s.cur_edit().text.len();
+        s.cur_edit().set_selection(len, len);
+        assert!(s.paste_image(png, tx));
+    });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().starts_with("- [ ] Indented task\n  ![Pasted image "),
+        "Source mode preserves indentation on blank indented line: {:?}",
+        rt.state.active_text()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

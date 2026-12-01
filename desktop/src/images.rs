@@ -229,8 +229,8 @@ impl App {
             }
             return false;
         }
-        // Nothing is copied for a place on the map that takes no image.
-        if self.mode == crate::app::Mode::Map && self.map_image_place(tx).is_none() {
+        // Nothing is copied for a place on the map that takes no image (unless editing in a sheet).
+        if !self.sheet_editing() && self.mode == crate::app::Mode::Map && self.map_image_place(tx).is_none() {
             return false;
         }
         let mut rels = Vec::new();
@@ -261,7 +261,14 @@ impl App {
     /// Saves pasted PNG bytes into `attachments/` and links them at the caret.
     pub fn paste_image(&mut self, png: &[u8], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
-        if self.active.is_none() || (self.mode == crate::app::Mode::Map && self.map_image_place(tx).is_none()) {
+        if self.active.is_none() {
+            return false;
+        }
+        if self.active.as_deref().is_some_and(|a| self.note_locked(a)) {
+            self.notice = Some("Unlock the note first, then add the image to it.".into());
+            return false;
+        }
+        if !self.sheet_editing() && self.mode == crate::app::Mode::Map && self.map_image_place(tx).is_none() {
             return false;
         }
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
@@ -321,8 +328,8 @@ impl App {
         });
     }
 
-    /// Writes `![name](path)` lines at the caret, each on a line of its own; on the map, as a
-    /// new node (MAP-048).
+    /// Writes `![name](path)` lines at the caret of the active editor (edit sheet or Source),
+    /// into the selected card/column on the Board, or as a new node on the Map (MAP-048).
     fn link_images(&mut self, rels: &[String], tx: &mut Tx) -> bool {
         if rels.is_empty() {
             return false;
@@ -336,28 +343,129 @@ impl App {
                 format!("![{}]({})", alt.replace(['[', ']'], ""), md::link_path(&md::relative(&dir, r)))
             })
             .collect();
+        if self.sheet_editing() {
+            let card_mode = self.sheet().and_then(|sh| sh.card).is_some_and(|cv| {
+                if cv.new_in_column.is_some() {
+                    return true;
+                }
+                let t = self.map_tree();
+                t.find(cv.node).is_some_and(|i| crate::board::is_task(&t, i))
+            });
+            let e = self.target_edit();
+            let s = format_image_paste(&e.text, e.anchor, e.focus, &lines, card_mode, true);
+            e.paste(&s);
+            self.images.forget_index();
+            self.target_changed(tx);
+            return true;
+        }
         if self.mode == crate::app::Mode::Map {
             self.images.forget_index();
             return self.map_insert_images(&lines, tx);
         }
+        if self.mode == crate::app::Mode::Board {
+            self.images.forget_index();
+            return self.board_insert_images(&lines, tx);
+        }
+        let in_source = self.mode == crate::app::Mode::Source;
         let e = self.cur_edit();
-        let caret = e.focus.min(e.text.len());
-        let before = e.text[..caret].chars().last();
-        let after = e.text[caret..].chars().next();
-        let mut s = String::new();
-        if before.is_some_and(|c| c != '\n') {
-            s.push('\n');
+        if !in_source && let Some(fm) = crate::front_matter::split(&e.text) {
+            let body_start = crate::sheet::line_bytes(&e.text, &(fm.end..fm.end)).start;
+            if e.anchor.min(e.focus) < body_start {
+                e.set_selection(body_start, body_start);
+            }
         }
-        s.push_str(&lines.join("\n"));
-        if after.is_none_or(|c| c != '\n') {
-            s.push('\n');
-        }
+        let s = format_image_paste(&e.text, e.anchor, e.focus, &lines, false, false);
         e.paste(&s);
         self.after_edit();
         self.images.forget_index();
-        self.focus_editor(tx);
+        if in_source {
+            self.focus_editor(tx);
+        }
         true
     }
+}
+
+/// Formats `lines` (`![alt](path)`) for pasting at `(anchor, focus)` inside `text`, preserving
+/// indentation and keeping images inside a Kanban task card's body when `card_mode` is true.
+pub(crate) fn format_image_paste(text: &str, anchor: usize, focus: usize, lines: &[String], card_mode: bool, in_sheet: bool) -> String {
+    let lo = anchor.min(focus).min(text.len());
+    let hi = anchor.max(focus).min(text.len());
+    let before = text[..lo].chars().last();
+    let after = text[hi..].chars().next();
+    let line_start = text[..lo].rfind('\n').map_or(0, |i| i + 1);
+    let line_prefix = &text[line_start..lo];
+    let line_indent = &line_prefix[..line_prefix.len() - line_prefix.trim_start_matches([' ', '\t']).len()];
+    let on_ws_only_prefix = !line_prefix.is_empty() && line_prefix.len() == line_indent.len();
+
+    let card_body_indent = card_mode.then(|| {
+        let first_line = text.split('\n').next().unwrap_or("");
+        let item_indent = &first_line[..first_line.len() - first_line.trim_start_matches([' ', '\t']).len()];
+        format!("{item_indent}  ")
+    });
+
+    let mut s = String::new();
+    if let Some(ref min_indent) = card_body_indent {
+        if line_start == 0 && !line_prefix.trim().is_empty() {
+            s.push_str("\n\n");
+            s.push_str(min_indent);
+            s.push_str(&lines.join(&format!("\n{min_indent}")));
+            if after.is_some_and(|c| c != '\n') {
+                s.push('\n');
+            }
+            return s;
+        }
+        if line_prefix.is_empty() {
+            s.push_str(min_indent);
+            s.push_str(&lines.join(&format!("\n{min_indent}")));
+            if after.is_some_and(|c| c != '\n') {
+                s.push('\n');
+            }
+            return s;
+        }
+        if on_ws_only_prefix {
+            let eff = if line_indent.len() >= min_indent.len() { line_indent } else { min_indent.as_str() };
+            if line_indent.len() < min_indent.len() {
+                s.push_str(&min_indent[line_indent.len()..]);
+            }
+            s.push_str(&lines.join(&format!("\n{eff}")));
+            if after.is_some_and(|c| c != '\n') {
+                s.push('\n');
+            }
+            return s;
+        }
+        let eff = if line_indent.len() >= min_indent.len() { line_indent } else { min_indent.as_str() };
+        if before.is_some_and(|c| c != '\n') {
+            s.push('\n');
+        }
+        s.push_str(eff);
+        s.push_str(&lines.join(&format!("\n{eff}")));
+        if after.is_some_and(|c| c != '\n') {
+            s.push('\n');
+        }
+        return s;
+    }
+
+    if on_ws_only_prefix {
+        s.push_str(&lines.join(&format!("\n{line_indent}")));
+    } else {
+        if before.is_some_and(|c| c != '\n') {
+            s.push('\n');
+        }
+        if !line_indent.is_empty() {
+            s.push_str(line_indent);
+            s.push_str(&lines.join(&format!("\n{line_indent}")));
+        } else {
+            s.push_str(&lines.join("\n"));
+        }
+    }
+    if in_sheet {
+        if after.is_some_and(|c| c != '\n') {
+            s.push('\n');
+        }
+    } else if after.is_none_or(|c| c != '\n') {
+        s.push('\n');
+    }
+    s
 }
 
 /// True when `s` is a single-token `http://` or `https://` URL.
@@ -388,7 +496,7 @@ pub fn smart_url_paste(text: &str, a: usize, b: usize, pasted: &str) -> Option<(
 
 #[cfg(test)]
 mod tests {
-    use super::smart_url_paste;
+    use super::{format_image_paste, smart_url_paste};
 
     #[test]
     fn smart_url_paste_wraps_single_line_selection() {
@@ -402,5 +510,37 @@ mod tests {
         assert!(smart_url_paste(text, lo, hi, "plain text").is_none(), "non-URL paste does not wrap");
         assert!(smart_url_paste("line1\nline2", 0, 11, "https://quire.app").is_none(), "multi-line selection does not wrap");
         assert!(smart_url_paste("https://a.com", 0, 13, "https://b.com").is_none(), "URL selection replaces normally");
+    }
+
+    #[test]
+    fn format_image_paste_preserves_indent_and_card_body() {
+        let img = vec!["![shot](attachments/shot.png)".to_string()];
+
+        // Source mode plain prose at end of line.
+        assert_eq!(format_image_paste("Hello", 5, 5, &img, false, false), "\n![shot](attachments/shot.png)\n");
+
+        // Source mode on an already-indented blank line keeps the indent without stripping it.
+        assert_eq!(format_image_paste("- [ ] Task\n  ", 13, 13, &img, false, false), "![shot](attachments/shot.png)\n");
+
+        // Kanban card mini-editor on the title line puts image as an indented body block.
+        let card = "- [ ] Fix paste";
+        assert_eq!(
+            format_image_paste(card, card.len(), card.len(), &img, true, true),
+            "\n\n  ![shot](attachments/shot.png)"
+        );
+
+        // Kanban card mini-editor after Enter+Enter (col 0 blank line) still indents into the card.
+        let card_blank = "- [ ] Fix paste\n\n";
+        assert_eq!(
+            format_image_paste(card_blank, card_blank.len(), card_blank.len(), &img, true, true),
+            "  ![shot](attachments/shot.png)"
+        );
+
+        // Kanban card mini-editor at end of an indented body line keeps body indent.
+        let card_body = "- [ ] Fix paste\n\n  Details";
+        assert_eq!(
+            format_image_paste(card_body, card_body.len(), card_body.len(), &img, true, true),
+            "\n  ![shot](attachments/shot.png)"
+        );
     }
 }
