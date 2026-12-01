@@ -96,9 +96,13 @@ fn tab_through_preview_full_cycle_and_arrows() {
     let tree_moved = focused(&rt).unwrap_or_default();
     assert_ne!(tree_moved, tree_first, "Down arrow moves inside Vault tree group");
 
-    // 4. Search bar.
+    // 4. Search bar: Down/Up in empty search stays in search (never jumps to tabs when no results panel shows).
     send_key(&mut rt, Key::Tab, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("search"), "Tab 5: search field");
+    send_key(&mut rt, Key::Down, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("search"), "Down in empty search must stay in search");
+    send_key(&mut rt, Key::Up, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("search"), "Up in empty search must stay in search");
 
     // 5. Sidebar footer (1 Tab stop; Right arrow moves across Tags -> Trash -> Settings).
     send_key(&mut rt, Key::Tab, Mods::default());
@@ -116,12 +120,36 @@ fn tab_through_preview_full_cycle_and_arrows() {
     send_key(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("crumb-file"), "Right arrow moves to crumb rename");
 
-    // 7. Top bar right-zone (1 big composite Tab stop; Right arrow moves across toolbar buttons).
+    // Opening inline rename on `crumb-file` and pressing Tab commits rename and moves directly
+    // to topbar (`right-zone`), never leaving rename open or skipping to Preview.
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("rename"), "Enter on crumb-file starts inline rename");
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert!(rt.state.renaming.is_none(), "Tab from rename closes rename cleanly");
+    assert_eq!(focused(&rt).as_deref(), Some("copy-all"), "Tab from rename lands on topbar right-zone, not Preview");
+
+    // Shift+Tab back to crumb, Right to crumb-file, Tab straight to topbar.
+    send_key(&mut rt, Key::Tab, Mods { shift: true, ..Mods::default() });
+    assert_eq!(focused(&rt).as_deref(), Some("copy-path"));
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Right, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("crumb-file"));
+
+    // 7. Top bar right-zone (1 big composite Tab stop; Right/Left arrows move across ALL buttons
+    // including mode switches without activating any mode — Enter is for activation).
     send_key(&mut rt, Key::Tab, Mods::default());
     let bar_first = focused(&rt).unwrap_or_default();
     assert_eq!(bar_first, "copy-all", "Tab 8: topbar actions starts at first visible button");
-    send_key(&mut rt, Key::Right, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("wide"), "Right arrow steps inside topbar");
+    for expected in ["wide", "mode-source", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"] {
+        send_key(&mut rt, Key::Right, Mods::default());
+        assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow steps to {expected}");
+        assert_eq!(rt.state.mode, Mode::Preview, "Arrow onto {expected} must never switch mode");
+    }
+    for expected in ["focus", "help", "find", "mode-map", "mode-preview", "mode-source"] {
+        send_key(&mut rt, Key::Left, Mods::default());
+        assert_eq!(focused(&rt).as_deref(), Some(expected), "Left arrow steps back to {expected}");
+        assert_eq!(rt.state.mode, Mode::Preview, "Left arrow onto {expected} must never switch mode");
+    }
 
     // 8. Preview: Tab steps between heading sections, Down arrow scrolls the page.
     send_key(&mut rt, Key::Tab, Mods::default());
@@ -164,6 +192,12 @@ fn tab_through_preview_full_cycle_and_arrows() {
     // 10. Cycle wraps cleanly back to `toggle-left`.
     send_key(&mut rt, Key::Tab, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("toggle-left"), "Tab wraps cleanly back to sidebar toggle");
+
+    // 11. Pressing Enter on `mode-source` in topbar DOES activate Source mode (whereas arrows did not).
+    rt.update(|_, tx| tx.focus("mode-source", true));
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.mode, Mode::Source, "Enter on mode-source switches to Source mode");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

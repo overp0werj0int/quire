@@ -246,7 +246,10 @@ fn actions(v: V, mut r: El) -> El {
     }
 
     // 2. Mode switches (middle section: Source, Preview, Map, and Board on kanban notes).
-    let mut modes = row().key("modes").gap(4.0).center_y().role("radiogroup").label("Mode");
+    // Uses `role("group")` + `ToggleKind::Switch` (not `radiogroup` / `radio`) so Left/Right
+    // arrow navigation inside `right-zone` moves the highlight without auto-switching modes;
+    // Enter, Space, or click activates the focused mode.
+    let mut modes = row().key("modes").gap(4.0).center_y().role("group").label("Mode");
     let is_kanban = s.active_is_kanban();
     for (m, key, glyph, name) in [
         (Mode::Source, "mode-source", &CODE, "Source"),
@@ -262,7 +265,7 @@ fn actions(v: V, mut r: El) -> El {
         modes = modes.child(
             IconButton::new(p, key, glyph, help)
                 .size(IconButtonSize::Bar)
-                .toggle(ToggleKind::Radio(on))
+                .toggle(ToggleKind::Switch(on))
                 .focus_stop()
                 .keeps_text_selection()
                 .on_press(act(crate::commands::show(m))),

@@ -57,8 +57,6 @@ pub enum ToggleKind {
     Button,
     /// Chrome/panel toggle (`role="switch"`): hover fill + hairline + ink when active.
     Switch(bool),
-    /// Mode choice (`role="radio"`): hover fill + hairline + ink when selected.
-    Radio(bool),
     /// Panel push button with open-layer highlight (`role="button"`): panel `selected` fill when active.
     PanelActive(bool),
     /// Formatting toolbar toggle (`role="switch"`): active wash + accent hairline + accent icon.
@@ -235,16 +233,6 @@ impl<'a> IconButton<'a> {
                 e = e.role("switch").checked(on);
                 if on {
                     e = e.fill(hover_bg).border(1.0, edge);
-                    (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink, sel_bg)
-                } else {
-                    e = e.hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
-                }
-            }
-            ToggleKind::Radio(on) => {
-                e = e.role("radio").checked(on);
-                if on {
-                    e = e.fill(hover_bg).border(1.0, p.line);
                     (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink, sel_bg)
                 } else {
                     e = e.hover_group();

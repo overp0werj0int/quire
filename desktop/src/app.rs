@@ -2662,18 +2662,23 @@ impl App {
     }
 
     pub fn commit_rename(&mut self, tx: &mut Tx) {
+        self.commit_rename_inline();
+        self.focus_editor(tx);
+    }
+
+    /// Commits an in-progress titlebar note rename without moving focus back to the editor,
+    /// so Tab / Shift+Tab from the rename field can move cleanly to the topbar or sidebar.
+    pub fn commit_rename_inline(&mut self) {
         let Some(e) = self.renaming.take() else { return };
         let Some(old) = self.active.clone() else { return };
         let val = md::clean_name(&e.text);
         let np = md::join(md::dir(&old), &format!("{val}.md"));
         let exists = self.files().contains_key(&np);
         if val.is_empty() || np == old {
-            self.focus_editor(tx);
             return;
         }
         if exists {
             self.notice = Some(format!("A note named “{val}” already exists."));
-            self.focus_editor(tx);
             return;
         }
         // Pending writes go first, so the file to rename exists on disk.
@@ -2717,9 +2722,31 @@ impl App {
         }
         self.active = Some(np);
         self.rebuild_names();
-        self.focus_editor(tx);
         self.persist_later();
         self.sync_after_save();
+    }
+
+    /// First focusable button in the titlebar's `right-zone` for the current mode/note.
+    pub fn topbar_first_stop(&self) -> &'static str {
+        match self.mode {
+            Mode::Preview => {
+                if self.active_locked() { "wide" } else { "copy-all" }
+            }
+            Mode::Source => "paragraph-focus",
+            Mode::Map => {
+                if self.active_locked() { "mode-source" } else { "map-layout" }
+            }
+            Mode::Board => {
+                if !self.active_locked() {
+                    let (t, model) = self.board_model();
+                    let (_, total) = model.stats(&t);
+                    if total > 0 {
+                        return "board-filter-done";
+                    }
+                }
+                "mode-source"
+            }
+        }
     }
 
     // ---------- Modes and panels ----------

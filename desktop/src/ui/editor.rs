@@ -968,6 +968,20 @@ pub(super) fn crumb(v: V) -> El {
                                         }
                                         return true;
                                     }
+                                    if ev.key == Key::Tab && !crate::focus::chord(ev) {
+                                        s.commit_rename_inline();
+                                        let next = if ev.mods.shift {
+                                            if s.docked().0 {
+                                                if s.note_mode() { "foot-settings" } else { "foot-tags" }
+                                            } else {
+                                                "toggle-left"
+                                            }
+                                        } else {
+                                            s.topbar_first_stop()
+                                        };
+                                        tx.focus(next, true);
+                                        return true;
+                                    }
                                     false
                                 })
                                 .on_window_focus(|_s: &mut App, _f, _tx| {}),
