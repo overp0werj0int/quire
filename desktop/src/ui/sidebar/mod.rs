@@ -23,9 +23,9 @@ use crate::app::App;
 use crate::roles::Roles;
 
 /// The sidebar's width, docked or in its drawer.
-pub(super) const W: f32 = 248.0;
+pub(super) const W: f32 = crate::page::SIDEBAR_W;
 /// What the docked sidebar takes from the page: its width and the line on its right edge.
-pub(super) const DOCKED_W: f32 = W + 1.0;
+pub(super) const DOCKED_W: f32 = crate::page::SIDEBAR_DOCKED_W;
 
 /// A row's room after its 24 pt button so the 14 pt icon inside ends 8 pt from the row's end.
 const BUTTON_END: f32 = 3.0;

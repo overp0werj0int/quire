@@ -597,7 +597,7 @@ pub(super) fn doc_width(v: V) -> f32 {
 /// full usable width so no line of the page slices beside it, and stacked Source chrome tightens
 /// vertically (`NARROWFIND`, `FINDPOLISH`).
 pub(super) const NARROW_FIND_MAX: f32 = crate::app::SIDEBAR_DOCK_W;
-pub(super) const FIND_NARROW_H: f32 = 36.0;
+pub(super) const FIND_NARROW_H: f32 = crate::page::FIND_NARROW_H;
 pub(super) const FIND_NARROW_X: f32 = 12.0;
 
 pub(super) fn narrow_find(v: V) -> bool {
@@ -660,7 +660,7 @@ const FIND_FADE_IN: f32 = 12.0;
 const FIND_FADE_OUT: f32 = 40.0;
 
 /// The space above the floating toolbar, at rest and while it sticks.
-pub(super) const TOOLBAR_TOP: f32 = 10.0;
+pub(super) const TOOLBAR_TOP: f32 = crate::page::TOOLBAR_TOP;
 /// From the toolbar to the text.
 const TOOLBAR_GAP: f32 = 24.0;
 /// The height of the floating toolbar: the find bar's, so the two share one row edge to edge.
@@ -1229,23 +1229,7 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
     el().key("source").w(width + gutter).ml(-gutter).pt(pad_top).child(super::focus::note_box(el().w_full()).child(input))
 }
 
-/// The gutter marks hang in: round(E × 3.2), 45 at 14 (WR-26, SHEET-028).
-pub(crate) fn hang_gutter(e: f32) -> f32 {
-    (e * 3.2).round()
-}
-
-/// One line's paragraph layout style for `hang = (lead, end)` at `gutter`.
-#[inline]
-pub(crate) fn paragraph_style((lead, end): (usize, usize), gutter: f32) -> rune::ParagraphStyle {
-    let base = rune::ParagraphStyle::new().indent(gutter);
-    if end > 0 { base.hang(end).lead(lead) } else { base }
-}
-
-/// Each line's layout in a field whose lines start `gutter` in: its mark hung before that, a
-/// list item's leading whitespace kept in the column (WR-16, WR-19, WR-22, WR-25, WR-225).
-pub(crate) fn paragraph_styles(hangs: &[(usize, usize)], gutter: f32) -> Vec<rune::ParagraphStyle> {
-    hangs.iter().map(|&h| paragraph_style(h, gutter)).collect()
-}
+pub(crate) use crate::writer::{hang_gutter, paragraph_styles};
 
 /// Quire's own menu on a right-click in field `key` where Rune has no native one, as on Linux
 /// (WR-135, SHEET-032). Elsewhere the field keeps Rune's menu, spelling included.

@@ -861,16 +861,16 @@ impl App {
     fn map_free(&self) -> [f32; 4] {
         let [w, h] = self.map_size();
         let left = if self.drawer() == Some(crate::app::Drawer::Sidebar) && !self.focus && self.view_w.get() < crate::app::SIDEBAR_DOCK_W {
-            crate::ui::SIDEBAR_W
+            crate::page::SIDEBAR_W
         } else {
             0.0
         };
         let right = if self.drawer() == Some(crate::app::Drawer::Outline) && !self.focus && self.view_w.get() < crate::app::OUTLINE_DOCK_W {
-            crate::ui::OUTLINE_W
+            crate::page::OUTLINE_W
         } else {
             0.0
         };
-        let top = if self.reader.find.open { crate::ui::reader::find_slot_h_for_width(w) } else { 0.0 };
+        let top = if self.reader.find.open { crate::page::find_slot_h_for_width(w, crate::app::SIDEBAR_DOCK_W) } else { 0.0 };
         let bottom = if self.foot_shows() { self.reader.reveal.band } else { 0.0 };
         [left.min(w / 2.0), top.min(h / 2.0), (w - right).max(w / 2.0), (h - bottom).max(h / 2.0)]
     }

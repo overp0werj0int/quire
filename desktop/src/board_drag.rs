@@ -25,7 +25,7 @@ pub const MAX_SPEED: f32 = 1200.0;
 /// Horizontal travel under this many points between frames keeps the last sign (BRD-015).
 pub const SIGN_EPS: f32 = 4.0;
 /// Settle glide duration in seconds (180 ms, BRD-019, from `ui::tokens::motion`).
-pub const SETTLE_SECS: f64 = crate::ui::tokens::motion::LAYOUT_GLIDE_SPRING as f64;
+pub const SETTLE_SECS: f64 = crate::motion::LAYOUT_GLIDE_SPRING_SECS as f64;
 /// Edge auto-scroll band width in points (BRD-018).
 pub const EDGE: f32 = 36.0;
 /// Maximum edge auto-scroll speed in points per second (BRD-018).

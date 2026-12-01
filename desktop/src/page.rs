@@ -4,6 +4,28 @@
 
 use rune::Family;
 
+/// Shared window-chrome and Find-slot geometry metrics (Layer 0 layout constants so controllers
+/// never import `crate::ui::*` to compute scroll offsets or canvas free rects).
+pub const SIDEBAR_W: f32 = 248.0;
+pub const SIDEBAR_DOCKED_W: f32 = SIDEBAR_W + 1.0;
+pub const OUTLINE_W: f32 = 236.0;
+pub const FIND_H: f32 = 40.0;
+pub const FIND_REPLACE_H: f32 = 36.0;
+pub const FIND_NARROW_H: f32 = 36.0;
+pub const FIND_BACKING_PAD: f32 = 8.0;
+pub const TOOLBAR_TOP: f32 = 10.0;
+/// Top/bottom scroll reveal cushion inside a Kanban column (`SCROLL_FADE_PANEL` 14 + `PX_6` 6).
+pub const BOARD_COL_REVEAL_PAD: f32 = 20.0;
+
+/// Total height of the top Find header slot for a given note-area width when Find is open
+/// without a formatting toolbar (`FINDMODEL`, `FINDSTATE`).
+pub fn find_slot_h_for_width(doc_w: f32, narrow_max: f32) -> f32 {
+    let narrow = doc_w <= narrow_max;
+    let top = if narrow { 8.0 } else { TOOLBAR_TOP };
+    let h = if narrow { FIND_NARROW_H } else { FIND_H };
+    top + h + FIND_BACKING_PAD
+}
+
 /// JavaScript's `Math.round`: half rounds up.
 pub fn r(x: f32) -> f32 {
     (x + 0.5).floor()

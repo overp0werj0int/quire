@@ -9,6 +9,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static ON: AtomicBool = AtomicBool::new(false);
 
+/// Layout-glide spring duration (seconds) shared by board drag settle, fold/unfold, and UI springs.
+pub const LAYOUT_GLIDE_SPRING_SECS: f32 = 0.18;
+
+/// Seconds before an armed destructive action (`Delete` / `Esc`) disarms automatically.
+pub const ARMED_LAPSE_SECS: u64 = 2;
+
 /// Quire's own reasons, read once: `QUIRE_REDUCED_MOTION=1`, or Hyprland with
 /// `animations:enabled` off. The system setting comes from Rune, per frame.
 pub fn forced() -> bool {

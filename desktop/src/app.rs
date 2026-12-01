@@ -2445,7 +2445,7 @@ impl App {
         if self.refuse_in_note_mode() {
             return;
         }
-        let lapse = std::time::Duration::from_secs(crate::ui::tokens::motion::ARMED_LAPSE_SECS);
+        let lapse = std::time::Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
         let armed = self.layers.iter_mut().find_map(|o| match &mut o.layer {
             Layer::Trash(m) => {
                 let fresh = m.armed_at.is_some_and(|t| t.elapsed() < lapse);
@@ -2476,7 +2476,7 @@ impl App {
         if self.refuse_in_note_mode() || self.trash_entries.is_empty() {
             return;
         }
-        let lapse = std::time::Duration::from_secs(crate::ui::tokens::motion::ARMED_LAPSE_SECS);
+        let lapse = std::time::Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
         let armed = self.layers.iter_mut().find_map(|o| match &mut o.layer {
             Layer::Trash(m) => {
                 let fresh = m.armed_at.is_some_and(|t| t.elapsed() < lapse);
@@ -2507,7 +2507,7 @@ impl App {
     /// expired Trash delete confirmations (`IX-05`).
     fn poll_trash(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
-        let lapse = std::time::Duration::from_secs(crate::ui::tokens::motion::ARMED_LAPSE_SECS);
+        let lapse = std::time::Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
         for o in &mut self.layers {
             if let Layer::Trash(m) = &mut o.layer
                 && let Some(t) = m.armed_at

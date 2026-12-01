@@ -10,9 +10,9 @@ name = "quire"
 path = "src/main.rs"
 
 [dependencies]
-# Rune comes from the fork overp0werj0int/rune, branch quire/dev: upstream origin/dev dbe04be33
-# (rebased 2026-11-29, +324 upstream commits) plus the 8 commits Quire still needs and upstream
-# does not have:
+# Rune comes from the fork overp0werj0int/rune, branch quire/dev: upstream origin/dev 73a372dd6
+# (rebased 2026-12-01, +241 upstream commits) plus the 7 feature commits Quire still needs and
+# upstream does not have:
 # 1. `El::modal_keeps` (a modal that leaves chosen elements live to the pointer, e.g. title bar),
 # 2. field menus: caret moved before custom right-click menu, keyboard menu opened below caret
 #    with its first item marked (simplified to share upstream's `field_menu` caret placement),
@@ -21,18 +21,15 @@ path = "src/main.rs"
 # 4. per-paragraph layout styles (`ParagraphStyle`, `El::paragraph_styles`) for hanging marks,
 # 5. superscript spans (footnote numbers), bisector-joined and tapered strokes, and round joined
 #    ends (the map's branches),
-# 6. sliding glass focus cards (`Cx::focus_glass`, with `paint_keep` invalidation squashed in)
-#    and `ElementInfo::stroke`,
-# 7. Wayland Chrome-style touchpad fling (decision 0012), wheel event timestamps,
+# 6. Wayland Chrome-style touchpad fling (decision 0012), wheel event timestamps,
 #    `App::on_touchpad_hold`, and `zwp_pointer_gesture_pinch_v1` in Rune's vendored `winit`,
-# 8. prefer non-conformant hardware GPUs (Asahi Borealis/Honeykrisp reporting conformance 0.0.0.0)
+# 7. prefer non-conformant hardware GPUs (Asahi Borealis/Honeykrisp reporting conformance 0.0.0.0)
 #    over conformant lavapipe (`DeviceType::Cpu`), and warn once on software rendering.
-# Dropped at the 2026-11-29 rebase: `desktop/vendor/winit/` (upstream Rune now handles Wayland
-# file drops natively via `wl_data_device`, and pinch gesture binding moved into Rune's fork
-# `vendor/winit`), and the separate `paint_keep` fix (squashed into commit 6).
+# Dropped at the 2026-12-01 rebase: `Cx::focus_glass` and `ElementInfo::stroke` (13 files, +175/-11
+# lines; replaced by Quire's own `SelectionGlass` component with zero Rune paint-pipeline hooks).
 # To try a Rune change before pushing it, add a [patch."https://github.com/overp0werj0int/rune"]
 # section pointing rune and rune-highlights at a local checkout, and remove it before committing.
-rune = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a", default-features = false, features = ["dbus", "svg", "native-file-dialog"] }
+rune = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4", default-features = false, features = ["dbus", "svg", "native-file-dialog"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Sync: HTTPS requests, request signing, and encryption before upload.
@@ -61,19 +58,19 @@ embed-resource = "3"
 # (`accesskit_consumer 0.39.2` panics at `text.rs:1533` on the first keystroke in an empty
 # `text_input`). Keep `accessibility` off on Linux until Rune guards or patches Linux AT-SPI.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-rune = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a", default-features = false, features = ["accessibility"] }
+rune = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4", default-features = false, features = ["accessibility"] }
 
 # Rune builds these crates with its own changes. Cargo ignores a dependency's [patch]
 # section, so the app repeats it here at the same Rune revision.
 [patch.crates-io]
-naga = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-wgpu-hal = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-winit = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-sctk-adwaita = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-parley_engine = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-accesskit_windows = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-accesskit_macos = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
-accesskit_atspi_common = { git = "https://github.com/overp0werj0int/rune", rev = "c4da88d5f11f98be66cfede1054d6175d85e337a" }
+naga = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+wgpu-hal = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+winit = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+sctk-adwaita = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+parley_engine = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+accesskit_windows = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+accesskit_macos = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+accesskit_atspi_common = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
 
 [profile.dev]
 opt-level = 1

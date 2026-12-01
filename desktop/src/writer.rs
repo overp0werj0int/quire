@@ -77,6 +77,24 @@ pub fn code_size(e: f32) -> f32 {
     (e * 0.88).round()
 }
 
+/// The gutter marks hang in: `round(E × 3.2)`, 45 at 14 (WR-26, SHEET-028).
+pub fn hang_gutter(e: f32) -> f32 {
+    (e * 3.2).round()
+}
+
+/// One line's paragraph layout style for `hang = (lead, end)` at `gutter`.
+#[inline]
+pub fn paragraph_style((lead, end): (usize, usize), gutter: f32) -> rune::ParagraphStyle {
+    let base = rune::ParagraphStyle::new().indent(gutter);
+    if end > 0 { base.hang(end).lead(lead) } else { base }
+}
+
+/// Each line's layout in a field whose lines start `gutter` in: its mark hung before that, a
+/// list item's leading whitespace kept in the column (WR-16, WR-19, WR-22, WR-25, WR-225).
+pub fn paragraph_styles(hangs: &[(usize, usize)], gutter: f32) -> Vec<rune::ParagraphStyle> {
+    hangs.iter().map(|&h| paragraph_style(h, gutter)).collect()
+}
+
 fn small_size(e: f32) -> f32 {
     (e * 0.86).round()
 }

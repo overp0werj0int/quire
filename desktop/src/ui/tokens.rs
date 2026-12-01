@@ -95,7 +95,7 @@ pub mod size {
     /// Shared left/right panel footer height (`CONTROL_PANEL` + 6 pt top/bottom pad + 1 pt border).
     pub const FOOTER_H: f32 = CONTROL_PANEL + 2.0 * super::space::PX_6 + 1.0;
     /// Docked outline panel width.
-    pub const OUTLINE_W: f32 = 236.0;
+    pub const OUTLINE_W: f32 = crate::page::OUTLINE_W;
 
     /// Narrow modal dialog max width (Lock, Confirm).
     pub const DIALOG_W_SM: f32 = 400.0;
@@ -149,11 +149,9 @@ pub mod motion {
     /// Tab switch slide spring (180 ms).
     pub const TAB_SLIDE_SPRING: f32 = 0.18;
     /// Board card/column layout glide and settle duration (180 ms, BRD-016, BRD-019).
-    pub const LAYOUT_GLIDE_SPRING: f32 = 0.18;
+    pub const LAYOUT_GLIDE_SPRING: f32 = crate::motion::LAYOUT_GLIDE_SPRING_SECS;
     /// Zen bar and HUD reveal spring (250 ms).
     pub const ZEN_REVEAL_SPRING: f32 = 0.25;
-    /// How long an armed destructive button stays armed before resetting.
-    pub const ARMED_LAPSE_SECS: u64 = 2;
 
     pub fn hover_fade() -> Anim {
         Curve::linear(HOVER_FADE).into()

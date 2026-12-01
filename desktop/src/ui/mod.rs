@@ -28,7 +28,6 @@ mod trash;
 mod welcome;
 
 pub(crate) use map::Sizer as MapSizer;
-pub(crate) const SIDEBAR_W: f32 = sidebar::W;
 pub(crate) const OUTLINE_W: f32 = outline::PANEL_W;
 
 use rune::{Cx, El, TextStyle, col, el, row};

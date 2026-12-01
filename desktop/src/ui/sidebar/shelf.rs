@@ -133,7 +133,7 @@ pub(super) fn fit_capped(v: V, max_tabs: usize) -> f32 {
         }
         total += h;
     }
-    if shelf.len() > max_tabs && !active_in_head && has_single_in_head && heads.len() > 0 {
+    if shelf.len() > max_tabs && !active_in_head && has_single_in_head && !heads.is_empty() {
         total += TAB_H - SINGLE_TAB_H;
     }
     if out {

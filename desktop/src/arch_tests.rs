@@ -83,6 +83,10 @@ fn core_controllers_and_sync_have_no_ui_inversions() {
         "keys.rs",
         "commands.rs",
         "focus.rs",
+        "writer_app.rs",
+        "reader.rs",
+        "board_app.rs",
+        "board_drag.rs",
     ] {
         assert_no_tokens(rel, &["crate::ui::"]);
     }

@@ -1272,6 +1272,22 @@ impl App {
         !shows_toolbar
     }
 
+    /// Total height of the top Find header slot for `self`'s current note-area width, used by
+    /// scroll-anchor compensation when toggling Find open or closed (`FINDSTATE`).
+    pub(crate) fn find_slot_h(&self) -> f32 {
+        let width = self.reader.scroll.get()[3];
+        let doc_w = if width > 0.0 {
+            width
+        } else {
+            let (left, right) = self.docked();
+            self.view_w.get()
+                - if left { crate::page::SIDEBAR_DOCKED_W } else { 0.0 }
+                - if right { crate::page::OUTLINE_W } else { 0.0 }
+        };
+        crate::page::find_slot_h_for_width(doc_w, crate::app::SIDEBAR_DOCK_W)
+            + if self.show_replace_row() { crate::page::FIND_REPLACE_H } else { 0.0 }
+    }
+
     /// Compensates `doc-scroll` by the in-flow `find_backing` height when Find opens or closes
     /// while scrolled, keeping the visible reading line stationary (`FINDSTATE`). Leaves
     /// unscrolled `offset == 0` untouched so the top heading stays cleanly below Find.
@@ -1283,7 +1299,7 @@ impl App {
         if offset <= 0.5 {
             return;
         }
-        let h = crate::ui::reader::find_slot_h_for_app(self);
+        let h = self.find_slot_h();
         let to = if opening { offset + h } else { (offset - h).max(0.0) };
         self.reader.glide = None;
         tx.scroll_to_instant(SCROLL, 0.0, to);

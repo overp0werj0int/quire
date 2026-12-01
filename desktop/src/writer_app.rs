@@ -279,7 +279,7 @@ impl App {
             && a.focus == focus
         {
             if a.para_gutter != gutter_bits {
-                a.para_styles = crate::ui::editor::paragraph_styles(&a.hangs, gutter);
+                a.para_styles = crate::writer::paragraph_styles(&a.hangs, gutter);
                 a.para_gutter = gutter_bits;
             }
             return;
@@ -305,7 +305,7 @@ impl App {
             cache.lines.insert(key, v.clone());
             v
         });
-        let para_styles = crate::ui::editor::paragraph_styles(&idx.hangs, gutter);
+        let para_styles = crate::writer::paragraph_styles(&idx.hangs, gutter);
         *assembled = Some(Assembled {
             text_key: text_key.to_owned(),
             e,
@@ -429,7 +429,7 @@ impl App {
         }
         if a.hangs[line_idx] != styled.hang {
             a.hangs[line_idx] = styled.hang;
-            a.para_styles[line_idx] = crate::ui::editor::paragraph_style(styled.hang, f32::from_bits(a.para_gutter));
+            a.para_styles[line_idx] = crate::writer::paragraph_style(styled.hang, f32::from_bits(a.para_gutter));
         }
         if delta_bytes != 0 {
             for off in &mut a.line_starts[line_idx + 1..] {
@@ -795,7 +795,7 @@ impl App {
         self.reader.find.replace_open = true;
         self.writer_find(tx);
         if was_open && !had_replace {
-            self.adjust_find_slot(crate::ui::reader::FIND_REPLACE_H, tx);
+            self.adjust_find_slot(crate::page::FIND_REPLACE_H, tx);
         }
         if (was_open || seeded) && !self.reader.find.q.text.is_empty() {
             let n = self.reader.find.replace.text.len();
@@ -813,7 +813,7 @@ impl App {
         }
         let next = !self.reader.find.replace_open;
         self.reader.find.replace_open = next;
-        let delta = if next { crate::ui::reader::FIND_REPLACE_H } else { -crate::ui::reader::FIND_REPLACE_H };
+        let delta = if next { crate::page::FIND_REPLACE_H } else { -crate::page::FIND_REPLACE_H };
         self.adjust_find_slot(delta, tx);
         if next && !self.reader.find.q.text.is_empty() {
             let n = self.reader.find.replace.text.len();

@@ -18,34 +18,15 @@ pub(super) fn popup(p: &crate::theme::Pal) -> El {
 }
 
 /// The find bar's size, and its room from the note area's right edge.
-pub const FIND_H: f32 = 40.0;
-pub const FIND_REPLACE_H: f32 = 36.0;
+pub const FIND_H: f32 = crate::page::FIND_H;
+pub const FIND_REPLACE_H: f32 = crate::page::FIND_REPLACE_H;
 pub const FIND_W: f32 = 380.0;
 pub const FIND_RIGHT: f32 = 16.0;
-
-/// Bottom cushion below the find bar inside the top Find band when no toolbar shows.
-pub(super) const FIND_BACKING_PAD: f32 = 8.0;
 
 /// Total height of the top Find header slot for a given note-area width when Find is open
 /// without a formatting toolbar (`FINDMODEL`, `FINDSTATE`).
 pub(crate) fn find_slot_h_for_width(doc_w: f32) -> f32 {
-    let narrow = doc_w <= super::editor::NARROW_FIND_MAX;
-    let top = if narrow { 8.0 } else { super::editor::TOOLBAR_TOP };
-    let h = if narrow { super::editor::FIND_NARROW_H } else { FIND_H };
-    top + h + FIND_BACKING_PAD
-}
-
-/// Total height of the top Find header slot for `s`'s current note-area width, used by
-/// scroll-anchor compensation when toggling Find open or closed (`FINDSTATE`).
-pub(crate) fn find_slot_h_for_app(s: &App) -> f32 {
-    let width = s.reader.scroll.get()[3];
-    let doc_w = if width > 0.0 {
-        width
-    } else {
-        let (left, right) = s.docked();
-        s.view_w.get() - if left { super::sidebar::DOCKED_W } else { 0.0 } - if right { super::outline::PANEL_W } else { 0.0 }
-    };
-    find_slot_h_for_width(doc_w) + if s.show_replace_row() { FIND_REPLACE_H } else { 0.0 }
+    crate::page::find_slot_h_for_width(doc_w, super::editor::NARROW_FIND_MAX)
 }
 
 /// Total height of the top Find header slot when Find is open without a formatting toolbar.

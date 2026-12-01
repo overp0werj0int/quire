@@ -29,7 +29,7 @@ In Axiomatic Design, an uncoupled design has a diagonal matrix and a decoupled d
 - **FR1.5** Store, link, download, and display local and remote image attachments (`BLK-70` to `BLK-75`, `MAP-046` to `MAP-048`).
 - **FR2.1** Edit exact Markdown bytes while painting live formatting spans and hanging structural marks outside the buffer (`WR-01` to `WR-26`, `decisions/0004`).
 - **FR2.2** Run inline and structural Markdown edits from keyboard shortcuts and the formatting toolbar (`WR-27` to `WR-78`, `decisions/0010`).
-- **FR2.3** Provide active-paragraph focus, typewriter scrolling, Zen mode, and live word count (`WR-79` to `WR-94`, `WR-188` to `WR-223`).
+- **FR2.3** Provide active-paragraph focus, typewriter scrolling, Zen mode (including left-edge hover Open Tabs switcher), and live word count (`WR-79` to `WR-94`, `WR-188` to `WR-223`).
 - **FR2.4** Keep one per-note undo and redo history across source typing and structured edits from Preview, Map, and Board (`WR-03`, `MAP-013`, `SHEET-045`, `BRD-027`).
 - **FR3.1** Parse Markdown, front matter, tables, tasks, alerts, footnotes, galleries, wiki links, tags, and code fences into a source-mapped block tree (`BLK-01` to `BLK-102`).
 - **FR3.2** Lay out the reading page with calibrated typography, measure, vertical rhythm, and foldable heading sections (`PAGE-01` to `PAGE-89`, `BLK-102`).
@@ -37,8 +37,10 @@ In Axiomatic Design, an uncoupled design has a diagonal matrix and a decoupled d
 - **FR3.4** Tick tasks, follow links, copy block source, and edit a block or section in a conflict-checked sheet (`RD-62` to `RD-79`, `SHEET-001` to `SHEET-113`).
 - **FR4.1** Project note hierarchy into a multi-direction tidy mindmap with rich nodes, block cards, branch folding, pan, zoom, and lightbox (`MAP-001` to `MAP-011`, `MAP-032` to `MAP-055`, `MAP-079`).
 - **FR4.2** Apply structure-preserving mindmap mutations (rename, add, delete, drag/key move, level shift, paste, image insert) as minimal line splices (`MAP-012` to `MAP-031`, `MAP-084`).
-- **FR4.3** Project `kanban-plugin` notes into columns, cards, recursive foldable subtasks, tag filters, swimlanes, folded-column dock, and card preview or edit mini-windows (`BRD-001` to `BRD-013`, `BRD-027`, `BRD-033`, `decisions/0015`).
+- **FR4.3** Project `kanban-plugin` notes into columns, cards (with stripped edge-tag footers), recursive foldable subtasks, tag filters, swimlanes, folded-column dock, and card preview or edit mini-windows (`BRD-001` to `BRD-013`, `BRD-027`, `BRD-033`, `decisions/0015`).
 - **FR4.4** Reorder and transfer board cards, subtasks, and columns by drag-and-drop, keyboard moves, or move menus through shared Markdown splices (`BRD-014` to `BRD-028`).
+- **FR4.5** Select and operate on multiple Kanban cards, Kanban columns, or Mindmap nodes atomically via keyboard extension, modifier clicks, marquee area selection, stacked drag-and-drop, and single-undo batch splices (`BRD-035`, `MAP-076`, `decisions/0016`).
+- **FR4.6** Tag one or more Kanban cards in a single pass via a `Ctrl+K`-style input multiselect picker (`t`, `KEY-246`) with `Board` / `All notes` split results and `Tab` completion.
 - **FR5.1** Index and follow `[[wiki links]]`, `#heading` anchors, `#tags`, and backlinks, and rewrite inbound links on rename (`RD-62` to `RD-66`, `SB-78` to `SB-80`).
 - **FR5.2** Search vault titles, text, and tags incrementally, and find matches inside the active note across all four modes (`SB-57` to `SB-77`, `RD-52` to `RD-61`, `WR-114` to `WR-125`, `MAP-066`, `BRD-030`).
 - **FR5.3** Open commands, fuzzy-open or create notes, and search or run mode shortcuts (`RD-86` to `RD-91`, `RD-105`, `MAP-063`).
@@ -117,28 +119,28 @@ Ordering DPs from foundational layers (left) to presentation (right):
    - `desktop/src/ui/board.rs` packs 2,212 lines with 6 repeated view patterns.
    - Per-frame redundant work (`active_is_kanban` triggering `pulldown-cmark` on every Source keystroke, `PalMode::Search` bypassing `search::Cache`, uncached `board::build` and `Roles::panel`, per-frame `conflict_origin` and LCS `line_diff`, `highlight` cache-hit clones, `format!("{:?}", v.p)` memo keys, idle polling in `watch_theme` and `mcp::serve_http`).
 
-## Post-refactor design matrix (branch `refactor/night-improvement-cycle`)
+## Post-refactor design matrix (branch `night/board-run-2026-12-01`)
 
 After the lower-triangular decoupling passes and structural guardrails (`desktop/src/arch_tests.rs`), the resolved entries are marked `OK` (eliminated upper-triangular edge) and remaining structural follow-ups are kept visible as `U`.
 
 | FR / Layer | DP0 | DP1 | DP2 | DP3 | DP4 | DP5 | DP6 | DP7 | DP8 | DP9 |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **L0 Pure Models** | **X** (`OK`: `front_matter` leaf broke `md`<->`blocks`; `map_fold::Sides` broke `map_fold`<->`map_layout`; `md::find_in`; `blocks::item_content_blocks`) | . | . | . | . | . | . | . | . | . |
+| **L0 Pure Models** | **X** (`OK`: `front_matter`, `map_fold::Sides`, `md::find_in`, `blocks::item_content_blocks`, `page` chrome metrics, `writer::paragraph_styles`, `motion` constants) | . | . | . | . | . | . | . | . | . |
 | **L1 Vault & IO** | L | **X** | U (`folders` via `App::remap_note_path`) | U (`folders` calls `sync_after_save`) | U (`folders` via `App::remap_note_path`) | . | U (`folders` via `App::remap_note_path`) | . | U (`folders` calls `focus`) | . |
 | **L2 Lock** | L | L | **X** | . | U (`lock_app` mutates `edits`) | . | . | . | U (`lock_app` mutates `layers`) | `OK` (`focus::UNLOCK_PASS`) |
 | **L3 Sync & MCP** | L | L | L | **X** | `OK` (`sync/app` uses `App::ingest_external_note`) | . | `OK` (`sync/app` uses `App::ingest_external_note`) | . | . | `OK` (`sync::PROVIDERS`) |
-| **L4 Source** | L | L | L | . | **X** | U (`writer_app` uses `reader.find`) | U (`writer_app` reads `map.inline`) | . | . | U (`ui::editor::paragraph_styles`, `FIND_REPLACE_H`) |
-| **L5 Preview & Sheet** | L | L | L | . | L | **X** | U (`page_folds` uses `MapView::folds`; `sheet` calls `map_replace`) | U (`Sheet::card`, `board_hits`, `board_jump`) | U (`sheet` calls `layer`) | U (`ui::reader::find_slot_h`) |
-| **L6 Mindmap** | L | L | L | . | L | L | **X** | `OK` (zero `board` references in `map_app` or `map*`) | U (`map_app` reads `layers`, `keys::handler`) | U (`ui::MapSizer`, `ui::styles::note`, `SIDEBAR_W`, `OUTLINE_W`) |
-| **L7 Board** | L | L | L | . | L | L | L | **X** | U (`board_app` reads `layers`) | U (`ui::tokens::space`, `motion`, `tags_menu_open` bypass) |
-| **L8 Window Shell** | L | L | L | L | L | L | L | L | **X** (`OK`: `layer::toggles` and `focus::toggles` cover all modes incl. Board) | `OK` (`keys.rs`, `layer.rs`, `commands.rs`, `focus.rs` have zero `ui::` imports) |
-| **L9 Presentation** | L | L | L | L | `OK` (`ui/board` and `ui/map` use `md::find_in`) | L | L | L | L | **X** (`OK`: `ui/board/` split into 6 submodules; `ui/sheet` uses `blocks::item_content_blocks`; cached `Board`, `Roles`, `conflict_copies_for`, `conflict_line_diff`) |
+| **L4 Source** | L | L | L | . | **X** | U (`writer_app` uses `reader.find`) | U (`writer_app` reads `map.inline`) | . | . | `OK` (`writer::paragraph_styles`, `page::FIND_REPLACE_H`) |
+| **L5 Preview & Sheet** | L | L | L | . | L | **X** | U (`page_folds` uses `MapView::folds`; `sheet` calls `map_replace`) | U (`Sheet::card`, `board_hits`, `board_jump`) | U (`sheet` calls `layer`) | `OK` (`App::find_slot_h` uses `page` metrics) |
+| **L6 Mindmap** | L | L | L | . | L | L | **X** | `OK` (zero `board` references in `map_app` or `map*`) | U (`map_app` reads `layers`, `keys::handler`) | U (`ui::MapSizer`, `ui::styles::note` — `SIDEBAR_W`/`OUTLINE_W`/`find_slot_h` cleared to `page`) |
+| **L7 Board** | L | L | L | . | L | L | L | **X** | U (`board_app` reads `layers`) | `OK` (`motion::LAYOUT_GLIDE_SPRING_SECS`, `page::BOARD_COL_REVEAL_PAD`) |
+| **L8 Window Shell** | L | L | L | L | L | L | L | L | **X** (`OK`: `layer::toggles` and `focus::toggles` cover all modes incl. Board & `Layer::TagPicker`) | `OK` (`keys.rs`, `layer.rs`, `commands.rs`, `focus.rs` have zero `ui::` imports) |
+| **L9 Presentation** | L | L | L | L | `OK` (`ui/board` and `ui/map` use `md::find_in`) | L | L | L | L | **X** (`OK`: `ui/board/` split into 6 submodules; `ui/tag_picker.rs` uses shared `dialog_frame`/`input_frame`; `ui/sheet` uses `blocks::item_content_blocks`; cached `Board`, `Roles`, `conflict_copies_for`, `conflict_line_diff`) |
 
 ### Enforced structural guardrails (`desktop/src/arch_tests.rs`)
 
-Five automated tests lock in the lower-triangular boundaries achieved in this pass:
+Five automated tests lock in the lower-triangular boundaries achieved across passes:
 1. `layer0_pure_models_are_acyclic_and_ui_free` verifies `front_matter.rs` has zero crate imports, `md.rs` does not reference `blocks`, `map_fold.rs` does not reference `map_layout`, and 18 pure Layer 0 modules never import `crate::ui::`.
-2. `core_controllers_and_sync_have_no_ui_inversions` verifies `sync/*`, `lock_app.rs`, `layer.rs`, `keys.rs`, `commands.rs`, and `focus.rs` never import `crate::ui::` in production code.
+2. `core_controllers_and_sync_have_no_ui_inversions` verifies 14 controller/engine modules (`sync/*`, `lock_app.rs`, `layer.rs`, `keys.rs`, `commands.rs`, `focus.rs`, `writer_app.rs`, `reader.rs`, `board_app.rs`, and `board_drag.rs`) never import `crate::ui::` in production code.
 3. `mindmap_has_no_upward_board_dependency` verifies all 9 `map*.rs` modules never reference `crate::board`, `self.board`, or `Mode::Board`.
 4. `spatial_views_do_not_depend_on_writer_app` verifies `map_find.rs`, `board_app.rs`, `ui/map.rs`, and all 6 `ui/board/*.rs` files never import `crate::writer_app`.
 5. `layer_toggles_cover_every_mode_panel_and_modal_action` verifies every `*.settings`, `*.help`, `*.toggle-sidebar`, and `*.toggle-outline` entry in `keymap::TABLE` is handled by `layer::toggles`.
@@ -146,6 +148,6 @@ Five automated tests lock in the lower-triangular boundaries achieved in this pa
 ### Remaining decoupling roadmap for future passes
 
 1. **Extract shared `DocumentServices` out of `Reader`**: move `Doc` cache, `FindBar` state, `Toast`, and shared `FoldStore` below all four modes so `writer_app`, `map_app`, and `board_app` stop reaching into `App::reader` and Preview heading folds stop borrowing `MapView::folds`.
-2. **Split `App` into domain sub-structs**: group `App`'s 96 fields into `Workspace` (vault, tabs, history, note-mode parking, external ingestion), `Chrome` (mode, zen, notices, panels), `McpHost`, `TrashController`, and `KeyCapture`.
-3. **Inject UI sizing traits into `map_app` and `writer_app`**: replace direct calls to `ui::MapSizer`, `ui::editor::paragraph_styles`, `ui::SIDEBAR_W`, `ui::OUTLINE_W`, and `ui::reader::find_slot_h` with small data structs or trait hooks supplied by `ui/`, clearing the final `L4`/`L5`/`L6` -> `L9` cells.
+2. **Split `App` into domain sub-structs**: group `App`'s fields into `Workspace` (vault, tabs, history, note-mode parking, external ingestion), `Chrome` (mode, zen, notices, panels), `McpHost`, `TrashController`, and `KeyCapture`.
+3. **Inject a `MapSizer` trait into `map_app`**: supply text/card measurement through a trait hook from `ui/`, clearing the last `L6 -> L9` cell.
 4. **Move `board.tags_menu_open` into `Layer::Menu`**: eliminate manual scrim/popup mounting in `ui/board/tags.rs` and manual resets in `ui/titlebar.rs`.

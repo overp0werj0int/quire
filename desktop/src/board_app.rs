@@ -2219,7 +2219,7 @@ impl App {
                 .filter(|&&(card_cid, _)| card_cid == scroll_cid)
                 .and_then(|&(_, laid_y)| layout.cards.get(&n.id).map(|&r| (r, laid_y)));
             if let (Some((card_r, laid_y)), Some(&cv)) = (fresh_card, layout.col_views.get(&scroll_cid)) {
-                let vpad = crate::ui::tokens::space::SCROLL_FADE_PANEL + crate::ui::tokens::space::PX_6;
+                let vpad = crate::page::BOARD_COL_REVEAL_PAD;
                 let cur_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
                 let card_top_in_col = (card_r[1] - cv[1]) + laid_y;
                 let vis_top = card_top_in_col - cur_y;
