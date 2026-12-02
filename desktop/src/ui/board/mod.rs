@@ -506,8 +506,8 @@ pub(super) fn board(v: V) -> El {
     canvas.children(overlay)
 }
 
-/// Floating bottom-center batch selection pill (`board-multi-bar`, decision 0016) shown when 2+
-/// cards or 2+ columns are selected.
+/// Floating bottom-center batch selection pill (`board-multi-bar`, decision 0016) shown whenever
+/// 1+ cards or columns are explicitly selected (`!multi_sel.is_empty()`).
 fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     if rc.holding || rc.v.s.board.multi_sel.is_empty() {
         return None;
@@ -517,15 +517,21 @@ fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     let c = &rc.cx.look.c;
     let cards = s.board_selected_cards(rc.t, model);
     let cols = s.board_selected_columns(rc.t, model);
-    let (is_cards, count) = if cards.len() > 1 {
+    let (is_cards, count) = if !cards.is_empty() {
         (true, cards.len())
-    } else if cols.len() > 1 {
+    } else if !cols.is_empty() {
         (false, cols.len())
     } else {
         return None;
     };
     let summary = if is_cards {
-        format!("{count} cards selected")
+        if count == 1 {
+            "1 card selected".to_string()
+        } else {
+            format!("{count} cards selected")
+        }
+    } else if count == 1 {
+        "1 column selected".to_string()
     } else {
         format!("{count} columns selected")
     };

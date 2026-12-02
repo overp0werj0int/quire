@@ -1796,7 +1796,9 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
         "# Sprint\n\n",
         "## Todo\n\n",
         "- [ ] Card A\n",
+        "  - [ ] Sub A1\n",
         "- [ ] Card B\n",
+        "  - [ ] Sub B1\n",
         "- [ ] Card C\n\n",
         "## Doing\n\n",
         "- [ ] Active D\n\n",
@@ -1805,36 +1807,117 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     );
     let mut rt = vault(&dir, &[("Board.md", board_md)], crate::watch::EVERY);
     rt.on_key = Some(crate::keys::on_key);
-    let (todo_id, doing_id, card_a_id) = {
-        let mut ids = (0u64, 0u64, 0u64);
+    let has_key = |rt: &rune::Runtime<crate::app::App>, key: &str| {
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    let (todo_id, doing_id, card_a_id, card_b_id, card_c_id) = {
+        let mut ids = (0u64, 0u64, 0u64, 0u64, 0u64);
         rt.update_if(|s, tx| {
             crate::commands::show(Mode::Board)(s, tx);
             let t = s.map_tree();
             let b = crate::board::build(&t);
-            ids = (b.columns[0].key_id(&t), b.columns[1].key_id(&t), t.nodes[b.columns[0].cards[0].node].id);
+            ids = (
+                b.columns[0].key_id(&t),
+                b.columns[1].key_id(&t),
+                t.nodes[b.columns[0].cards[0].node].id,
+                t.nodes[b.columns[0].cards[1].node].id,
+                t.nodes[b.columns[0].cards[2].node].id,
+            );
             true
         });
         settle(&mut rt);
         ids
     };
 
-    // 1. Shift+Down extends selection from Card A to Card B; batch bar shows "2 cards selected".
+    // 1. Shift+Down marks BOTH outgoing (Card A) and incoming (Card B); second Shift+Down adds
+    // Card C; Shift+Up contracts back to {Card A, Card B}.
     send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert!(has_key(&rt, "board-multi-bar"), "multi-selection shows floating batch action bar");
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-multi-bar")),
-        "multi-selection shows floating batch action bar"
+        has_key(&rt, &format!("board-multi-sel:{card_a_id}")),
+        "outgoing card wears board-multi-sel mark"
     );
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-multi-sel:{card_a_id}").as_str())),
-        "secondary selected card wears accent outline wash"
+        has_key(&rt, &format!("board-multi-sel:{card_b_id}")),
+        "incoming focused card ALSO wears board-multi-sel mark"
     );
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert!(has_key(&rt, &format!("board-multi-sel:{card_c_id}")), "Shift+Down adds Card C");
+    send_key(&mut rt, Key::Up, Mods { shift: true, ..Default::default() });
+    assert!(
+        has_key(&rt, &format!("board-multi-sel:{card_a_id}"))
+            && has_key(&rt, &format!("board-multi-sel:{card_b_id}"))
+            && !has_key(&rt, &format!("board-multi-sel:{card_c_id}")),
+        "Shift+Up contracts cleanly back to Card A and Card B"
+    );
+
+    // 1b. Preview (Space) and Edit (Enter/e/F2) are single-item only when 2+ cards are selected.
+    rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "Space refused when 2+ cards selected");
+    assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Preview works on a single item"));
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "Enter refused when 2+ cards selected");
+    assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Edit works on a single item"));
+    rt.key(KeyEvent { key: Key::Text("e".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "e refused when 2+ cards selected");
+    send_key(&mut rt, Key::Function(2), Mods::default());
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "F2 refused when 2+ cards selected");
+
+    // 1c. Batch subtask unfold (`]` / `[` / `f`) on Card A + Card B does not hijack keyboard focus.
+    assert_eq!(rt.state.board_selected(), Some(card_b_id));
+    rt.key(KeyEvent { key: Key::Text("]".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.board_is_expanded(card_a_id) && rt.state.board_is_expanded(card_b_id),
+        "] unfolds subtasks on all selected cards"
+    );
+    assert_eq!(rt.state.board_selected(), Some(card_b_id), "batch card unfold keeps keyboard focus");
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        !rt.state.board_is_expanded(card_a_id) && !rt.state.board_is_expanded(card_b_id),
+        "[ folds subtasks on all selected cards"
+    );
+
+    // 1d. Batch Alt+Down moves Card A + Card B together past Card C in one undo step.
+    send_key(&mut rt, Key::Down, Mods { alt: true, ..Default::default() });
+    let after_v = rt.state.active_text().to_string();
+    assert!(
+        after_v.find("- [ ] Card C").unwrap() < after_v.find("- [ ] Card A").unwrap()
+            && after_v.find("- [ ] Card A").unwrap() < after_v.find("- [ ] Card B").unwrap(),
+        "Alt+Down moves selected card block past Card C:\n{after_v}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 1e. Batch `M` move-to-column moves BOTH Card A and Card B into Doing in one undo step.
+    rt.key(KeyEvent { key: Key::Text("M".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    assert!(has_key(&rt, "board-move-menu"), "M opens board-move-menu for multi-selected cards");
+    rt.key(KeyEvent { key: Key::Text("1".into()), mods: Mods::default() });
+    settle(&mut rt);
+    let after_m = rt.state.active_text().to_string();
+    let doing_sec_m = &after_m[after_m.find("## Doing").unwrap()..after_m.find("## Done").unwrap()];
+    assert!(
+        doing_sec_m.contains("- [ ] Card A") && doing_sec_m.contains("- [ ] Card B"),
+        "M move-to-column moves all selected cards into Doing:\n{after_m}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
 
     // 2. Batch tick (`x`) marks both Card A and Card B done in one undo step; Ctrl+Z reverts both.
     rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
     settle(&mut rt);
-    assert!(rt.state.active_text().contains("- [x] Card A\n- [x] Card B\n"), "x marks all selected cards done");
+    assert!(
+        rt.state.active_text().contains("- [x] Card A") && rt.state.active_text().contains("- [x] Card B"),
+        "x marks all selected cards done:\n{}",
+        rt.state.active_text()
+    );
     send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
-    assert!(rt.state.active_text().contains("- [ ] Card A\n- [ ] Card B\n"), "single Ctrl+Z reverts batch tick");
+    assert!(
+        rt.state.active_text().contains("- [ ] Card A") && rt.state.active_text().contains("- [ ] Card B"),
+        "single Ctrl+Z reverts batch tick"
+    );
 
     // 3. Batch tag picker (`t`) adds `#batch` to both selected cards in one undo step.
     rt.key(KeyEvent { key: Key::Text("t".into()), mods: Mods::default() });
@@ -1846,7 +1929,7 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     send_key(&mut rt, Key::Enter, Mods::default());
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(
-        rt.state.active_text().contains("- [ ] Card A #batch\n- [ ] Card B #batch\n"),
+        rt.state.active_text().contains("- [ ] Card A #batch") && rt.state.active_text().contains("- [ ] Card B #batch"),
         "tag picker applied #batch to both selected cards:\n{}",
         rt.state.active_text()
     );
@@ -1855,18 +1938,9 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     // 4. Stacked mouse drag-and-drop: drag Card B (while Card A & B are selected) onto Doing column.
     let card_b_rect = {
         let b_id = rt.state.board_selected().unwrap();
-        rt.elements()
-            .into_iter()
-            .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card:{b_id}").as_str()))
-            .expect("Card B rect")
-            .rect
+        rect(&rt, &format!("board-card:{b_id}"))
     };
-    let doing_rect = rt
-        .elements()
-        .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-col:{doing_id}").as_str()))
-        .expect("Doing col rect")
-        .rect;
+    let doing_rect = rect(&rt, &format!("board-col:{doing_id}"));
     let sx = card_b_rect[0] + card_b_rect[2] * 0.5;
     let sy = card_b_rect[1] + card_b_rect[3] * 0.5;
     let tx = doing_rect[0] + doing_rect[2] * 0.5;
@@ -1876,8 +1950,11 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     rt.pointer_move(sx + 20.0, sy);
     settle(&mut rt);
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-drag-stack-badge")),
-        "dragging multi-selected cards shows stacked deck badge"
+        has_key(&rt, "board-drag-stack-badge"),
+        "dragging multi-selected cards shows stacked deck badge (sel={:?}, multi={:?}, hold={:?})",
+        rt.state.board_selected(),
+        rt.state.board.multi_sel,
+        rt.state.board.hold
     );
     rt.pointer_move(tx, ty);
     settle(&mut rt);
@@ -1893,13 +1970,18 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     );
     send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
 
-    // 5. Multi-column selection: select Todo header + Shift+Right -> Doing; `[` folds BOTH columns.
+    // 5. Multi-column selection: select Todo header + Shift+Right -> BOTH Todo & Doing wear
+    // board-multi-sel:{id}; `[` folds BOTH columns.
     rt.update(|s, _| {
         s.board_clear_multi();
         s.board_select(todo_id);
     });
     settle(&mut rt);
     send_key(&mut rt, Key::Right, Mods { shift: true, ..Default::default() });
+    assert!(
+        has_key(&rt, &format!("board-multi-sel:{todo_id}")) && has_key(&rt, &format!("board-multi-sel:{doing_id}")),
+        "Shift+Right on column header marks BOTH outgoing and incoming headers"
+    );
     rt.key(KeyEvent { key: Key::Text("[".into()), mods: Mods::default() });
     settle(&mut rt);
     assert!(
@@ -1907,10 +1989,14 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
         "[ with 2 columns selected folds BOTH columns together"
     );
 
-    // Tab to folded dock, Shift+Right across both folded columns, `]` unfolds BOTH together.
+    // Tab to folded dock, Shift+Right across both folded columns -> BOTH marked; `]` unfolds BOTH.
     rt.update(|_, tx| tx.focus("board-folded", true));
     settle(&mut rt);
     send_key(&mut rt, Key::Right, Mods { shift: true, ..Default::default() });
+    assert!(
+        has_key(&rt, &format!("board-multi-sel:{todo_id}")) && has_key(&rt, &format!("board-multi-sel:{doing_id}")),
+        "Shift+Right on folded dock marks BOTH folded columns"
+    );
     rt.key(KeyEvent { key: Key::Text("]".into()), mods: Mods::default() });
     settle(&mut rt);
     assert!(
@@ -1934,45 +2020,139 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     );
     send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
 
-    // 7. Mouse Ctrl+Click & Shift+Click on Board cards.
-    let (card_a_id, card_c_id) = {
+    // 7. Canonical Focus vs Selection mouse gestures: Ctrl+Click, Shift+Click, Ctrl+Shift+Click,
+    // Ctrl+Shift+Space, and detached batch ops.
+    let (card_a_id, card_b_id, card_c_id, active_d_id) = {
         let (t, b) = rt.state.board_model();
-        (t.nodes[b.columns[0].cards[0].node].id, t.nodes[b.columns[0].cards[2].node].id)
+        (
+            t.nodes[b.columns[0].cards[0].node].id,
+            t.nodes[b.columns[0].cards[1].node].id,
+            t.nodes[b.columns[0].cards[2].node].id,
+            t.nodes[b.columns[1].cards[0].node].id,
+        )
     };
     rt.update(|s, _| {
         s.board_clear_multi();
         s.board_select(card_a_id);
     });
     settle(&mut rt);
+
+    // 7a. Ctrl+Shift+Space visibly toggles focused Card A on and off.
+    send_key(&mut rt, Key::Text(" ".into()), Mods { ctrl: true, cmd: true, shift: true, ..Default::default() });
+    assert!(has_key(&rt, &format!("board-multi-sel:{card_a_id}")), "Ctrl+Shift+Space marks focused card");
+    assert!(has_key(&rt, "board-multi-bar"), "1 selected card shows board-multi-bar");
+    send_key(&mut rt, Key::Text(" ".into()), Mods { ctrl: true, cmd: true, shift: true, ..Default::default() });
+    assert!(!has_key(&rt, &format!("board-multi-sel:{card_a_id}")), "second Ctrl+Shift+Space unmarks card");
+    assert!(!has_key(&rt, "board-multi-bar"), "clearing last item hides board-multi-bar");
+
+    // 7b. Ctrl+Click Card C from focus on Card A: toggles ONLY Card C WITHOUT moving focus and
+    // WITHOUT silently including Card A!
     let card_c_rect = rect(&rt, &format!("board-card:{card_c_id}"));
     let cx = card_c_rect[0] + card_c_rect[2] * 0.5;
     let cy = card_c_rect[1] + card_c_rect[3] * 0.5;
-    // Ctrl+Click Card C adds Card C to selection (Card A + Card C = 2 cards) without opening sheet.
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods { ctrl: true, cmd: true, ..Default::default() }));
     rt.pointer_move(cx, cy);
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
     settle(&mut rt);
     assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "Ctrl+Click does not open card sheet");
+    assert_eq!(rt.state.board_selected(), Some(card_a_id), "Ctrl+Click does NOT move keyboard focus");
+    assert!(
+        has_key(&rt, &format!("board-multi-sel:{card_c_id}")) && !has_key(&rt, &format!("board-multi-sel:{card_a_id}")),
+        "Ctrl+Click marks ONLY clicked card, NOT unfocused outline card"
+    );
     {
         let (t, b) = rt.state.board_model();
-        assert_eq!(rt.state.board_selected_cards(&t, &b).len(), 2, "Ctrl+Click selects Card A and Card C");
+        let sel = rt.state.board_selected_cards(&t, &b);
+        assert_eq!(sel.len(), 1, "only Card C is in explicit selection");
+        assert_eq!(t.nodes[sel[0]].id, card_c_id);
     }
-    // Shift+Click Card C from Card A range-selects all 3 cards (A, B, C).
+    // Detached `x` toggles ONLY Card C, NOT focused Card A!
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().contains("- [ ] Card A") && rt.state.active_text().contains("- [x] Card C"),
+        "x operates on detached Ctrl+Click selection (Card C), not unrelated focus (Card A):\n{}",
+        rt.state.active_text()
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 7c. Shift+Click Card C from Card A replaces selection with {A, B, C} and moves focus to C.
     rt.update(|s, _| {
         s.board_clear_multi();
         s.board_select(card_a_id);
     });
     settle(&mut rt);
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods { shift: true, ..Default::default() }));
+    rt.pointer_move(cx, cy);
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
     settle(&mut rt);
+    assert_eq!(rt.state.board_selected(), Some(card_c_id), "Shift+Click moves focus to clicked card");
+    assert!(
+        has_key(&rt, &format!("board-multi-sel:{card_a_id}"))
+            && has_key(&rt, &format!("board-multi-sel:{card_b_id}"))
+            && has_key(&rt, &format!("board-multi-sel:{card_c_id}")),
+        "Shift+Click marks entire range including both anchor and target"
+    );
     {
         let (t, b) = rt.state.board_model();
         assert_eq!(rt.state.board_selected_cards(&t, &b).len(), 3, "Shift+Click range-selects Card A..=Card C");
     }
+
+    // 7d. Ctrl+Shift+Click adds range without clearing existing items and without moving focus.
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(active_d_id);
+    });
+    settle(&mut rt);
+    let card_a_rect = rect(&rt, &format!("board-card:{card_a_id}"));
+    let ax = card_a_rect[0] + card_a_rect[2] * 0.5;
+    let ay = card_a_rect[1] + card_a_rect[3] * 0.5;
+    let active_d_rect = rect(&rt, &format!("board-card:{active_d_id}"));
+    let dx = active_d_rect[0] + active_d_rect[2] * 0.5;
+    let dy = active_d_rect[1] + active_d_rect[3] * 0.5;
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { ctrl: true, cmd: true, ..Default::default() }));
+    rt.pointer_move(dx, dy);
+    rt.pointer_down(dx, dy);
+    rt.pointer_up(dx, dy);
+    settle(&mut rt);
+    rt.pointer_move(ax, ay);
+    rt.pointer_down(ax, ay);
+    rt.pointer_up(ax, ay);
+    settle(&mut rt);
+    // Now multi_sel = {Active D, Card A}, anchor = Card A, focus still Active D.
+    // Ctrl+Shift+Click Card C adds Card A..=Card C keeping Active D and keeping focus on Active D.
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { ctrl: true, cmd: true, shift: true, ..Default::default() }));
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    settle(&mut rt);
+    assert_eq!(rt.state.board_selected(), Some(active_d_id), "Ctrl+Shift+Click does NOT move keyboard focus");
+    {
+        let (t, b) = rt.state.board_model();
+        assert_eq!(rt.state.board_selected_cards(&t, &b).len(), 4, "Ctrl+Shift+Click adds A..=C preserving Active D");
+    }
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+
+    // 7e. Right-click card menu on a card in multi_sel deletes all selected cards without losing selection.
+    rt.update(|s, tx| s.board_card_menu(card_a_id, Some((100.0, 100.0)), tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.board_selected(), Some(active_d_id), "right-click on multi-selected card preserves focus");
+    let del_r = rect(&rt, "menu-board-delete");
+    rt.pointer_move(del_r[0] + del_r[2] * 0.5, del_r[1] + del_r[3] * 0.5);
+    rt.pointer_down(del_r[0] + del_r[2] * 0.5, del_r[1] + del_r[3] * 0.5);
+    rt.pointer_up(del_r[0] + del_r[2] * 0.5, del_r[1] + del_r[3] * 0.5);
+    settle(&mut rt);
+    let after_ctx_del = rt.state.active_text().to_string();
+    assert!(
+        !after_ctx_del.contains("Card A")
+            && !after_ctx_del.contains("Card B")
+            && !after_ctx_del.contains("Card C")
+            && !after_ctx_del.contains("Active D"),
+        "right-click Delete removes all 4 multi-selected cards:\n{after_ctx_del}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1997,6 +2177,9 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
     );
     let mut rt = vault(&dir, &[("Map.md", map_md)], crate::watch::EVERY);
     rt.on_key = Some(crate::keys::on_key);
+    let has_key = |rt: &rune::Runtime<crate::app::App>, key: &str| {
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
     rt.update_if(|s, tx| {
         s.open_file("Map.md", None, tx);
         s.show_mode(Mode::Map, tx);
@@ -2004,18 +2187,94 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
     });
     settle(&mut rt);
 
-    // Move to "One" (Right -> Alpha, Right -> One), then Shift+Down selects One + Two.
+    // 1. Shift+Down from First task to Second task marks BOTH outgoing and incoming nodes.
     send_key(&mut rt, Key::Right, Mods::default());
     send_key(&mut rt, Key::Right, Mods::default());
+    let (first_id, second_id, third_id, alpha_id, beta_id) = {
+        let t = rt.state.map_tree();
+        (
+            t.nodes.iter().find(|n| n.label == "First task").unwrap().id,
+            t.nodes.iter().find(|n| n.label == "Second task").unwrap().id,
+            t.nodes.iter().find(|n| n.label == "Third task").unwrap().id,
+            t.nodes.iter().find(|n| n.label == "Alpha").unwrap().id,
+            t.nodes.iter().find(|n| n.label == "Beta").unwrap().id,
+        )
+    };
     send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    assert!(has_key(&rt, "map-multi-bar"), "Map multi-selection shows floating map-multi-bar");
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("map-multi-bar")),
-        "Map multi-selection shows floating map-multi-bar"
+        has_key(&rt, &format!("map-multi-sel:{first_id}")) && has_key(&rt, &format!("map-multi-sel:{second_id}")),
+        "Shift+Down marks BOTH outgoing First task and incoming Second task"
     );
     let t = rt.state.map_tree();
     assert_eq!(rt.state.map_selected_group(&t).len(), 2, "Shift+Down selects 2 sibling map nodes");
 
-    // Batch Delete removes both nodes in one undo step; Ctrl+Z restores both.
+    // 1b. Preview (Space) and Edit (e/F2/E) refused with toast when 2+ nodes are selected.
+    rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "Map Space refused when 2+ nodes selected");
+    assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Preview works on a single item"));
+    rt.key(KeyEvent { key: Key::Text("e".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.map.inline.is_none(), "Map e refused when 2+ nodes selected");
+    assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Edit works on a single item"));
+
+    // 1c. Batch Alt+Down moves BOTH First task and Second task past Third task in one undo step.
+    send_key(&mut rt, Key::Down, Mods { alt: true, ..Default::default() });
+    let after_alt_down = rt.state.active_text().to_string();
+    assert!(
+        after_alt_down.find("- [ ] Third task").unwrap() < after_alt_down.find("- [ ] First task").unwrap()
+            && after_alt_down.find("- [ ] First task").unwrap() < after_alt_down.find("- [ ] Second task").unwrap(),
+        "Map Alt+Down moves both selected siblings past Third task:\n{after_alt_down}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 1d. Batch `M` move-to-heading moves BOTH First task and Second task under Beta (# Root is 1, Beta is 2).
+    rt.key(KeyEvent { key: Key::Text("M".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    assert!(has_key(&rt, "map-move-menu"), "M opens map-move-menu for multi-selected nodes");
+    rt.key(KeyEvent { key: Key::Text("2".into()), mods: Mods::default() });
+    settle(&mut rt);
+    let after_map_m = rt.state.active_text().to_string();
+    let beta_sec_m = &after_map_m[after_map_m.find("## Beta").unwrap()..];
+    assert!(
+        beta_sec_m.contains("- [ ] First task") && beta_sec_m.contains("- [ ] Second task"),
+        "Map M move-to-heading moves both selected nodes under Beta:\n{after_map_m}"
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 1e. Batch fold (`[`/`]`) on Alpha + Beta folds and unfolds BOTH headings together.
+    rt.update(|s, _| {
+        s.map_clear_multi();
+        if let Some(v) = s.map_view_mut() {
+            v.selected = alpha_id;
+            v.multi_sel.insert(alpha_id);
+            v.multi_sel.insert(beta_id);
+        }
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.map_view().unwrap().folds.whole(alpha_id) && rt.state.map_view().unwrap().folds.whole(beta_id),
+        "Map [ folds both selected headings together"
+    );
+    rt.key(KeyEvent { key: Key::Text("]".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        !rt.state.map_view().unwrap().folds.whole(alpha_id) && !rt.state.map_view().unwrap().folds.whole(beta_id),
+        "Map ] unfolds both selected headings together"
+    );
+
+    // 2. Batch Delete removes both nodes in one undo step; Ctrl+Z restores both.
+    rt.update(|s, _| {
+        s.map_clear_multi();
+        if let Some(v) = s.map_view_mut() {
+            v.selected = first_id;
+        }
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
     send_key(&mut rt, Key::Delete, Mods::default());
     assert!(
         !rt.state.active_text().contains("- [ ] First task")
@@ -2030,25 +2289,100 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
         "single Ctrl+Z restores both deleted map nodes"
     );
 
-    // Esc clears multi-selection before leaving Map mode.
+    // 3. Esc clears multi-selection before leaving Map mode.
     send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
     assert!(rt.state.map_selected_group(&rt.state.map_tree()).len() >= 2);
     send_key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(rt.state.mode, Mode::Map, "Esc stays in Map mode when clearing multi-selection");
     assert_eq!(rt.state.map_selected_group(&rt.state.map_tree()).len(), 1, "Esc clears map multi-selection");
 
-    // Shift+Drag marquee area selection on empty canvas selects First task + Second task.
-    let (one_key, two_key, beta_key) = {
+    // 3b. Ctrl+Shift+Space visibly toggles focused node on and off.
+    let focused_before_toggle = rt.state.map_view().unwrap().selected;
+    send_key(&mut rt, Key::Text(" ".into()), Mods { ctrl: true, cmd: true, shift: true, ..Default::default() });
+    assert!(has_key(&rt, &format!("map-multi-sel:{focused_before_toggle}")), "Map Ctrl+Shift+Space marks focused node");
+    assert!(has_key(&rt, "map-multi-bar"), "1 selected map node shows map-multi-bar");
+    send_key(&mut rt, Key::Text(" ".into()), Mods { ctrl: true, cmd: true, shift: true, ..Default::default() });
+    assert!(!has_key(&rt, &format!("map-multi-sel:{focused_before_toggle}")), "second Map Ctrl+Shift+Space unmarks node");
+    assert!(!has_key(&rt, "map-multi-bar"), "clearing last map node hides map-multi-bar");
+
+    // 3c. Ctrl+Click Third task from focus on Second task toggles ONLY Third task without moving
+    // focus and without silently adding Second task; `x` toggles ONLY Third task!
+    let (one_key, two_key, three_key, four_key, beta_key, fourth_id) = {
         let t = rt.state.map_tree();
         let one = t.nodes.iter().find(|n| n.label == "First task").unwrap();
         let two = t.nodes.iter().find(|n| n.label == "Second task").unwrap();
+        let three = t.nodes.iter().find(|n| n.label == "Third task").unwrap();
+        let four = t.nodes.iter().find(|n| n.label == "Fourth task").unwrap();
         let beta = t.nodes.iter().find(|n| n.label == "Beta").unwrap();
         (
             format!("map-node:{}", one.own.start + 1),
             format!("map-node:{}", two.own.start + 1),
+            format!("map-node:{}", three.own.start + 1),
+            format!("map-node:{}", four.own.start + 1),
             format!("map-node:{}", beta.own.start + 1),
+            four.id,
         )
     };
+    let before_ctrl_click = rt.state.map_view().unwrap().selected;
+    let r_three = rect(&rt, &three_key);
+    let tx3 = r_three[0] + 38.0;
+    let ty3 = r_three[1] + r_three[3] * 0.5;
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { ctrl: true, cmd: true, ..Default::default() }));
+    rt.pointer_move(tx3, ty3);
+    rt.pointer_down(tx3, ty3);
+    rt.pointer_up(tx3, ty3);
+    settle(&mut rt);
+    assert_eq!(rt.state.map_view().unwrap().selected, before_ctrl_click, "Map Ctrl+Click does NOT move keyboard focus");
+    assert!(
+        has_key(&rt, &format!("map-multi-sel:{third_id}")) && !has_key(&rt, &format!("map-multi-sel:{before_ctrl_click}")),
+        "Map Ctrl+Click marks ONLY clicked node"
+    );
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert!(
+        rt.state.active_text().contains("- [ ] First task")
+            && rt.state.active_text().contains("- [ ] Second task")
+            && rt.state.active_text().contains("- [x] Third task"),
+        "Map x toggles detached Ctrl+Click node only:\n{}",
+        rt.state.active_text()
+    );
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // 3d. Shift+Click (replace + move focus) and Ctrl+Shift+Click (additive without moving focus).
+    rt.update(|s, _| {
+        s.map_clear_multi();
+        if let Some(v) = s.map_view_mut() {
+            v.selected = first_id;
+        }
+    });
+    settle(&mut rt);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { shift: true, ..Default::default() }));
+    rt.pointer_move(tx3, ty3);
+    rt.pointer_down(tx3, ty3);
+    rt.pointer_up(tx3, ty3);
+    settle(&mut rt);
+    assert_eq!(rt.state.map_view().unwrap().selected, third_id, "Map Shift+Click moves focus to clicked node");
+    assert_eq!(rt.state.map_selected_group(&rt.state.map_tree()).len(), 3, "Map Shift+Click selects sibling range First..=Third");
+
+    let r_four = rect(&rt, &four_key);
+    let tx4 = r_four[0] + 38.0;
+    let ty4 = r_four[1] + r_four[3] * 0.5;
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { ctrl: true, cmd: true, shift: true, ..Default::default() }));
+    rt.pointer_move(tx4, ty4);
+    rt.pointer_down(tx4, ty4);
+    rt.pointer_up(tx4, ty4);
+    settle(&mut rt);
+    assert_eq!(rt.state.map_view().unwrap().selected, third_id, "Map Ctrl+Shift+Click does NOT move focus");
+    assert!(
+        has_key(&rt, &format!("map-multi-sel:{fourth_id}"))
+            && rt.state.map_selected_group(&rt.state.map_tree()).len() == 4,
+        "Map Ctrl+Shift+Click adds Fourth task preserving existing selection"
+    );
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    // 4. Shift+Drag marquee area selection on empty canvas selects First task + Second task.
     let r_one = rect(&rt, &one_key);
     let r_two = rect(&rt, &two_key);
     let r_beta = rect(&rt, &beta_key);
@@ -2061,10 +2395,7 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
     rt.pointer_down(mx0, my0);
     rt.pointer_move(mx1, my1);
     settle(&mut rt);
-    assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("map-marquee")),
-        "Shift+Drag renders live map-marquee selection box"
-    );
+    assert!(has_key(&rt, "map-marquee"), "Shift+Drag renders live map-marquee selection box");
     rt.pointer_up(mx1, my1);
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
     settle(&mut rt);
@@ -2078,7 +2409,7 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
         );
     }
 
-    // Group drag-move: drag First task onto Beta; badge appears and both First + Second move under Beta.
+    // 5. Group drag-move: drag First task onto Beta; badge appears and both First + Second move under Beta.
     let ox = r_one[0] + 58.0;
     let oy = r_one[1] + r_one[3] * 0.5;
     let bx = r_beta[0] + r_beta[2] * 0.5;
@@ -2087,10 +2418,7 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
     rt.pointer_down(ox, oy);
     rt.pointer_move(ox + 20.0, oy + 20.0);
     settle(&mut rt);
-    assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("map-drag-stack-badge")),
-        "dragging multi-selected map nodes shows stack count badge"
-    );
+    assert!(has_key(&rt, "map-drag-stack-badge"), "dragging multi-selected map nodes shows stack count badge");
     rt.pointer_move(bx, by);
     settle(&mut rt);
     rt.pointer_up(bx, by);

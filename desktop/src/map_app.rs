@@ -64,8 +64,11 @@ pub struct MapView {
     /// Bumped on every fold change, so the layout runs again.
     pub fold_ver: u64,
     pub selected: NodeId,
-    /// Additional multi-selected non-root map nodes (decision 0016).
+    /// Explicitly marked/selected non-root map nodes (complete set that may include or exclude
+    /// keyboard focus `selected`, decision 0016).
     pub multi_sel: std::collections::HashSet<NodeId>,
+    /// Range-selection anchor for `Shift+Click` / `Ctrl+Shift+Click` / `Shift+Arrow` extension.
+    pub multi_anchor: Option<NodeId>,
     /// The camera has been placed once (MAP-065).
     pub placed: bool,
     /// The world rectangle `[x0, y0, x1, y1]` the view mounts nodes in, and the zoom it was
@@ -84,11 +87,17 @@ impl MapView {
                 .multi_sel
                 .iter()
                 .copied()
-                .chain(std::iter::once(prev_sel))
                 .filter_map(|id| map::follow(old, t, s, id))
-                .filter(|&id| id != self.selected && id != t.root().id)
+                .filter(|&id| {
+                    t.find(id).is_some_and(|i| {
+                        i != ROOT && !matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. })
+                    })
+                })
                 .collect();
             self.multi_sel = next;
+        }
+        if let Some(a) = self.multi_anchor {
+            self.multi_anchor = map::follow(old, t, s, a);
         }
         let sel = t.find(self.selected).unwrap_or(ROOT);
         self.folds.follow(old, t, sel, |id| map::follow(old, t, s, id));
@@ -423,7 +432,7 @@ impl App {
         let a = self.active.clone()?;
         if !self.map.views.contains_key(&a) {
             let t = self.map_tree();
-            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), placed: false, mount: Default::default() };
+            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), multi_anchor: None, placed: false, mount: Default::default() };
             self.map.views.insert(a.clone(), v);
         }
         self.map.views.get_mut(&a)
@@ -1008,34 +1017,39 @@ impl App {
         self.ensure_visible(i, tx);
     }
 
-    /// Arrow and vi keys (MAP-056): the arrow along the selected node's branches goes to its
-    /// Clears secondary multi-selection on the active map. Returns `true` if any nodes were cleared.
+    /// True when node `i` is eligible for explicit multi-selection (non-root, non-footnote).
+    fn map_node_selectable(t: &Tree, i: usize) -> bool {
+        i != ROOT && !matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. })
+    }
+
+    /// Clears explicit multi-selection and anchor on the active map. Returns `true` if any nodes
+    /// were cleared.
     pub fn map_clear_multi(&mut self) -> bool {
         self.map_view_mut().is_some_and(|v| {
             let had = !v.multi_sel.is_empty();
             v.multi_sel.clear();
+            v.multi_anchor = None;
             had
         })
     }
 
-    /// Returns all currently selected top-level non-root node indices in document order (primary +
-    /// `multi_sel`, pruned of descendants of already-selected ancestors, decision 0016).
+    /// Returns all currently selected top-level non-root node indices in document order.
+    /// When `multi_sel` is non-empty, returns ONLY valid top-level nodes from `multi_sel`;
+    /// falls back to keyboard focus `v.selected` only when `multi_sel` is empty (decision 0016).
     pub fn map_selected_group(&self, t: &Tree) -> Vec<usize> {
         let Some(v) = self.map_view() else { return Vec::new() };
-        let mut raw = Vec::with_capacity(v.multi_sel.len() + 1);
+        if !v.multi_sel.is_empty() {
+            let raw: Vec<usize> = v.multi_sel.iter().filter_map(|&id| t.find(id)).collect();
+            return map::top_level_selection(t, &raw);
+        }
         if let Some(i) = t.find(v.selected) {
-            raw.push(i);
+            return map::top_level_selection(t, &[i]);
         }
-        for &id in &v.multi_sel {
-            if let Some(i) = t.find(id) {
-                raw.push(i);
-            }
-        }
-        map::top_level_selection(t, &raw)
+        Vec::new()
     }
 
-    /// `Shift+Arrows` (`map.select-*`): moves primary selection while adding both the previous and
-    /// newly focused non-root nodes to `multi_sel` (decision 0016).
+    /// `Shift+Arrows` (`map.select-*`): moves keyboard focus while inserting BOTH the outgoing and
+    /// incoming non-root nodes into `multi_sel` (decision 0016).
     pub fn map_select_arrow(&mut self, a: Arrow, tx: &mut Tx) {
         let t = self.map_tree();
         let prev = self.map_selected();
@@ -1061,13 +1075,18 @@ impl App {
         };
         let Some(next) = next else { return };
         let next_id = t.nodes[next].id;
-        let root_id = t.root().id;
+        let prev_ok = Self::map_node_selectable(&t, prev);
+        let next_ok = Self::map_node_selectable(&t, next);
         if let Some(v) = self.map_view_mut() {
-            if prev_id != root_id && !matches!(t.nodes[prev].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+            if prev_ok {
                 v.multi_sel.insert(prev_id);
+                v.multi_anchor.get_or_insert(prev_id);
+            }
+            if next_ok {
+                v.multi_sel.insert(next_id);
+                v.multi_anchor.get_or_insert(next_id);
             }
             v.selected = next_id;
-            v.multi_sel.remove(&next_id);
         }
         self.ensure_visible(next, tx);
     }
@@ -1077,14 +1096,63 @@ impl App {
     pub fn map_toggle_select_current(&mut self) {
         let t = self.map_tree();
         let cur = self.map_selected();
-        if cur == ROOT || matches!(t.nodes[cur].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+        if !Self::map_node_selectable(&t, cur) {
             return;
         }
         let id = t.nodes[cur].id;
-        if let Some(v) = self.map_view_mut()
-            && !v.multi_sel.remove(&id)
+        if let Some(v) = self.map_view_mut() {
+            if v.multi_sel.remove(&id) {
+                if v.multi_sel.is_empty() {
+                    v.multi_anchor = None;
+                }
+            } else {
+                v.multi_sel.insert(id);
+                v.multi_anchor = Some(id);
+            }
+        }
+    }
+
+    /// `Shift+Click` (`additive = false`: replaces `multi_sel` and moves focus to `i`) or
+    /// `Ctrl+Shift+Click` (`additive = true`: adds range without moving focus).
+    fn map_range_select_to(&mut self, i: usize, additive: bool) {
+        let t = self.map_tree();
+        if !Self::map_node_selectable(&t, i) {
+            return;
+        }
+        let id = t.nodes[i].id;
+        let Some(v) = self.map_view_mut() else { return };
+        let valid = |aid: NodeId| t.find(aid).is_some_and(|n| Self::map_node_selectable(&t, n));
+        let anchor = v
+            .multi_anchor
+            .filter(|&a| valid(a))
+            .or_else(|| valid(v.selected).then_some(v.selected))
+            .unwrap_or(id);
+        v.multi_anchor = Some(anchor);
+        if !additive {
+            v.multi_sel.clear();
+        }
+        if let Some(ai) = t.find(anchor)
+            && let Some(p) = t.nodes[ai].parent
+            && t.nodes[i].parent == Some(p)
         {
+            let kids = &t.nodes[p].children;
+            if let (Some(a), Some(b)) = (kids.iter().position(|&c| c == ai), kids.iter().position(|&c| c == i)) {
+                let (lo, hi) = (a.min(b), a.max(b));
+                for &c in &kids[lo..=hi] {
+                    if Self::map_node_selectable(&t, c) {
+                        v.multi_sel.insert(t.nodes[c].id);
+                    }
+                }
+            } else {
+                v.multi_sel.insert(anchor);
+                v.multi_sel.insert(id);
+            }
+        } else {
+            v.multi_sel.insert(anchor);
             v.multi_sel.insert(id);
+        }
+        if !additive {
+            v.selected = id;
         }
     }
 
@@ -1123,7 +1191,21 @@ impl App {
     /// `Alt` with an arrow (MAP-031, decision 0016): moves the selected node (or multi-selected
     /// group) the way that arrow points.
     pub fn map_move_arrow(&mut self, a: Arrow, tx: &mut Tx) {
-        let (t, l, s) = (self.map_tree(), self.map_laid(), self.map_selected());
+        let (t, l) = (self.map_tree(), self.map_laid());
+        let group = self.map_selected_group(&t);
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        let s = if has_multi {
+            let cur = self.map_selected();
+            if group.contains(&cur) {
+                cur
+            } else if let Some(&first) = group.first() {
+                first
+            } else {
+                cur
+            }
+        } else {
+            self.map_selected()
+        };
         let step = match l.toward(s, a) {
             Some(Rel::Parent) => map::Step::Out,
             Some(Rel::Child(_)) => map::Step::In,
@@ -1134,9 +1216,14 @@ impl App {
         if step == map::Step::In && self.map_editable() && map::step(&t, s, step).is_ok_and(|at| !l.sides.same(s, at.node())) {
             return self.toast(OTHER_SIDE, tx);
         }
-        let group = self.map_selected_group(&t);
-        if group.len() > 1 && self.map_editable() {
-            let lead = group[0];
+        if self.map_editable() && !group.is_empty() && (group.len() > 1 || has_multi) {
+            let lead = if group.len() == 1 {
+                group[0]
+            } else if step == map::Step::Down {
+                *group.last().unwrap()
+            } else {
+                group[0]
+            };
             match map::step(&t, lead, step) {
                 Ok(at) => match map::move_many_to(self.active_text(), &t, &group, at) {
                     Ok(sp) => self.map_apply(&t, &sp, tx),
@@ -1193,6 +1280,7 @@ impl App {
     }
 
     pub fn map_root(&mut self, tx: &mut Tx) {
+        self.map_clear_multi();
         self.map_select(ROOT, tx);
     }
 
@@ -1283,13 +1371,103 @@ impl App {
     }
 
     pub fn map_toggle_selected(&mut self, all: bool, tx: &mut Tx) {
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        if has_multi {
+            let t = self.map_tree();
+            let group: Vec<usize> = self
+                .map_selected_group(&t)
+                .into_iter()
+                .filter(|&i| !t.nodes[i].children.is_empty())
+                .collect();
+            if group.is_empty() {
+                return;
+            }
+            if group.len() == 1 {
+                self.map_toggle(group[0], None, all, tx);
+                return;
+            }
+            let anchor = group.iter().copied().find(|&g| g == self.map_selected()).unwrap_or(group[0]);
+            let old_p = self.map_drawn().laid.at[anchor];
+            let l = self.map_laid();
+            let Some(v) = self.map_view_mut() else { return };
+            if all {
+                let mut sub_branches = Vec::new();
+                for &i in &group {
+                    for j in i + 1..t.nodes[i].end {
+                        if !t.nodes[j].children.is_empty() {
+                            sub_branches.push(j);
+                        }
+                    }
+                }
+                let any_folded = group.iter().any(|&i| v.folds.whole(t.nodes[i].id))
+                    || sub_branches.iter().any(|&j| v.folds.whole(t.nodes[j].id));
+                if any_folded {
+                    for &i in &group {
+                        v.folds.set(&t, &l.sides, i, None, false);
+                    }
+                    for j in sub_branches {
+                        v.folds.set(&t, &l.sides, j, None, false);
+                    }
+                } else if !sub_branches.is_empty() {
+                    for j in sub_branches {
+                        v.folds.set(&t, &l.sides, j, None, true);
+                    }
+                } else {
+                    for &i in &group {
+                        v.folds.set(&t, &l.sides, i, None, true);
+                    }
+                }
+            } else {
+                let any_open = group.iter().any(|&i| !v.folds.whole(t.nodes[i].id));
+                for &i in &group {
+                    v.folds.set(&t, &l.sides, i, None, any_open);
+                }
+            }
+            v.fold_ver += 1;
+            self.keep_selection_shown();
+            self.finish_anchored_fold(anchor, old_p, false, tx);
+            return;
+        }
         let i = self.map_selected();
         self.map_toggle(i, None, all, tx);
     }
 
-    /// `{` (`map.fold`) / `}` (`map.unfold`): explicitly folds (`fold = true`) or unfolds
-    /// (`fold = false`) the selected branch without toggling back if already in that state.
+    /// `[` (`map.fold`) / `]` (`map.unfold`): explicitly folds (`fold = true`) or unfolds
+    /// (`fold = false`) the selected branch(es) without toggling back if already in that state.
     pub fn map_set_selected_fold(&mut self, fold: bool, tx: &mut Tx) {
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        if has_multi {
+            let t = self.map_tree();
+            let group: Vec<usize> = self
+                .map_selected_group(&t)
+                .into_iter()
+                .filter(|&i| !t.nodes[i].children.is_empty())
+                .collect();
+            if group.is_empty() {
+                return;
+            }
+            let anchor = group.iter().copied().find(|&g| g == self.map_selected()).unwrap_or(group[0]);
+            let old_p = self.map_drawn().laid.at[anchor];
+            let l = self.map_laid();
+            let Some(v) = self.map_view_mut() else { return };
+            let any_change = group.iter().any(|&i| {
+                if fold {
+                    !v.folds.whole(t.nodes[i].id)
+                } else {
+                    l.rings(&t, i, &v.folds).into_iter().any(|r| r.folded)
+                }
+            });
+            if !any_change {
+                return;
+            }
+            for &i in &group {
+                v.folds.set(&t, &l.sides, i, None, fold);
+            }
+            v.fold_ver += 1;
+            self.keep_selection_shown();
+            self.finish_anchored_fold(anchor, old_p, false, tx);
+            return;
+        }
         let i = self.map_selected();
         let Some(i) = self.map_press_node(i, tx) else { return };
         let t = self.map_tree();
@@ -1313,13 +1491,38 @@ impl App {
         self.finish_anchored_fold(i, old_p, false, tx);
     }
 
+    /// Resolves the single node target for Preview (`Space`) or Edit (`F2`/`e`/`E`), refusing with
+    /// a toast when 2+ nodes are explicitly selected.
+    fn map_single_action_target(&mut self, action: &str, tx: &mut Tx) -> Option<usize> {
+        let t = self.map_tree();
+        if let Some(v) = self.map_view()
+            && !v.multi_sel.is_empty()
+        {
+            if v.multi_sel.len() > 1 {
+                self.toast(&format!("{action} works on a single item"), tx);
+                return None;
+            }
+            return self.map_selected_group(&t).first().copied();
+        }
+        Some(self.map_selected())
+    }
+
     /// `Space` (`map.preview`): opens the mini-preview window for the selected node or branch
-    /// (or the lightbox for an image/gallery card), matching Board mode's `Space` preview.
+    /// (or the lightbox for an image/gallery card), matching Board mode's `Space` preview. Single
+    /// node only (refused with toast when 2+ nodes are selected).
     pub fn map_preview(&mut self, tx: &mut Tx) {
         if self.mode != crate::app::Mode::Map || self.map.inline.is_some() || self.active_locked() {
             return;
         }
-        let i = self.map_selected();
+        let Some(i) = self.map_single_action_target("Preview", tx) else { return };
+        self.map_preview_node(i, tx);
+    }
+
+    /// Opens the mini-preview window (or lightbox) on explicit node `i`.
+    pub(crate) fn map_preview_node(&mut self, i: usize, tx: &mut Tx) {
+        if self.mode != crate::app::Mode::Map || self.map.inline.is_some() || self.active_locked() {
+            return;
+        }
         if self.open_lightbox(i, 0, tx) {
             return;
         }
@@ -1387,8 +1590,9 @@ impl App {
     }
 
     /// A node clicked on the canvas: an open field commits, then the node is selected, where
-    /// it is. `Ctrl+Click` / `Ctrl+Shift+Click` toggles non-root nodes in multi-selection
-    /// (decision 0016). A double click edits it (MAP-016).
+    /// it is. `Ctrl+Click` toggles non-root nodes in `multi_sel` without moving keyboard focus;
+    /// `Shift+Click` replaces `multi_sel` with the range and moves focus; `Ctrl+Shift+Click` adds
+    /// the range without moving focus (decision 0016). A double click edits it (MAP-016).
     pub fn map_click(&mut self, i: usize, double: bool, tx: &mut Tx) {
         if std::mem::take(&mut self.map.dropped) || self.map_editing() == Some(i) {
             return;
@@ -1397,25 +1601,30 @@ impl App {
         let t = self.map_tree();
         let id = t.nodes[i].id;
         let m = tx.mods();
-        if m.cmd || m.ctrl {
-            let fixed = i == ROOT || matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. });
-            if !fixed
+        let ctrl = m.cmd || m.ctrl;
+        if ctrl && m.shift {
+            self.map_range_select_to(i, true);
+            self.keys_to_note(tx);
+            return;
+        }
+        if ctrl {
+            if Self::map_node_selectable(&t, i)
                 && let Some(v) = self.map_view_mut()
             {
-                let prev = v.selected;
-                if prev == id {
-                    if let Some(next_primary) = v.multi_sel.iter().copied().next() {
-                        v.multi_sel.remove(&next_primary);
-                        v.selected = next_primary;
+                if v.multi_sel.remove(&id) {
+                    if v.multi_sel.is_empty() {
+                        v.multi_anchor = None;
                     }
-                } else if !v.multi_sel.remove(&id) {
-                    if prev != t.root().id {
-                        v.multi_sel.insert(prev);
-                    }
-                    v.selected = id;
-                    v.multi_sel.remove(&id);
+                } else {
+                    v.multi_sel.insert(id);
+                    v.multi_anchor = Some(id);
                 }
             }
+            self.keys_to_note(tx);
+            return;
+        }
+        if m.shift {
+            self.map_range_select_to(i, false);
             self.keys_to_note(tx);
             return;
         }
@@ -1748,56 +1957,78 @@ impl App {
     /// None (MAP-062): the node's menu, under it when opened from the keyboard.
     pub fn map_node_menu(&mut self, i: usize, at: Option<(f32, f32)>, tx: &mut Tx) {
         let Some(i) = self.map_press_node(i, tx) else { return };
-        self.map_select(i, tx);
+        let id = self.map_tree().nodes[i].id;
+        if !self.map_view().is_some_and(|v| v.multi_sel.contains(&id)) {
+            self.map_clear_multi();
+            self.map_select(i, tx);
+        }
         let Some(p) = self.map_laid().at[i] else { return };
         let ([px, py], z) = self.map_camera();
         let [ox, oy] = self.map.origin.get();
         let [mx, my] = p.menu_at();
         let under = (ox + px + mx * z, oy + py + my * z);
-        self.open_menu(crate::layer::MenuOf::Node(self.map_tree().nodes[i].id), at.unwrap_or(under), tx);
+        self.open_menu(crate::layer::MenuOf::Node(id), at.unwrap_or(under), tx);
         if at.is_none() {
             tx.focus("node-menu", true);
         }
     }
 
     /// `M` (`map.move-to-heading`): opens a quick-move heading picker popup (`1`..`9`) anchored
-    /// under the selected Map node, reusing the shared Board/Map column-picker grammar.
+    /// under the selected Map node(s), reusing the shared Board/Map column-picker grammar.
     pub fn map_move_menu(&mut self, tx: &mut Tx) {
         if !self.map_editable() {
             return;
         }
-        let i = self.map_selected();
         let t = self.map_tree();
-        if i == map::ROOT || matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+        let group = self.map_selected_group(&t);
+        if group.is_empty() {
             self.toast("Select a node to move under a heading", tx);
             return;
         }
         let has_dest = (0..t.nodes.len()).any(|h| {
-            h != i
-                && matches!(t.nodes[h].kind, NodeKind::Heading { .. })
-                && t.nodes[i].parent != Some(h)
-                && map::zone(&t, i, map::Add::Child(h)).is_ok()
+            matches!(t.nodes[h].kind, NodeKind::Heading { .. })
+                && !group.iter().any(|&g| h >= g && h < t.nodes[g].end)
+                && group.iter().any(|&g| t.nodes[g].parent != Some(h))
+                && group.iter().all(|&g| map::zone(&t, g, map::Add::Child(h)).is_ok())
         });
         if !has_dest {
             self.toast("No other heading to move under", tx);
             return;
         }
-        let Some(p) = self.map_laid().at[i] else { return };
+        let anchor = group.iter().copied().find(|&g| g == self.map_selected()).unwrap_or(group[0]);
+        let Some(p) = self.map_laid().at[anchor] else { return };
         let ([px, py], z) = self.map_camera();
         let [ox, oy] = self.map.origin.get();
         let [mx, my] = p.menu_at();
         let under = (ox + px + mx * z, oy + py + my * z);
-        self.open_menu(crate::layer::MenuOf::MapMove(t.nodes[i].id), under, tx);
+        self.open_menu(crate::layer::MenuOf::MapMove(t.nodes[anchor].id), under, tx);
         tx.focus("map-move-menu", true);
     }
 
-    /// Moves Map node `id` to become a child of heading `target_heading`, through `App::map_apply`.
+    /// Moves Map node `id` (or the entire multi-selected group when `id` is part of it) to become
+    /// a child of heading `target_heading`, through `App::map_apply`.
     pub fn map_move_node_to_heading(&mut self, id: NodeId, target_heading: NodeId, tx: &mut Tx) {
         if !self.map_editable() {
             return;
         }
         let t = self.map_tree();
-        let (Some(cur), Some(target)) = (t.find(id), t.find(target_heading)) else { return };
+        let Some(target) = t.find(target_heading) else { return };
+        let in_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty() && v.multi_sel.contains(&id));
+        if in_multi {
+            let group = self.map_selected_group(&t);
+            if !group.is_empty() {
+                match map::move_many_to(self.active_text(), &t, &group, map::Add::Child(target)) {
+                    Ok(s) => {
+                        self.map_apply(&t, &s, tx);
+                        self.map_center(tx);
+                    }
+                    Err(Some(why)) => self.toast(why, tx),
+                    Err(None) => {}
+                }
+                return;
+            }
+        }
+        let Some(cur) = t.find(id) else { return };
         match map::move_to(self.active_text(), &t, cur, map::Add::Child(target)) {
             Ok(s) => {
                 self.map_apply(&t, &s, tx);
@@ -1874,14 +2105,7 @@ impl App {
     pub(crate) fn map_open_to(&mut self, i: usize) -> Option<bool> {
         let t = self.map_tree();
         let v = self.map_view_mut()?;
-        let next_id = t.nodes[i].id;
-        if !v.multi_sel.is_empty() && v.selected != next_id {
-            if v.selected != t.root().id && t.find(v.selected).is_some() {
-                v.multi_sel.insert(v.selected);
-            }
-            v.multi_sel.remove(&next_id);
-        }
-        v.selected = next_id;
+        v.selected = t.nodes[i].id;
         if v.folds.open_to(&t, i) {
             v.fold_ver += 1;
         }
@@ -1918,6 +2142,7 @@ impl App {
             return;
         }
         let t = self.map_tree();
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
         let group = self.map_selected_group(&t);
         if group.len() > 1 {
             let n = group.len();
@@ -1933,9 +2158,15 @@ impl App {
             }
             return;
         }
-        let i = self.map_selected();
+        let i = if has_multi {
+            let Some(&first) = group.first() else { return };
+            first
+        } else {
+            self.map_selected()
+        };
         match map::delete(self.active_text(), &t, i) {
             Ok((s, n)) => {
+                self.map_clear_multi();
                 self.map_apply(&t, &s, tx);
                 if n > 1 || t.nodes[i].card() {
                     let nodes = if n == 1 { "1 node".to_string() } else { format!("{n} nodes") };
@@ -1949,12 +2180,14 @@ impl App {
     }
 
     /// `x`, or a click on a task's box (MAP-053, decision 0016): toggles all selected tasks in one
-    /// undo step when multi-selected, else toggles node `i`.
+    /// undo step when explicit selection is active, else toggles node `i`.
     pub fn map_toggle_task(&mut self, i: usize, tx: &mut Tx) {
-        let t = self.map_tree();
-        let group = self.map_selected_group(&t);
-        if group.len() > 1 && group.contains(&i) {
-            if self.map_editable()
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        if has_multi {
+            let t = self.map_tree();
+            let group = self.map_selected_group(&t);
+            if !group.is_empty()
+                && self.map_editable()
                 && let Some(sp) = map::toggle_tasks_many(self.active_text(), &t, &group)
             {
                 self.map_apply(&t, &sp, tx);
@@ -2065,30 +2298,75 @@ impl App {
         self.map_relayout(Some((&*old, &s)), tx);
     }
 
-    /// `Ctrl+C` and `Ctrl+Shift+C` (MAP-059).
+    /// `Ctrl+C` and `Ctrl+Shift+C` (MAP-059, decision 0016).
     pub fn map_copy(&mut self, branch: bool, tx: &mut Tx) {
         if self.mode != Mode::Map || self.active_locked() {
             return;
         }
         let t = self.map_tree();
-        let md = map::markdown(self.active_text(), &t, self.map_selected(), branch);
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        let group = self.map_selected_group(&t);
+        if group.len() > 1 {
+            let src = self.active_text();
+            let md = group.iter().map(|&i| map::markdown(src, &t, i, branch)).collect::<Vec<_>>().join("\n");
+            self.map.last_copied = Some(md.clone());
+            tx.copy(md);
+            self.toast(&format!("Copied {} nodes", group.len()), tx);
+            return;
+        }
+        let target = if has_multi {
+            let Some(&first) = group.first() else { return };
+            first
+        } else {
+            self.map_selected()
+        };
+        let md = map::markdown(self.active_text(), &t, target, branch);
         self.map.last_copied = Some(md.clone());
         tx.copy(md);
         self.toast(if branch { "Copied the branch's Markdown" } else { "Copied" }, tx);
     }
 
-    /// `Ctrl+X`: copies the selected node's branch Markdown and deletes it as one undo step.
+    /// `Ctrl+X`: copies the selected node(s)' branch Markdown and deletes them as one undo step.
     pub fn map_cut(&mut self, tx: &mut Tx) {
         if !self.map_editable() {
             return;
         }
         let t = self.map_tree();
-        let i = self.map_selected();
+        let has_multi = self.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        let group = self.map_selected_group(&t);
+        if group.len() > 1 {
+            let n = group.len();
+            let md = group
+                .iter()
+                .map(|&i| map::markdown(self.active_text(), &t, i, true))
+                .collect::<Vec<_>>()
+                .join("\n");
+            match map::delete_many(self.active_text(), &t, &group) {
+                Ok(s) => {
+                    self.map.last_copied = Some(md.clone());
+                    tx.copy(md);
+                    self.map_clear_multi();
+                    self.map_apply(&t, &s, tx);
+                    let undo = self.keymap.label("map.undo");
+                    self.toast(&format!("Cut {n} nodes · {undo} to undo"), tx);
+                }
+                Err(Some(why)) => self.toast(why, tx),
+                Err(None) => {}
+            }
+            return;
+        }
+        let i = if has_multi {
+            let Some(&first) = group.first() else { return };
+            first
+        } else {
+            self.map_selected()
+        };
         match map::delete(self.active_text(), &t, i) {
             Ok((s, _)) => {
                 let md = map::markdown(self.active_text(), &t, i, true);
                 self.map.last_copied = Some(md.clone());
                 tx.copy(md);
+                self.map_clear_multi();
                 self.map_apply(&t, &s, tx);
                 let undo = self.keymap.label("map.undo");
                 self.toast(&format!("Cut · {undo} to undo"), tx);
@@ -2188,16 +2466,28 @@ impl App {
     }
 
     /// `F2`, `e` or a double click (MAP-016, MAP-019, MAP-020): the inline field on a text
-    /// node, the Edit Sheet on a card, the title bar on a root named by the file.
+    /// node, the Edit Sheet on a card, the title bar on a root named by the file. Single node
+    /// only (refused with toast when 2+ nodes are selected).
     pub fn map_edit(&mut self, tx: &mut Tx) {
         if !self.map_editable() || self.map.inline.is_some() {
             return;
         }
-        let i = self.map_selected();
+        let Some(i) = self.map_single_action_target("Edit", tx) else { return };
+        self.map_edit_node(i, tx);
+    }
+
+    /// Opens inline edit (or Edit Sheet / rename / lightbox) on explicit node `i`.
+    pub(crate) fn map_edit_node(&mut self, i: usize, tx: &mut Tx) {
+        if !self.map_editable() || self.map.inline.is_some() {
+            return;
+        }
         if self.open_lightbox(i, 0, tx) {
             return;
         }
         let t = self.map_tree();
+        if let Some(v) = self.map_view_mut() {
+            v.selected = t.nodes[i].id;
+        }
         match map::in_place(self.active_text(), &t, i) {
             map::InPlace::Field { text, multi } => {
                 let mut edit = TextEdit::new(text);
@@ -2302,13 +2592,23 @@ impl App {
         self.open_sheet_lines(lines, crate::sheet::Scope::Block, tx);
     }
 
-    /// `E` (MAP-020): the Edit Sheet on the selected node's whole branch.
+    /// `E` (MAP-020): the Edit Sheet on the selected node's whole branch. Single node only
+    /// (refused with toast when 2+ nodes are selected).
     pub fn map_edit_branch(&mut self, tx: &mut Tx) {
         if !self.map_editable() {
             return;
         }
+        let Some(i) = self.map_single_action_target("Edit", tx) else { return };
+        self.map_edit_branch_node(i, tx);
+    }
+
+    /// Opens the Edit Sheet on explicit node `i`'s whole branch.
+    pub(crate) fn map_edit_branch_node(&mut self, i: usize, tx: &mut Tx) {
+        if !self.map_editable() {
+            return;
+        }
         let t = self.map_tree();
-        let n = &t.nodes[self.map_selected()];
+        let n = &t.nodes[i];
         match n.kind {
             NodeKind::Footnotes => self.toast(map::FOOTNOTES, tx),
             NodeKind::Root if n.own.is_empty() => {}
@@ -2806,8 +3106,14 @@ impl App {
     }
 
     /// A click on node `i`'s task box (MAP-053): toggles in place without panning a task
-    /// already wholly inside the canvas out from under the pointer.
+    /// already wholly inside the canvas out from under the pointer. When `Ctrl`/`Shift` is held,
+    /// delegates to `map_click` so multi-selection works across the whole node footprint.
     pub fn map_task_click(&mut self, i: usize, tx: &mut Tx) {
+        let m = tx.mods();
+        if m.cmd || m.ctrl || m.shift {
+            self.map_click(i, false, tx);
+            return;
+        }
         let Some(i) = self.map_press_node(i, tx) else { return };
         self.map_toggle_task_inner(i, true, tx);
         self.keys_to_note(tx);

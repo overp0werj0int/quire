@@ -333,10 +333,10 @@ impl App {
                         self.board.card_slot_live.set(seed_rel);
                         let stack: Vec<NodeId> = {
                             let (t, model) = self.board_model();
-                            let sel_cards = self.board_selected_cards(&t, &model);
-                            let ids: Vec<NodeId> = sel_cards.into_iter().map(|i| t.nodes[i].id).collect();
-                            if ids.len() > 1 && ids.contains(&id) {
-                                ids
+                            if self.board.multi_sel.contains(&id) {
+                                let sel_cards = self.board_selected_cards(&t, &model);
+                                let ids: Vec<NodeId> = sel_cards.into_iter().map(|i| t.nodes[i].id).collect();
+                                if ids.contains(&id) { ids } else { vec![id] }
                             } else {
                                 self.board_clear_multi();
                                 vec![id]
@@ -869,10 +869,10 @@ impl App {
                         self.board.col_slot_live.set(seed_rel);
                         let stack: Vec<NodeId> = {
                             let (t, model) = self.board_model();
-                            let sel_cols = self.board_selected_columns(&t, &model);
-                            let ids: Vec<NodeId> = sel_cols.into_iter().map(|i| t.nodes[i].id).collect();
-                            if ids.len() > 1 && ids.contains(&id) {
-                                ids
+                            if self.board.multi_sel.contains(&id) {
+                                let sel_cols = self.board_selected_columns(&t, &model);
+                                let ids: Vec<NodeId> = sel_cols.into_iter().map(|i| t.nodes[i].id).collect();
+                                if ids.contains(&id) { ids } else { vec![id] }
                             } else {
                                 self.board_clear_multi();
                                 vec![id]

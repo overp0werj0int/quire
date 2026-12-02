@@ -543,16 +543,23 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         destructive,
         ..item(ic, label, Box::new(move |s, tx| if let Some(i) = s.map_pick(id, tx) { run(s, i, tx) }))
     };
+    let in_multi = v.s.map_view().is_some_and(|m| m.multi_sel.contains(&id));
     let folded = v.s.map_view().is_some_and(|m| m.folds.whole(id));
     let fold_icon = if folded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
-    let fold = (!n.children.is_empty()).then(|| on("menu-fold", fold_icon, if folded { "Unfold" } else { "Fold" }, "map.toggle-fold", true, false, |s, i, tx| s.map_toggle(i, None, false, tx)));
+    let fold = (!n.children.is_empty()).then(|| {
+        if in_multi {
+            on("menu-fold", fold_icon, if folded { "Unfold" } else { "Fold" }, "map.toggle-fold", true, false, |s, _, tx| s.map_toggle_selected(false, tx))
+        } else {
+            on("menu-fold", fold_icon, if folded { "Unfold" } else { "Fold" }, "map.toggle-fold", true, false, |s, i, tx| s.map_toggle(i, None, false, tx))
+        }
+    });
     let copy = on("menu-copy", &icons::COPY, "Copy Markdown", "map.copy-node", true, false, |s, _, tx| s.map_copy(false, tx));
     let is_media = matches!(&n.body, crate::map::Body::Card(bl) if matches!(bl.kind, crate::blocks::Kind::Image { .. } | crate::blocks::Kind::Gallery { .. }));
-    let preview = on("menu-preview", &icons::EYE, "Preview", "map.preview", true, false, |s, _, tx| s.map_preview(tx));
+    let preview = on("menu-preview", &icons::EYE, "Preview", "map.preview", true, false, |s, i, tx| s.map_preview_node(i, tx));
     let edit = if is_media {
         on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, _, tx| s.map_edit_sheet(tx))
     } else {
-        on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, _, tx| s.map_edit(tx))
+        on("menu-edit", &icons::PENCIL, "Edit", "map.edit", true, false, |s, i, tx| s.map_edit_node(i, tx))
     };
     match n.kind {
         NodeKind::Footnotes => fold.into_iter().chain([preview, copy]).map(entry).collect(),
@@ -567,7 +574,7 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             entries.push(entry(preview));
             entries.push(entry(edit));
             if !virtual_root {
-                entries.push(entry(on("menu-edit-branch", &icons::MAP, "Edit branch in sheet", "map.edit-subtree", true, false, |s, _, tx| s.map_edit_branch(tx))));
+                entries.push(entry(on("menu-edit-branch", &icons::MAP, "Edit branch in sheet", "map.edit-subtree", true, false, |s, i, tx| s.map_edit_branch_node(i, tx))));
             }
             if root && t.props > 0 {
                 entries.push(entry(Item {
@@ -620,12 +627,19 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     }
 }
 
-/// A board card's menu (BRD-028): View & Edit, Copy, Move to <Column>, and Delete.
+/// A board card's menu (BRD-028, decision 0016): View & Edit (single-card on `id`), Tags, Copy,
+/// Move to <Column>, and Delete (batch-aware when `id` is in `multi_sel`).
 fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     let (t, model) = v.s.board_model();
     let Some(i) = t.find(id) else { return Vec::new() };
     let Some(card) = model.card(i) else { return Vec::new() };
-    let cur_col = model.find_card_column(i);
+    let in_multi = v.s.board.multi_sel.contains(&id);
+    let targets: Vec<usize> = if in_multi {
+        let sel = v.s.board_selected_cards(&t, &model);
+        if sel.is_empty() { vec![i] } else { sel }
+    } else {
+        vec![i]
+    };
     let key_of = |act: &str| Some(v.s.keymap.label(act)).filter(|k| !k.is_empty());
 
     let mut entries = vec![
@@ -643,8 +657,13 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             key: Some("menu-board-tags"),
             keys: key_of("board.tags"),
             ..item(&icons::TAG, "Tags…", Box::new(move |s, tx| {
-                s.board_select(id);
-                s.board_open_tag_picker_for(vec![id], tx);
+                if in_multi {
+                    s.board_open_tag_picker(tx);
+                } else {
+                    s.board_clear_multi();
+                    s.board_select(id);
+                    s.board_open_tag_picker_for(vec![id], tx);
+                }
             }))
         }),
     ];
@@ -657,7 +676,13 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             ..item(
                 ic,
                 if expanded { "Fold subtasks" } else { "Unfold subtasks" },
-                Box::new(move |s, tx| s.board_toggle_fold(id, tx)),
+                Box::new(move |s, tx| {
+                    if in_multi {
+                        s.board_toggle_selected_fold(tx);
+                    } else {
+                        s.board_toggle_fold(id, tx);
+                    }
+                }),
             )
         }));
     }
@@ -666,18 +691,27 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         key: Some("menu-board-copy"),
         keys: key_of("board.copy"),
         ..item(&icons::COPY, "Copy", Box::new(move |s, tx| {
-            s.board_select(id);
+            if !in_multi {
+                s.board_clear_multi();
+                s.board_select(id);
+            }
             s.board_copy(tx);
         }))
     }));
 
     let mut moves = Vec::new();
     for (ci, col) in model.columns.iter().enumerate() {
-        if Some(ci) == cur_col && model.find_card_slot(i).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)) {
+        let any_movable = targets.iter().any(|&ti| {
+            !(model.find_card_column(ti) == Some(ci)
+                && model.find_card_slot(ti).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)))
+        });
+        if !any_movable {
             continue;
         }
         let target_slot = crate::board::Slot { parent: crate::board::SlotParent::Column(ci), index: col.cards.len() };
-        let allowed = crate::board::nearest_allowed(&model, &t, i, target_slot).is_some();
+        let allowed = targets
+            .iter()
+            .any(|&ti| crate::board::nearest_allowed(&model, &t, ti, target_slot).is_some());
         let target_key = col.key_id(&t);
         let col_name = t.nodes[col.heading].label.clone();
         moves.push(Item {
@@ -701,7 +735,10 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         keys: key_of("board.delete"),
         destructive: true,
         ..item(&icons::TRASH, "Delete", Box::new(move |s, tx| {
-            s.board_select(id);
+            if !in_multi {
+                s.board_clear_multi();
+                s.board_select(id);
+            }
             s.board_delete(tx);
         }))
     }));
@@ -726,23 +763,29 @@ fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
     let c = crate::roles::Roles::new(p);
     let (t, model) = v.s.board_model();
+    let targets: Vec<usize> = if !v.s.board.multi_sel.is_empty() && v.s.board.multi_sel.contains(&id) {
+        v.s.board_selected_cards(&t, &model)
+    } else {
+        t.find(id).filter(|&i| model.card(i).is_some()).into_iter().collect()
+    };
     let mut entries = Vec::new();
-    if let Some(i) = t.find(id)
-        && model.card(i).is_some()
-    {
-        let cur_col = model.find_card_column(i);
+    if !targets.is_empty() {
         let mut slot_num = 1usize;
         for (ci, col_data) in model.columns.iter().enumerate() {
-            if Some(ci) == cur_col
-                && model.find_card_slot(i).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci))
-            {
+            let any_movable = targets.iter().any(|&ti| {
+                !(model.find_card_column(ti) == Some(ci)
+                    && model.find_card_slot(ti).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)))
+            });
+            if !any_movable {
                 continue;
             }
             let target_slot = crate::board::Slot {
                 parent: crate::board::SlotParent::Column(ci),
                 index: col_data.cards.len(),
             };
-            let allowed = crate::board::nearest_allowed(&model, &t, i, target_slot).is_some();
+            let allowed = targets
+                .iter()
+                .any(|&ti| crate::board::nearest_allowed(&model, &t, ti, target_slot).is_some());
             let target_key = col_data.key_id(&t);
             let col_name = t.nodes[col_data.heading].label.clone();
             let branch = t.nodes[col_data.heading].branch;
@@ -762,7 +805,12 @@ fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
             }));
         }
     }
-    let (head, head_h) = picker_head("Move to column", p);
+    let title = if targets.len() > 1 {
+        format!("Move {} cards to column", targets.len())
+    } else {
+        "Move to column".to_string()
+    };
+    let (head, head_h) = picker_head(&title, p);
     list(v, "board-move-menu", at, 208.0, head, head_h, entries)
 }
 
@@ -772,14 +820,19 @@ fn map_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
     let c = crate::roles::Roles::new(p);
     let t = v.s.map_tree();
+    let targets: Vec<usize> = if v.s.map_view().is_some_and(|mv| !mv.multi_sel.is_empty() && mv.multi_sel.contains(&id)) {
+        v.s.map_selected_group(&t)
+    } else {
+        t.find(id).into_iter().collect()
+    };
     let mut entries = Vec::new();
-    if let Some(cur) = t.find(id) {
+    if !targets.is_empty() {
         let mut slot_num = 1usize;
         for (h, n) in t.nodes.iter().enumerate() {
-            if h == cur
-                || !matches!(n.kind, crate::map::NodeKind::Heading { .. })
-                || t.nodes[cur].parent == Some(h)
-                || crate::map::zone(&t, cur, crate::map::Add::Child(h)).is_err()
+            if !matches!(n.kind, crate::map::NodeKind::Heading { .. })
+                || targets.iter().any(|&g| h >= g && h < t.nodes[g].end)
+                || !targets.iter().any(|&g| t.nodes[g].parent != Some(h))
+                || !targets.iter().all(|&g| crate::map::zone(&t, g, crate::map::Add::Child(h)).is_ok())
             {
                 continue;
             }
@@ -800,7 +853,12 @@ fn map_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
             }));
         }
     }
-    let (head, head_h) = picker_head("Move to heading", p);
+    let title = if targets.len() > 1 {
+        format!("Move {} nodes to heading", targets.len())
+    } else {
+        "Move to heading".to_string()
+    };
+    let (head, head_h) = picker_head(&title, p);
     list(v, "map-move-menu", at, 208.0, head, head_h, entries)
 }
 

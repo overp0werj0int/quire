@@ -126,12 +126,11 @@ impl App {
                         }
                         if let Some(&first) = picked.first() {
                             v.selected = first;
-                            v.multi_sel.remove(&first);
+                            v.multi_anchor = Some(first);
                         } else if !v.multi_sel.is_empty() && v.selected == t.root().id
                             && let Some(&any_id) = v.multi_sel.iter().next()
                         {
                             v.selected = any_id;
-                            v.multi_sel.remove(&any_id);
                         }
                     }
                     return;
@@ -171,9 +170,10 @@ impl App {
                     return self.map_pan_drag(d, tx);
                 }
                 let id = t.nodes[i].id;
-                let group_ids: Vec<NodeId> = self.map_selected_group(&t).into_iter().map(|n| t.nodes[n].id).collect();
-                let nodes = if group_ids.len() > 1 && group_ids.contains(&id) {
-                    group_ids
+                let in_multi = self.map_view().is_some_and(|v| v.multi_sel.contains(&id));
+                let nodes = if in_multi {
+                    let group_ids: Vec<NodeId> = self.map_selected_group(&t).into_iter().map(|n| t.nodes[n].id).collect();
+                    if group_ids.contains(&id) { group_ids } else { vec![id] }
                 } else {
                     vec![id]
                 };
@@ -193,6 +193,9 @@ impl App {
                         return;
                     };
                     let id = self.map_tree().nodes[i].id;
+                    if !self.map_view().is_some_and(|v| v.multi_sel.contains(&id)) {
+                        self.map_clear_multi();
+                    }
                     if let Some(g) = &mut self.map.node_drag {
                         g.node = id;
                         if g.nodes.len() <= 1 {

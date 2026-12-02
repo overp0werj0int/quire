@@ -33,7 +33,7 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
     for card in &col_data.cards {
         let cid = t.nodes[card.node].id;
         if rc.held_card == Some(cid) {
-            cards_stack = cards_stack.child(held_card_host(cid));
+            cards_stack = cards_stack.child(held_card_host(cid, !card.subtasks.is_empty()));
             continue;
         }
         if rc.v.s.board.hold.stacked_card(cid) {
@@ -250,6 +250,7 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
             .inert()
     });
 
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
     let mut tile = col()
         .key(format!("board-folded-col:{id}"))
         .w(col_w)
@@ -259,7 +260,7 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         .fill(panel_surf)
         .hover_motion(hover_anim, hover_anim)
         .cursor(rune::Cursor::Pointer)
-        .focus_selected(selected)
+        .focus_selected(selected || multi_selected)
         .role("button")
         .label(format!("{}, {}", n.label, cards_label))
         .on_layout_tx(move |s: &mut App, r, tx| s.board_folded_col_laid_out(id, r, tx))
@@ -269,19 +270,22 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         .child(el().w_full().px(space::PX_8).child(center_box))
         .children(drop_ring);
 
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !selected && !rc.holding;
     if !rc.holding && !selected && !is_drop {
         tile = tile.hover(c.hover);
     }
     if multi_selected {
-        tile = tile.child(
-            el().key(format!("board-multi-sel:{id}"))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(radius::COLUMN)
-                .fill(c.accent.alpha(0.06))
-                .border(1.5, c.accent.alpha(0.75))
-                .inert(),
-        );
+        let mut mark = el()
+            .key(format!("board-multi-sel:{id}"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(radius::COLUMN)
+            .fill(c.accent.alpha(0.08))
+            .inert();
+        if !selected {
+            mark = mark.border(1.5, c.accent.alpha(0.75));
+        } else {
+            mark = mark.border(1.0, c.accent.alpha(0.45));
+        }
+        tile = tile.child(mark);
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
@@ -291,12 +295,22 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
     tile
 }
 
-/// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted.
-pub(super) fn held_card_host(cid: NodeId) -> El {
-    el().key(format!("board-card-host:{cid}"))
+/// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted (preserving the
+/// `board-card-group:{cid}` parent wrapper for cards with subtasks so Rune keeps drag capture).
+pub(super) fn held_card_host(cid: NodeId, has_subs: bool) -> El {
+    let host = el()
+        .key(format!("board-card-host:{cid}"))
         .pin(Some(0.0), Some(0.0), None, None)
         .size(0.0, 0.0)
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx));
+    if has_subs {
+        el().key(format!("board-card-group:{cid}"))
+            .pin(Some(0.0), Some(0.0), None, None)
+            .size(0.0, 0.0)
+            .child(host)
+    } else {
+        host
+    }
 }
 
 /// Renders a task card and, when it has subtasks, a persistent disclosure container underneath it
@@ -332,7 +346,7 @@ pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch:
         for sub in &card.subtasks {
             let sid = t.nodes[sub.node].id;
             if rc.held_card == Some(sid) {
-                sub_stack = sub_stack.child(held_card_host(sid));
+                sub_stack = sub_stack.child(held_card_host(sid, !sub.subtasks.is_empty()));
                 continue;
             }
             if sub_slot == Some(rest_k) {
@@ -431,6 +445,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .pin(None, Some(space::PX_2), Some(space::PX_2), None)
         .child(actions.group_opacity(0.0, 1.0));
 
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
     let mut head_row = row()
         .key(h_key)
         .w_full()
@@ -439,7 +454,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .gap(space::PX_8)
         .center_y()
         .radius(radius::FIELD)
-        .focus_selected(selected)
+        .focus_selected(selected || multi_selected)
         .role("button")
         .label(n.label.clone())
         .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(key_id, r, tx))
@@ -448,15 +463,11 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .child(title)
         .child(add_wrap);
 
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !selected && !rc.holding;
     if !rc.holding {
         head_row = head_row.hover_group().hover_motion(hover_anim, hover_anim);
         if !selected {
             head_row = head_row.hover(c.hover);
         }
-    }
-    if multi_selected {
-        head_row = head_row.fill(c.accent.alpha(0.08)).border(1.5, c.accent.alpha(0.75)).border_layout();
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
@@ -466,6 +477,20 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
             rc.v.p,
             true,
         );
+    }
+    if multi_selected {
+        let mut mark = el()
+            .key(format!("board-multi-sel:{id}"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(radius::FIELD)
+            .fill(c.accent.alpha(0.08))
+            .inert();
+        if !selected {
+            mark = mark.border(1.5, c.accent.alpha(0.75));
+        } else {
+            mark = mark.border(1.0, c.accent.alpha(0.45));
+        }
+        head_row = head_row.child(mark);
     }
     el().key(format!("board-head-host:{id}"))
         .w_full()
@@ -498,7 +523,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
 
     let body = card_body(rc, card_data, col_branch, is_expanded, true, depth);
     let glass_selected = selected && !rc.holding && !settling;
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !selected && !rc.holding && !settling;
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding && !settling;
     let mut card = el()
         .key(key)
         .w_full()
@@ -507,11 +532,9 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
         .radius(radius::FIELD)
         .fill(c.on_page(c.card))
         .border(
-            if multi_selected { 1.5 } else { 1.0 },
-            if glass_selected {
+            1.0,
+            if glass_selected || multi_selected {
                 rune::Color::TRANSPARENT
-            } else if multi_selected {
-                c.accent.alpha(0.75)
             } else {
                 c.hairline
             },
@@ -523,13 +546,18 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
         .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx))
         .child(body);
     if multi_selected {
-        card = card.child(
-            el().key(format!("board-multi-sel:{id}"))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(radius::FIELD)
-                .fill(c.accent.alpha(0.06))
-                .inert(),
-        );
+        let mut mark = el()
+            .key(format!("board-multi-sel:{id}"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(radius::FIELD)
+            .fill(c.accent.alpha(0.08))
+            .inert();
+        if !glass_selected {
+            mark = mark.border(1.5, c.accent.alpha(0.75));
+        } else {
+            mark = mark.border(1.0, c.accent.alpha(0.45));
+        }
+        card = card.child(mark);
     }
 
     if settling {

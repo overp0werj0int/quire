@@ -244,26 +244,29 @@ pub(super) fn canvas(v: V) -> El {
     if let Some(base) = sel_glass.as_ref().and_then(|g| g.base_el()) {
         world = world.child(base);
     }
-    // Secondary multi-selected map nodes share the exact `GLASS_PAD`/`GLASS_R` footprint (decision 0016).
+    // Explicitly selected map nodes (including focused when also selected) share the exact
+    // `GLASS_PAD`/`GLASS_R` footprint (decision 0016).
     if let Some(mv) = s.map_view()
         && !mv.multi_sel.is_empty()
     {
         let [px, py] = crate::map_layout::GLASS_PAD;
         for &i in &nodes {
-            if i == sel || !mv.multi_sel.contains(&t.nodes[i].id) {
+            if !mv.multi_sel.contains(&t.nodes[i].id) {
                 continue;
             }
             if let Some(g) = l.at[i] {
                 let lw = g.line_room();
                 let r = [g.x - px, g.y - py, g.w + 2.0 * px, g.h + lw + 2.0 * py];
                 let rad = super::components::GLASS_R.min(r[3] / 2.0);
+                let border_w = if i == sel { 1.0_f32.max(rim) } else { 1.5_f32.max(rim) };
+                let border_alpha = if i == sel { 0.45 } else { 0.75 };
                 world = world.child(
                     el().key(format!("map-multi-sel:{}", t.nodes[i].id))
                         .pin(Some(r[0] + W), Some(r[1] + W), None, None)
                         .size(r[2], r[3])
                         .radius(rad)
                         .fill(c.accent.alpha(0.08))
-                        .border(1.5_f32.max(rim), c.accent.alpha(0.75))
+                        .border(border_w, c.accent.alpha(border_alpha))
                         .inert(),
                 );
             }
@@ -365,8 +368,14 @@ pub(super) fn canvas(v: V) -> El {
             .inert()
     });
     let map_multi_bar = {
-        let group = s.map_selected_group(&t);
-        (group.len() > 1 && drag.is_none()).then(|| {
+        let has_multi = s.map_view().is_some_and(|v| !v.multi_sel.is_empty());
+        let group = if has_multi { s.map_selected_group(&t) } else { Vec::new() };
+        (!group.is_empty() && drag.is_none()).then(|| {
+            let summary = if group.len() == 1 {
+                "1 node selected".to_string()
+            } else {
+                format!("{} nodes selected", group.len())
+            };
             let pill = rune::row()
                 .key("map-multi-bar")
                 .h(super::tokens::size::CONTROL_DIALOG)
@@ -376,7 +385,7 @@ pub(super) fn canvas(v: V) -> El {
                 .center_y()
                 .radius(super::tokens::radius::FIELD)
                 .child(
-                    text(format!("{} nodes selected", group.len()))
+                    text(summary)
                         .font(styles::small().features(styles::INTER_FEATURES_TNUM))
                         .color(c.strong),
                 )

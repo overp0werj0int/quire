@@ -693,11 +693,61 @@ pub fn layout_splice(src: &str, layout: Layout) -> Result<Splice, Refused> {
     Ok(splice_of(&old, &new, None))
 }
 
-/// The splice between two texts, for undo and redo (MAP-014).
+/// The splice between two texts, for undo and redo (MAP-014). Tracks lines moved intact inside
+/// the changed hunk so `follow` preserves folds, expanded subtasks, and `multi_sel` across undo
+/// of cross-column / cross-branch moves.
 pub fn diff(old: &str, new: &str) -> Splice {
     let o: Vec<&str> = old.split('\n').collect();
     let n: Vec<String> = new.split('\n').map(str::to_string).collect();
-    let s = splice_of(&o, &n, None);
+    let mut s = splice_of(&o, &n, None);
+    let pre = s.lines.start;
+    let old_end = s.lines.end;
+    let new_end = pre + s.with.len();
+    if pre < old_end && pre < new_end {
+        let mut by_text: std::collections::HashMap<&str, std::collections::VecDeque<usize>> =
+            std::collections::HashMap::new();
+        for (idx, line) in n[pre..new_end].iter().enumerate() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                by_text.entry(trimmed).or_default().push_back(pre + idx);
+            }
+        }
+        let mut moved_map: Vec<Option<usize>> = vec![None; o.len()];
+        let mut claimed = vec![false; n.len()];
+        let mut any_reordered = false;
+        for (l, slot) in moved_map.iter_mut().enumerate().take(pre) {
+            *slot = Some(l);
+            claimed[l] = true;
+        }
+        let delta = new_end as isize - old_end as isize;
+        for (l, slot) in moved_map.iter_mut().enumerate().skip(old_end) {
+            let nl = (l as isize + delta) as usize;
+            *slot = Some(nl);
+            claimed[nl] = true;
+        }
+        for l in pre..old_end {
+            let trimmed = o[l].trim();
+            if !trimmed.is_empty()
+                && let Some(q) = by_text.get_mut(trimmed)
+                && let Some(nl) = q.pop_front()
+            {
+                moved_map[l] = Some(nl);
+                claimed[nl] = true;
+                if nl != l {
+                    any_reordered = true;
+                }
+            }
+        }
+        if any_reordered {
+            for l in pre..old_end {
+                if moved_map[l].is_none() && l < new_end && !claimed[l] {
+                    moved_map[l] = Some(l);
+                    claimed[l] = true;
+                }
+            }
+            s.moved = Some(moved_map);
+        }
+    }
     Splice { focus: Some(s.lines.start), ..s }
 }
 
@@ -2109,6 +2159,8 @@ pub fn move_many_to(src: &str, t: &Tree, nodes: &[usize], at: Add) -> Result<Spl
     let target_id = t.nodes[target_idx].id;
     let root_ids: Vec<NodeId> = roots.iter().map(|&r| t.nodes[r].id).collect();
 
+    let orig_line_count = src.split('\n').count();
+    let mut line_map: Vec<Option<usize>> = (0..orig_line_count).map(Some).collect();
     let mut cur_src = src.to_string();
     let mut cur_t: Tree;
     let mut anchor_id: Option<NodeId> = None;
@@ -2136,6 +2188,11 @@ pub fn move_many_to(src: &str, t: &Tree, nodes: &[usize], at: Add) -> Result<Spl
         };
         match move_to(&cur_src, &cur_t, s, step_at) {
             Ok(sp) => {
+                for slot in &mut line_map {
+                    if let Some(l) = *slot {
+                        *slot = sp.line_after(l);
+                    }
+                }
                 let next_src = sp.apply(&cur_src);
                 if next_src != cur_src {
                     any_changed = true;
@@ -2168,7 +2225,9 @@ pub fn move_many_to(src: &str, t: &Tree, nodes: &[usize], at: Add) -> Result<Spl
     }
     let old: Vec<&str> = src.split('\n').collect();
     let new: Vec<String> = cur_src.split('\n').map(str::to_string).collect();
-    Ok(splice_of(&old, &new, first_focus))
+    let mut out = splice_of(&old, &new, first_focus);
+    out.moved = Some(line_map);
+    Ok(out)
 }
 
 /// Deletes multiple selected nodes together as one atomic `Splice` (decision 0016), pruning

@@ -301,7 +301,7 @@ pub(super) fn swimlanes_board_row(
                     }
                     let cid = t.nodes[card.node].id;
                     if rc.held_card == Some(cid) {
-                        cell = cell.child(held_card_host(cid));
+                        cell = cell.child(held_card_host(cid, !card.subtasks.is_empty()));
                         continue;
                     }
                     if card.matches_filters(t, rc.filters) {
