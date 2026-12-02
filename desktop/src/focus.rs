@@ -77,6 +77,8 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("block-edit:", Pane::Note),
     ("copy-code:", Pane::Note),
     ("copy-diff:", Pane::Note),
+    ("table-copy:", Pane::Note),
+    ("table-expand:", Pane::Note),
     ("page-img:", Pane::Note),
     ("board-lane-fold:", Pane::Note),
     ("ol-", Pane::Outline),

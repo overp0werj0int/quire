@@ -1,0 +1,55 @@
+Hovering a wide tall Preview table reveals its Copy/Expand mini_bar, Copy opens Markdown/CSV/TSV and copies CSV, and Expand opens the full-width scrollable table inside MiniCard with a sticky header.
+state: {"mode": "preview", "left_open": false, "right_open": false}
+events: hover:table-frame:2@0.2 tap:table-copy:2@0.5 tap:menu-table-copy-csv@0.8 tap:table-expand:2@1.1 key:PageDown@1.4
+at: 1.9
+expect: focus: table-modal-focus (ring shown)
+expect: rect:table-frame:2: [351.0, 134.0, 579.0, 394.0]
+expect: rect:table-actions:2: [789.44, 136.0, 136.56, 28.0]
+expect: opacity:table-actions:2: 1.0
+expect: rect:table-modal-card: [176.5, 87.0, 927.0, 626.0]
+expect: rect:table-modal-frame: [200.5, 143.0, 879.0, 518.0]
+expect: rect:table-modal-head: [201.5, 144.0, 877.0, 30.0]
+expect: text:table-modal-dims: '7 columns · 16 rows'
+expect: text:toast-row: 'Copied table as CSV'
+--- before
+# Metrics Report
+
+| Service | Region | Requests | Latency | Error Rate | Owner | Notes |
+| :--- | :--- | ---: | ---: | ---: | :--- | :--- |
+| api-gateway-01 | us-east-1 | 1000 | 11ms | 0.01% | team-core | `Primary, "hot" path` |
+| api-gateway-02 | us-east-1 | 2000 | 12ms | 0.02% | team-core | Steady throughput across cluster nodes |
+| api-gateway-03 | us-east-1 | 3000 | 13ms | 0.03% | team-core | Steady throughput across cluster nodes |
+| api-gateway-04 | us-east-1 | 4000 | 14ms | 0.04% | team-core | Steady throughput across cluster nodes |
+| api-gateway-05 | us-east-1 | 5000 | 15ms | 0.05% | team-core | Steady throughput across cluster nodes |
+| api-gateway-06 | us-east-1 | 6000 | 16ms | 0.06% | team-core | Steady throughput across cluster nodes |
+| api-gateway-07 | us-east-1 | 7000 | 17ms | 0.07% | team-core | Steady throughput across cluster nodes |
+| api-gateway-08 | us-east-1 | 8000 | 18ms | 0.08% | team-core | Steady throughput across cluster nodes |
+| api-gateway-09 | us-east-1 | 9000 | 19ms | 0.09% | team-core | Steady throughput across cluster nodes |
+| api-gateway-10 | us-east-1 | 10000 | 20ms | 0.10% | team-core | Steady throughput across cluster nodes |
+| api-gateway-11 | us-east-1 | 11000 | 21ms | 0.11% | team-core | Steady throughput across cluster nodes |
+| api-gateway-12 | us-east-1 | 12000 | 22ms | 0.12% | team-core | Steady throughput across cluster nodes |
+| api-gateway-13 | us-east-1 | 13000 | 23ms | 0.13% | team-core | Steady throughput across cluster nodes |
+| api-gateway-14 | us-east-1 | 14000 | 24ms | 0.14% | team-core | Steady throughput across cluster nodes |
+| api-gateway-15 | us-east-1 | 15000 | 25ms | 0.15% | team-core | Steady throughput across cluster nodes |
+| api-gateway-16 | us-east-1 | 16000 | 26ms | 0.16% | team-core | Steady throughput across cluster nodes |
+--- after
+# Metrics Report
+
+| Service | Region | Requests | Latency | Error Rate | Owner | Notes |
+| :--- | :--- | ---: | ---: | ---: | :--- | :--- |
+| api-gateway-01 | us-east-1 | 1000 | 11ms | 0.01% | team-core | `Primary, "hot" path` |
+| api-gateway-02 | us-east-1 | 2000 | 12ms | 0.02% | team-core | Steady throughput across cluster nodes |
+| api-gateway-03 | us-east-1 | 3000 | 13ms | 0.03% | team-core | Steady throughput across cluster nodes |
+| api-gateway-04 | us-east-1 | 4000 | 14ms | 0.04% | team-core | Steady throughput across cluster nodes |
+| api-gateway-05 | us-east-1 | 5000 | 15ms | 0.05% | team-core | Steady throughput across cluster nodes |
+| api-gateway-06 | us-east-1 | 6000 | 16ms | 0.06% | team-core | Steady throughput across cluster nodes |
+| api-gateway-07 | us-east-1 | 7000 | 17ms | 0.07% | team-core | Steady throughput across cluster nodes |
+| api-gateway-08 | us-east-1 | 8000 | 18ms | 0.08% | team-core | Steady throughput across cluster nodes |
+| api-gateway-09 | us-east-1 | 9000 | 19ms | 0.09% | team-core | Steady throughput across cluster nodes |
+| api-gateway-10 | us-east-1 | 10000 | 20ms | 0.10% | team-core | Steady throughput across cluster nodes |
+| api-gateway-11 | us-east-1 | 11000 | 21ms | 0.11% | team-core | Steady throughput across cluster nodes |
+| api-gateway-12 | us-east-1 | 12000 | 22ms | 0.12% | team-core | Steady throughput across cluster nodes |
+| api-gateway-13 | us-east-1 | 13000 | 23ms | 0.13% | team-core | Steady throughput across cluster nodes |
+| api-gateway-14 | us-east-1 | 14000 | 24ms | 0.14% | team-core | Steady throughput across cluster nodes |
+| api-gateway-15 | us-east-1 | 15000 | 25ms | 0.15% | team-core | Steady throughput across cluster nodes |
+| api-gateway-16 | us-east-1 | 16000 | 26ms | 0.16% | team-core | Steady throughput across cluster nodes |

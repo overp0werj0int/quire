@@ -199,6 +199,13 @@ pub enum Align {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableFormat {
+    Markdown,
+    Csv,
+    Tsv,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub aligns: Vec<Align>,
@@ -208,6 +215,146 @@ pub struct Table {
     pub numeric: Vec<bool>,
     pub header_pids: Vec<usize>,
     pub row_pids: Vec<Vec<usize>>,
+}
+
+impl Table {
+    /// Number of columns in the table (`header` and `aligns`, matching `BLK-68`).
+    pub fn col_count(&self) -> usize {
+        self.header.len().max(self.aligns.len())
+    }
+
+    fn cell_text(cells: &[Vec<Run>], col: usize) -> String {
+        cells.get(col).map_or_else(String::new, |runs| plain(runs))
+    }
+
+    /// Serializes the table as RFC-4180 CSV (quoting any cell containing `,`, `"`, `\n`, or `\r`
+    /// and doubling internal `"`).
+    pub fn to_csv(&self) -> String {
+        let n = self.col_count();
+        let row_line = |cells: &[Vec<Run>]| -> String {
+            (0..n).map(|i| csv_cell(&Self::cell_text(cells, i))).collect::<Vec<_>>().join(",")
+        };
+        let mut lines = Vec::with_capacity(1 + self.rows.len());
+        lines.push(row_line(&self.header));
+        for rw in &self.rows {
+            lines.push(row_line(rw));
+        }
+        lines.join("\n")
+    }
+
+    /// Serializes the table as TSV, escaping tabs (`\t`) and line breaks (`\r\n`, `\n`, `\r`)
+    /// inside cells so spreadsheet paste preserves exact row and column boundaries.
+    pub fn to_tsv(&self) -> String {
+        let n = self.col_count();
+        let row_line = |cells: &[Vec<Run>]| -> String {
+            (0..n).map(|i| tsv_cell(&Self::cell_text(cells, i))).collect::<Vec<_>>().join("\t")
+        };
+        let mut lines = Vec::with_capacity(1 + self.rows.len());
+        lines.push(row_line(&self.header));
+        for rw in &self.rows {
+            lines.push(row_line(rw));
+        }
+        lines.join("\n")
+    }
+
+    /// Serializes the parsed table back to GFM pipe Markdown (used as fallback when raw source
+    /// lines are unavailable).
+    pub fn to_markdown(&self) -> String {
+        let n = self.col_count();
+        let fmt_row = |cells: &[Vec<Run>]| -> String {
+            let inner = (0..n).map(|i| md_cell(&Self::cell_text(cells, i))).collect::<Vec<_>>().join(" | ");
+            format!("| {inner} |")
+        };
+        let sep = (0..n)
+            .map(|i| match self.aligns.get(i).copied().unwrap_or(Align::None) {
+                Align::None => "---",
+                Align::Left => ":---",
+                Align::Center => ":---:",
+                Align::Right => "---:",
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let mut lines = Vec::with_capacity(2 + self.rows.len());
+        lines.push(fmt_row(&self.header));
+        lines.push(format!("| {sep} |"));
+        for rw in &self.rows {
+            lines.push(fmt_row(rw));
+        }
+        lines.join("\n")
+    }
+
+    /// Serializes the table in `fmt`. When `fmt == TableFormat::Markdown` and `raw_source` is
+    /// provided (a table's original GFM source lines), preserves the raw Markdown verbatim.
+    pub fn serialize(&self, fmt: TableFormat, raw_source: Option<&str>) -> String {
+        match fmt {
+            TableFormat::Markdown => match raw_source {
+                Some(raw) if !raw.trim().is_empty() => raw.to_string(),
+                _ => self.to_markdown(),
+            },
+            TableFormat::Csv => self.to_csv(),
+            TableFormat::Tsv => self.to_tsv(),
+        }
+    }
+}
+
+fn csv_cell(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        for ch in s.chars() {
+            if ch == '"' {
+                out.push('"');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+        out
+    } else {
+        s.to_string()
+    }
+}
+
+fn tsv_cell(s: &str) -> String {
+    if !s.contains(['\t', '\n', '\r']) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 4);
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\t' => out.push_str("\\t"),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                    out.push_str("\\n");
+                } else {
+                    out.push_str("\\r");
+                }
+            }
+            '\n' => out.push_str("\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn md_cell(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '|' => out.push_str("\\|"),
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("<br>");
+            }
+            '\n' => out.push_str("<br>"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1647,6 +1794,66 @@ pub fn find_blocks_in_span(blocks: &[Block], span: &Range<usize>) -> Vec<Block> 
         }
     }
     direct
+}
+
+/// Finds the table block starting at source `line` (searching top-level blocks and nested list,
+/// quote, alert, and footnote children), returning `(block, table, is_top_level)`.
+pub fn find_table_at(blocks: &[Block], line: usize) -> Option<(&Block, &Table, bool)> {
+    fn walk(blocks: &[Block], line: usize, top: bool) -> Option<(&Block, &Table, bool)> {
+        for bl in blocks {
+            if let Kind::Table(t) = &bl.kind
+                && bl.lines.start == line
+            {
+                return Some((bl, t, top));
+            }
+            if bl.lines.start <= line && line < bl.lines.end {
+                let found = match &bl.kind {
+                    Kind::List(l) => l.items.iter().find_map(|it| walk(&it.blocks, line, false)),
+                    Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => walk(inner, line, false),
+                    Kind::Footnotes { items } => items.iter().find_map(|it| walk(&it.blocks, line, false)),
+                    _ => None,
+                };
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+    walk(blocks, line, true)
+}
+
+/// Extracts a table's raw Markdown source lines from `doc_text`, preserving exact source lines
+/// for top-level tables and cleanly stripping common blockquote/list indentation for nested ones.
+pub fn raw_table_markdown(doc_text: &str, lines: Range<usize>, is_top_level: bool) -> Option<String> {
+    let raw: Vec<&str> = doc_text.split('\n').skip(lines.start).take(lines.len()).collect();
+    if raw.is_empty() {
+        return None;
+    }
+    if is_top_level {
+        return Some(raw.join("\n"));
+    }
+    let cleaned: Vec<&str> = raw
+        .iter()
+        .map(|l| {
+            let mut s = *l;
+            loop {
+                let t = s.trim_start();
+                if let Some(rest) = t.strip_prefix('>') {
+                    s = rest.strip_prefix(' ').unwrap_or(rest);
+                } else {
+                    s = t;
+                    break;
+                }
+            }
+            s
+        })
+        .collect();
+    if cleaned.iter().all(|l| l.contains('|')) {
+        Some(cleaned.join("\n"))
+    } else {
+        None
+    }
 }
 
 fn front_matter_block(f: &crate::front_matter::Split) -> Block {

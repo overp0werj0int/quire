@@ -74,8 +74,15 @@ pub enum Layer {
     Menu(Menu),
     /// An image on the map, large (MAP-047).
     Lightbox(Lightbox),
+    /// Expanded full-width scrollable Preview table in a `MiniCard` (`P-PRV-04`).
+    Table(ExpandedTable),
     /// The map's layout picker, under its button in the title bar (MAP-089).
     Layouts,
+}
+
+/// Expanded full-width table modal (`Layer::Table`, `P-PRV-04`), identified by its first source line.
+pub struct ExpandedTable {
+    pub line: usize,
 }
 
 /// The lightbox's image (or gallery of images), and the source lines its Edit Markdown button opens.
@@ -211,6 +218,8 @@ pub enum MenuOf {
     RecentVault(std::path::PathBuf),
     /// An Open shelf tab in the sidebar: rename, copy path, close, close others.
     Tab(crate::app::Shelved),
+    /// Copy-format picker for a Preview or expanded table (`Markdown`, `CSV`, `TSV`, `P-PRV-04`).
+    TableCopy(usize),
 }
 
 /// Which layer, without its state: what a key toggles.
@@ -226,6 +235,7 @@ pub enum Kind {
     Drawer(Drawer),
     Menu,
     Lightbox,
+    Table,
     Layouts,
 }
 
@@ -242,6 +252,7 @@ impl Layer {
             Layer::Drawer(d) => Kind::Drawer(*d),
             Layer::Menu(_) => Kind::Menu,
             Layer::Lightbox(_) => Kind::Lightbox,
+            Layer::Table(_) => Kind::Table,
             Layer::Layouts => Kind::Layouts,
         }
     }
@@ -909,6 +920,7 @@ impl App {
         let gone = |o: &Open| match o.layer {
             Layer::Drawer(d) => !self.drawer_fits(d),
             Layer::Menu(_) => o.size != size,
+            Layer::Table(_) => o.over.note != now.note || o.over.mode != now.mode || now.locked,
             _ => false,
         };
         let stale = |o: &Open| o.over.screen != now.screen || o.over.folder != now.folder || (o.layer.kind().light() && o.over != now) || gone(o);

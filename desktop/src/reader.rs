@@ -936,6 +936,20 @@ impl App {
             secs.get(pos + 1).copied()
         };
         let Some(next_line) = target else { return false };
+        // If a visible table sits between the current section and the target section, let Rune's
+        // native Tab walk into the table's keyboard-focusable mini_bar instead of skipping past it.
+        let (lo, hi) = if back { (next_line, cur_line) } else { (cur_line, next_line) };
+        let doc = self.doc();
+        let folds = self.page_folds();
+        let has_table_between = doc.blocks.iter().enumerate().any(|(i, bl)| {
+            folds.hidden.get(i) != Some(&true)
+                && matches!(bl.kind, blocks::Kind::Table(_))
+                && bl.lines.start > lo
+                && bl.lines.start < hi
+        });
+        if has_table_between {
+            return false;
+        }
         let key = format!("preview-sec:{next_line}");
         if let Some(i) = self.block_at_line(next_line) {
             self.land(i, false, tx);
@@ -1242,6 +1256,50 @@ impl App {
         self.reader.copied = Some((line, self.now.get()));
         tx.wake_after(std::time::Duration::from_secs_f64(COPIED + 0.05));
         self.toast("Copied", tx);
+    }
+
+    /// Opens (or toggles closed) the `Copy ⌄` format menu (`Markdown`, `CSV`, `TSV`) for the table
+    /// starting at source `line`, anchored at `at` (`P-PRV-04`).
+    pub fn open_table_copy_menu(&mut self, line: usize, at: (f32, f32), tx: &mut Tx) {
+        if self.menu().is_some_and(|m| matches!(m.of, crate::layer::MenuOf::TableCopy(l) if l == line)) {
+            self.close_layer(tx);
+            return;
+        }
+        self.open_menu(crate::layer::MenuOf::TableCopy(line), at, tx);
+        if tx.by_keys() {
+            tx.focus("table-copy-menu", true);
+        }
+    }
+
+    /// Copies the table starting at source `line` in `fmt` (`Markdown`, `CSV`, or `TSV`), updates
+    /// the table's temporary Copied state, and shows a toast (`P-PRV-04`).
+    pub fn copy_table(&mut self, line: usize, fmt: blocks::TableFormat, tx: &mut Tx) {
+        let doc = self.doc();
+        let Some((bl, tbl, is_top)) = blocks::find_table_at(&doc.blocks, line) else { return };
+        let raw = (fmt == blocks::TableFormat::Markdown)
+            .then(|| blocks::raw_table_markdown(self.active_text(), bl.lines.clone(), is_top))
+            .flatten();
+        let payload = tbl.serialize(fmt, raw.as_deref());
+        tx.copy(payload);
+        self.reader.copied = Some((line, self.now.get()));
+        tx.wake_after(std::time::Duration::from_secs_f64(COPIED + 0.05));
+        let msg = match fmt {
+            blocks::TableFormat::Markdown => "Copied table as Markdown",
+            blocks::TableFormat::Csv => "Copied table as CSV",
+            blocks::TableFormat::Tsv => "Copied table as TSV",
+        };
+        self.toast(msg, tx);
+    }
+
+    /// Opens the expanded full-width scrollable table modal (`MiniCard`, `Layer::Table`) for the
+    /// table starting at source `line` (`P-PRV-04`).
+    pub fn open_table_modal(&mut self, line: usize, tx: &mut Tx) {
+        let doc = self.doc();
+        if blocks::find_table_at(&doc.blocks, line).is_none() {
+            return;
+        }
+        self.open_layer(crate::layer::Layer::Table(crate::layer::ExpandedTable { line }), tx);
+        tx.focus("table-modal-focus", false);
     }
 
     pub fn copy_all(&mut self, tx: &mut Tx) {

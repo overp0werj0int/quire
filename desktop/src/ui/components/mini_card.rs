@@ -1,4 +1,5 @@
-//! Unified modal mini-card (`MiniCard`): Edit Sheet, Kanban Card Preview/Edit, and Map Lightbox.
+//! Unified modal mini-card (`MiniCard`): Edit Sheet, Kanban Card Preview/Edit, Map Lightbox,
+//! and Expanded Preview Table (`P-PRV-04`).
 //!
 //! Enforces Quire's mini-card design-system rules structurally:
 //! - Built on `dialog_frame` (`radius::DIALOG` 12, `Elevation::Dialog`).
@@ -121,6 +122,12 @@ impl<'a> MiniCard<'a> {
     /// top-right mini-bar holding `total_buttons` icons (including `×`).
     pub fn actions_reserve(total_buttons: usize) -> f32 {
         mini_bar_w(total_buttons) + space::PX_8
+    }
+
+    /// Maximum dialog width inside a window `vw` points wide, preserving standard dialog margins
+    /// on both sides (for full-width modal mini-cards such as expanded Preview tables).
+    pub fn max_width_in(vw: f32) -> f32 {
+        (vw - space::DIALOG_MARGIN_BOTH).max(360.0)
     }
 
     /// Builds the complete `dialog_frame` mini-card from `header`, `body`, and `footer`.

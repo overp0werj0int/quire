@@ -572,3 +572,125 @@ created: 2026-11-15
     assert_eq!(s.date.as_deref(), Some("2026-11-15"));
     assert_eq!(s.more, 0);
 }
+
+#[test]
+fn table_csv_rfc4180_quoting_and_ragged_rows() {
+    let t = Table {
+        aligns: vec![Align::Left, Align::Right, Align::None],
+        header: vec![
+            vec![Run::text("Item, Name")],
+            vec![Run::text("Note \"quoted\"")],
+            vec![Run::text("Details")],
+        ],
+        rows: vec![
+            vec![
+                vec![Run::text("Plain")],
+                vec![Run::text("1,234")],
+                vec![Run::text("line 1\nline 2")],
+            ],
+            vec![
+                vec![Run::text("Say \"hi\"")],
+                vec![Run::text("cr\r\nlf")],
+                // Missing 3rd cell tests BLK-68 padding to empty cell.
+            ],
+            vec![
+                vec![Run::text("Only CR")],
+                vec![Run::text("a\rb")],
+                vec![Run::text("ok")],
+                vec![Run::text("extra dropped")],
+            ],
+        ],
+        numeric: vec![false, false, false],
+        header_pids: vec![],
+        row_pids: vec![],
+    };
+    let csv = t.to_csv();
+    assert_eq!(
+        csv,
+        concat!(
+            "\"Item, Name\",\"Note \"\"quoted\"\"\",Details\n",
+            "Plain,\"1,234\",\"line 1\nline 2\"\n",
+            "\"Say \"\"hi\"\"\",\"cr\r\nlf\",\n",
+            "Only CR,\"a\rb\",ok"
+        )
+    );
+}
+
+#[test]
+fn table_tsv_escapes_tabs_and_newlines() {
+    let t = Table {
+        aligns: vec![Align::None, Align::None],
+        header: vec![vec![Run::text("Col\tOne")], vec![Run::text("Col Two")]],
+        rows: vec![
+            vec![vec![Run::text("a\tb")], vec![Run::text("first\nsecond")]],
+            vec![vec![Run::text("win\r\nbreak")], vec![Run::text("mac\rbreak")]],
+            vec![vec![Run::text("clean")]],
+        ],
+        numeric: vec![false, false],
+        header_pids: vec![],
+        row_pids: vec![],
+    };
+    let tsv = t.to_tsv();
+    assert_eq!(
+        tsv,
+        "Col\\tOne\tCol Two\na\\tb\tfirst\\nsecond\nwin\\nbreak\tmac\\rbreak\nclean\t"
+    );
+    // Every output line must have strictly 1 unescaped tab separator (2 columns) and 4 total lines.
+    assert_eq!(tsv.lines().count(), 4);
+    for line in tsv.lines() {
+        assert_eq!(line.matches('\t').count(), 1, "raw tab leaked into TSV row: {line:?}");
+    }
+}
+
+#[test]
+fn table_markdown_preserves_raw_source_and_serializes_fallback() {
+    let md = "\
+# Report
+
+| Name | **Score** | Notes |
+| :--- | ---: | :---: |
+| Alpha | 42 | `fast` & [link](https://example.com) |
+| Beta | 100 | plain |
+";
+    let d = build(md);
+    let (bl, tbl, is_top) = find_table_at(&d.blocks, 2).expect("find top-level table at line 2");
+    assert!(is_top);
+    let raw = raw_table_markdown(md, bl.lines.clone(), is_top);
+    let expected_raw = "\
+| Name | **Score** | Notes |
+| :--- | ---: | :---: |
+| Alpha | 42 | `fast` & [link](https://example.com) |
+| Beta | 100 | plain |";
+    assert_eq!(tbl.serialize(TableFormat::Markdown, raw.as_deref()), expected_raw);
+
+    // Fallback Markdown serialization preserves alignments and escapes literal pipes and breaks.
+    let synthetic = Table {
+        aligns: vec![Align::Left, Align::Center, Align::Right, Align::None],
+        header: vec![vec![Run::text("A|B")], vec![Run::text("C")], vec![Run::text("D")], vec![Run::text("E")]],
+        rows: vec![vec![vec![Run::text("x|y")], vec![Run::text("m\nn")], vec![Run::text("9")], vec![Run::text("z")]]],
+        numeric: vec![false, false, true, false],
+        header_pids: vec![],
+        row_pids: vec![],
+    };
+    assert_eq!(
+        synthetic.serialize(TableFormat::Markdown, None),
+        "| A\\|B | C | D | E |\n| :--- | :---: | ---: | --- |\n| x\\|y | m<br>n | 9 | z |"
+    );
+}
+
+#[test]
+fn table_find_and_raw_markdown_for_nested_table() {
+    let md = "\
+> | Col | Val |
+> | --- | --- |
+> | **k** | 1 |
+";
+    let d = build(md);
+    let (bl, tbl, is_top) = find_table_at(&d.blocks, 0).expect("find nested table in quote");
+    assert!(!is_top);
+    let raw = raw_table_markdown(md, bl.lines.clone(), is_top);
+    assert_eq!(
+        tbl.serialize(TableFormat::Markdown, raw.as_deref()),
+        "| Col | Val |\n| --- | --- |\n| **k** | 1 |"
+    );
+}

@@ -114,6 +114,7 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::BoardMove(id) => board_move(v, *id, m.at),
         MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
         MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
+        MenuOf::TableCopy(line) => list(v, "table-copy-menu", m.at, 168.0, None, 0.0, table_copy(*line)),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -542,6 +543,25 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         entries.push(with(&icons::EXPAND, "Edit section", keys("reader.edit-section"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Section, tx))));
     }
     entries
+}
+
+/// The Preview table `Copy ⌄` menu (`P-PRV-04`): Markdown, CSV, and TSV.
+fn table_copy(line: usize) -> Vec<Entry> {
+    use crate::blocks::TableFormat;
+    vec![
+        entry(Item {
+            key: Some("menu-table-copy-md"),
+            ..item(&icons::FILE_TEXT, "Markdown", Box::new(move |s, tx| s.copy_table(line, TableFormat::Markdown, tx)))
+        }),
+        entry(Item {
+            key: Some("menu-table-copy-csv"),
+            ..item(&icons::ROWS, "CSV", Box::new(move |s, tx| s.copy_table(line, TableFormat::Csv, tx)))
+        }),
+        entry(Item {
+            key: Some("menu-table-copy-tsv"),
+            ..item(&icons::ROWS, "TSV", Box::new(move |s, tx| s.copy_table(line, TableFormat::Tsv, tx)))
+        }),
+    ]
 }
 
 /// A map node's menu (MAP-062): grouped into Structure & Edit, Convert, Clipboard, and Delete.

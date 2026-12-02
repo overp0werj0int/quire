@@ -296,6 +296,38 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => {}
         }
     }
+    if kind == Kind::Table {
+        let plain = ev.mods == rune::Mods::default();
+        let shift_only = ev.mods == rune::Mods { shift: true, ..Default::default() };
+        if plain && tx.focused() == Some("table-modal-focus") {
+            match &ev.key {
+                rune::Key::PageDown => {
+                    tx.scroll_page("table-modal-scroll", 1);
+                    return true;
+                }
+                rune::Key::PageUp => {
+                    tx.scroll_page("table-modal-scroll", -1);
+                    return true;
+                }
+                rune::Key::Text(t) if t == " " => {
+                    tx.scroll_page("table-modal-scroll", 1);
+                    return true;
+                }
+                rune::Key::Home => {
+                    tx.scroll_to_y("table-modal-scroll", 0.0);
+                    return true;
+                }
+                rune::Key::End => {
+                    tx.scroll_to_bottom("table-modal-scroll");
+                    return true;
+                }
+                _ => {}
+            }
+        } else if shift_only && tx.focused() == Some("table-modal-focus") && matches!(&ev.key, rune::Key::Text(t) if t == " ") {
+            tx.scroll_page("table-modal-scroll", -1);
+            return true;
+        }
+    }
     if kind.light() {
         if matches!(ev.key, rune::Key::Escape) {
             if !s.esc_takes_notice() {

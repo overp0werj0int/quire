@@ -293,7 +293,7 @@ pub(super) fn look_ui_at(v: V, width: f32) -> Look {
 }
 
 /// The page's look at the reader's size and column.
-fn look(v: V) -> Look {
+pub(super) fn look(v: V) -> Look {
     let set = v.s.settings();
     let prose = theme::pick(&theme::PROSE_FONTS, &set.preview_font);
     let mono = theme::pick(&theme::CODE_FONTS, &set.code_font).family;
@@ -340,6 +340,10 @@ pub fn preview(v: V) -> El {
     let doc_w = super::editor::doc_width(v);
     let folds = Rc::new(s.page_folds());
     let fm_expanded = s.front_matter_expanded();
+    let table_copy_open = s.menu().and_then(|m| match m.of {
+        crate::layer::MenuOf::TableCopy(l) => Some(l),
+        _ => None,
+    });
     let version = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -400,11 +404,13 @@ pub fn preview(v: V) -> El {
                 let key = s.row_key(&doc, i);
                 let row_ver = if matches!(bl.kind, Kind::FrontMatter { .. }) {
                     version ^ (fm_expanded as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                } else if table_copy_open.is_some_and(|l| bl.lines.start <= l && l < bl.lines.end) {
+                    version ^ (table_copy_open.unwrap() as u64 + 1).wrapping_mul(0x517c_c1b7_2722_0a95)
                 } else {
                     version
                 };
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true };
                     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -545,7 +551,7 @@ pub fn preview(v: V) -> El {
 pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false };
     let tone = Tone { color: look.c.dim, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
@@ -556,7 +562,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 #[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -565,7 +571,7 @@ pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
 /// Card Mini Window, keeping Preview's `render_blocks` untouched.
 pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_ui_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -602,6 +608,9 @@ pub(super) struct Cx<'a> {
     doc: Option<&'a Doc>,
     find: Option<&'a Hl>,
     selectable: bool,
+    /// True only on the main Preview page (enables inline Preview block chrome such as table
+    /// sticky scroll caps and hover/focus Copy/Expand mini-bars; false in modals/context/map).
+    pub(super) page_chrome: bool,
 }
 
 impl Hl {
@@ -614,7 +623,12 @@ impl Hl {
 impl<'a> Cx<'a> {
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false }
+    }
+
+    /// Standalone reader renderer for modal previews (such as the expanded table `MiniCard`).
+    pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
+        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false }
     }
 }
 
@@ -731,7 +745,7 @@ impl Cx<'_> {
                 self,
                 code::DiffBlock { lang, src: t, lines, added: *added, removed: *removed, pid: bl.pid, at: bl.lines.start },
             ),
-            Kind::Table(t) => table::table(self, t, tone),
+            Kind::Table(t) => table::table(self, t, tone, bl.lines.start),
             Kind::Rule => self.rule(),
             Kind::Image { img, .. } => self.image(img, bl.lines.clone()),
             Kind::Gallery { items } => self.gallery(items, bl.lines.clone()),
@@ -840,7 +854,7 @@ impl Cx<'_> {
     /// floating toolbar with tooltip (`hover_group()` + `group_opacity` so scrolling runs zero
     /// extra views). Pointer-only so Tab in Preview jumps cleanly between sections.
     fn edit_mark(&self, bl: &Block, in_margin: bool) -> El {
-        if matches!(bl.kind, Kind::Code { .. } | Kind::Diff { .. }) {
+        if matches!(bl.kind, Kind::Code { .. } | Kind::Diff { .. } | Kind::Table(_)) {
             return el();
         }
         let line = bl.lines.start;
