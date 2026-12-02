@@ -507,9 +507,32 @@ fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, 
     (files, folders)
 }
 
+/// Short 12-hex SHA-256 content revision hash shared by MCP optimistic concurrency and
+/// writer conflict checks.
+pub fn content_rev(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(text.as_bytes());
+    let mut out = String::with_capacity(12);
+    for b in &hash[..6] {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// Reported by the `Writer` thread when an `Op::Write` guarded by `expect_rev` finds that the
+/// file on disk was modified or removed outside Quire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WriteConflict {
+    pub root: PathBuf,
+    pub rel: String,
+    /// `Some(text)` when the file on disk has different content; `None` when it was removed.
+    pub disk_text: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum Op {
-    Write { root: PathBuf, rel: String, text: String },
+    Write { root: PathBuf, rel: String, text: String, expect_rev: Option<String> },
     Rename { root: PathBuf, from: String, to: String },
     /// Moves a note to `.trash`.
     Delete { root: PathBuf, rel: String },
@@ -544,6 +567,7 @@ pub struct Writer {
     tx: Sender<Op>,
     pub errors: Arc<Mutex<Vec<String>>>,
     pub trash_events: Arc<Mutex<Vec<TrashEvent>>>,
+    pub write_conflicts: Arc<Mutex<Vec<WriteConflict>>>,
     waker: Arc<Mutex<Option<rune::Waker>>>,
     /// How many operations failed since the start. It only goes up.
     pub failed: Arc<std::sync::atomic::AtomicUsize>,
@@ -556,6 +580,8 @@ impl Writer {
         let errs = errors.clone();
         let trash_events: Arc<Mutex<Vec<TrashEvent>>> = Arc::default();
         let tev = trash_events.clone();
+        let write_conflicts: Arc<Mutex<Vec<WriteConflict>>> = Arc::default();
+        let wconf = write_conflicts.clone();
         let waker_slot: Arc<Mutex<Option<rune::Waker>>> = Arc::new(Mutex::new(waker));
         let waker_bg = waker_slot.clone();
         let failed: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
@@ -574,6 +600,44 @@ impl Writer {
                 while let Ok(op) = rx.recv() {
                     if let Op::Barrier(done) = &op {
                         let _ = done.send(());
+                        continue;
+                    }
+                    if let Op::Write { root, rel, text, expect_rev: Some(expected) } = &op {
+                        let p = root.join(rel);
+                        match std::fs::read_to_string(&p) {
+                            Ok(raw) => {
+                                let disk_text = raw.replace("\r\n", "\n");
+                                if content_rev(&disk_text) != *expected {
+                                    if let Ok(mut q) = wconf.lock() {
+                                        q.push(WriteConflict { root: root.clone(), rel: rel.clone(), disk_text: Some(disk_text) });
+                                    }
+                                    wake();
+                                    continue;
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                if let Ok(mut q) = wconf.lock() {
+                                    q.push(WriteConflict { root: root.clone(), rel: rel.clone(), disk_text: None });
+                                }
+                                wake();
+                                continue;
+                            }
+                            Err(e) => {
+                                failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                if let Ok(mut v) = errs.lock() {
+                                    v.push(format!("Could not save {rel}: {e}"));
+                                }
+                                wake();
+                                continue;
+                            }
+                        }
+                        if let Err(e) = write_atomic(&p, text.as_bytes()) {
+                            failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            if let Ok(mut v) = errs.lock() {
+                                v.push(format!("Could not save {rel}: {e}"));
+                            }
+                            wake();
+                        }
                         continue;
                     }
                     if let Op::SaveSyncBase { path, bytes, failures_before } = &op {
@@ -666,7 +730,7 @@ impl Writer {
                 }
             })
             .ok();
-        Writer { tx, errors, trash_events, waker: waker_slot, failed }
+        Writer { tx, errors, trash_events, write_conflicts, waker: waker_slot, failed }
     }
 
     pub fn set_waker(&self, w: rune::Waker) {
@@ -742,19 +806,30 @@ fn empty_trash_dir(root: &Path, trash: &mut Trash) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Writes a file through a temporary file next to it and a rename, so a reader never sees half.
+/// Writes a file through a hidden, unique temporary file next to it and an atomic rename, so a
+/// reader never sees a partial write and concurrent writers never collide on the temp path.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let seq = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{name}.{}.{seq}.quire-tmp", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
-/// Writes a note atomically: a temporary file next to it, then a rename.
+/// Writes a note atomically: a hidden temporary file next to it, then a rename.
 pub fn write_note(root: &Path, rel: &str, text: &str) -> std::io::Result<()> {
-    apply(&Op::Write { root: root.to_path_buf(), rel: rel.to_string(), text: text.to_string() }, &mut Trash::new())
+    write_atomic(&root.join(rel), text.as_bytes())
 }
 
 impl Writer {
@@ -778,15 +853,7 @@ type Trash = std::collections::HashMap<PathBuf, PathBuf>;
 
 fn apply(op: &Op, trash: &mut Trash) -> std::io::Result<()> {
     match op {
-        Op::Write { root, rel, text } => {
-            let p = root.join(rel);
-            if let Some(d) = p.parent() {
-                std::fs::create_dir_all(d)?;
-            }
-            let tmp = p.with_file_name(format!(".{}.quire-tmp", p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
-            std::fs::write(&tmp, text)?;
-            std::fs::rename(&tmp, &p)
-        }
+        Op::Write { root, rel, text, .. } => write_atomic(&root.join(rel), text.as_bytes()),
         Op::Rename { root, from, to } => {
             let dst = root.join(to);
             if let Some(d) = dst.parent() {
@@ -1197,6 +1264,152 @@ mod tests {
         std::fs::write(root.join(".trash/.meta.json"), r#"{"Legacy.md":"Archive/Legacy.md"}"#).unwrap();
         let meta = read_trash_meta(&root);
         assert_eq!(original_rel_from_trash(&root, &meta, "Legacy.md"), "Archive/Legacy.md");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_atomic_concurrent_writes_leave_valid_files_and_no_tmp_leftovers() {
+        let root = std::env::temp_dir().join(format!("quire-atomic-conc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("Shared.md");
+        let bodies: Vec<String> = (0..8).map(|i| format!("# Writer {i}\n{}\n", "line ".repeat(200))).collect();
+        let handles: Vec<_> = bodies
+            .iter()
+            .cloned()
+            .map(|body| {
+                let path = target.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        write_atomic(&path, body.as_bytes()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let final_body = std::fs::read_to_string(&target).unwrap();
+        assert!(bodies.contains(&final_body), "final file must equal one complete write, never torn");
+        let stray_tmp = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains("quire-tmp"));
+        assert!(!stray_tmp, "no .quire-tmp files may remain");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dirty_open_tab_surfaces_conflict_banner_instead_of_clobbering_mcp_edit() {
+        let root = std::env::temp_dir().join(format!("quire-dirty-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Notes.md"), "# Notes\nInitial line.\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(root.clone(), tx);
+            s.open_file("Notes.md", None, tx);
+            // User edits the note locally so it becomes dirty with autosave pending at t + 0.5.
+            s.set_text("Notes.md", "# Notes\nUser local edit.\n".into());
+            assert!(s.dirty.contains("Notes.md"));
+        });
+
+        // Before the 0.5s autosave fires, an MCP agent updates Notes.md on disk.
+        let mut m = crate::store::Mcp::default();
+        m.access = "write".into();
+        m.confirm = false;
+        m.tools.insert("update_note".into(), true);
+        let ctx = crate::mcp::Ctx { root: root.clone(), mcp: m, update_links: true };
+        let read_res = crate::mcp::handle(
+            &ctx,
+            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_note","arguments":{"path":"Notes.md"}}}),
+        )
+        .unwrap();
+        let disk_rev = read_res["result"]["structuredContent"]["rev"].as_str().unwrap().to_string();
+        let upd_res = crate::mcp::handle(
+            &ctx,
+            &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"update_note","arguments":{"path":"Notes.md","content":"# Notes\nAgent edit on disk.\n","mode":"replace","expect_rev":disk_rev}}}),
+        )
+        .unwrap();
+        assert!(upd_res["result"].get("isError").is_none(), "{upd_res}");
+
+        // Now Quire's 0.5s autosave fires BEFORE the 1.5s watcher has even polled.
+        rt.update(|s, tx| {
+            s.poll(1.0, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        // The Writer thread must refuse to overwrite the agent's edit and report a WriteConflict.
+        assert_eq!(std::fs::read_to_string(root.join("Notes.md")).unwrap(), "# Notes\nAgent edit on disk.\n", "autosave must not clobber agent edit");
+
+        rt.update(|s, tx| {
+            assert!(s.poll(1.1, tx), "poll picks up WriteConflict");
+            assert_eq!(
+                s.external_conflicts.get("Notes.md"),
+                Some(&crate::app::ExternalConflict::Modified { disk_text: "# Notes\nAgent edit on disk.\n".into() }),
+            );
+            assert!(s.dirty.contains("Notes.md"));
+            // Further local edits while conflicted must stay paused and never clobber disk.
+            s.set_text("Notes.md", "# Notes\nUser local edit 2.\n".into());
+            s.poll(2.0, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        assert_eq!(std::fs::read_to_string(root.join("Notes.md")).unwrap(), "# Notes\nAgent edit on disk.\n", "autosave remains paused while conflict is unresolved");
+
+        // Render UI and verify conflict banner + diff view mount cleanly.
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("conflict-banner").is_some(), "external conflict banner must render");
+        assert!(rt.find("conflict-use-disk").is_some(), "Use disk button must render");
+        assert!(rt.find("conflict-keep-mine").is_some(), "Keep mine button must render");
+        assert!(rt.find("conflict-diff").is_some(), "Compare button must render");
+
+        rt.update(|s, _| s.toggle_conflict_diff());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("conflict-diff-view").is_some(), "inline diff view must render when toggled");
+
+        // Choosing "Use disk" loads the agent's version and clears the conflict banner.
+        rt.update(|s, tx| s.resolve_external_use_disk("Notes.md", tx));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.external_conflicts.is_empty());
+        assert!(!rt.state.dirty.contains("Notes.md"));
+        assert_eq!(rt.state.note_text("Notes.md"), Some("# Notes\nAgent edit on disk.\n"));
+        assert!(rt.find("conflict-banner").is_none());
+
+        // Now test "Keep mine" after a second dirty-tab conflict.
+        rt.update(|s, _| s.set_text("Notes.md", "# Notes\nUser final edit.\n".into()));
+        std::fs::write(root.join("Notes.md"), "# Notes\nAgent second edit.\n").unwrap();
+        rt.update(|s, tx| {
+            s.poll(3.0, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(3.1, tx);
+            assert!(s.external_conflicts.contains_key("Notes.md"));
+            s.resolve_external_keep_mine("Notes.md", tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        assert_eq!(std::fs::read_to_string(root.join("Notes.md")).unwrap(), "# Notes\nUser final edit.\n");
+        assert!(rt.state.external_conflicts.is_empty());
+
+        // Test external deletion while dirty -> pauses autosave, Close tab resolves cleanly.
+        rt.update(|s, _| s.set_text("Notes.md", "# Notes\nUnsaved before external delete.\n".into()));
+        std::fs::remove_file(root.join("Notes.md")).unwrap();
+        rt.update(|s, tx| {
+            s.poll(4.0, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(4.1, tx);
+            assert_eq!(s.external_conflicts.get("Notes.md"), Some(&crate::app::ExternalConflict::Deleted));
+        });
+        assert!(!root.join("Notes.md").exists(), "autosave must not resurrect deleted file without user choice");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("conflict-discard-local").is_some(), "Close tab button must render on external delete");
+        rt.update(|s, tx| s.resolve_external_accept_delete("Notes.md", tx));
+        assert!(rt.state.external_conflicts.is_empty());
+        assert!(!rt.state.files().contains_key("Notes.md"));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

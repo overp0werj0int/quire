@@ -159,12 +159,7 @@ impl App {
 
     /// Writes unsaved notes without asking for another sync.
     fn flush_notes_quiet(&mut self) {
-        let Some(v) = &self.vault else { return };
-        for rel in std::mem::take(&mut self.dirty) {
-            if let Some(text) = v.files().get(&rel) {
-                self.writer.send(Op::Write { root: v.path.clone(), rel, text: text.clone() });
-            }
-        }
+        self.flush_dirty_notes(false);
     }
 
     pub fn start_test(&mut self) {
@@ -309,7 +304,7 @@ impl App {
                 pl.path
             };
             let text = pl.text;
-            self.writer.send(Op::Write { root: root.clone(), rel: path.clone(), text: text.clone() });
+            self.writer.send(Op::Write { root: root.clone(), rel: path.clone(), text: text.clone(), expect_rev: None });
             self.ingest_external_note(&path, text, true);
             any = true;
         }
@@ -318,6 +313,8 @@ impl App {
             if self.dirty.contains(&p) || cur.as_deref() != Some(seen.as_str()) {
                 continue;
             }
+            self.disk_rev.remove(&p);
+            self.external_conflicts.remove(&p);
             if let Some(v) = &mut self.vault {
                 v.take(&p);
             }

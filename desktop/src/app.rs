@@ -341,11 +341,23 @@ pub struct App {
     nav_jumping: bool,
     /// Trashed notes and folders inside `<vault>/.trash/`, scanned on the `Writer` thread.
     pub trash_entries: Vec<crate::vault::TrashEntry>,
+    /// Last known on-disk 12-hex content rev per relative path, used by `Writer` to detect
+    /// external edits before an autosave overwrites them.
+    pub(crate) disk_rev: HashMap<String, String>,
+    /// Active external-change conflicts on dirty tabs (autosave paused until resolved).
+    pub external_conflicts: HashMap<String, ExternalConflict>,
     /// Conflict copy path whose inline diff view is currently expanded under `conflict-banner`.
     pub conflict_diff: Option<String>,
     /// Per-vault conflict lookup and inline diff cache so `ui/editor.rs` never scans every vault
     /// key or runs O(N*M) LCS diff on every frame.
     conflict_cache: std::cell::RefCell<ConflictCache>,
+}
+
+/// An external on-disk change detected while a tab had unsaved local edits in Quire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExternalConflict {
+    Modified { disk_text: String },
+    Deleted,
 }
 
 #[derive(Default)]
@@ -572,6 +584,8 @@ pub fn init() -> App {
         nav_fwd: Vec::new(),
         nav_jumping: false,
         trash_entries: Vec::new(),
+        disk_rev: HashMap::new(),
+        external_conflicts: HashMap::new(),
         conflict_diff: None,
         conflict_cache: Default::default(),
     };
@@ -873,6 +887,8 @@ impl App {
         }
         let now = Instant::now();
         let mut changed = false;
+        changed |= self.apply_outside_changes();
+        changed |= self.poll_write_conflicts();
         if self.save_at.is_some_and(|due| t >= due) {
             self.flush_notes();
         } else if let Some(due) = self.save_at {
@@ -890,7 +906,6 @@ impl App {
         }
         changed |= self.sync_mcp_http(tx);
         changed |= self.check_link_click(tx);
-        changed |= self.apply_outside_changes();
         changed |= self.poll_lock(t, tx);
         changed |= self.poll_map_paste(t, tx);
         changed |= self.poll_auto_lock(t, tx);
@@ -1087,8 +1102,9 @@ impl App {
         });
     }
 
-    /// Takes changes other apps made to the folder. A note with edits not yet saved keeps
-    /// the edits; they overwrite the outside change when they save.
+    /// Takes changes other apps made to the folder. Clean notes reload in place; dirty notes
+    /// pause autosave and surface an inline external-change conflict banner instead of silently
+    /// overwriting the external edit on disk.
     fn apply_outside_changes(&mut self) -> bool {
         let Some(w) = &self.watcher else { return false };
         let c = match w.inbox.lock() {
@@ -1099,38 +1115,101 @@ impl App {
             return false;
         }
         let mut any = false;
+        let mut names_changed = false;
         for (rel, text) in c.changed {
-            if self.dirty.contains(&rel) || self.files().get(&rel) == Some(&text) {
+            let rev = vault::content_rev(&text);
+            if self.files().get(&rel) == Some(&text) {
+                self.disk_rev.insert(rel.clone(), rev);
+                if self.external_conflicts.remove(&rel).is_some() {
+                    if self.conflict_diff.as_deref() == Some(rel.as_str()) {
+                        self.conflict_diff = None;
+                    }
+                    any = true;
+                }
+                continue;
+            }
+            if self.dirty.contains(&rel) || self.external_conflicts.contains_key(&rel) {
+                self.disk_rev.insert(rel.clone(), rev);
+                self.external_conflicts.insert(rel, ExternalConflict::Modified { disk_text: text });
+                any = true;
                 continue;
             }
             self.ingest_external_note(&rel, text, false);
             any = true;
+            names_changed = true;
         }
         for rel in c.removed {
-            if self.dirty.contains(&rel) {
+            if self.dirty.contains(&rel) || self.external_conflicts.contains_key(&rel) {
+                self.disk_rev.remove(&rel);
+                self.external_conflicts.insert(rel, ExternalConflict::Deleted);
+                any = true;
                 continue;
             }
+            self.disk_rev.remove(&rel);
             if let Some(v) = &mut self.vault
                 && v.take(&rel).is_some()
             {
                 any = true;
+                names_changed = true;
             }
             if self.tabs.contains(&rel) {
                 self.close_tab(&rel);
             }
             self.recent.retain(|x| x != &rel);
         }
-        if any {
+        if names_changed {
             self.rebuild_names();
             self.board_enforce_kanban(None);
         }
         any
     }
 
+    /// Picks up `WriteConflict` reports when the `Writer` thread declined to overwrite a file
+    /// whose on-disk rev changed before an autosave landed.
+    fn poll_write_conflicts(&mut self) -> bool {
+        let cur_root = self.vault.as_ref().map(|v| v.path.clone());
+        let conflicts: Vec<crate::vault::WriteConflict> = match self.writer.write_conflicts.lock() {
+            Ok(mut q) => std::mem::take(&mut *q),
+            Err(_) => return false,
+        };
+        if conflicts.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for c in conflicts {
+            if cur_root.as_ref() != Some(&c.root) {
+                continue;
+            }
+            match c.disk_text {
+                Some(disk_text) => {
+                    let rev = vault::content_rev(&disk_text);
+                    self.disk_rev.insert(c.rel.clone(), rev);
+                    if self.files().get(&c.rel) == Some(&disk_text) {
+                        if self.external_conflicts.remove(&c.rel).is_some() {
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    self.dirty.insert(c.rel.clone());
+                    self.external_conflicts.insert(c.rel, ExternalConflict::Modified { disk_text });
+                    changed = true;
+                }
+                None => {
+                    self.disk_rev.remove(&c.rel);
+                    self.dirty.insert(c.rel.clone());
+                    self.external_conflicts.insert(c.rel, ExternalConflict::Deleted);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Unified external-change note ingestion shared by the folder watcher (`apply_outside_changes`)
     /// and sync (`sync/app.rs::apply_sync`): updates locked/unlocked state, clamps editor selection,
     /// updates `vault`, and reconciles both Map and Board views.
     pub(crate) fn ingest_external_note(&mut self, rel: &str, text: String, ensure_folders: bool) {
+        self.disk_rev.insert(rel.to_string(), vault::content_rev(&text));
         self.note_reloaded(rel);
         if self.unlocked.contains_key(rel) {
             self.outside_locked_text(rel, text);
@@ -1175,6 +1254,15 @@ impl App {
         }
         if self.dirty.remove(from) {
             self.dirty.insert(to.to_string());
+        }
+        if let Some(rev) = self.disk_rev.remove(from) {
+            self.disk_rev.insert(to.to_string(), rev);
+        }
+        if let Some(conf) = self.external_conflicts.remove(from) {
+            self.external_conflicts.insert(to.to_string(), conf);
+        }
+        if self.conflict_diff.as_deref() == Some(from) {
+            self.conflict_diff = Some(to.to_string());
         }
         self.reader.remap_position(from, to);
         self.drop_map(from);
@@ -1372,15 +1460,34 @@ impl App {
     }
 
     pub fn flush_notes(&mut self) {
+        self.flush_dirty_notes(true);
+    }
+
+    /// Writes dirty notes that are not paused by an unresolved external-change conflict.
+    pub(crate) fn flush_dirty_notes(&mut self, trigger_sync: bool) {
         self.save_at = None;
         let Some(v) = &self.vault else { return };
-        let wrote = !self.dirty.is_empty();
+        let root = v.path.clone();
+        let mut paused = BTreeSet::new();
+        let mut to_write = Vec::new();
         for rel in std::mem::take(&mut self.dirty) {
+            if self.external_conflicts.contains_key(&rel) {
+                paused.insert(rel);
+                continue;
+            }
             if let Some(text) = v.files().get(&rel) {
-                self.writer.send(Op::Write { root: v.path.clone(), rel, text: text.clone() });
+                to_write.push((rel, text.clone()));
             }
         }
-        if wrote {
+        self.dirty = paused;
+        let wrote = !to_write.is_empty();
+        for (rel, text) in to_write {
+            let expect_rev = self.disk_rev.get(&rel).cloned();
+            let next_rev = vault::content_rev(&text);
+            self.writer.send(Op::Write { root: root.clone(), rel: rel.clone(), text, expect_rev });
+            self.disk_rev.insert(rel, next_rev);
+        }
+        if trigger_sync && wrote {
             self.sync_after_save();
         }
     }
@@ -1392,16 +1499,32 @@ impl App {
     }
 
     /// Saves everything now, for quitting: queued disk work finishes, then unsaved notes are
-    /// written on this thread, so nothing is lost when the process ends.
+    /// written on this thread, so nothing is lost when the process ends. Notes with unresolved
+    /// external conflicts write to a conflict copy instead of overwriting the external edit.
     pub fn flush_all(&mut self) {
         self.save_at = None;
         self.writer.wait(Duration::from_secs(5));
         if let Some(v) = &self.vault {
+            let mut taken: BTreeSet<String> = v.files().keys().cloned().collect();
             for rel in std::mem::take(&mut self.dirty) {
-                if let Some(text) = v.files().get(&rel)
-                    && let Err(e) = vault::write_note(&v.path, &rel, text)
-                {
-                    eprintln!("quire: could not save {rel}: {e}");
+                let Some(text) = v.files().get(&rel) else { continue };
+                let disk_diverged = self.external_conflicts.contains_key(&rel)
+                    || self.disk_rev.get(&rel).is_some_and(|exp| {
+                        std::fs::read_to_string(v.path.join(&rel))
+                            .ok()
+                            .is_some_and(|raw| vault::content_rev(&raw.replace("\r\n", "\n")) != *exp)
+                    });
+                let target = if disk_diverged {
+                    let c = crate::sync::conflict_path(&rel, &crate::sync::device_name(), &taken);
+                    taken.insert(c.clone());
+                    c
+                } else {
+                    rel.clone()
+                };
+                if let Err(e) = vault::write_note(&v.path, &target, text) {
+                    eprintln!("quire: could not save {target}: {e}");
+                } else if target == rel {
+                    self.disk_rev.insert(rel, vault::content_rev(text));
                 }
             }
         }
@@ -1414,6 +1537,9 @@ impl App {
 
     fn mark_dirty(&mut self, rel: &str) {
         self.dirty.insert(rel.to_string());
+        if self.external_conflicts.contains_key(rel) {
+            return;
+        }
         if self.save_at.is_none() {
             self.save_at = Some(self.now.get() + 0.5);
             // `poll` writes the note and only runs before a frame, so wake it: an edit that
@@ -1795,6 +1921,9 @@ impl App {
             }
             self.persist.last = Some(path);
         }
+        self.disk_rev = v.files().iter().map(|(p, t)| (p.clone(), vault::content_rev(t))).collect();
+        self.external_conflicts.clear();
+        self.conflict_diff = None;
         self.vault = Some(v);
         self.edits.clear();
         self.renaming_folder = None;
@@ -2362,6 +2491,9 @@ impl App {
         self.flush_notes();
         self.deleted = Some(self.record_delete(&p, false));
         self.unlocked.remove(&p);
+        self.dirty.remove(&p);
+        self.disk_rev.remove(&p);
+        self.external_conflicts.remove(&p);
         let Some(v) = &mut self.vault else { return };
         v.take(&p);
         v.born.remove(&p);
@@ -2559,6 +2691,7 @@ impl App {
                         }
                         v.folders.sort();
                         for (rel, text, born) in files {
+                            self.disk_rev.insert(rel.clone(), vault::content_rev(&text));
                             v.born.insert(rel.clone(), born);
                             v.put(rel, text);
                         }
@@ -2725,6 +2858,15 @@ impl App {
         }
         if let Some(ed) = self.edits.remove(&old) {
             self.edits.insert(np.clone(), ed);
+        }
+        if let Some(rev) = self.disk_rev.remove(&old) {
+            self.disk_rev.insert(np.clone(), rev);
+        }
+        if let Some(conf) = self.external_conflicts.remove(&old) {
+            self.external_conflicts.insert(np.clone(), conf);
+        }
+        if self.conflict_diff.as_deref() == Some(old.as_str()) {
+            self.conflict_diff = Some(np.clone());
         }
         for p in rewritten {
             let t = self.files().get(&p).cloned().unwrap_or_default();
@@ -3226,6 +3368,64 @@ impl App {
             // On Undo, stay on `orig` if it existed before, otherwise reopen the conflict copy.
             d.active = if prev_orig.is_some() { Some(orig.to_string()) } else { Some(conflict_rel.to_string()) };
         }
+    }
+
+    /// Resolves an external-change conflict on `rel` by writing Quire's local version over disk.
+    pub fn resolve_external_keep_mine(&mut self, rel: &str, tx: &mut Tx) {
+        self.external_conflicts.remove(rel);
+        if self.conflict_diff.as_deref() == Some(rel) {
+            self.conflict_diff = None;
+        }
+        self.dirty.remove(rel);
+        let Some((root, text)) = self.vault.as_ref().and_then(|v| v.files().get(rel).map(|t| (v.path.clone(), t.clone()))) else {
+            return;
+        };
+        let rev = vault::content_rev(&text);
+        self.writer.send(Op::Write { root, rel: rel.to_string(), text, expect_rev: None });
+        self.disk_rev.insert(rel.to_string(), rev);
+        self.sync_after_save();
+        self.toast("Kept your version", tx);
+    }
+
+    /// Resolves an external-change conflict on `rel` by loading the version currently on disk.
+    pub fn resolve_external_use_disk(&mut self, rel: &str, tx: &mut Tx) {
+        let Some(conflict) = self.external_conflicts.remove(rel) else { return };
+        if self.conflict_diff.as_deref() == Some(rel) {
+            self.conflict_diff = None;
+        }
+        match conflict {
+            ExternalConflict::Modified { disk_text } => {
+                self.dirty.remove(rel);
+                self.ingest_external_note(rel, disk_text, false);
+                self.rebuild_names();
+                self.board_enforce_kanban(None);
+                self.toast("Loaded version from disk", tx);
+            }
+            ExternalConflict::Deleted => {
+                self.resolve_external_accept_delete(rel, tx);
+            }
+        }
+    }
+
+    /// Resolves an external-deletion conflict on `rel` by discarding local unsaved edits and
+    /// removing the note from the open vault and tabs.
+    pub fn resolve_external_accept_delete(&mut self, rel: &str, tx: &mut Tx) {
+        self.external_conflicts.remove(rel);
+        self.dirty.remove(rel);
+        self.disk_rev.remove(rel);
+        if self.conflict_diff.as_deref() == Some(rel) {
+            self.conflict_diff = None;
+        }
+        if let Some(v) = &mut self.vault {
+            v.take(rel);
+        }
+        if self.tabs.contains(&rel.to_string()) {
+            self.close_tab(rel);
+        }
+        self.recent.retain(|x| x != rel);
+        self.rebuild_names();
+        self.board_enforce_kanban(None);
+        self.toast("Closed removed note", tx);
     }
 
     /// Moves a sync conflict copy to `.trash` and switches to `orig` if it exists.

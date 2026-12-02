@@ -541,13 +541,18 @@ unlock, lock again, remove the password.
 ### Outside changes
 
 `desktop/src/watch.rs` runs a thread that checks file times in the folder every 1.5 s (only
-the shown note's file in Note mode). This
-picks up changes from other editors, sync tools and the MCP server. `apply_outside_changes`
-skips two cases:
+the shown note's file in Note mode). This picks up changes from other editors, sync tools
+and the MCP server.
 
-- Text that matches the copy in memory. This is how the app ignores its own writes.
-- Notes in `dirty`. Your unsaved edits win, and they overwrite the outside change when they
-  save.
+- Text that matches the copy in memory is ignored. This is how the app ignores its own writes.
+- Clean notes reload in place (`ingest_external_note`).
+- Dirty notes never silently overwrite an outside change. Both `apply_outside_changes` and
+  `Writer`'s `expect_rev` check (`App::disk_rev` -> `vault::WriteConflict`) detect when the
+  file on disk changed or was removed before an autosave lands, pause autosave for that note
+  (`App::external_conflicts`), and surface the inline `conflict-banner` in `ui/editor.rs`
+  (`Compare` / `Hide diff` with `DiffView`, `Use disk`, `Keep mine`, or `Close tab` when
+  removed). On quit (`flush_all`), an unresolved external conflict writes the local unsaved
+  text to a conflict copy instead of clobbering disk.
 
 ### Sync
 
@@ -592,7 +597,12 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 - Settings are read again for every call, so a change in the app applies at once.
 - Locked notes are refused for `read_note`, `update_note`, `rename_note` and `delete_note`, and `delete_note` moves
   files through `vault::trash_file` so `.trash/.meta.json` records their original path.
-- Writes go straight to disk, not through `App`. The app sees them through the watcher.
+- Writes go straight to disk through `vault::write_note` (`vault::write_atomic`: unique hidden
+  temp file + atomic rename), not through `App`. `read_note` and write tools return a 12-hex
+  SHA-256 content hash `rev` (`vault::content_rev`) in `structuredContent`; `update_note`,
+  `rename_note` and `delete_note` accept an optional `expect_rev` and return a structured
+  `stale_rev` error (`expected_rev`, `current_rev`) when the file on disk has moved. The app
+  sees external writes through the watcher and `Writer`'s `expect_rev` guard.
 
 ### Desktop module map
 

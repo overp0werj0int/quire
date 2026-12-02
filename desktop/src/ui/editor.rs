@@ -176,9 +176,9 @@ pub fn body(v: V) -> El {
     row().key("body").grow(1.0).min_h(0.0).w_full().child(sheet)
 }
 
-/// Inline resolution banner shown above Source, Preview, and Map content whenever the active
-/// note is a sync conflict copy (`<stem> (conflict <device>).md`) OR is an original note that has
-/// one or more conflict copies waiting alongside it.
+/// Inline resolution banner shown above Source, Preview, Map, and Board content whenever the
+/// active note has an external on-disk change while dirty, is a sync conflict copy
+/// (`<stem> (conflict <device>).md`), OR is an original note with conflict copies alongside it.
 fn conflict_banner(v: V) -> Option<El> {
     if !v.has_doc() || v.focus() {
         return None;
@@ -198,7 +198,59 @@ fn conflict_banner(v: V) -> Option<El> {
             .keeps_text_selection()
             .on_press(move |s: &mut App, tx| run(s, tx))
     };
-    let (msg, buttons) = if let Some((orig, device)) = md::conflict_origin(active) {
+    let (region_label, msg, buttons) = if let Some(ext) = v.s.external_conflicts.get(active) {
+        let path_keep = active.to_string();
+        let path_other = active.to_string();
+        let diff_open = v.s.conflict_diff.as_deref() == Some(active);
+        match ext {
+            crate::app::ExternalConflict::Modified { .. } => {
+                let msg = "Changed on disk while you had unsaved edits · Autosave paused".to_string();
+                let buttons = row()
+                    .gap(6.0)
+                    .center_y()
+                    .flex_wrap()
+                    .child(act_btn(
+                        "conflict-diff",
+                        if diff_open { "Hide diff" } else { "Compare" },
+                        if diff_open { super::components::ButtonVariant::AccentOutline } else { super::components::ButtonVariant::Outline },
+                        Box::new(|s, _| s.toggle_conflict_diff()),
+                    ))
+                    .child(act_btn(
+                        "conflict-use-disk",
+                        "Use disk",
+                        super::components::ButtonVariant::Outline,
+                        Box::new(move |s, tx| s.resolve_external_use_disk(&path_other, tx)),
+                    ))
+                    .child(act_btn(
+                        "conflict-keep-mine",
+                        "Keep mine",
+                        super::components::ButtonVariant::AccentOutline,
+                        Box::new(move |s, tx| s.resolve_external_keep_mine(&path_keep, tx)),
+                    ));
+                ("External change conflict", msg, buttons)
+            }
+            crate::app::ExternalConflict::Deleted => {
+                let msg = "Removed on disk while you had unsaved edits · Autosave paused".to_string();
+                let buttons = row()
+                    .gap(6.0)
+                    .center_y()
+                    .flex_wrap()
+                    .child(act_btn(
+                        "conflict-keep-mine",
+                        "Keep mine",
+                        super::components::ButtonVariant::AccentOutline,
+                        Box::new(move |s, tx| s.resolve_external_keep_mine(&path_keep, tx)),
+                    ))
+                    .child(act_btn(
+                        "conflict-discard-local",
+                        "Close tab",
+                        super::components::ButtonVariant::Destructive,
+                        Box::new(move |s, tx| s.resolve_external_accept_delete(&path_other, tx)),
+                    ));
+                ("External change conflict", msg, buttons)
+            }
+        }
+    } else if let Some((orig, device)) = md::conflict_origin(active) {
         let (orig1, orig2, orig3) = (orig.clone(), orig.clone(), orig.clone());
         let (conf1, conf2) = (active.to_string(), active.to_string());
         let diff_open = v.s.conflict_diff.as_deref() == Some(active);
@@ -231,7 +283,7 @@ fn conflict_banner(v: V) -> Option<El> {
                 super::components::ButtonVariant::Destructive,
                 Box::new(move |s, tx| s.discard_conflict_version(&conf2, &orig3, tx)),
             ));
-        (msg, buttons)
+        ("Sync conflict", msg, buttons)
     } else {
         let copies = v.s.conflict_copies_for(active);
         if copies.is_empty() {
@@ -249,7 +301,7 @@ fn conflict_banner(v: V) -> Option<El> {
             super::components::ButtonVariant::AccentOutline,
             Box::new(move |s, tx| s.open_file(&first_copy, None, tx)),
         ));
-        (msg, buttons)
+        ("Sync conflict", msg, buttons)
     };
     let narrow = doc_width(v) < 860.0;
     let banner = if narrow {
@@ -263,7 +315,7 @@ fn conflict_banner(v: V) -> Option<El> {
             .border_sides([0.0, 0.0, 1.0, 0.0], edge)
             .border_layout()
             .role("region")
-            .label("Sync conflict")
+            .label(region_label)
             .child(
                 row()
                     .w_full()
@@ -285,7 +337,7 @@ fn conflict_banner(v: V) -> Option<El> {
             .border_sides([0.0, 0.0, 1.0, 0.0], edge)
             .border_layout()
             .role("region")
-            .label("Sync conflict")
+            .label(region_label)
             .child(
                 row()
                     .grow(1.0)
@@ -301,8 +353,9 @@ fn conflict_banner(v: V) -> Option<El> {
     Some(banner)
 }
 
-/// Inline scrollable unified diff comparing the original local note against the active sync
-/// conflict copy, shown directly below `conflict-banner` when toggled via `conflict-diff`.
+/// Inline scrollable unified diff comparing local unsaved edits against disk (for external-change
+/// conflicts) or the original note against the active sync conflict copy, shown directly below
+/// `conflict-banner` when toggled via `conflict-diff`.
 fn conflict_diff_view(v: V) -> Option<El> {
     if !v.has_doc() || v.focus() {
         return None;
@@ -311,7 +364,6 @@ fn conflict_diff_view(v: V) -> Option<El> {
     if v.s.conflict_diff.as_deref() != Some(active) {
         return None;
     }
-    let (orig, device) = md::conflict_origin(active)?;
     let p = v.p;
     let c = Roles::new(p);
     let edge = p.err.alpha(if p.dark { 0.35 } else { 0.28 });
@@ -325,13 +377,46 @@ fn conflict_diff_view(v: V) -> Option<El> {
         .role("region")
         .label("Conflict diff");
 
-    if v.s.note_locked(active) || v.s.note_locked(&orig) {
-        return Some(card.px(16.0).py(10.0).child(text("Unlock both notes to compare their contents.").font(sans(12.0, 400.0)).color(c.readable_dim())));
-    }
+    let (left_label, right_label, left_text, right_text) = if let Some(ext) = v.s.external_conflicts.get(active) {
+        let crate::app::ExternalConflict::Modified { disk_text } = ext else {
+            return None;
+        };
+        if v.s.note_locked(active) {
+            return Some(card.px(16.0).py(10.0).child(text("Unlock this note to compare its contents.").font(sans(12.0, 400.0)).color(c.readable_dim())));
+        }
+        let disk_plain = if let Some(u) = v.s.unlocked.get(active) {
+            if crate::lock::is_locked(disk_text) {
+                match crate::lock::open_with(&u.key, disk_text) {
+                    Ok(plain) => plain,
+                    Err(_) => {
+                        return Some(
+                            card.px(16.0)
+                                .py(10.0)
+                                .child(text("The version on disk uses a different password.").font(sans(12.0, 400.0)).color(c.readable_dim())),
+                        );
+                    }
+                }
+            } else {
+                disk_text.clone()
+            }
+        } else {
+            disk_text.clone()
+        };
+        ("- Yours (unsaved)".to_string(), "+ On disk".to_string(), v.s.note_text(active).unwrap_or("").to_string(), disk_plain)
+    } else {
+        let (orig, device) = md::conflict_origin(active)?;
+        if v.s.note_locked(active) || v.s.note_locked(&orig) {
+            return Some(card.px(16.0).py(10.0).child(text("Unlock both notes to compare their contents.").font(sans(12.0, 400.0)).color(c.readable_dim())));
+        }
+        (
+            format!("- Local ({orig})"),
+            format!("+ Conflict ({device})"),
+            v.s.note_text(&orig).unwrap_or("").to_string(),
+            v.s.note_text(active).unwrap_or("").to_string(),
+        )
+    };
 
-    let orig_text = v.s.note_text(&orig).unwrap_or("");
-    let conf_text = v.s.note_text(active).unwrap_or("");
-    let diff = v.s.conflict_line_diff(orig_text, conf_text);
+    let diff = v.s.conflict_line_diff(&left_text, &right_text);
     let added = diff.iter().filter(|l| l.kind == md::DiffKind::Added).count();
     let removed = diff.iter().filter(|l| l.kind == md::DiffKind::Removed).count();
     let diff_style = styles::mono_code(scale::MONO_SM, styles::mono_line(scale::MONO_SM));
@@ -367,8 +452,8 @@ fn conflict_diff_view(v: V) -> Option<El> {
         .center_y()
         .shrink()
         .min_w(0.0)
-        .child(text(format!("- Local ({orig})")).font(literal(scale::SMALL)).color(c.readable_red()).truncate().shrink().min_w(0.0))
-        .child(text(format!("+ Conflict ({device})")).font(literal(scale::SMALL)).color(c.readable_green()).truncate().shrink().min_w(0.0));
+        .child(text(left_label).font(literal(scale::SMALL)).color(c.readable_red()).truncate().shrink().min_w(0.0))
+        .child(text(right_label).font(literal(scale::SMALL)).color(c.readable_green()).truncate().shrink().min_w(0.0));
     let dv = super::components::DiffView::new(p, added, removed, rows)
         .pad_x(16.0)
         .max_body_h(220.0)

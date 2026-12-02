@@ -466,6 +466,15 @@ impl App {
         if let Some(e) = self.edits.remove(from) {
             self.edits.insert(to.clone(), e);
         }
+        if let Some(rev) = self.disk_rev.remove(from) {
+            self.disk_rev.insert(to.clone(), rev);
+        }
+        if let Some(conf) = self.external_conflicts.remove(from) {
+            self.external_conflicts.insert(to.clone(), conf);
+        }
+        if self.conflict_diff.as_deref() == Some(from) {
+            self.conflict_diff = Some(to.clone());
+        }
         for p in rewritten {
             let t = self.files().get(&p).cloned().unwrap_or_default();
             self.set_text(&p, t);
@@ -595,6 +604,9 @@ impl App {
         for p in &gone {
             self.close_tab(p);
             self.edits.remove(p);
+            self.dirty.remove(p);
+            self.disk_rev.remove(p);
+            self.external_conflicts.remove(p);
         }
         self.recent.retain(|p| !inside(p));
         self.unlocked.retain(|p, _| !inside(p));
@@ -661,6 +673,12 @@ impl App {
             if let Some(e) = self.edits.remove(&mv.to) {
                 self.edits.insert(mv.from.clone(), e);
             }
+            if let Some(rev) = self.disk_rev.remove(&mv.to) {
+                self.disk_rev.insert(mv.from.clone(), rev);
+            }
+            if let Some(conf) = self.external_conflicts.remove(&mv.to) {
+                self.external_conflicts.insert(mv.from.clone(), conf);
+            }
             for (p, old_t) in mv.rewritten {
                 let target = if p == mv.to { mv.from.clone() } else { p };
                 if self.files().contains_key(&target) {
@@ -696,6 +714,7 @@ impl App {
             if let Some(b) = born {
                 v.born.insert(p.clone(), b);
             }
+            self.disk_rev.insert(p.clone(), crate::vault::content_rev(&text));
             v.put(p, text);
         }
         for f in d.folders {
@@ -707,15 +726,18 @@ impl App {
         if let Some((orig, prev)) = d.overwrite {
             match prev {
                 Some(old_text) => {
+                    self.disk_rev.insert(orig.clone(), crate::vault::content_rev(&old_text));
                     v.put(orig.clone(), old_text.clone());
                     if let Some(e) = self.edits.get_mut(&orig) {
                         let (a, b) = (e.anchor.min(old_text.len()), e.focus.min(old_text.len()));
                         e.replace_text(old_text.clone());
                         e.set_selection(a, b);
                     }
-                    self.writer.send(Op::Write { root, rel: orig, text: old_text });
+                    self.writer.send(Op::Write { root, rel: orig, text: old_text, expect_rev: None });
                 }
                 None => {
+                    self.disk_rev.remove(&orig);
+                    self.external_conflicts.remove(&orig);
                     v.take(&orig);
                     v.born.remove(&orig);
                     self.edits.remove(&orig);
