@@ -1674,5 +1674,135 @@ fn front_matter_block(f: &crate::front_matter::Split) -> Block {
     Block { kind: Kind::FrontMatter { title, fields }, lines: 0..f.end, key: (0, 0), pid: None }
 }
 
+/// Machine-owned front-matter keys hidden from Preview's collapsed metadata line (`P-PRV-01`),
+/// while still counted in `· N more`.
+pub fn is_machine_front_matter_key(key: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "kanban-plugin" | "markmap")
+}
+
+/// Whether `v` is an ISO `YYYY-MM-DD` date, optionally followed by a space/`T` and time (`BLK-95`).
+pub fn is_front_matter_date(v: &str) -> bool {
+    let b = v.trim().as_bytes();
+    b.len() >= 10
+        && b[..10]
+            .iter()
+            .enumerate()
+            .all(|(i, ch)| if i == 4 || i == 7 { *ch == b'-' } else { ch.is_ascii_digit() })
+        && (b.len() == 10 || matches!(b[10], b' ' | b'T'))
+}
+
+/// Clean tag names (leading `#` and surrounding quotes stripped) extracted from a `tags`/`tag`
+/// front-matter field.
+pub fn front_matter_tags(f: &Field) -> Vec<String> {
+    let clean = |raw: &str| {
+        raw.trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim()
+            .trim_start_matches('#')
+            .to_string()
+    };
+    match f.kind {
+        FieldKind::List => f.items.iter().map(|s| clean(s)).filter(|s| !s.is_empty()).collect(),
+        FieldKind::Pill | FieldKind::Text => f.value.split(',').map(clean).filter(|s| !s.is_empty()).collect(),
+        FieldKind::Empty | FieldKind::Link => Vec::new(),
+    }
+}
+
+/// Collapsed single-line summary of top file front-matter (`P-PRV-01`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrontMatterSummary {
+    /// Clean tag names extracted from `tags` / `tag` fields.
+    pub tags: Vec<String>,
+    /// First non-empty `status` / `state` field as `(key, value)`.
+    pub status: Option<(String, String)>,
+    /// Primary date formatted as `YYYY-MM-DD` (preferring `date`, then
+    /// `updated` / `modified` / `created` / `published`, then the first date pill).
+    pub date: Option<String>,
+    /// Count of fields omitted from the collapsed line (other properties, machine keys, empty
+    /// keys, and a non-empty lifted `title`) revealed when expanded.
+    pub more: usize,
+}
+
+/// Summarises a `Kind::FrontMatter` block into Preview's collapsed 24 pt borderless metadata line
+/// (`P-PRV-01`). Machine keys (`kanban-plugin`, `markmap`) and empty keys are hidden from the
+/// collapsed line and counted in `more`.
+pub fn front_matter_summary(title: &str, fields: &[Field]) -> FrontMatterSummary {
+    let mut tags = Vec::new();
+    let mut status: Option<(String, String)> = None;
+    let mut shown = vec![false; fields.len()];
+
+    for (i, f) in fields.iter().enumerate() {
+        if is_machine_front_matter_key(&f.key) || f.kind == FieldKind::Empty {
+            continue;
+        }
+        if matches!(f.key.to_ascii_lowercase().as_str(), "tags" | "tag") {
+            let parsed = front_matter_tags(f);
+            if !parsed.is_empty() {
+                for t in parsed {
+                    if !tags.contains(&t) {
+                        tags.push(t);
+                    }
+                }
+                shown[i] = true;
+            }
+        }
+    }
+
+    for (i, f) in fields.iter().enumerate() {
+        if shown[i] || is_machine_front_matter_key(&f.key) || f.kind == FieldKind::Empty {
+            continue;
+        }
+        if matches!(f.key.to_ascii_lowercase().as_str(), "status" | "state")
+            && f.kind != FieldKind::List
+            && !f.value.trim().is_empty()
+        {
+            status = Some((f.key.clone(), f.value.trim().to_string()));
+            shown[i] = true;
+            break;
+        }
+    }
+
+    let date_idx = fields
+        .iter()
+        .enumerate()
+        .find(|&(i, f)| {
+            !shown[i]
+                && !is_machine_front_matter_key(&f.key)
+                && f.kind != FieldKind::Empty
+                && f.kind != FieldKind::List
+                && f.key.eq_ignore_ascii_case("date")
+                && is_front_matter_date(&f.value)
+        })
+        .or_else(|| {
+            fields.iter().enumerate().find(|&(i, f)| {
+                !shown[i]
+                    && !is_machine_front_matter_key(&f.key)
+                    && f.kind != FieldKind::Empty
+                    && f.kind != FieldKind::List
+                    && matches!(f.key.to_ascii_lowercase().as_str(), "updated" | "modified" | "created" | "published")
+                    && is_front_matter_date(&f.value)
+            })
+        })
+        .or_else(|| {
+            fields.iter().enumerate().find(|&(i, f)| {
+                !shown[i]
+                    && !is_machine_front_matter_key(&f.key)
+                    && f.kind == FieldKind::Pill
+                    && is_front_matter_date(&f.value)
+            })
+        })
+        .map(|(i, _)| i);
+
+    let date = date_idx.map(|i| {
+        shown[i] = true;
+        fields[i].value.trim()[..10].to_string()
+    });
+
+    let hidden_fields = shown.iter().filter(|&&s| !s).count();
+    let title_hidden = usize::from(!title.trim().is_empty());
+    FrontMatterSummary { tags, status, date, more: hidden_fields + title_hidden }
+}
+
 #[cfg(test)]
 mod tests;

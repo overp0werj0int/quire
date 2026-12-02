@@ -1,11 +1,16 @@
-//! The front-matter card (BLK-85 to BLK-98) and pills (BLK-99).
+//! Front matter in Preview (`P-PRV-01`, `BLK-85` to `BLK-99`): collapses by default into a single
+//! borderless `24 pt` metadata line directly above the note title and unfolds smoothly downward
+//! (`Travel::Down`) into the full tonal property grid on click or `Enter`.
 
-use rune::{Color, El, Icon, TextCase, TextStyle, col, el, row, text};
+use rune::{Color, El, Icon, Spring, TextCase, TextStyle, col, el, row, text};
 
 use super::{Cx, Rich};
-use crate::blocks::{Field, FieldKind, Link, Run};
+use crate::blocks::{Field, FieldKind, Link, Run, front_matter_summary, front_matter_tags, is_front_matter_date};
 use crate::page::{line, r, step};
+use crate::ui::components::{Button, TagBadge, TagTone};
 use crate::ui::icons;
+use crate::ui::styles;
+use crate::ui::tokens::{Zone, motion, size, space};
 
 /// The tone of a `status` or `state` value (BLK-94).
 fn status_tone(cx: &Cx, key: &str, value: &str) -> Option<Color> {
@@ -26,24 +31,128 @@ fn status_tone(cx: &Cx, key: &str, value: &str) -> Option<Color> {
     }
 }
 
-/// YYYY-MM-DD, optionally followed by a time (BLK-95).
-fn is_date(v: &str) -> bool {
-    let b = v.trim().as_bytes();
-    b.len() >= 10
-        && b[..10].iter().enumerate().all(|(i, ch)| if i == 4 || i == 7 { *ch == b'-' } else { ch.is_ascii_digit() })
-        && (b.len() == 10 || matches!(b[10], b' ' | b'T'))
-}
-
-/// Canonical tag/metadata chip in front matter, delegating to [`crate::ui::components::TagBadge`].
+/// Canonical tag/metadata chip in front matter, delegating to [`TagBadge`].
 fn front_badge(cx: &Cx, label: &str, tone: Option<Color>, glyph: Option<&'static Icon>) -> El {
-    let mut b = crate::ui::components::TagBadge::new(cx.v.p, label.to_string()).tone(match tone {
-        None => crate::ui::components::TagTone::Neutral,
-        Some(col) => crate::ui::components::TagTone::Tinted(col),
+    let mut b = TagBadge::new(cx.v.p, label.to_string()).tone(match tone {
+        None => TagTone::Neutral,
+        Some(col) => TagTone::Tinted(col),
     });
     if let Some(g) = glyph {
         b = b.leading_icon(g);
     }
     b.el()
+}
+
+/// Top file front-matter section (`P-PRV-01`): a single borderless `24 pt` metadata line (tag
+/// chips, optional status pill, mono date, and `· N more` button) that unfolds smoothly downward
+/// (`Travel::Down`) into the tonal property grid.
+pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
+    let summary = front_matter_summary(title, fields);
+    let has_inline = !summary.tags.is_empty() || summary.status.is_some() || summary.date.is_some();
+    if !has_inline && summary.more == 0 {
+        return el();
+    }
+
+    let interactive = cx.selectable && cx.doc.is_some();
+    let expanded = interactive && cx.v.s.front_matter_expanded();
+    let clickable_tags = interactive && !cx.v.s.note_mode();
+
+    let mut bar = row().w_full().min_h(size::CONTROL_BAR).flex_wrap().center_y().gap(space::PX_6);
+    if interactive {
+        bar = bar.key("fm-bar");
+    }
+
+    for tag in &summary.tags {
+        let mut badge = TagBadge::new(cx.v.p, tag.clone())
+            .aria_label(format!("Search #{tag}"))
+            .help(format!("Search #{tag}"));
+        if interactive {
+            badge = badge.key(format!("fm-tag:{tag}"));
+        }
+        bar = bar.child(if clickable_tags {
+            let click_tag = tag.clone();
+            badge.on_press("button", move |s: &mut crate::app::App, tx| s.search_tag(&click_tag, tx))
+        } else {
+            badge.el()
+        });
+    }
+
+    if let Some((ref key, ref val)) = summary.status {
+        let mut badge = TagBadge::new(cx.v.p, val.clone()).tone(match status_tone(cx, key, val) {
+            Some(col) => TagTone::Tinted(col),
+            None => TagTone::Neutral,
+        });
+        if interactive {
+            badge = badge.key("fm-status");
+        }
+        bar = bar.child(badge.el());
+    }
+
+    if let Some(ref date) = summary.date {
+        let mut d = text(date.clone())
+            .font(styles::literal(styles::scale::MONO_SM))
+            .color(cx.look.c.readable_dim());
+        if interactive {
+            d = d.key("fm-date");
+        }
+        bar = bar.child(d);
+    }
+
+    if summary.more > 0 {
+        let more_label = if expanded {
+            if has_inline { "· Hide".to_string() } else { "Hide properties".to_string() }
+        } else if has_inline {
+            format!("· {} more", summary.more)
+        } else {
+            format!("Properties · {}", summary.more)
+        };
+        if interactive {
+            let aria = if expanded {
+                "Collapse front matter".to_string()
+            } else {
+                format!(
+                    "Show {} more front matter {}",
+                    summary.more,
+                    if summary.more == 1 { "property" } else { "properties" }
+                )
+            };
+            bar = bar.child(
+                Button::ghost(cx.v.p, "fm-toggle", more_label)
+                    .sm()
+                    .zone(Zone::Page)
+                    .focus_stop()
+                    .expanded(expanded)
+                    .aria_label(aria.clone())
+                    .help(aria)
+                    .on_press(|s: &mut crate::app::App, _tx| s.toggle_front_matter()),
+            );
+        } else {
+            bar = bar.child(text(more_label).font(styles::control()).color(cx.look.c.readable_dim()));
+        }
+    }
+
+    if !interactive || summary.more == 0 {
+        return bar;
+    }
+
+    let glide = if crate::motion::reduced() { Spring::NONE } else { motion::layout_glide_spring() };
+    let t = motion::slide_reversible(motion::Travel::Down, glide, true);
+    let grid_wrap = expanded.then(|| {
+        el().key("fm-card-wrap")
+            .w_full()
+            .pt(space::PX_8)
+            .transition(t)
+            .child(card(cx, title, fields).key("fm-card"))
+    });
+    let grid_clip = el()
+        .key("fm-card-clip")
+        .w_full()
+        .clip_soft(0.0)
+        .motion(glide)
+        .child_exit(t)
+        .children(grid_wrap);
+
+    col().key("fm").w_full().child(bar).child(grid_clip)
 }
 
 pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
@@ -70,11 +179,10 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
     let mut rows = col().key("rows").w_full().gap(gap);
     for (i, f) in fields.iter().enumerate() {
         let is_tags = matches!(f.key.to_ascii_lowercase().as_str(), "tags" | "tag") && cx.doc.is_some();
-        let clickable_tags = is_tags && !cx.v.s.note_mode();
-        let make_tag = |raw: String| {
-            let clean = raw.trim().trim_start_matches('#').to_string();
-            let badge = crate::ui::components::TagBadge::new(cx.v.p, clean.clone())
-                .key(format!("fm-tag:{clean}"))
+        let clickable_tags = is_tags && cx.selectable && !cx.v.s.note_mode();
+        let make_tag = |j: usize, clean: String| {
+            let badge = TagBadge::new(cx.v.p, clean.clone())
+                .key(format!("fm-grid-tag:{i}-{j}"))
                 .aria_label(format!("Search #{clean}"))
                 .help(format!("Search #{clean}"));
             if clickable_tags {
@@ -86,33 +194,30 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
         };
         let value: El = match f.kind {
             FieldKind::Pill if is_tags => {
-                let parts: Vec<String> = f
-                    .value
-                    .split(',')
-                    .map(|p| p.trim().trim_matches('"').trim_matches('\'').trim().trim_start_matches('#').to_string())
-                    .filter(|p| !p.is_empty())
-                    .collect();
+                let parts = front_matter_tags(f);
                 if parts.len() > 1 {
                     let mut r_ = row().w_full().flex_wrap().gap(r(b * 0.35)).pt(((b * 1.55 - 20.0) / 2.0).round().max(0.0));
-                    for raw in parts {
-                        r_ = r_.child(make_tag(raw));
+                    for (j, clean) in parts.into_iter().enumerate() {
+                        r_ = r_.child(make_tag(j, clean));
                     }
                     r_
                 } else {
-                    let raw = parts.into_iter().next().unwrap_or_else(|| f.value.trim().trim_start_matches('#').to_string());
-                    one_line(make_tag(raw))
+                    let clean = parts.into_iter().next().unwrap_or_else(|| f.value.trim().trim_start_matches('#').to_string());
+                    one_line(make_tag(0, clean))
                 }
             }
             FieldKind::Pill => {
-                let glyph = is_date(&f.value).then_some(&icons::CALENDAR);
+                let glyph = is_front_matter_date(&f.value).then_some(&icons::CALENDAR);
                 one_line(front_badge(cx, &f.value, status_tone(cx, &f.key, &f.value), glyph))
             }
             FieldKind::List => {
                 let mut r_ = row().w_full().flex_wrap().gap(r(b * 0.35)).pt(((b * 1.55 - 20.0) / 2.0).round().max(0.0));
-                for (j, it) in f.items.iter().enumerate() {
-                    if is_tags {
-                        r_ = r_.child(make_tag(it.clone()));
-                    } else {
+                if is_tags {
+                    for (j, clean) in front_matter_tags(f).into_iter().enumerate() {
+                        r_ = r_.child(make_tag(j, clean));
+                    }
+                } else {
+                    for (j, it) in f.items.iter().enumerate() {
                         r_ = r_.child(front_badge(cx, it, None, None).key(format!("v-{j}")));
                     }
                 }
@@ -138,11 +243,11 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::is_date;
+    use crate::blocks::is_front_matter_date;
 
     #[test]
     fn blk_95_dates() {
-        assert!(is_date("2026-09-30") && is_date("2026-09-30 12:00") && is_date("2026-09-30T12:00"));
-        assert!(!is_date("2026-9-30") && !is_date("Sep 30") && !is_date("2026-09-301"));
+        assert!(is_front_matter_date("2026-09-30") && is_front_matter_date("2026-09-30 12:00") && is_front_matter_date("2026-09-30T12:00"));
+        assert!(!is_front_matter_date("2026-9-30") && !is_front_matter_date("Sep 30") && !is_front_matter_date("2026-09-301"));
     }
 }

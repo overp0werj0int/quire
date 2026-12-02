@@ -71,6 +71,8 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("map-pill:", Pane::Note),
     ("map-fold:", Pane::Note),
     ("page-fold:", Pane::Note),
+    ("fm-tag:", Pane::Note),
+    ("fm-grid-tag:", Pane::Note),
     ("preview-sec:", Pane::Note),
     ("block-edit:", Pane::Note),
     ("copy-code:", Pane::Note),
@@ -136,6 +138,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "conflict-keep-this",
     "conflict-discard",
     "first-note",
+    "fm-toggle",
     "anchor",
     "marker",
 ];

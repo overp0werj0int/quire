@@ -501,3 +501,74 @@ fn inline_highlight_marks_parse_and_respect_escapes_and_code() {
     assert!(!re.iter().any(|x| x.mark), "escaped, code, and spaced == must not highlight: {re:?}");
     assert_eq!(plain(re), "Escaped ==literal== and ==in code== and a == b == c.");
 }
+
+#[test]
+fn front_matter_summary_hides_machine_and_empty_keys_and_counts_more() {
+    let md = "\
+---
+title: Architecture Notes
+tags: [\"#design\", preview, design]
+status: active
+date: 2026-12-01T09:30:00Z
+updated: 2026-12-02
+author: Alice
+kanban-plugin: board
+markmap:
+  layout: down
+notes:
+---
+
+# Heading
+";
+    let d = build(md);
+    let Kind::FrontMatter { title, fields } = &d.blocks[0].kind else { panic!("expected front matter") };
+    let s = front_matter_summary(title, fields);
+    assert_eq!(s.tags, ["design", "preview"]);
+    assert_eq!(s.status, Some(("status".into(), "active".into())));
+    assert_eq!(s.date.as_deref(), Some("2026-12-01"));
+    // Hidden: title, updated, author, kanban-plugin, markmap, notes (empty) => 6
+    assert_eq!(s.more, 6);
+}
+
+#[test]
+fn front_matter_summary_machine_and_empty_only() {
+    let md = "\
+---
+kanban-plugin: board
+markmap:
+  layout: right
+tags: []
+empty:
+---
+
+# Board
+";
+    let d = build(md);
+    let Kind::FrontMatter { title, fields } = &d.blocks[0].kind else { panic!("expected front matter") };
+    let s = front_matter_summary(title, fields);
+    assert!(s.tags.is_empty());
+    assert!(s.status.is_none());
+    assert!(s.date.is_none());
+    assert_eq!(s.more, 4);
+}
+
+#[test]
+fn front_matter_summary_date_fallback_and_tags_only() {
+    let md = "\
+---
+tags:
+  - alpha
+  - beta
+created: 2026-11-15
+---
+
+# Note
+";
+    let d = build(md);
+    let Kind::FrontMatter { title, fields } = &d.blocks[0].kind else { panic!("expected front matter") };
+    let s = front_matter_summary(title, fields);
+    assert_eq!(s.tags, ["alpha", "beta"]);
+    assert!(s.status.is_none());
+    assert_eq!(s.date.as_deref(), Some("2026-11-15"));
+    assert_eq!(s.more, 0);
+}

@@ -339,6 +339,7 @@ pub fn preview(v: V) -> El {
     let col_geom = column(v);
     let doc_w = super::editor::doc_width(v);
     let folds = Rc::new(s.page_folds());
+    let fm_expanded = s.front_matter_expanded();
     let version = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -392,7 +393,12 @@ pub fn preview(v: V) -> El {
                 let fold = folds.heads.get(&i).copied();
                 let gap = gaps.get(i).copied().unwrap_or(0.0);
                 let key = s.block_key(bl);
-                rune::memo(key.clone(), version, || {
+                let row_ver = if matches!(bl.kind, Kind::FrontMatter { .. }) {
+                    version ^ (fm_expanded as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                } else {
+                    version
+                };
+                rune::memo(key.clone(), row_ver, || {
                     let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true };
                     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
@@ -698,7 +704,7 @@ impl Cx<'_> {
 
     fn block(&self, bl: &Block, tone: Tone) -> El {
         match &bl.kind {
-            Kind::FrontMatter { title, fields } => front::card(self, title, fields),
+            Kind::FrontMatter { title, fields } => front::section(self, title, fields),
             Kind::Heading { level, runs, text: t, .. } => self.heading(*level, runs, t, bl.pid, tone),
             Kind::Paragraph { runs } if is_tag_line(runs) => tag_line(self, runs, tone),
             Kind::Paragraph { runs } if self.doc.is_some() && runs.iter().any(|r| r.img.is_some()) => {
@@ -1382,5 +1388,155 @@ mod tests {
             baseline_y - chip_sup_y >= 3.0,
             "footnote superscript next to inline code chip must sit raised above baseline (baseline_y={baseline_y}, sup_y={chip_sup_y})"
         );
+    }
+
+    #[test]
+    fn front_matter_collapses_to_24pt_line_and_toggles_with_click_and_enter() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-prv-01-{}", std::process::id()));
+        let md = "\
+---
+tags: [design, preview]
+status: active
+date: 2026-12-01
+author: Alice
+kanban-plugin: board
+markmap:
+  layout: down
+empty:
+---
+
+# Lead Title
+
+Body paragraph.
+";
+        let (mut rt, _) = crate::bench::open(&dir, md, crate::app::Mode::Preview);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        rt.set_full_keyboard_access(true);
+        let dt = 1.0 / 60.0;
+        for _ in 0..12 {
+            rt.frame(dt);
+        }
+
+        let els = rt.elements();
+        let bar = els.iter().find(|e| e.key.as_deref() == Some("fm-bar")).expect("collapsed fm-bar");
+        assert!((bar.rect[3] - 24.0).abs() <= 0.5, "collapsed bar should be 24 pt tall, got {}", bar.rect[3]);
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("fm-tag:design")), "design tag chip visible");
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("fm-tag:preview")), "preview tag chip visible");
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("fm-status")), "status pill visible");
+        let date_el = els.iter().find(|e| e.key.as_deref() == Some("fm-date")).expect("mono date visible");
+        assert_eq!(date_el.text.as_deref(), Some("2026-12-01"));
+        let toggle = els.iter().find(|e| e.key.as_deref() == Some("fm-toggle")).expect("more toggle button");
+        assert_eq!(toggle.expanded, Some(false));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("fm-card")), "tonal grid hidden while collapsed");
+
+        let h1_before = els
+            .iter()
+            .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("preview-sec:")))
+            .expect("H1 section")
+            .rect[1];
+        assert!(h1_before > bar.rect[1] + bar.rect[3], "metadata line sits above H1");
+
+        // Click `· 4 more` to unfold downward into the tonal property grid.
+        let r = toggle.rect;
+        rt.pointer_move(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_down(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_up(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        for _ in 0..24 {
+            rt.frame(dt);
+        }
+
+        let els_open = rt.elements();
+        let card = els_open.iter().find(|e| !e.exiting && e.key.as_deref() == Some("fm-card")).expect("unfolded fm-card");
+        assert!(card.rect[3] > 80.0, "unfolded property grid has full height, got {}", card.rect[3]);
+        let toggle_open = els_open.iter().find(|e| e.key.as_deref() == Some("fm-toggle")).expect("toggle still mounted");
+        assert_eq!(toggle_open.expanded, Some(true));
+        let h1_after = els_open
+            .iter()
+            .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("preview-sec:")))
+            .expect("H1 section after expand")
+            .rect[1];
+        assert!(h1_after > h1_before + 80.0, "H1 shifts downward cleanly when grid unfolds: {h1_before} -> {h1_after}");
+
+        // PageMap records the expanded height so block_top(1) tracks H1 accurately.
+        let mut h1_map_top = 0.0f32;
+        rt.update_if(|s, _| {
+            h1_map_top = s.reader.map.borrow().block_top(1).unwrap_or(0.0);
+            false
+        });
+        assert!(h1_map_top > 120.0, "PageMap updated H1 block_top after expand: {h1_map_top}");
+
+        // Focus `fm-toggle` and press Enter to collapse, keeping focus on `fm-toggle`.
+        rt.update(|_, tx| tx.focus("fm-toggle", true));
+        for _ in 0..4 {
+            rt.frame(dt);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        for _ in 0..24 {
+            rt.frame(dt);
+        }
+
+        let els_closed = rt.elements();
+        assert!(els_closed.iter().all(|e| e.exiting || e.key.as_deref() != Some("fm-card")), "fm-card collapsed on Enter");
+        let toggle_closed = els_closed.iter().find(|e| e.key.as_deref() == Some("fm-toggle")).expect("fm-toggle after Enter");
+        assert_eq!(toggle_closed.expanded, Some(false));
+        assert!(toggle_closed.focused, "Enter collapse keeps focus on fm-toggle");
+
+        // Pressing Enter again unfolds once more without losing focus.
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        for _ in 0..24 {
+            rt.frame(dt);
+        }
+        let els_reopen = rt.elements();
+        let toggle_reopen = els_reopen.iter().find(|e| e.key.as_deref() == Some("fm-toggle")).expect("fm-toggle after second Enter");
+        assert_eq!(toggle_reopen.expanded, Some(true));
+        assert!(toggle_reopen.focused, "Enter expand keeps focus on fm-toggle");
+        assert!(els_reopen.iter().any(|e| !e.exiting && e.key.as_deref() == Some("fm-card")), "fm-card unfolded on second Enter");
+
+        // Esc returns focus cleanly to note-keys (`focus::stop("fm-toggle") == Some(Pane::Note)`).
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        for _ in 0..4 {
+            rt.frame(dt);
+        }
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some(crate::focus::NOTE), "Esc from fm-toggle returns focus to note");
+
+        // Per-tab state: switching to another note with front matter starts collapsed, and
+        // returning to the first tab preserves its expanded state.
+        rt.update(|s, tx| s.show_mode(crate::app::Mode::Preview, tx));
+        let second_md = "---\nkanban-plugin: board\n---\n\n# Board Note\n";
+        let _ = std::fs::write(dir.join("notes").join("Second.md"), second_md);
+        rt.update(|s, tx| {
+            if let Some(v) = s.vault.as_mut() {
+                v.put("Second.md".into(), second_md.into());
+            }
+            s.open_file("Second.md", None, tx);
+            s.show_mode(crate::app::Mode::Preview, tx);
+        });
+        for _ in 0..24 {
+            rt.frame(dt);
+        }
+        let els_b = rt.elements();
+        let b_toggle = els_b
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("fm-toggle"))
+            .expect("machine-only note shows toggle");
+        assert_eq!(b_toggle.expanded, Some(false), "second tab starts collapsed");
+        assert!(els_b.iter().all(|e| e.exiting || e.key.as_deref() != Some("fm-card")), "second tab hides card");
+
+        rt.update(|s, tx| {
+            s.open_file("note.md", None, tx);
+            s.show_mode(crate::app::Mode::Preview, tx);
+        });
+        for _ in 0..24 {
+            rt.frame(dt);
+        }
+        let els_a_back = rt.elements();
+        let a_toggle = els_a_back
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("fm-toggle"))
+            .expect("first tab toggle");
+        assert_eq!(a_toggle.expanded, Some(true), "returning to first tab preserves expanded state");
     }
 }

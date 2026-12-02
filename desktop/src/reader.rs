@@ -3,7 +3,7 @@
 //! progress. The page itself is `ui/preview.rs`; its chrome is `ui/reader.rs`.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use rune::{Color, KeyEvent, Live, Spring, TextEdit, Tx};
@@ -69,6 +69,8 @@ pub struct Reader {
     glide: Option<(f32, f64)>,
     /// Each tab's reading position (RD-103).
     positions: HashMap<String, f32>,
+    /// Tabs whose top front-matter block is unfolded to the full tonal property grid (`P-PRV-01`).
+    pub(crate) fm_expanded: HashSet<String>,
     /// The active note's blocks, kept until its `TextKey` changes, with a monotonic version id.
     doc: RefCell<Option<(crate::app::TextKey, u64, Rc<Doc>)>>,
     doc_ver: std::cell::Cell<u64>,
@@ -81,6 +83,9 @@ impl Reader {
     pub(crate) fn remap_position(&mut self, from: &str, to: &str) {
         if let Some(y) = self.positions.remove(from) {
             self.positions.insert(to.to_string(), y);
+        }
+        if self.fm_expanded.remove(from) {
+            self.fm_expanded.insert(to.to_string());
         }
     }
 }
@@ -104,6 +109,7 @@ impl Default for Reader {
             pending: None,
             glide: None,
             positions: HashMap::new(),
+            fm_expanded: HashSet::new(),
             doc: RefCell::new(None),
             doc_ver: std::cell::Cell::new(0),
             block_aliases: HashMap::new(),
@@ -1614,6 +1620,21 @@ impl App {
         self.reader.block_aliases.clear();
         let y = if self.mode == Mode::Preview { self.reader.positions.get(to).copied().unwrap_or(0.0) } else { 0.0 };
         tx.scroll_to_instant(SCROLL, 0.0, y);
+    }
+
+    /// Whether the active note's top front-matter block is unfolded to the full tonal property
+    /// grid (`P-PRV-01`). Defaults to `false` (collapsed single-line metadata bar).
+    pub fn front_matter_expanded(&self) -> bool {
+        self.active.as_deref().is_some_and(|a| self.reader.fm_expanded.contains(a))
+    }
+
+    /// Toggles the active note's top front-matter between its borderless 24 pt metadata line and
+    /// the unfolded tonal property grid (`P-PRV-01`).
+    pub fn toggle_front_matter(&mut self) {
+        let Some(active) = self.active.clone() else { return };
+        if !self.reader.fm_expanded.remove(&active) {
+            self.reader.fm_expanded.insert(active);
+        }
     }
 
     /// A link in the page (RD-62 to RD-66).

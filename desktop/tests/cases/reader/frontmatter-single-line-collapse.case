@@ -1,0 +1,40 @@
+Top file front matter collapses to a single borderless 24 pt metadata line (hiding machine and empty keys while counting them) and unfolds downward into the tonal property grid on Enter without losing focus.
+state: {"mode": "preview", "left_open": false, "right_open": false}
+events: key:Tab@0.2 key:Tab@0.3 key:Tab@0.4 key:Tab@0.5 key:Tab@0.6 key:Tab@0.7 key:Enter@0.9
+expect: focus: fm-toggle (ring shown)
+expect: rect:fm-bar: [351.0, 85.0, 579.0, 24.0]
+expect: text:fm-bar: 'design preview active 2026-12-01 · Hide'
+expect: text:fm-date: '2026-12-01'
+expect: label:fm-toggle: 'Collapse front matter'
+expect: rect:fm-card: [351.0, 117.0, 579.0, 236.0]
+expect: rect:preview-sec:11: [345.0, 389.0, 591.0, 38.0]
+--- before
+---
+tags: [design, preview]
+status: active
+date: 2026-12-01
+author: Alice
+kanban-plugin: board
+markmap:
+  layout: down
+empty:
+---
+
+# Lead Heading
+
+The note leads immediately below the quiet borderless metadata line.
+--- after
+---
+tags: [design, preview]
+status: active
+date: 2026-12-01
+author: Alice
+kanban-plugin: board
+markmap:
+  layout: down
+empty:
+---
+
+# Lead Heading
+
+The note leads immediately below the quiet borderless metadata line.

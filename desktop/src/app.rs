@@ -1899,6 +1899,7 @@ impl App {
         }
         self.expanded = ses.expanded.into_iter().collect();
         self.board.expanded.clear();
+        self.reader.fm_expanded.clear();
         self.board.note_modes = ses
             .note_modes
             .into_iter()
@@ -2305,6 +2306,7 @@ impl App {
         self.edits.remove(p);
         self.drop_map(p);
         self.board.expanded.remove(p);
+        self.reader.fm_expanded.remove(p);
         // A closed note locks again.
         self.unlocked.remove(p);
         if self.active.as_deref() == Some(p) {
