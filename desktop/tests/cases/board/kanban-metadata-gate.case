@@ -1,9 +1,8 @@
-A note without kanban-plugin front matter hides the Board button and refuses Ctrl+Shift+K.
-state: {"mode": "source"}
-events: key:k+cmd+shift@0.3
+A note without kanban-plugin front matter hides the Board button and ignores k and Ctrl+Shift+K.
+state: {"mode": "preview"}
+events: key:k+cmd+shift@0.2 key:k@0.5
 expect: rect:mode-board: None
-expect: state:mode: "source"
-expect: text:toast: 'Add kanban-plugin to front matter to use Board'
+expect: state:mode: "preview"
 --- before
 # Regular Note
 

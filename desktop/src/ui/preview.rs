@@ -485,7 +485,21 @@ pub fn preview(v: V) -> El {
                                                 }
                                                 true
                                             }
-                                            _ => false,
+                                            _ => {
+                                                if s.layer().is_none()
+                                                    && let Some(run) = s
+                                                        .keymap
+                                                        .lookup(crate::keymap::Ctx::Reader, ev)
+                                                        .into_iter()
+                                                        .filter(|a| matches!(a.id, "reader.mode-preview" | "reader.mode-map" | "reader.mode-board"))
+                                                        .find_map(|a| crate::keys::handler(a.id))
+                                                {
+                                                    run(s, tx);
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
                                         }
                                     })
                                     .child(cx.top_block(bl, tone).w(col_geom.width)),

@@ -1,7 +1,7 @@
-Pressing Ctrl+Shift+K twice returns to the last linear mode (Preview).
+Pressing k twice stays in Board mode (one-directional), and Ctrl+Shift+K does nothing.
 state: {"mode": "preview"}
-events: key:k+cmd+shift@0.2 key:k+cmd+shift@0.6
-expect: state:mode: "preview"
+events: key:k@0.2 key:k@0.5 key:k+cmd+shift@0.8
+expect: state:mode: "board"
 --- before
 ---
 kanban-plugin: board

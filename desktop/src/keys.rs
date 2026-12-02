@@ -397,7 +397,6 @@ pub fn handler(id: &str) -> Option<Run> {
         "app.mode-preview" | "reader.mode-preview" | "map.mode-preview" | "board.mode-preview" => |s, tx| s.show_mode(Mode::Preview, tx),
         "app.mode-map" | "reader.mode-map" | "map.mode-map" | "board.mode-map" => |s, tx| s.show_mode(Mode::Map, tx),
         "reader.mode-board" | "map.mode-board" | "board.mode-board" => |s, tx| s.show_mode(Mode::Board, tx),
-        "app.mode-board" => |s, tx| s.toggle_board(tx),
         "app.settings" | "reader.settings" | "map.settings" | "board.settings" => |s, tx| s.toggle_settings(tx),
         "app.focus-mode" | "reader.focus-mode" | "map.focus-mode" | "board.focus-mode" => |s, tx| s.toggle_focus(tx),
         "app.new-note" => |s, tx| s.new_note(None, tx),

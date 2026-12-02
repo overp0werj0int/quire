@@ -1,6 +1,6 @@
-Entering Board from Map with Ctrl+Shift+K and pressing it again returns to the last linear mode.
+Switching between Preview, Map and Board with m, k, p is strictly one-directional, and Ctrl+Shift+K does nothing.
 state: {"mode": "preview", "right_open": false}
-events: key:m+cmd@0.2 key:k+cmd+shift@0.5 key:k+cmd+shift@0.8
+events: key:m@0.2 key:m@0.4 key:k@0.6 key:k@0.8 key:k+cmd+shift@1.0 key:p@1.2 key:p@1.4
 expect: state:mode: "preview"
 --- before
 ---

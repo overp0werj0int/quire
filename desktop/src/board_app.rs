@@ -108,7 +108,7 @@ pub struct SelColAnchor {
 
 /// Board mode state held on `App`.
 pub struct BoardState {
-    /// Last linear mode (`Source` or `Preview`), for `Ctrl+Shift+K` toggle back (BRD-029).
+    /// Last linear mode (`Source` or `Preview`), used when leaving Board if a note stops being Kanban (BRD-001).
     pub back: Mode,
     /// Active drag / settle state machine.
     pub hold: Hold,
@@ -698,6 +698,18 @@ impl App {
             }
         } else if ev.mods.shift && ev.mods.cmd && !ev.mods.alt && matches!(&ev.key, rune::Key::Text(t) if t == " ") {
             self.board_toggle_select_current();
+            return true;
+        }
+        if !crate::focus::chord(ev)
+            && !self.board.hold.active()
+            && let Some(run) = self
+                .keymap
+                .lookup(crate::keymap::Ctx::Board, ev)
+                .into_iter()
+                .filter(|a| matches!(a.id, "board.mode-preview" | "board.mode-map" | "board.mode-board"))
+                .find_map(|a| crate::keys::handler(a.id))
+        {
+            run(self, tx);
             return true;
         }
         false
@@ -1311,25 +1323,6 @@ impl App {
             }
         } else {
             self.board.note_modes.insert(rel, self.mode);
-        }
-    }
-
-    /// `Ctrl+Shift+K` (`app.mode-board`, BRD-029): switches to Board on a kanban note, and from
-    /// Board back to the last linear mode (`Source` or `Preview`).
-    pub fn toggle_board(&mut self, tx: &mut Tx) {
-        if self.active.is_none() {
-            return;
-        }
-        if self.mode == Mode::Board {
-            let back = match self.board.back {
-                Mode::Preview => Mode::Preview,
-                _ => Mode::Source,
-            };
-            self.show_mode(back, tx);
-        } else if self.active_is_kanban() {
-            self.show_mode(Mode::Board, tx);
-        } else {
-            self.toast("Add kanban-plugin to front matter to use Board", tx);
         }
     }
 

@@ -2112,3 +2112,146 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Mode switch shortcuts (`p` Preview, `k` Board, `m` Map) are strictly one-directional, work
+/// across non-typing stops (`preview-sec:*` and `board-folded`), and `Ctrl+Shift+K` is unbound.
+#[test]
+fn mode_shortcuts_are_one_directional_across_stops_and_ctrl_shift_k_is_unbound() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-mode-shortcuts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Sprint Board
+
+## Todo
+
+- [ ] First task
+
+## Done
+
+- [x] Finished task
+";
+    let mut rt = vault(&dir, &[("board.md", board_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+
+    let ctrl_shift_k = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), shift: true, ..Mods::default() };
+
+    // (a) One-directional p, k, m across Preview, Map, and Board.
+    rt.update(|s, tx| {
+        crate::commands::show(Mode::Preview)(s, tx);
+        s.keys_to_note(tx);
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.mode, Mode::Preview);
+
+    send_key(&mut rt, Key::Text("p".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Preview, "pressing p in Preview stays in Preview");
+    send_key(&mut rt, Key::Text("k".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Board, "pressing k in Preview switches to Board");
+    send_key(&mut rt, Key::Text("k".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Board, "pressing k twice stays in Board");
+    send_key(&mut rt, Key::Text("m".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Map, "pressing m in Board switches to Map");
+    send_key(&mut rt, Key::Text("m".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Map, "pressing m twice stays in Map");
+    send_key(&mut rt, Key::Text("k".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Board, "pressing k in Map switches to Board");
+    send_key(&mut rt, Key::Text("p".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Preview, "pressing p in Board switches to Preview");
+    send_key(&mut rt, Key::Text("m".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Map, "pressing m in Preview switches to Map");
+    send_key(&mut rt, Key::Text("p".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Preview, "pressing p in Map switches to Preview");
+    send_key(&mut rt, Key::Text("p".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Preview, "pressing p twice stays in Preview");
+
+    // (b) p, k, m work while focus is on `preview-sec:*`.
+    let sec_key = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key)
+        .find(|k| k.starts_with("preview-sec:"))
+        .expect("preview section stop");
+    rt.update({
+        let sec_key = sec_key.clone();
+        move |_, tx| tx.focus(sec_key, true)
+    });
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(sec_key.as_str()));
+    send_key(&mut rt, Key::Text("p".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Preview, "p on preview-sec:* stays in Preview");
+    send_key(&mut rt, Key::Text("k".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Board, "k on preview-sec:* switches to Board");
+
+    rt.update(|s, tx| crate::commands::show(Mode::Preview)(s, tx));
+    settle(&mut rt);
+    rt.update({
+        let sec_key = sec_key.clone();
+        move |_, tx| tx.focus(sec_key, true)
+    });
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(sec_key.as_str()));
+    send_key(&mut rt, Key::Text("m".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Map, "m on preview-sec:* switches to Map");
+
+    // (b) p, k, m work while focus is on `board-folded`.
+    let done_id = {
+        let mut id = 0u64;
+        rt.update_if(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            id = model.columns[1].key_id(&t);
+            true
+        });
+        settle(&mut rt);
+        id
+    };
+    rt.update(|s, tx| s.board_toggle_fold_column(done_id, tx));
+    settle(&mut rt);
+
+    rt.update(|_, tx| tx.focus("board-folded", true));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("board-folded"));
+    send_key(&mut rt, Key::Text("k".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Board, "k on board-folded stays in Board");
+    send_key(&mut rt, Key::Text("p".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Preview, "p on board-folded switches to Preview");
+
+    rt.update(|s, tx| crate::commands::show(Mode::Board)(s, tx));
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("board-folded", true));
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("board-folded"));
+    send_key(&mut rt, Key::Text("m".into()), Mods::default());
+    assert_eq!(rt.state.mode, Mode::Map, "m on board-folded switches to Map");
+
+    // (c) Ctrl+Shift+K is unbound and does not switch modes from Source, Preview, Map, or Board.
+    assert!(
+        rt.state
+            .keymap
+            .lookup(crate::keymap::Ctx::Global, &KeyEvent { key: Key::Command('k'), mods: ctrl_shift_k })
+            .is_empty(),
+        "Ctrl+Shift+K has no global keymap binding"
+    );
+    for mode in [Mode::Source, Mode::Preview, Mode::Map, Mode::Board] {
+        rt.update(|s, tx| {
+            crate::commands::show(mode)(s, tx);
+            if mode == Mode::Source {
+                s.focus_editor(tx);
+            } else {
+                s.keys_to_note(tx);
+            }
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.mode, mode);
+        send_key(&mut rt, Key::Command('k'), ctrl_shift_k);
+        assert_eq!(rt.state.mode, mode, "Ctrl+Shift+K must not switch mode from {mode:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

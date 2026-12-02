@@ -1,6 +1,6 @@
 Switching between Board and Map keeps selection synced, and a nested child selected on Map projects to its owning card on Board.
 state: {"mode": "board", "right_open": false}
-events: key:Down@0.2 key:Down@0.35 key:m+cmd@0.55 key:Right@0.95 key:k+cmd+shift@1.35
+events: key:Down@0.2 key:Down@0.35 key:m@0.55 key:Right@0.95 key:k@1.35
 expect: selected: board-card:8887052920360726499
 --- before
 ---

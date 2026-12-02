@@ -1,6 +1,6 @@
-Ctrl+Shift+K switches to Board mode on a kanban note and persists board in state.json.
-state: {"mode": "source", "right_open": false}
-events: key:k+cmd+shift@0.2
+k switches to Board mode from Preview on a kanban note and persists board in state.json; Ctrl+Shift+K is unbound.
+state: {"mode": "preview", "right_open": false}
+events: key:k+cmd+shift@0.2 key:k@0.5
 expect: state:mode: "board"
 expect: focus: note-keys (no ring)
 expect: rect:board-canvas: [248.0, 41.0, 1032.0, 759.0]

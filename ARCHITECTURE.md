@@ -217,9 +217,10 @@ Board mode (`Mode::Board`, named `board` in `state.json`, decision 0015) is the 
 gated to unlocked notes whose front matter declares `kanban-plugin` (`board::is_kanban_text`,
 reading `front_matter::raw` directly without parsing the full note body). Regular notes hide the
 Board button/command and fall back out of Board mode; kanban notes with no explicit per-note mode
-override (`Session::note_modes`) enter Board mode automatically. `Ctrl+Shift+K` (`app.mode-board`)
-toggles Board on a kanban note back to the last linear mode (inheriting `MapState::back` when
-entered from Map; leaving Board for Map goes through `App::enter_map`). `board.rs` is a pure view
+override (`Session::note_modes`) enter Board mode automatically. `k` (`reader.mode-board`,
+`map.mode-board`, `board.mode-board`) switches one-directionally to Board on a kanban note,
+matching one-directional `p` (Preview) and `m` (Map); `Ctrl+Shift+K` (`app.mode-board`) is unbound,
+and leaving Board for Map goes through `App::enter_map`. `board.rs` is a pure view
 of Map mode's `map::Tree` (cached as `Rc<Board>` per `Rc<map::Tree>` on `BoardState`): root headings
 become columns and only task items (`- [ ]` / `- [x]`) become cards (`Card`), with direct child
 tasks nested recursively as `Card::subtasks` (default folded per note in `BoardState::expanded`,
@@ -584,7 +585,7 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `cli.rs` | Subcommands (`quire mcp`), and what the launch argument opens (`start_target`). |
 | `app.rs` | `App`, `init`, `poll` and most actions. |
 | `keymap.rs` | The single unified keymap table (`TABLE`) and user overrides (`Overrides`, persisted in `~/.config/quire/keybindings.json` and edited in Settings → Shortcuts), with AltGr-safe `Ctrl+Alt` matching, shifted-digit matching (`Ctrl+Shift+7..9`), and conflict checks. |
-| `keys.rs` | Routes window keys through `App::keymap` to each action's handler, intercepts Settings keybinding recording, and runs idempotent mode switches (`Ctrl+E` Source, `Ctrl+P`/`p` Preview, `Ctrl+M`/`m` Map), `Ctrl+Shift+K` Board toggle, plus one-way `Esc` out of Source into Preview. |
+| `keys.rs` | Routes window keys through `App::keymap` to each action's handler, intercepts Settings keybinding recording, and runs one-directional idempotent mode switches (`Ctrl+E` Source, `Ctrl+P`/`p` Preview, `Ctrl+M`/`m` Map, `k` Board), plus one-way `Esc` out of Source into Preview. |
 | `layer.rs` | The layers over the page: what is open, where focus goes back, and when a layer closes (see Layers). |
 | `focus.rs` | The focus stops, their panes, the rule a focused stop keeps, and F6 (see Focus). |
 | `commands.rs` | The command palette and the quick switcher. |
