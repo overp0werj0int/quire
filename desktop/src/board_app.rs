@@ -98,6 +98,8 @@ pub struct TagDrag {
 #[derive(Clone, Copy)]
 pub struct SelColAnchor {
     pub in_folded_dock: bool,
+    pub base_offset_x: f32,
+    pub base_offset_y: f32,
     pub base_scroll_x: f32,
     pub col_id: Option<u64>,
     pub base_scroll: f32,
@@ -1158,6 +1160,7 @@ impl App {
             l.lane_cells.clear();
         }
         self.board.col_scroll.borrow_mut().clear();
+        self.board.col_glide.clear();
         self.board_ensure_selection();
         self.keys_to_note(tx);
     }
@@ -2150,7 +2153,9 @@ impl App {
 
     /// Smoothly glides the board row and owning column by the least that shows board item `i`
     /// with breathing room (BRD-025, BRD-030), preserving full outer padding on first/last columns.
-    pub fn board_scroll_to_item(&self, i: usize, t: &map::Tree, tx: &mut Tx) {
+    /// Returns the target `(scroll_x, col_scroll_y)` offsets so callers know where animated
+    /// scrolls will land without prematurely overwriting live `scroll_x` / `col_scroll`.
+    pub fn board_scroll_to_item(&mut self, i: usize, t: &map::Tree, tx: &mut Tx) -> (f32, f32) {
         let n = &t.nodes[i];
         let is_head = n.parent == Some(map::ROOT) && board::is_heading(t, i);
         let model = board::build(t);
@@ -2159,94 +2164,127 @@ impl App {
         } else {
             model.find_card_column(i).map(|ci| model.columns[ci].key_id(t))
         };
-        let Some(cid) = col_id else { return };
+        let cur_x = self.board.scroll_x.get();
+        let Some(cid) = col_id else { return (cur_x, 0.0) };
+        let scroll_cid = if self.board_swimlanes() { LANES_SCROLL_ID } else { cid };
+        let cur_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
         if is_head && self.board_is_col_folded(cid) {
             tx.scroll_into_view(format!("board-folded-col:{cid}"));
-            return;
+            return (cur_x, cur_y);
         }
         let reduced = crate::motion::reduced();
+        let now = self.now.get();
         let b = self.settings().size as f32;
         let outer_pad = crate::page::r(b * 16.0 / 14.0);
-        let layout = self.board.layout.borrow();
+        let from_x = crate::reader::glide_from(cur_x, self.board.row_glide, now);
+        let from_y = crate::reader::glide_from(cur_y, self.board.col_glide.get(&scroll_cid).copied(), now);
 
-        // 1. Horizontal canvas glide on `board-scroll` using scroll-invariant `board-row` coordinates.
-        if let Some(&col_r) = layout.cols.get(&cid)
-            && layout.view[2] > 0.0
-        {
-            let vw = layout.view[2];
-            let cur_x = self.board.scroll_x.get();
-            let col_left_in_row = col_r[0] - layout.row_origin[0];
-            let col_right_in_row = col_left_in_row + col_r[2];
-            let vis_left = col_left_in_row - cur_x;
-            let vis_right = col_right_in_row - cur_x;
-            let delta = if vis_left < outer_pad {
-                vis_left - outer_pad
-            } else if vis_right > vw - outer_pad {
-                vis_right - (vw - outer_pad)
-            } else {
-                0.0
-            };
-            if delta.abs() > 0.5 {
-                let max_x = (layout.row_w - vw).max(0.0);
-                let next_x = (cur_x + delta).clamp(0.0, max_x);
-                if (next_x - cur_x).abs() > 0.5 {
-                    self.board.scroll_x.set(next_x);
-                    if reduced {
-                        tx.scroll_to_instant("board-scroll", next_x, 0.0);
-                    } else {
-                        tx.animated();
-                        tx.scroll_to("board-scroll", next_x, 0.0);
-                    }
-                }
-            }
-        } else {
-            tx.scroll_into_view(format!("board-col-host:{cid}"));
-        }
+        let (h_target, h_fallback, v_target, v_fallback) = {
+            let layout = self.board.layout.borrow();
 
-        // 2. Vertical glide on `board-col-scroll:{cid}` (or `board-lanes-scroll` in swimlanes).
-        if !is_head {
-            let scroll_cid = if self.board_swimlanes() { LANES_SCROLL_ID } else { cid };
-            let fresh_card = layout
-                .card_scroll
-                .get(&n.id)
-                .filter(|&&(card_cid, _)| card_cid == scroll_cid)
-                .and_then(|&(_, laid_y)| layout.cards.get(&n.id).map(|&r| (r, laid_y)));
-            if let (Some((card_r, laid_y)), Some(&cv)) = (fresh_card, layout.col_views.get(&scroll_cid)) {
-                let vpad = crate::page::BOARD_COL_REVEAL_PAD;
-                let cur_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
-                let card_top_in_col = (card_r[1] - cv[1]) + laid_y;
-                let vis_top = card_top_in_col - cur_y;
-                let vis_bot = vis_top + card_r[3];
-                let delta = if vis_top < vpad {
-                    vis_top - vpad
-                } else if vis_bot > cv[3] - vpad {
-                    vis_bot - (cv[3] - vpad)
+            // 1. Horizontal canvas glide on `board-scroll` using scroll-invariant `board-row` coordinates.
+            let mut h_target = None;
+            let mut h_fallback = false;
+            if let Some(&col_r) = layout.cols.get(&cid)
+                && layout.view[2] > 0.0
+            {
+                let vw = layout.view[2];
+                let col_left_in_row = col_r[0] - layout.row_origin[0];
+                let col_right_in_row = col_left_in_row + col_r[2];
+                let vis_left = col_left_in_row - from_x;
+                let vis_right = col_right_in_row - from_x;
+                let delta = if vis_left < outer_pad {
+                    vis_left - outer_pad
+                } else if vis_right > vw - outer_pad {
+                    vis_right - (vw - outer_pad)
                 } else {
                     0.0
                 };
                 if delta.abs() > 0.5 {
-                    let content_h = layout.col_content_h.get(&scroll_cid).copied().unwrap_or(0.0);
-                    let max_y = (content_h - cv[3]).max(0.0);
-                    let next_y = (cur_y + delta).clamp(0.0, max_y);
-                    if (next_y - cur_y).abs() > 0.5 {
-                        self.board.col_scroll.borrow_mut().insert(scroll_cid, next_y);
-                        let key = if scroll_cid == LANES_SCROLL_ID {
-                            "board-lanes-scroll".to_string()
-                        } else {
-                            format!("board-col-scroll:{scroll_cid}")
-                        };
-                        if reduced {
-                            tx.scroll_to_instant(key, 0.0, next_y);
-                        } else {
-                            tx.animated();
-                            tx.scroll_to(key, 0.0, next_y);
-                        }
+                    let max_x = (layout.row_w - vw).max(0.0);
+                    let next_x = (from_x + delta).clamp(0.0, max_x);
+                    if (next_x - from_x).abs() > 0.5 {
+                        h_target = Some(next_x);
                     }
                 }
             } else {
-                tx.scroll_into_view(card_key(n.id));
+                h_fallback = true;
             }
+
+            // 2. Vertical glide on `board-col-scroll:{cid}` (or `board-lanes-scroll` in swimlanes).
+            let mut v_target = None;
+            let mut v_fallback = false;
+            if !is_head {
+                let fresh_card = layout
+                    .card_scroll
+                    .get(&n.id)
+                    .filter(|&&(card_cid, _)| card_cid == scroll_cid)
+                    .and_then(|&(_, laid_y)| layout.cards.get(&n.id).map(|&r| (r, laid_y)));
+                if let (Some((card_r, laid_y)), Some(&cv)) = (fresh_card, layout.col_views.get(&scroll_cid)) {
+                    let vpad = crate::page::BOARD_COL_REVEAL_PAD;
+                    let card_top_in_col = (card_r[1] - cv[1]) + laid_y;
+                    let vis_top = card_top_in_col - from_y;
+                    let vis_bot = vis_top + card_r[3];
+                    let delta = if vis_top < vpad {
+                        vis_top - vpad
+                    } else if vis_bot > cv[3] - vpad {
+                        vis_bot - (cv[3] - vpad)
+                    } else {
+                        0.0
+                    };
+                    if delta.abs() > 0.5 {
+                        let content_h = layout.col_content_h.get(&scroll_cid).copied().unwrap_or(0.0);
+                        let max_y = (content_h - cv[3]).max(0.0);
+                        let next_y = (from_y + delta).clamp(0.0, max_y);
+                        if (next_y - from_y).abs() > 0.5 {
+                            v_target = Some(next_y);
+                        }
+                    }
+                } else {
+                    v_fallback = true;
+                }
+            }
+            (h_target, h_fallback, v_target, v_fallback)
+        };
+
+        let mut target_x = from_x;
+        if let Some(next_x) = h_target {
+            target_x = next_x;
+            if reduced {
+                self.board.scroll_x.set(next_x);
+                self.board.row_glide = None;
+                tx.scroll_to_instant("board-scroll", next_x, 0.0);
+            } else {
+                self.board.row_glide = Some((next_x, now));
+                tx.animated();
+                tx.scroll_to("board-scroll", next_x, 0.0);
+            }
+        } else if h_fallback {
+            tx.scroll_into_view(format!("board-col-host:{cid}"));
         }
+
+        let mut target_y = from_y;
+        if let Some(next_y) = v_target {
+            target_y = next_y;
+            let key = if scroll_cid == LANES_SCROLL_ID {
+                "board-lanes-scroll".to_string()
+            } else {
+                format!("board-col-scroll:{scroll_cid}")
+            };
+            if reduced {
+                self.board.col_scroll.borrow_mut().insert(scroll_cid, next_y);
+                self.board.col_glide.remove(&scroll_cid);
+                tx.scroll_to_instant(key, 0.0, next_y);
+            } else {
+                self.board.col_glide.insert(scroll_cid, (next_y, now));
+                tx.animated();
+                tx.scroll_to(key, 0.0, next_y);
+            }
+        } else if v_fallback {
+            tx.scroll_into_view(card_key(n.id));
+        }
+
+        (target_x, target_y)
     }
 
     /// Selects item `i` in `t` and scrolls it into view (without stealing focus from Find).
@@ -2439,16 +2477,17 @@ impl App {
                 let from = crate::reader::glide_from(cur_y, self.board.col_glide.get(&cid).copied(), now);
                 let to = (from + dir * step).clamp(0.0, max_y);
                 drop(layout);
-                self.board.col_scroll.borrow_mut().insert(cid, to);
-                self.board.col_glide.insert(cid, (to, now));
                 let key = if cid == LANES_SCROLL_ID {
                     "board-lanes-scroll".to_string()
                 } else {
                     format!("board-col-scroll:{cid}")
                 };
                 if reduced {
+                    self.board.col_scroll.borrow_mut().insert(cid, to);
+                    self.board.col_glide.remove(&cid);
                     tx.scroll_to_instant(key, 0.0, to);
                 } else {
+                    self.board.col_glide.insert(cid, (to, now));
                     tx.scroll_to_with(key, 0.0, to, rune::Spring::new(0.16, 0.0));
                 }
                 tx.live_only();
@@ -2463,11 +2502,12 @@ impl App {
             let cur_x = self.board.scroll_x.get();
             let from = crate::reader::glide_from(cur_x, self.board.row_glide, now);
             let to = (from + dir * step).clamp(0.0, max_x);
-            self.board.scroll_x.set(to);
-            self.board.row_glide = Some((to, now));
             if reduced {
+                self.board.scroll_x.set(to);
+                self.board.row_glide = None;
                 tx.scroll_to_instant("board-scroll", to, 0.0);
             } else {
+                self.board.row_glide = Some((to, now));
                 tx.scroll_to_with("board-scroll", to, 0.0, rune::Spring::new(0.16, 0.0));
             }
             tx.live_only();

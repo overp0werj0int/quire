@@ -1130,9 +1130,7 @@ impl App {
                     };
                     let old_x = self.board.scroll_x.get();
                     let old_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
-                    self.board_scroll_to_item(sel, &t, tx);
-                    let new_x = self.board.scroll_x.get();
-                    let new_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
+                    let (new_x, new_y) = self.board_scroll_to_item(sel, &t, tx);
                     let dest = [r[0] - view[0] - (new_x - old_x), r[1] - view[1] - (new_y - old_y)];
                     if let Hold::Settling { to, start, awaiting_target, .. } = &mut self.board.hold {
                         *to = dest;

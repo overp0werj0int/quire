@@ -2255,3 +2255,135 @@ kanban-plugin: board
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Pressing `Down` through a tall scrollable column (with a folded column docked at the bottom)
+/// all the way to the last card and pressing `Down` again on the last card must never draw
+/// `board-selection` visibly outside `board-col-scroll`'s vertical bounds during animated scrolling,
+/// and must settle at full `opacity == 1.0` on both the first and last cards.
+#[test]
+fn board_down_to_last_card_keeps_selection_inside_column_bounds() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-board-scroll-sel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut board_md = String::from("---\nkanban-plugin: board\n---\n\n# Sprint\n\n## Tall Column\n\n");
+    for i in 1..=14 {
+        board_md.push_str(&format!("- [ ] Card {i:02} — scrollable task item\n"));
+    }
+    board_md.push_str("\n## Folded Side\n\n- [ ] Side task\n");
+
+    let mut rt = vault(&dir, &[("board.md", board_md.as_str())], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    let (tall_id, first_id, last_id) = {
+        let mut ids = (0u64, 0u64, 0u64);
+        rt.update(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            let side_id = model.columns[1].key_id(&t);
+            ids = (
+                model.columns[0].key_id(&t),
+                t.nodes[model.columns[0].cards[0].node].id,
+                t.nodes[model.columns[0].cards[13].node].id,
+            );
+            s.board_toggle_fold_column(side_id, tx);
+            s.board_select(ids.1);
+            s.keys_to_note(tx);
+        });
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        ids
+    };
+    let col_scroll_key = format!("board-col-scroll:{tall_id}");
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-folded-dock")),
+        "folded column dock is visible at bottom"
+    );
+
+    let assert_sel_in_bounds = |rt: &Runtime<App>, label: &str| {
+        let cv = rect(rt, &col_scroll_key);
+        if let Some(sel) = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-selection"))
+            && sel.opacity > 0.0
+        {
+            assert!(
+                sel.rect[1] >= cv[1] - 0.5 && sel.rect[1] + sel.rect[3] <= cv[1] + cv[3] + 0.5,
+                "{label}: visible board-selection {:?} (opacity={}) escaped column viewport {:?}",
+                sel.rect,
+                sel.opacity,
+                cv,
+            );
+        }
+    };
+
+    // First card settles at full opacity (not dimmed by edge fade).
+    let first_op = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("board-selection"))
+        .expect("board-selection on first card")
+        .opacity;
+    assert!((first_op - 1.0).abs() < 1e-3, "first card settles at opacity 1.0, got {first_op}");
+
+    // Step Down all the way to the last card, checking every single 16 ms animation frame.
+    for step in 1..=13 {
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        for f in 0..24 {
+            rt.frame(DT);
+            assert_sel_in_bounds(&rt, &format!("Down step {step} frame {f}"));
+        }
+    }
+    for f in 0..30 {
+        rt.frame(DT);
+        assert_sel_in_bounds(&rt, &format!("settle last frame {f}"));
+    }
+    assert_eq!(rt.state.board_selected(), Some(last_id), "reached the last card");
+    let settled_last = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("board-selection"))
+        .expect("board-selection on last card");
+    assert!(
+        (settled_last.opacity - 1.0).abs() < 1e-3,
+        "last card settles at opacity 1.0, got {}",
+        settled_last.opacity
+    );
+
+    // Pressing Down again while already on the last card must not kick the outline downward.
+    rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+    for f in 0..20 {
+        rt.frame(DT);
+        assert_sel_in_bounds(&rt, &format!("extra Down on last frame {f}"));
+        let cur = rect(&rt, "board-selection");
+        assert!(
+            (cur[1] - settled_last.rect[1]).abs() < 0.25,
+            "extra Down on last card frame {f} moved board-selection from {} to {}",
+            settled_last.rect[1],
+            cur[1]
+        );
+    }
+
+    // Step Up back to the first card, checking every animation frame stays inside column bounds.
+    for step in 1..=13 {
+        rt.key(KeyEvent { key: Key::Up, mods: Mods::default() });
+        for f in 0..24 {
+            rt.frame(DT);
+            assert_sel_in_bounds(&rt, &format!("Up step {step} frame {f}"));
+        }
+    }
+    for f in 0..30 {
+        rt.frame(DT);
+        assert_sel_in_bounds(&rt, &format!("settle first frame {f}"));
+    }
+    assert_eq!(rt.state.board_selected(), Some(first_id), "returned to first card");
+    let settled_first = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("board-selection"))
+        .expect("board-selection back on first card");
+    assert!(
+        (settled_first.opacity - 1.0).abs() < 1e-3,
+        "first card settles back at opacity 1.0, got {}",
+        settled_first.opacity
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

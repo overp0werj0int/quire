@@ -316,7 +316,6 @@ pub(super) fn board(v: V) -> El {
     // headers, and bottom-docked folded columns without ever remounting or sliding from origin.
     // Horizontal board/dock scroll and vertical column scroll update `sel_scroll_offset` live on
     // the GPU with zero view commits.
-    s.board.sel_scroll_offset.set([0.0, 0.0]);
     let sel_rim = if !holding
         && let Some(sid) = sel
         && settling_card != Some(sid)
@@ -336,6 +335,7 @@ pub(super) fn board(v: V) -> El {
                 .live_opacity(&s.board.sel_scroll_opacity),
         )
     } else {
+        s.board.sel_scroll_offset.set([0.0, 0.0]);
         s.board.sel_col_anchor.set(None);
         s.board.sel_scroll_opacity.set(1.0);
         None
@@ -390,18 +390,22 @@ pub(super) fn board(v: V) -> El {
                     let col_map = s.board.col_scroll.clone();
                     let anchor = s.board.sel_col_anchor.clone();
                     let sel_off = s.board.sel_scroll_offset.clone();
+                    let sel_vis = s.board.sel_scroll_opacity.clone();
                     move |at| {
                         let off_x = at.offset[0];
                         sx.set(off_x);
                         if let Some(a) = anchor.get()
                             && !a.in_folded_dock
                         {
-                            let dx = -(off_x - a.base_scroll_x);
+                            let dx = a.base_offset_x - (off_x - a.base_scroll_x);
                             let dy = a.col_id.map_or(0.0, |cid| {
                                 let cur_y = col_map.borrow().get(&cid).copied().unwrap_or(a.base_scroll);
                                 -(cur_y - a.base_scroll)
                             });
-                            sel_off.set([dx, dy]);
+                            sel_off.set([dx, a.base_offset_y + dy]);
+                            if a.col_id.is_some() {
+                                sel_vis.set(sel_card_alpha(a.vis_top + dy, a.card_h, a.col_h));
+                            }
                         }
                     }
                 })
@@ -459,7 +463,7 @@ pub(super) fn board(v: V) -> El {
                             if let Some(a) = anchor.get()
                                 && a.in_folded_dock
                             {
-                                sel_off.set([-(off_x - a.base_scroll_x), 0.0]);
+                                sel_off.set([a.base_offset_x - (off_x - a.base_scroll_x), a.base_offset_y]);
                             }
                         }
                     })
@@ -578,10 +582,11 @@ fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
 }
 
 /// Opacity of a card's selection glass relative to its column's scroll viewport so it fades out
-/// cleanly inside the column's scroll-edge fade and never bleeds over the column header.
+/// strictly inside `[0.0, col_h]` and stays at `1.0` on the first and last cards.
 pub(super) fn sel_card_alpha(vis_top: f32, card_h: f32, col_h: f32) -> f32 {
-    let top_a = ((vis_top + 2.0) / COL_FADE).clamp(0.0, 1.0);
-    let bot_a = ((col_h - (vis_top + card_h) + 2.0) / COL_FADE).clamp(0.0, 1.0);
+    const EDGE_FADE: f32 = 6.0;
+    let top_a = (vis_top / EDGE_FADE).clamp(0.0, 1.0);
+    let bot_a = ((col_h - (vis_top + card_h)) / EDGE_FADE).clamp(0.0, 1.0);
     top_a.min(bot_a)
 }
 
@@ -599,6 +604,7 @@ fn selection_glass_rect(
     if view[2] <= 0.0 {
         return None;
     }
+    let [off_x, off_y] = s.board.sel_scroll_offset.get();
     if folded_cols.contains(&sid) {
         if layout.folded_row_w <= 0.0 {
             return None;
@@ -612,9 +618,14 @@ fn selection_glass_rect(
         };
         let x = (dock_x - view[0]) + rel[0] - cur_dx;
         let y = (layout.folded_row_origin[1] - view[1]) + rel[1];
-        let (rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let (mut rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let rad = (radius::COLUMN * k).min(rect[3] * 0.5);
+        rect[0] -= off_x;
+        rect[1] -= off_y;
         let anchor = crate::board_app::SelColAnchor {
             in_folded_dock: true,
+            base_offset_x: off_x,
+            base_offset_y: off_y,
             base_scroll_x: cur_dx,
             col_id: None,
             base_scroll: 0.0,
@@ -622,7 +633,7 @@ fn selection_glass_rect(
             card_h: 0.0,
             col_h: 0.0,
         };
-        return Some((rect, (radius::COLUMN * k).min(rect[3] * 0.5), Some(anchor), 1.0));
+        return Some((rect, rad, Some(anchor), 1.0));
     }
     if layout.row_w <= 0.0 {
         return None;
@@ -634,40 +645,53 @@ fn selection_glass_rect(
     {
         let x = (sv_x - view[0]) + rel[0] - cur_sx;
         let mut y_win = r[1];
-        let mut alpha = 1.0;
         let mut col_id = None;
         let mut base_scroll = 0.0;
-        let mut vis_top = 0.0;
-        let mut col_h = 0.0;
+        let mut col_view = None;
         if let Some(&(cid, laid_scroll)) = layout.card_scroll.get(&sid) {
             let cur_scroll = s.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
             y_win -= cur_scroll - laid_scroll;
             if let Some(&cv) = layout.col_views.get(&cid) {
-                vis_top = y_win - cv[1];
-                alpha = sel_card_alpha(vis_top, r[3], cv[3]);
                 col_id = Some(cid);
                 base_scroll = cur_scroll;
-                col_h = cv[3];
+                col_view = Some(cv);
             }
         }
-        let (rect, k) = Highlight::scaled_rect([x, y_win - view[1], r[2], r[3]], reduced);
+        let (mut rect, k) = Highlight::scaled_rect([x, y_win - view[1], r[2], r[3]], reduced);
+        let (vis_top, col_h, alpha) = if let Some(cv) = col_view {
+            let vt = (rect[1] + view[1]) - cv[1];
+            (vt, cv[3], sel_card_alpha(vt, rect[3], cv[3]))
+        } else {
+            (0.0, 0.0, 1.0)
+        };
+        let sel_h = rect[3];
+        let rad = (radius::FIELD * k).min(sel_h * 0.5);
+        rect[0] -= off_x;
+        rect[1] -= off_y;
         let anchor = crate::board_app::SelColAnchor {
             in_folded_dock: false,
+            base_offset_x: off_x,
+            base_offset_y: off_y,
             base_scroll_x: cur_sx,
             col_id,
             base_scroll,
             vis_top,
-            card_h: r[3],
+            card_h: sel_h,
             col_h,
         };
-        return Some((rect, (radius::FIELD * k).min(rect[3] * 0.5), Some(anchor), alpha));
+        return Some((rect, rad, Some(anchor), alpha));
     }
     if let Some(&rel) = layout.head_rel.get(&sid) {
         let x = (sv_x - view[0]) + rel[0] - cur_sx;
         let y = (layout.row_origin[1] - view[1]) + rel[1];
-        let (rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let (mut rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
+        let rad = (radius::FIELD * k).min(rect[3] * 0.5);
+        rect[0] -= off_x;
+        rect[1] -= off_y;
         let anchor = crate::board_app::SelColAnchor {
             in_folded_dock: false,
+            base_offset_x: off_x,
+            base_offset_y: off_y,
             base_scroll_x: cur_sx,
             col_id: None,
             base_scroll: 0.0,
@@ -675,7 +699,7 @@ fn selection_glass_rect(
             card_h: 0.0,
             col_h: 0.0,
         };
-        return Some((rect, (radius::FIELD * k).min(rect[3] * 0.5), Some(anchor), 1.0));
+        return Some((rect, rad, Some(anchor), 1.0));
     }
     None
 }
@@ -720,9 +744,9 @@ pub(super) fn bind_col_scroll(e: El, rc: &RenderCtx, scroll_id: u64) -> El {
         if let Some(a) = anchor.get()
             && a.col_id == Some(scroll_id)
         {
-            let dx = -(sx.get() - a.base_scroll_x);
+            let dx = a.base_offset_x - (sx.get() - a.base_scroll_x);
             let dy = -(off - a.base_scroll);
-            sel_off.set([dx, dy]);
+            sel_off.set([dx, a.base_offset_y + dy]);
             sel_vis.set(sel_card_alpha(a.vis_top + dy, a.card_h, a.col_h));
         }
     })
