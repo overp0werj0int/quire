@@ -330,6 +330,17 @@ spring motion.
   presses and the wheel stay in it, and it dims the page behind. The toast and the notice are
   not layers. They paint over everything (`El::raise`), stay live to the pointer and never
   take focus.
+- Zen-mode floating edge panels (such as `zen-tabs-wrap` on the left edge) are governed by the
+  `ZenHover` state machine (`App::zen_hover`, `App::poll_zen_hover`, `P-ZEN-01`). Each `14 pt`
+  edge hot band spans `titlebar_h + 8` down to top `45%` of remaining viewport height (clamped
+  `140..360 pt`, `tokens::size::zen_edge_band`), opens only after `120 ms` dwell with no mouse
+  button held, no key typed in the last `600 ms`, no modal/menu layer open, and `zen-actions`
+  inactive, and closes after `160 ms` grace once the pointer leaves both the band and panel.
+  Hover open never steals keyboard focus (an explicit click inside focuses the panel), `Esc`
+  dismisses immediately via `App::dismiss_zen_edge` (`layer_swap`, `P-MOT-01`) while suppressing
+  re-open until the pointer leaves the band, and pointer open/close animates via
+  `tokens::motion::zen_edge_slide` (`Travel::Right` on the left edge, `Travel::Left` on the
+  right edge, `drawer_spring()`).
 - The menus (`ui::menu`, backed by `ui::components::menu` and `ui::components::dialog`) are Rune
   `menu` focus groups. Up and Down move and wrap, a letter jumps to its item, and Enter or Space
   picks one. Checkable/radio rows (`menuitemcheckbox` / `menuitemradio`) reserve a fixed `16 pt`

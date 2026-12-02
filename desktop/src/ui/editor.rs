@@ -1430,6 +1430,9 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // typewriter scrolling follows keyboard caret moves (`App::poll_writer`).
     s.key_moved = true;
     s.wstate.follow = true;
+    if !matches!(ev.key, Key::Escape) && !crate::focus::chord(ev) {
+        s.zen_record_keystroke();
+    }
     // The field would keep Escape, so the writer's Esc order runs here (WR-77), for Esc with
     // a modifier too: the field gives up the keyboard on any Esc.
     if matches!(ev.key, Key::Escape) {

@@ -120,6 +120,26 @@ pub mod size {
     pub const SWITCH_H: f32 = CONTROL_PANEL;
     pub const KNOB_INSET: f32 = super::space::PAD_TRACK;
     pub const KNOB: f32 = SWITCH_H - 2.0 * KNOB_INSET;
+
+    /// Zen-mode edge hover hot band width (`14 pt`, `P-ZEN-01`).
+    pub const ZEN_EDGE_W: f32 = 14.0;
+    /// Vertical clearance between the Zen title bar and the edge hot band (`8 pt`).
+    pub const ZEN_EDGE_TOP_GAP: f32 = super::space::PX_8;
+    /// Minimum vertical span of a Zen edge hot band (`140 pt`).
+    pub const ZEN_EDGE_MIN_H: f32 = 140.0;
+    /// Maximum vertical span of a Zen edge hot band (`360 pt`).
+    pub const ZEN_EDGE_MAX_H: f32 = 360.0;
+    /// Fraction of remaining viewport height covered by a Zen edge hot band (`45%`).
+    pub const ZEN_EDGE_H_RATIO: f32 = 0.45;
+
+    /// Vertical `(top, height)` span of Zen edge hot bands (`P-ZEN-01`), anchored at
+    /// `TITLEBAR_H + 8` down to top `45%` of remaining window height (clamped `140..360 pt`)
+    /// so hot bands never collide with the top-right `zen-actions` pill.
+    pub fn zen_edge_band(vh: f32) -> (f32, f32) {
+        let top = TITLEBAR_H + ZEN_EDGE_TOP_GAP;
+        let h = ((vh - top) * ZEN_EDGE_H_RATIO).clamp(ZEN_EDGE_MIN_H, ZEN_EDGE_MAX_H);
+        (top, h)
+    }
 }
 
 /// Interaction state opacities: disabled is distinct from busy.
@@ -154,6 +174,12 @@ pub mod motion {
     pub const LAYOUT_GLIDE_SPRING: f32 = crate::motion::LAYOUT_GLIDE_SPRING_SECS;
     /// Zen bar and HUD reveal spring (250 ms).
     pub const ZEN_REVEAL_SPRING: f32 = 0.25;
+    /// Zen edge hot-band hover dwell before opening a floating edge panel (120 ms, `P-ZEN-01`).
+    pub const ZEN_EDGE_DWELL_SECS: f64 = 0.12;
+    /// Zen edge leave grace before closing after leaving both hot band and panel (160 ms, `P-ZEN-01`).
+    pub const ZEN_EDGE_LEAVE_GRACE_SECS: f64 = 0.16;
+    /// Post-keystroke suppression window blocking Zen edge opens while typing (600 ms, `P-ZEN-01`).
+    pub const ZEN_TYPING_LOCK_SECS: f64 = 0.60;
 
     pub fn hover_fade() -> Anim {
         Curve::linear(HOVER_FADE).into()
@@ -287,6 +313,16 @@ pub mod motion {
             return (Transition::none(), Transition::none());
         }
         slide_pair(travel, spring)
+    }
+
+    /// Reversible slide transition for a Zen-mode floating edge panel (`P-ZEN-01`, `P-MOT-01`):
+    /// `Travel::Right` on the left edge, `Travel::Left` on the right edge, using `drawer_spring()`.
+    pub fn zen_edge_slide(edge: crate::app::ZenEdge, source: InputSource) -> Transition {
+        let travel = match edge {
+            crate::app::ZenEdge::Left => Travel::Right,
+            crate::app::ZenEdge::Right => Travel::Left,
+        };
+        overlay_slide(travel, drawer_spring(), true, source)
     }
 }
 
@@ -819,6 +855,46 @@ mod tests {
         assert_eq!(motion::modal_fade(motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide(motion::Travel::Left, ds, false, motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide_pair(motion::Travel::Right, ts, motion::InputSource::Pointer), (Transition::none(), Transition::none()));
+        crate::motion::set(was_reduced);
+    }
+
+    /// P-ZEN-01: Zen edge hot bands anchor below `titlebar_h + 8`, clamp height to `140..360 pt`,
+    /// and animate via `slide_reversible` (`Travel::Right` left, `Travel::Left` right, `drawer_spring()`).
+    #[test]
+    fn zen_edge_band_and_slide_tokens() {
+        let (top_sm, h_sm) = size::zen_edge_band(300.0);
+        assert_eq!(top_sm, size::TITLEBAR_H + 8.0);
+        assert_eq!(h_sm, 140.0);
+
+        let (top_md, h_md) = size::zen_edge_band(800.0);
+        assert_eq!(top_md, 48.0);
+        assert!((h_md - (800.0 - 48.0) * 0.45).abs() < 1e-4);
+        assert!((140.0..=360.0).contains(&h_md));
+
+        let (top_lg, h_lg) = size::zen_edge_band(1200.0);
+        assert_eq!(top_lg, 48.0);
+        assert_eq!(h_lg, 360.0);
+
+        let was_reduced = crate::motion::reduced();
+        crate::motion::set(false);
+        let ds = motion::drawer_spring();
+        assert_eq!(
+            motion::zen_edge_slide(crate::app::ZenEdge::Left, motion::InputSource::Pointer),
+            motion::slide_reversible(motion::Travel::Right, ds, true),
+        );
+        assert_eq!(
+            motion::zen_edge_slide(crate::app::ZenEdge::Right, motion::InputSource::Pointer),
+            motion::slide_reversible(motion::Travel::Left, ds, true),
+        );
+        assert_eq!(
+            motion::zen_edge_slide(crate::app::ZenEdge::Left, motion::InputSource::Keyboard),
+            Transition::none(),
+        );
+        crate::motion::set(true);
+        assert_eq!(
+            motion::zen_edge_slide(crate::app::ZenEdge::Right, motion::InputSource::Pointer),
+            Transition::none(),
+        );
         crate::motion::set(was_reduced);
     }
 

@@ -89,6 +89,7 @@ pub(super) fn zen_shelf_card(v: V, max_h: f32) -> El {
     panel_card(p, "zen-tabs-card", Elevation::Popup, body)
         .w(super::W - 2.0 * space::PX_8)
         .h(h)
+        .on_background_press_tx(|s: &mut App, tx| s.zen_panel_focus(crate::app::ZenEdge::Left, tx))
 }
 
 /// The elevated Open card: shares the flat sidebar background (`p.side`), inset `8 pt` on each

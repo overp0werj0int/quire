@@ -203,6 +203,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let focus = v.focus();
     let win_bg = if v.is_vault() && !focus { p.side } else { p.bg };
     let mut root = col().key("root").w_full().h_full().fill(win_bg).on_background_press(|s: &mut App| s.touch_activity());
+    if focus {
+        root = root
+            .on_any_press(|s: &mut App, _, _, tx| s.zen_pointer_press(tx))
+            .on_pointer_move_local(|s: &mut App, ev, tx| s.zen_pointer_move(ev.window_x, ev.window_y, ev.pressing, tx));
+    }
     if s.map_editable() {
         // A copied image or image file goes in as an image node (MAP-048), text as a node.
         root = root.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {

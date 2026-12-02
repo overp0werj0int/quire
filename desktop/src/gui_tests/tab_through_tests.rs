@@ -1674,6 +1674,8 @@ fn zen_left_edge_hover_shows_floating_open_tabs_widget_capped_at_one_third() {
 
     let app = crate::app::init();
     let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    rt.on_key = Some(crate::keys::on_key);
+    rt.poll = Some(|s, t, tx| s.poll(t, tx));
     rt.update_if(|s, tx| {
         s.open_vault(vault.clone(), tx);
         for i in 1..=10 {
@@ -1694,14 +1696,34 @@ fn zen_left_edge_hover_shows_floating_open_tabs_widget_capped_at_one_third() {
         "full sidebar stays hidden in Zen mode"
     );
 
-    // Hover left edge (near top-to-mid).
+    // Hot band starts below titlebar_h + 8 (y = 48); hovering top-left corner or below band does not open.
+    let edge = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-edge"))
+        .expect("zen-tabs-edge mounted in Zen mode");
+    assert!((edge.rect[0] - 0.0).abs() < 0.5 && (edge.rect[2] - 14.0).abs() < 0.5, "14 pt hot band: {:?}", edge.rect);
+    assert!((edge.rect[1] - 48.0).abs() < 0.5, "hot band anchored at titlebar_h + 8: {:?}", edge.rect);
+    assert!(edge.rect[3] >= 140.0 && edge.rect[3] <= 360.0, "hot band clamped 140..360 pt: {:?}", edge.rect);
+
+    // Hover left edge: must NOT open before 120 ms dwell.
     rt.pointer_move(4.0, 120.0);
-    settle(&mut rt);
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "left edge panel must not open before 120 ms dwell"
+    );
+    // Wait past 120 ms dwell + slide animation.
+    for _ in 0..16 {
+        rt.frame(DT);
+    }
     let card = rt
         .elements()
         .into_iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card"))
-        .expect("hovering left edge in Zen mode reveals floating Open tabs widget");
+        .expect("hovering left edge for >= 120 ms in Zen mode reveals floating Open tabs widget");
     assert!(
         card.rect[3] <= 800.0 / 3.0 + 1.0,
         "floating Open tabs card height ({}) caps at one-third of window height",
@@ -1732,13 +1754,141 @@ fn zen_left_edge_hover_shows_floating_open_tabs_widget_capped_at_one_third() {
     assert_eq!(rt.state.active.as_deref(), Some("Note-01.md"), "clicking tab switches note in Zen mode");
     assert!(rt.state.focus, "switching tabs from floating widget keeps Zen mode active");
 
-    // Moving pointer away hides the floating Open tabs widget.
+    // Moving pointer away holds for 160 ms grace, then hides the floating Open tabs widget.
     rt.pointer_move(640.0, 400.0);
-    settle(&mut rt);
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "leaving panel keeps it alive during 160 ms grace"
+    );
+    for _ in 0..16 {
+        rt.frame(DT);
+    }
     assert!(
         !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
-        "moving pointer away hides floating Open tabs widget"
+        "moving pointer away hides floating Open tabs widget after 160 ms grace"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn zen_edge_typing_lock_button_held_mutual_exclusion_focus_and_instant_esc() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-zen-hardened-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let vault = dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("Alpha.md"), "# Alpha\n\nBody text.\n").unwrap();
+    std::fs::write(vault.join("Beta.md"), "# Beta\n\nSecond note.\n").unwrap();
+    unsafe {
+        std::env::set_var("HOME", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+    }
+
+    let app = crate::app::init();
+    let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    rt.on_key = Some(crate::keys::on_key);
+    rt.poll = Some(|s, t, tx| s.poll(t, tx));
+    rt.update_if(|s, tx| {
+        s.open_vault(vault.clone(), tx);
+        s.open_file("Beta.md", None, tx);
+        s.open_file("Alpha.md", None, tx);
+        s.show_mode(Mode::Source, tx);
+        s.toggle_focus(tx);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("editor"), "editor starts focused in Zen Source");
+
+    // 1. Typing in the editor activates 600 ms typing lock: edge hover for 250 ms stays closed.
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    rt.frame(DT);
+    rt.pointer_move(4.0, 140.0);
+    for _ in 0..15 {
+        rt.frame(DT);
+    }
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "600 ms typing lock blocks edge panel open even past 120 ms dwell"
+    );
+
+    // 2. Move out, wait past 600 ms typing lock, then drag across left edge with mouse button held: stays closed.
+    rt.pointer_move(600.0, 300.0);
+    for _ in 0..45 {
+        rt.frame(DT);
+    }
+    rt.pointer_down(600.0, 300.0);
+    rt.pointer_move(4.0, 140.0);
+    for _ in 0..15 {
+        rt.frame(DT);
+    }
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "holding mouse button down suppresses edge panel open"
+    );
+    rt.pointer_up(4.0, 140.0);
+    rt.pointer_move(600.0, 300.0);
+    rt.frame(DT);
+
+    // 3. Clean hover >= 120 ms opens without stealing keyboard focus from the editor.
+    rt.pointer_move(4.0, 140.0);
+    for _ in 0..15 {
+        rt.frame(DT);
+    }
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "clean dwell opens floating panel"
+    );
+    assert_eq!(focused(&rt).as_deref(), Some("editor"), "hover open never steals keyboard focus");
+
+    // 4. Mutual exclusion: hovering top Zen bar (zen-actions) immediately closes left panel and shows pill.
+    rt.pointer_move(640.0, 20.0);
+    for _ in 0..25 {
+        rt.frame(DT);
+    }
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card")),
+        "hovering zen-actions closes left panel"
+    );
+    let pill = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("zen-actions")).expect("zen-actions");
+    assert!(pill.opacity > 0.9, "zen-actions visible when hovered alone: {}", pill.opacity);
+
+    // 5. Re-open left panel, click inside card header to take focus, then Esc closes immediately
+    //    (P-MOT-01: no exiting ghost) while staying in Zen Source mode.
+    rt.pointer_move(4.0, 140.0);
+    for _ in 0..15 {
+        rt.frame(DT);
+    }
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("zen-tabs-card"))
+        .expect("zen-tabs-card re-opened");
+    let hx = card.rect[0] + 16.0;
+    let hy = card.rect[1] + 16.0;
+    rt.pointer_move(hx, hy);
+    rt.pointer_down(hx, hy);
+    rt.pointer_up(hx, hy);
+    rt.frame(DT);
+    assert!(
+        focused(&rt).as_deref().is_some_and(|k| k.starts_with("tab:")),
+        "clicking inside Zen edge panel takes keyboard focus: {:?}",
+        focused(&rt)
+    );
+
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(DT);
+    assert!(
+        !rt.elements().iter().any(|e| e.key.as_deref() == Some("zen-tabs-wrap")),
+        "Esc dismisses Zen edge panel immediately with no exiting animation (P-MOT-01)"
+    );
+    assert!(rt.state.focus && rt.state.mode == Mode::Source, "Esc closes Zen edge panel without leaving Zen or Source");
+    assert_eq!(focused(&rt).as_deref(), Some("editor"), "Esc returns focus to editor");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

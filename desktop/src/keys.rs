@@ -17,6 +17,9 @@ pub fn mod_click() -> String {
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.key_moved = true;
     s.touch_activity();
+    if !matches!(ev.key, rune::Key::Escape) && !crate::focus::chord(ev) {
+        s.zen_record_keystroke();
+    }
     if esc_again(ev, tx) {
         return true;
     }

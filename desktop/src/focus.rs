@@ -244,6 +244,7 @@ impl App {
         Some(match ev.key {
             Key::Escape => {
                 if !self.esc_takes_notice() {
+                    self.dismiss_zen_edge(tx);
                     self.keys_to_note(tx);
                 }
                 true

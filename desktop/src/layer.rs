@@ -692,6 +692,7 @@ impl App {
         self.layer_swap_shown.set(false);
         // A drag in the tree or on the board under it ends: its ghost would outlive the press.
         self.dragging = None;
+        self.zen_hover.clear_active();
         self.board_cancel_hold();
         self.board_clear_new_column();
         let back = match (&layer, replaced.into_iter().next()) {
@@ -766,6 +767,7 @@ impl App {
             self.cancel_lock_job();
         }
         self.layers.clear();
+        self.zen_hover.clear_active();
         self.board_cancel_hold();
         self.board_clear_new_column();
         self.layers.push(Open { layer, opened_by: crate::motion::InputSource::Pointer, back: None, over: self.context(), size: self.window_size() });

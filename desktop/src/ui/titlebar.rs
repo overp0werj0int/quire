@@ -349,6 +349,7 @@ fn focus_bar(v: V) -> El {
         .center_y()
         .inert()
         .child(label(words, sans(12.0, 400.0), p.mute));
+    let pill_shown = if v.s.zen_edge_open().is_some() { 0.0 } else { 1.0 };
     let inner = row()
         .key("focus-inner")
         .h(BAR_H)
@@ -356,12 +357,13 @@ fn focus_bar(v: V) -> El {
         .pl(14.0)
         .gap(8.0)
         .center_y()
-        .child(dots(p).group_opacity(0.0, 1.0))
+        .child(dots(p).group_opacity(0.0, pill_shown))
         .child(el().grow(1.0))
         .child(
             // The title bar's buttons on a floating pill in the top-right corner. Apply
             // `group_opacity` directly on the pill rather than on `focus-inner` (`h = 40`) so
             // its shadow is never clipped to a rectangular band during opacity transitions.
+            // Mutually exclusive with Zen floating edge panels (`P-ZEN-01`).
             actions(
                 v,
                 super::components::toolbar_surface(
@@ -378,7 +380,7 @@ fn focus_bar(v: V) -> El {
                     p,
                     1.0,
                 )
-                .group_opacity(0.0, 1.0)
+                .group_opacity(0.0, pill_shown)
                 .group_focus_within("titlebar")
                 .mr(8.0)
                 .no_window_drag(),
@@ -386,5 +388,15 @@ fn focus_bar(v: V) -> El {
         )
         .child(el().w(v.trailing));
     let zen = super::tokens::motion::zen_spring();
-    el().key("titlebar").h(BAR_H).w_full().window_drag().preserve_focus_on_press(true).hover_group().hover_motion(zen, zen).child(hint).child(inner)
+    el().key("titlebar")
+        .h(BAR_H)
+        .w_full()
+        .window_drag()
+        .preserve_focus_on_press(true)
+        .hover_group()
+        .hover_motion(zen, zen)
+        .on_hover_change(|s: &mut App, inside, tx| s.zen_actions_hover(inside, tx))
+        .on_focus_within_change(|s: &mut App, focused, tx| s.zen_actions_focus(focused, tx))
+        .child(hint)
+        .child(inner)
 }
