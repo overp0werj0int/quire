@@ -54,15 +54,29 @@ pub struct Cmd {
     pub action: &'static str,
     pub icon: CmdIcon,
     pub destructive: bool,
+    /// Invisible search synonyms matched alongside `label` (never rendered in palette rows).
+    pub keywords: &'static [&'static str],
     pub run: Run,
 }
 
-fn cmd(label: impl Into<String>, action: &'static str, icon: CmdIcon, run: Run) -> Cmd {
-    Cmd { label: label.into(), action, icon, destructive: false, run }
+fn cmd(
+    label: impl Into<String>,
+    action: &'static str,
+    icon: CmdIcon,
+    keywords: &'static [&'static str],
+    run: Run,
+) -> Cmd {
+    Cmd { label: label.into(), action, icon, destructive: false, keywords, run }
 }
 
-fn cmd_destructive(label: impl Into<String>, action: &'static str, icon: CmdIcon, run: Run) -> Cmd {
-    Cmd { label: label.into(), action, icon, destructive: true, run }
+fn cmd_destructive(
+    label: impl Into<String>,
+    action: &'static str,
+    icon: CmdIcon,
+    keywords: &'static [&'static str],
+    run: Run,
+) -> Cmd {
+    Cmd { label: label.into(), action, icon, destructive: true, keywords, run }
 }
 
 /// The names a command goes by both in the palette and on its button's tooltip, each the
@@ -118,10 +132,10 @@ pub fn lock_name(unlocked: bool) -> &'static str {
 pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     let has = s.active.is_some();
     let mut v = vec![
-        cmd("New note", "app.new-note", CmdIcon::FilePlus, |s, tx| s.new_note(None, tx)),
-        cmd("New folder", "", CmdIcon::FolderPlus, |s, tx| s.start_new_folder("", tx)),
-        cmd("Open today's journal entry", "", CmdIcon::Calendar, |s, tx| s.open_today(tx)),
-        cmd("Open quick switcher", "app.quick-switcher", CmdIcon::FileText, |s, tx| s.quick_open(tx)),
+        cmd("New note", "app.new-note", CmdIcon::FilePlus, &["create", "add", "blank", "document", "file"], |s, tx| s.new_note(None, tx)),
+        cmd("New folder", "", CmdIcon::FolderPlus, &["create", "directory", "mkdir"], |s, tx| s.start_new_folder("", tx)),
+        cmd("Open today's journal entry", "", CmdIcon::Calendar, &["daily", "diary", "today", "log"], |s, tx| s.open_today(tx)),
+        cmd("Open quick switcher", "app.quick-switcher", CmdIcon::FileText, &["files", "jump", "goto", "find note"], |s, tx| s.quick_open(tx)),
     ];
     if has {
         for m in [Mode::Source, Mode::Preview, Mode::Map, Mode::Board] {
@@ -129,17 +143,17 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
                 continue;
             }
             if m != s.mode {
-                let ic = match m {
-                    Mode::Source => CmdIcon::Code,
-                    Mode::Preview => CmdIcon::Eye,
-                    Mode::Map => CmdIcon::Map,
-                    Mode::Board => CmdIcon::Kanban,
+                let (ic, kw): (CmdIcon, &'static [&'static str]) = match m {
+                    Mode::Source => (CmdIcon::Code, &["edit", "editor", "markdown", "raw", "write", "writer"]),
+                    Mode::Preview => (CmdIcon::Eye, &["read", "reader", "render", "view"]),
+                    Mode::Map => (CmdIcon::Map, &["mindmap", "mind map", "markmap", "graph", "tree"]),
+                    Mode::Board => (CmdIcon::Kanban, &["kanban", "columns", "cards", "trello"]),
                 };
-                v.push(cmd(show_name(m), mode_action(m), ic, show(m)));
+                v.push(cmd(show_name(m), mode_action(m), ic, kw, show(m)));
             }
         }
     }
-    v.push(cmd("Search all notes", "app.search-notes", CmdIcon::Search, |s, tx| s.open_search(tx)));
+    v.push(cmd("Search all notes", "app.search-notes", CmdIcon::Search, &["grep", "full text", "global search", "find in files"], |s, tx| s.open_search(tx)));
     if has && !s.active_locked() {
         let (find_action, find_run): (&'static str, Run) = match s.mode {
             Mode::Preview => ("reader.find", |s, tx| s.open_find(tx)),
@@ -147,76 +161,76 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
             Mode::Board => ("board.find", |s, tx| s.open_find(tx)),
             Mode::Source => ("writer.find", |s, tx| s.writer_find(tx)),
         };
-        v.push(cmd("Find in note", find_action, CmdIcon::Search, find_run));
+        v.push(cmd("Find in note", find_action, CmdIcon::Search, &["search", "ctrl+f"], find_run));
         if s.mode == Mode::Source {
-            v.push(cmd("Find and replace", "writer.replace", CmdIcon::Search, |s, tx| s.writer_replace(tx)));
+            v.push(cmd("Find and replace", "writer.replace", CmdIcon::Search, &["substitute", "search and replace"], |s, tx| s.writer_replace(tx)));
         }
     }
     if has {
-        v.push(cmd(zen_name(s), "app.focus-mode", CmdIcon::Focus, |s, tx| s.toggle_focus(tx)));
+        v.push(cmd(zen_name(s), "app.focus-mode", CmdIcon::Focus, &["focus", "distraction free", "fullscreen", "minimal"], |s, tx| s.toggle_focus(tx)));
     }
-    v.push(cmd(sidebar_name(s), "app.toggle-sidebar", CmdIcon::SidebarLeft, |s, tx| s.toggle_left(tx)));
-    v.push(cmd(outline_name(s), "app.toggle-outline", CmdIcon::SidebarRight, |s, tx| s.toggle_right(tx)));
+    v.push(cmd(sidebar_name(s), "app.toggle-sidebar", CmdIcon::SidebarLeft, &["left panel", "navigation", "explorer", "drawer"], |s, tx| s.toggle_left(tx)));
+    v.push(cmd(outline_name(s), "app.toggle-outline", CmdIcon::SidebarRight, &["toc", "table of contents", "headings", "right panel", "backlinks"], |s, tx| s.toggle_right(tx)));
     if dark {
-        v.push(cmd("Use light theme", "", CmdIcon::Theme, |s, _| s.set_theme("light")));
+        v.push(cmd("Use light theme", "", CmdIcon::Theme, &["light mode", "day mode", "appearance", "colors"], |s, _| s.set_theme("light")));
     } else {
-        v.push(cmd("Use dark theme", "", CmdIcon::Theme, |s, _| s.set_theme("dark")));
+        v.push(cmd("Use dark theme", "", CmdIcon::Theme, &["dark mode", "night mode", "appearance", "colors"], |s, _| s.set_theme("dark")));
     }
     if has {
-        v.push(cmd("Rename note", "", CmdIcon::Pencil, |s, tx| s.start_rename(tx)));
-        v.push(cmd("Move to folder…", "", CmdIcon::FolderOpen, |s, tx| {
+        v.push(cmd("Rename note", "", CmdIcon::Pencil, &["title", "retitle", "mv"], |s, tx| s.start_rename(tx)));
+        v.push(cmd("Move to folder…", "", CmdIcon::FolderOpen, &["refile", "organize", "directory"], |s, tx| {
             if let Some(a) = s.active.clone() {
                 s.open_move_picker(&a, tx);
             }
         }));
-        v.push(cmd_destructive("Delete note", "", CmdIcon::Trash, |s, _| s.delete_note()));
-        v.push(cmd("Close tab", "app.close-tab", CmdIcon::Close, |s, _| {
+        v.push(cmd_destructive("Delete note", "", CmdIcon::Trash, &["remove", "trash", "rm"], |s, _| s.delete_note()));
+        v.push(cmd("Close tab", "app.close-tab", CmdIcon::Close, &["dismiss", "exit tab"], |s, _| {
             if let Some(a) = s.active.clone() {
                 s.close_tab(&a);
             }
         }));
     }
     if !s.shelf().is_empty() {
-        v.push(cmd("Close all tabs", "", CmdIcon::Close, |s, tx| s.close_all_tabs(tx)));
+        v.push(cmd("Close all tabs", "", CmdIcon::Close, &["clear tabs"], |s, tx| s.close_all_tabs(tx)));
     }
     if !s.note_mode() {
-        v.push(cmd("Collapse all folders", "", CmdIcon::Collapse, |s, _| s.collapse_all_folders()));
+        v.push(cmd("Collapse all folders", "", CmdIcon::Collapse, &["fold", "fold all", "close folders", "tree"], |s, _| s.collapse_all_folders()));
     }
     if !s.closed_tabs.is_empty() || !s.note_mode() {
-        v.push(cmd("Reopen closed tab", "app.reopen-tab", CmdIcon::Reset, |s, tx| s.reopen_tab(tx)));
+        v.push(cmd("Reopen closed tab", "app.reopen-tab", CmdIcon::Reset, &["undo close", "restore tab"], |s, tx| s.reopen_tab(tx)));
     }
     if !s.nav_back.is_empty() {
-        v.push(cmd("Go Back", "app.nav-back", CmdIcon::Back, |s, tx| s.nav_back(tx)));
+        v.push(cmd("Go Back", "app.nav-back", CmdIcon::Back, &["previous", "history"], |s, tx| s.nav_back(tx)));
     }
     if !s.nav_fwd.is_empty() {
-        v.push(cmd("Go Forward", "app.nav-forward", CmdIcon::Forward, |s, tx| s.nav_forward(tx)));
+        v.push(cmd("Go Forward", "app.nav-forward", CmdIcon::Forward, &["next", "history"], |s, tx| s.nav_forward(tx)));
     }
     if s.sync_ready() {
-        v.push(cmd("Sync now", "", CmdIcon::Sync, |s, _| s.sync_now()));
+        v.push(cmd("Sync now", "", CmdIcon::Sync, &["cloud", "upload", "pull", "push", "refresh"], |s, _| s.sync_now()));
     }
     if has && s.mode == Mode::Map && !s.active_locked() {
-        v.push(cmd("Choose map layout…", "map.layout", CmdIcon::Layout, |s, tx| s.open_layouts(tx)));
+        v.push(cmd("Choose map layout…", "map.layout", CmdIcon::Layout, &["direction", "orientation", "mindmap layout"], |s, tx| s.open_layouts(tx)));
     }
     if has && s.mode == Mode::Board && !s.active_locked() {
-        v.push(cmd("Add board column", "", CmdIcon::Plus, |s, tx| s.board_start_add_column(tx)));
+        v.push(cmd("Add board column", "", CmdIcon::Plus, &["new column", "kanban column", "list"], |s, tx| s.board_start_add_column(tx)));
     }
     if s.active.is_some() {
-        v.push(cmd(INSERT_IMAGE, "app.insert-image", CmdIcon::Image, |s, tx| s.pick_image(tx)));
+        v.push(cmd(INSERT_IMAGE, "app.insert-image", CmdIcon::Image, &["picture", "photo", "attach", "media"], |s, tx| s.pick_image(tx)));
     }
     if let Some(a) = s.active.as_deref() {
         if s.note_unlocked(a) {
-            v.push(cmd(lock_name(true), "note.lock", CmdIcon::Lock, |s, tx| {
+            v.push(cmd(lock_name(true), "note.lock", CmdIcon::Lock, &["encrypt", "relock", "seal", "protect"], |s, tx| {
                 s.relock();
                 tx.focus(crate::focus::UNLOCK_PASS, false);
             }));
-            v.push(cmd("Change password…", "", CmdIcon::Key, |s, tx| s.ask_change_password(tx)));
-            v.push(cmd("Remove password", "", CmdIcon::LockOpen, |s, tx| s.ask_remove_password(tx)));
+            v.push(cmd("Change password…", "", CmdIcon::Key, &["passphrase", "rekey", "security"], |s, tx| s.ask_change_password(tx)));
+            v.push(cmd("Remove password", "", CmdIcon::LockOpen, &["decrypt", "unlock permanently", "unprotect"], |s, tx| s.ask_remove_password(tx)));
         } else if !s.note_locked(a) {
-            v.push(cmd(lock_name(false), "note.lock", CmdIcon::Lock, |s, tx| s.ask_lock(tx)));
+            v.push(cmd(lock_name(false), "note.lock", CmdIcon::Lock, &["encrypt", "protect", "password", "private", "seal"], |s, tx| s.ask_lock(tx)));
         }
     }
     if !s.unlocked.is_empty() || s.parked_has_unlocked() {
-        v.push(cmd("Lock all notes", "note.lock-all", CmdIcon::Lock, |s, tx| {
+        v.push(cmd("Lock all notes", "note.lock-all", CmdIcon::Lock, &["encrypt all", "relock all", "panic"], |s, tx| {
             s.lock_all_notes(tx);
             s.toast("Locked all notes", tx);
         }));
@@ -227,14 +241,14 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         Mode::Board => "board.help",
         Mode::Source => "app.help",
     };
-    v.push(cmd("Keyboard shortcuts", help_action, CmdIcon::Help, |s, tx| s.toggle_help(tx)));
-    v.push(cmd("Open trash…", "", CmdIcon::Trash, |s, tx| s.open_trash(tx)));
-    v.push(cmd("Open settings", "app.settings", CmdIcon::Settings, |s, tx| s.open_settings(tx)));
+    v.push(cmd("Keyboard shortcuts", help_action, CmdIcon::Help, &["hotkeys", "keybindings", "cheatsheet", "help"], |s, tx| s.toggle_help(tx)));
+    v.push(cmd("Open trash…", "", CmdIcon::Trash, &["bin", "deleted", "recover", "restore"], |s, tx| s.open_trash(tx)));
+    v.push(cmd("Open settings", "app.settings", CmdIcon::Settings, &["preferences", "config", "configuration", "options", "prefs"], |s, tx| s.open_settings(tx)));
     if !cfg!(target_os = "macos") {
-        v.push(cmd("Quit", "app.quit", CmdIcon::Close, |s, tx| s.quit(tx)));
+        v.push(cmd("Quit", "app.quit", CmdIcon::Close, &["exit", "close app"], |s, tx| s.quit(tx)));
     }
-    v.push(cmd("Switch folder…", "", CmdIcon::FolderOpen, |s, tx| s.go_welcome(tx)));
-    v.push(cmd("Restore sample notes", "", CmdIcon::Reset, |s, tx| s.reset_sample(tx)));
+    v.push(cmd("Switch folder…", "", CmdIcon::FolderOpen, &["vault", "workspace", "open folder", "welcome"], |s, tx| s.go_welcome(tx)));
+    v.push(cmd("Restore sample notes", "", CmdIcon::Reset, &["reset", "demo", "field notes", "example"], |s, tx| s.reset_sample(tx)));
     if s.note_mode() {
         // Note mode has no folder of notes to add to, search, rename or delete in.
         const FOLDER_ONLY: [&str; 9] = ["New note", "New folder", "Open today's journal entry", "Search all notes", "Rename note", "Move to folder…", "Delete note", "Open trash…", "Collapse all folders"];
@@ -272,6 +286,16 @@ impl PalSection {
         }
     }
 
+    /// Section caption shown in the palette; labels `Notes` as `"Recent Notes"` on an empty
+    /// unified `All` query (`P-PAL-02`).
+    pub const fn title_for(self, empty_all: bool) -> &'static str {
+        if empty_all && matches!(self, PalSection::Notes) {
+            "Recent Notes"
+        } else {
+            self.title()
+        }
+    }
+
     pub const fn key(self) -> &'static str {
         match self {
             PalSection::Commands => "pal-sec-commands",
@@ -280,6 +304,26 @@ impl PalSection {
             PalSection::Tasks => "pal-sec-tasks",
             PalSection::Tags => "pal-sec-tags",
             PalSection::Folders => "pal-sec-folders",
+        }
+    }
+
+    /// Maximum rows shown per group in unified `All` mode on an empty query (`emptyLimit`, `P-PAL-02`).
+    pub const fn empty_limit(self) -> usize {
+        match self {
+            PalSection::Notes => 5,
+            PalSection::Commands => 5,
+            PalSection::Headings => 4,
+            PalSection::Tasks => 4,
+            PalSection::Tags => 4,
+            PalSection::Folders => 50,
+        }
+    }
+
+    /// Maximum rows shown per group in unified `All` mode while filtering.
+    pub const fn query_limit(self) -> usize {
+        match self {
+            PalSection::Notes | PalSection::Commands | PalSection::Headings | PalSection::Tasks | PalSection::Tags => 5,
+            PalSection::Folders => 50,
         }
     }
 }
@@ -361,6 +405,42 @@ fn highlight_sub(text: &str, needle: &str) -> Vec<(String, bool)> {
     segs(text, &idx)
 }
 
+/// Scores a primary title/label match on a shared cross-group scale so Notes, Commands,
+/// Headings, and Tasks compete fairly during dynamic group promotion (`P-PAL-02`).
+fn primary_score(q: &str, text: &str) -> Option<(f32, Vec<usize>)> {
+    let (sc, idx) = md::fuzzy(q, text)?;
+    let exact_bonus = if text.eq_ignore_ascii_case(q) { 100.0 } else { 0.0 };
+    Some((sc + 500.0 + exact_bonus, idx))
+}
+
+/// Scores a hidden command synonym (`Cmd::keywords`). Exact synonym hits float `Commands` above
+/// non-exact matches in other groups without outranking an exact primary title match; shorter or
+/// fuzzy synonym hits still find the command without hijacking unrelated short queries.
+fn keyword_score(q: &str, kw: &str) -> Option<f32> {
+    let (sc, _) = md::fuzzy(q, kw)?;
+    if kw.eq_ignore_ascii_case(q) {
+        return Some(sc + 580.0);
+    }
+    if q.chars().count() >= 3 && kw.to_lowercase().starts_with(&q.to_lowercase()) {
+        Some(sc + 450.0)
+    } else {
+        Some(sc + 350.0)
+    }
+}
+
+fn match_command(q: &str, cmd: &Cmd) -> Option<(f32, Vec<usize>)> {
+    let label_hit = primary_score(q, &cmd.label);
+    let best_kw = cmd.keywords.iter().filter_map(|kw| keyword_score(q, kw)).fold(None, |acc: Option<f32>, sc| {
+        Some(acc.map_or(sc, |prev| prev.max(sc)))
+    });
+    match (label_hit, best_kw) {
+        (Some((l_sc, idx)), Some(k_sc)) => Some((l_sc.max(k_sc), idx)),
+        (Some(hit), None) => Some(hit),
+        (None, Some(k_sc)) => Some((k_sc, Vec::new())),
+        (None, None) => None,
+    }
+}
+
 fn build_note_items(s: &App, q: &str, limit: usize, allow_create: bool) -> (Vec<Item>, usize, f32) {
     let files = s.files();
     let mut best = 0.0f32;
@@ -373,8 +453,8 @@ fn build_note_items(s: &App, q: &str, limit: usize, allow_create: bool) -> (Vec<
         let mut scored: Vec<(f32, String, Vec<usize>)> = files
             .keys()
             .filter_map(|x| {
-                if let Some((sc, idx)) = md::fuzzy(q, md::base(x)) {
-                    return Some((sc + 500.0, x.clone(), idx));
+                if let Some((sc, idx)) = primary_score(q, md::base(x)) {
+                    return Some((sc, x.clone(), idx));
                 }
                 md::fuzzy(q, md::strip_md(x)).map(|(sc, _)| (sc, x.clone(), vec![]))
             })
@@ -432,7 +512,7 @@ fn build_command_items(s: &App, dark: bool, q: &str, limit: usize) -> (Vec<Item>
         cmds.into_iter().map(|c| (0.0, c, vec![])).collect()
     } else {
         cmds.into_iter()
-            .filter_map(|c| md::fuzzy(q, &c.label).map(|(sc, idx)| (sc + 500.0, c, idx)))
+            .filter_map(|c| match_command(q, &c).map(|(sc, idx)| (sc, c, idx)))
             .collect()
     };
     if !q.is_empty() {
@@ -466,7 +546,16 @@ fn build_command_items(s: &App, dark: bool, q: &str, limit: usize) -> (Vec<Item>
 fn build_heading_items(s: &App, q: &str, limit: usize) -> (Vec<Item>, usize, f32) {
     let Some(v) = s.vault.as_ref() else { return (Vec::new(), 0, 0.0) };
     let (hits, total) = s.search.borrow_mut().palette_headings(v, &s.unlocked, q, s.active.as_deref(), limit);
-    let best = hits.first().map_or(0.0, |h| h.score);
+    let best = if q.is_empty() {
+        0.0
+    } else {
+        hits.first().map_or(0.0, |h| {
+            primary_score(q, &h.text)
+                .map(|(sc, _)| sc)
+                .or_else(|| md::fuzzy(q, &format!("{} {}", md::base(&h.path), h.text)).map(|(sc, _)| sc))
+                .unwrap_or(h.score)
+        })
+    };
     let items = hits
         .into_iter()
         .map(|h| {
@@ -497,7 +586,16 @@ fn build_heading_items(s: &App, q: &str, limit: usize) -> (Vec<Item>, usize, f32
 fn build_task_items(s: &App, q: &str, limit: usize) -> (Vec<Item>, usize, f32) {
     let Some(v) = s.vault.as_ref() else { return (Vec::new(), 0, 0.0) };
     let (hits, total) = s.search.borrow_mut().palette_tasks(v, &s.unlocked, q, s.active.as_deref(), limit);
-    let best = hits.first().map_or(0.0, |h| h.score);
+    let best = if q.is_empty() {
+        0.0
+    } else {
+        hits.first().map_or(0.0, |h| {
+            primary_score(q, &h.text)
+                .map(|(sc, _)| sc)
+                .or_else(|| md::fuzzy(q, &format!("{} {}", md::base(&h.path), h.text)).map(|(sc, _)| sc))
+                .unwrap_or(h.score)
+        })
+    };
     let items = hits
         .into_iter()
         .map(|h| {
@@ -537,11 +635,11 @@ fn build_tag_items(s: &App, q: &str, tag_limit: usize, note_limit: usize) -> (Ve
         && let Some((first_tag, _)) = res.tags.first()
     {
         best = if first_tag == term {
-            620.0
+            1480.0
         } else if first_tag.starts_with(term) {
-            540.0
+            1420.0
         } else {
-            420.0
+            1350.0
         };
     }
 
@@ -747,14 +845,14 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                 }
                 total = tag_total + note_total + task_total;
             } else if q.is_empty() {
-                let (cmd_items, cmd_total, _) = build_command_items(s, dark, "", 5);
-                let (note_items, note_total, _) = build_note_items(s, "", 5, false);
-                let (h_items, h_total, _) = build_heading_items(s, "", 4);
-                let (t_items, t_total, _) = build_task_items(s, "", 4);
-                let (tag_items, _, tag_total, _, _) = build_tag_items(s, "", 4, 0);
+                let (note_items, note_total, _) = build_note_items(s, "", PalSection::Notes.empty_limit(), false);
+                let (cmd_items, cmd_total, _) = build_command_items(s, dark, "", PalSection::Commands.empty_limit());
+                let (h_items, h_total, _) = build_heading_items(s, "", PalSection::Headings.empty_limit());
+                let (t_items, t_total, _) = build_task_items(s, "", PalSection::Tasks.empty_limit());
+                let (tag_items, _, tag_total, _, _) = build_tag_items(s, "", PalSection::Tags.empty_limit(), 0);
                 for (sec, group, cnt) in [
-                    (PalSection::Commands, cmd_items, cmd_total),
                     (PalSection::Notes, note_items, note_total),
+                    (PalSection::Commands, cmd_items, cmd_total),
                     (PalSection::Headings, h_items, h_total),
                     (PalSection::Tasks, t_items, t_total),
                     (PalSection::Tags, tag_items, tag_total),
@@ -764,16 +862,16 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                         items.extend(group);
                     }
                 }
-                total = cmd_total + note_total + h_total + t_total + tag_total;
+                total = note_total + cmd_total + h_total + t_total + tag_total;
             } else {
-                let (cmd_items, cmd_total, cmd_best) = build_command_items(s, dark, q, 5);
-                let (note_items, note_total, note_best) = build_note_items(s, q, 5, false);
-                let (h_items, h_total, h_best) = build_heading_items(s, q, 5);
-                let (t_items, t_total, t_best) = build_task_items(s, q, 5);
-                let (tag_items, _, tag_total, _, tag_best) = build_tag_items(s, q, 5, 0);
+                let (note_items, note_total, note_best) = build_note_items(s, q, PalSection::Notes.query_limit(), false);
+                let (cmd_items, cmd_total, cmd_best) = build_command_items(s, dark, q, PalSection::Commands.query_limit());
+                let (h_items, h_total, h_best) = build_heading_items(s, q, PalSection::Headings.query_limit());
+                let (t_items, t_total, t_best) = build_task_items(s, q, PalSection::Tasks.query_limit());
+                let (tag_items, _, tag_total, _, tag_best) = build_tag_items(s, q, PalSection::Tags.query_limit(), 0);
                 let mut groups = vec![
-                    (cmd_best, 0usize, PalSection::Commands, cmd_items, cmd_total),
-                    (note_best, 1usize, PalSection::Notes, note_items, note_total),
+                    (note_best, 0usize, PalSection::Notes, note_items, note_total),
+                    (cmd_best, 1usize, PalSection::Commands, cmd_items, cmd_total),
                     (h_best, 2usize, PalSection::Headings, h_items, h_total),
                     (t_best, 3usize, PalSection::Tasks, t_items, t_total),
                     (tag_best, 4usize, PalSection::Tags, tag_items, tag_total),
@@ -867,5 +965,158 @@ pub fn run_new_tab(s: &mut App, action: Action, tx: &mut Tx) {
         Action::Create(q) => s.new_note(Some(&q), tx),
         Action::Cmd(f) => f(s, tx),
         Action::Move { note, folder } => s.move_note(&note, &folder, tx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app(notes: &[(&str, &str)], active: &str) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "quire-cmds-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in notes {
+            let path = dir.join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(path, body).unwrap();
+        }
+        let mut rt = rune::Runtime::new(
+            crate::app::init(),
+            crate::ui::view,
+            (1280.0, 800.0),
+            rune::Env { system_dark: false, scale: 1.0 },
+        );
+        let d = dir.clone();
+        let act = active.to_string();
+        rt.update(move |s, tx| {
+            s.open_vault(d, tx);
+            s.open_file(&act, None, tx);
+            s.mode = Mode::Source;
+        });
+        (rt.state, dir)
+    }
+
+    fn item_text(it: &Item) -> String {
+        it.segs.iter().map(|(s, _)| s.as_str()).collect()
+    }
+
+    #[test]
+    fn empty_query_preserves_fixed_order_and_empty_limits() {
+        let (app, dir) = test_app(
+            &[
+                ("Alpha.md", "# Alpha\n\n## H1\n## H2\n## H3\n## H4\n## H5\n\n- [ ] T1 #a #b #c #d #e\n- [ ] T2\n- [ ] T3\n- [ ] T4\n- [ ] T5\n"),
+                ("Beta.md", "# Beta\n"),
+                ("Gamma.md", "# Gamma\n"),
+                ("Delta.md", "# Delta\n"),
+                ("Epsilon.md", "# Epsilon\n"),
+                ("Zeta.md", "# Zeta\n"),
+                ("Eta.md", "# Eta\n"),
+            ],
+            "Alpha.md",
+        );
+
+        let d = pal_data_for(&app, false, PalMode::All, "", 0, None);
+        let order: Vec<PalSection> = d.section_counts.iter().map(|(s, _)| *s).collect();
+        assert_eq!(
+            order,
+            vec![
+                PalSection::Notes,
+                PalSection::Commands,
+                PalSection::Headings,
+                PalSection::Tasks,
+                PalSection::Tags,
+            ],
+            "empty query must preserve fixed group order (Recent Notes, Commands, Headings, Tasks, Tags)"
+        );
+        for sec in order {
+            let shown = d.items.iter().filter(|it| it.section == sec).count();
+            assert_eq!(shown, sec.empty_limit(), "{sec:?} must respect empty_limit()");
+        }
+        assert_eq!(d.section_count(PalSection::Notes), 7);
+        assert_eq!(PalSection::Notes.title_for(true), "Recent Notes");
+        assert_eq!(PalSection::Notes.title_for(false), "Notes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hidden_command_synonyms_promote_commands_above_weak_note_hits() {
+        let (app, dir) = test_app(
+            &[
+                ("KanbanNote.md", "---\nkanban-plugin: board\n---\n\n# Board\n"),
+                ("Project References.md", "# Project References\n"),
+                ("Daily Remarks Modeled.md", "# Daily Remarks Modeled\n"),
+                ("Topics.md", "# Topics\n"),
+                ("Field Outline Draft.md", "# Field Outline Draft\n"),
+            ],
+            "KanbanNote.md",
+        );
+
+        // "preferences" matches "Open settings" via hidden keyword and beats weak fuzzy note "Project References".
+        let d = pal_data_for(&app, false, PalMode::All, "preferences", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Commands, "Commands must float above weak note hit");
+        assert!(d.section_counts.iter().any(|(s, _)| *s == PalSection::Notes), "weak note hit should still appear below");
+        let top = item_text(&d.items[0]);
+        assert_eq!(top, "Open settings");
+        assert!(!top.to_lowercase().contains("preferences"), "synonym stays invisible in row label");
+
+        // "dark mode" matches "Use dark theme" in light theme and beats weak fuzzy note "Daily Remarks Modeled".
+        let d = pal_data_for(&app, false, PalMode::All, "dark mode", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Commands);
+        assert_eq!(item_text(&d.items[0]), "Use dark theme");
+
+        // "kanban" matches "Switch to Board" when active note is a kanban note.
+        let d = pal_data_for(&app, false, PalMode::All, "kanban", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Commands);
+        assert_eq!(item_text(&d.items[0]), "Switch to Board");
+
+        // "toc" matches outline toggle command and floats above weak fuzzy note "Topics".
+        let d = pal_data_for(&app, false, PalMode::All, "toc", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Commands);
+        assert!(matches!(item_text(&d.items[0]).as_str(), "Show outline" | "Hide outline"));
+
+        // "fold" matches "Collapse all folders" and floats above weak fuzzy notes.
+        let d = pal_data_for(&app, false, PalMode::All, "fold", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Commands);
+        assert_eq!(item_text(&d.items[0]), "Collapse all folders");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dynamic_promotion_ranks_groups_fairly_without_task_inflation() {
+        let (app, dir) = test_app(
+            &[
+                (
+                    "Home.md",
+                    "# Home\n\n## Release Notes\n\n- [ ] New feature idea\n- [ ] Update roadmap soon\n",
+                ),
+                ("Roadmap.md", "# Roadmap\n"),
+            ],
+            "Home.md",
+        );
+
+        // Exact note match floats Notes above open task mentioning "roadmap".
+        let d = pal_data_for(&app, false, PalMode::All, "Roadmap", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Notes);
+        assert_eq!(item_text(&d.items[0]), "Roadmap");
+
+        // Exact command match floats Commands above an open task in the active note starting with "New".
+        let d = pal_data_for(&app, false, PalMode::All, "New note", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Commands);
+        assert_eq!(item_text(&d.items[0]), "New note");
+
+        // Exact heading match floats Headings to the top.
+        let d = pal_data_for(&app, false, PalMode::All, "Release Notes", 0, None);
+        assert_eq!(d.section_counts[0].0, PalSection::Headings);
+        assert_eq!(item_text(&d.items[0]), "Release Notes");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

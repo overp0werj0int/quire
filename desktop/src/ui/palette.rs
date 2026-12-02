@@ -1,4 +1,5 @@
-//! Unified `Ctrl+K` command palette and quick switcher with inline scope pills (`P-PAL-01`).
+//! Unified `Ctrl+K` command palette and quick switcher with inline scope pills (`P-PAL-01`)
+//! and dynamic group promotion with hidden command synonyms (`P-PAL-02`).
 
 use crate::roles::Roles;
 use rune::{Color, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
@@ -93,7 +94,7 @@ pub(super) fn prepare_commands(v: V) -> rune::El {
     col().w_full().items_center().px(20.0).child(card.el)
 }
 
-fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool) -> rune::El {
+fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool, empty_all: bool) -> rune::El {
     let ink = styles::caption_ink(p);
     let cap_font = styles::sans(styles::CAPTION, styles::weight::SEMIBOLD)
         .tracking(1.0)
@@ -103,7 +104,8 @@ fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool
         .w_full()
         .px(space::PX_8)
         .center_y()
-        .child(text(format!("{} · {count}", sec.title().to_uppercase())).font(cap_font).color(ink));
+        .transition(rune::Transition::none())
+        .child(text(format!("{} · {count}", sec.title_for(empty_all).to_uppercase())).font(cap_font).color(ink));
     if first {
         r = r.h(SEC_HDR_H);
     } else {
@@ -151,6 +153,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                 pal.q = rune::TextEdit::new("");
                 pal.idx = 0;
             }
+            tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
             tx.focus("pal-input", false);
         });
     if moving {
@@ -169,10 +172,11 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             .placeholder(input_ph, super::styles::placeholder_ink(p))
             .caret(p.ink, p.sel)
             .on_edit(pal_field)
-            .on_input_change(|s: &mut App, _| {
+            .on_input_change(|s: &mut App, tx| {
                 if let Some(p) = s.pal_mut() {
                     p.idx = 0;
                 }
+                tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
             })
             .on_input_key(on_pal_key),
     );
@@ -208,6 +212,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                         pal.mode_gen = pal.mode_gen.wrapping_add(1);
                         pal.idx = 0;
                     }
+                    tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
                     tx.focus("pal-input", false);
                 })
                 .h(PILL_H)
@@ -229,6 +234,8 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         .w_full()
         .padding(LIST_PAD)
         .gap(ROW_GAP)
+        .instant_changes()
+        .child_exit(rune::Transition::none())
         .role("listbox")
         .label(list_lbl);
     let roles = Roles::new(p);
@@ -237,13 +244,14 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);
     let show_sections = !moving;
+    let empty_all = d.mode == PalMode::All && q.text.trim().is_empty();
     let mut cur_sec: Option<PalSection> = None;
 
     for (i, it) in d.items.iter().enumerate() {
         if show_sections && cur_sec != Some(it.section) {
             let first = cur_sec.is_none();
             let cnt = d.section_count(it.section);
-            list = list.child(section_hdr(p, it.section, cnt, first));
+            list = list.child(section_hdr(p, it.section, cnt, first, empty_all));
             cur_sec = Some(it.section);
         }
         let on = i == d.idx;
@@ -371,6 +379,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                         .px(space::PX_8)
                         .center_y()
                         .radius(radius::CONTROL)
+                        .transition(rune::Transition::none())
                         .role("option")
                         .checked(on)
                         .label(row_label),
@@ -538,6 +547,7 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             p.mode_gen = p.mode_gen.wrapping_add(1);
             p.idx = 0;
         }
+        tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
         return true;
     }
     // `Ctrl+Enter` opens the selected result in a new tab (or opens tag search in the sidebar).
@@ -576,6 +586,7 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 {
                     p.q = rune::TextEdit::new("");
                     p.idx = 0;
+                    tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
                     return true;
                 }
                 s.dismiss(tx);
@@ -591,6 +602,7 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         {
             p.q = rune::TextEdit::new("");
             p.idx = 0;
+            tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
             return true;
         }
         s.dismiss(tx);
@@ -881,6 +893,74 @@ mod tests {
         assert_eq!(rt.state.active.as_deref(), Some("docs/behavior/board.md"));
         assert!(rt.state.tabs.contains(&"Home.md".to_string()), "Home.md stays open in tabs");
         assert!(rt.state.tabs.contains(&"docs/behavior/board.md".to_string()), "board.md opened as tab");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dynamic_group_promotion_reorders_instantly_and_runs_best_match_on_enter() {
+        let dir = std::env::temp_dir().join(format!("quire-pal-dyn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Home.md"), "# Home\n").unwrap();
+        std::fs::write(dir.join("Project References.md"), "# Project References\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        let d = dir.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(d, tx);
+            s.open_file("Home.md", None, tx);
+            s.open_palette(PalMode::All, tx);
+        });
+        rt.frame(1.0 / 60.0);
+
+        // On empty query, fixed order puts Recent Notes above Commands.
+        let els = rt.elements();
+        let notes_hdr = els.iter().find(|e| e.key.as_deref() == Some("pal-sec-notes") && !e.exiting).expect("pal-sec-notes");
+        let cmds_hdr = els.iter().find(|e| e.key.as_deref() == Some("pal-sec-commands") && !e.exiting).expect("pal-sec-commands");
+        assert!(notes_hdr.rect[1] < cmds_hdr.rect[1], "empty query must put Recent Notes above Commands");
+        let notes_txt: String = els
+            .iter()
+            .filter(|e| e.path.contains("pal-sec-notes") && !e.exiting)
+            .filter_map(|e| e.text.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(notes_txt, "RECENT NOTES · 2");
+
+        // Move selection away from 0, then type hidden synonym "preferences".
+        rt.update(|s, tx| {
+            let p = s.pal_mut().unwrap();
+            p.idx = 2;
+            p.q = rune::TextEdit::new("preferences");
+            p.idx = 0;
+            tx.scroll_to_instant("pal-scroll", 0.0, 0.0);
+        });
+        rt.frame(1.0 / 60.0);
+
+        let els = rt.elements();
+        let cmds_hdr = els.iter().find(|e| e.key.as_deref() == Some("pal-sec-commands") && !e.exiting).expect("promoted pal-sec-commands");
+        let notes_hdr = els.iter().find(|e| e.key.as_deref() == Some("pal-sec-notes") && !e.exiting).expect("demoted pal-sec-notes");
+        assert!(
+            cmds_hdr.rect[1] < notes_hdr.rect[1],
+            "typing 'preferences' must float Commands above Notes on the very first frame (cmd_y={}, notes_y={})",
+            cmds_hdr.rect[1],
+            notes_hdr.rect[1]
+        );
+        assert!(
+            !els.iter().any(|e| e.exiting && e.path.contains("pal-items")),
+            "group reorder must be instant with zero exiting row/section animations"
+        );
+        assert_eq!(rt.state.pal().unwrap().idx, 0, "top row of promoted group is pre-selected");
+
+        // Pressing Enter immediately runs the promoted command ("Open settings").
+        let enter = KeyEvent { key: Key::Enter, mods: rune::Mods::default() };
+        rt.update(|s, tx| assert!(on_pal_key(s, &enter, tx)));
+        assert!(
+            rt.state.layers.iter().any(|l| matches!(l.layer, crate::layer::Layer::Settings)),
+            "Enter on promoted 'preferences' command must open Settings"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -444,7 +444,8 @@ impl Cache {
                 if q.is_empty() {
                     hits.push((0.0, is_active, path.to_string(), h.line, h.text.clone(), Vec::new()));
                 } else if let Some((sc, idx)) = md::fuzzy(q, &h.text) {
-                    hits.push((sc + 500.0 + if is_active { 10.0 } else { 0.0 }, is_active, path.to_string(), h.line, h.text.clone(), idx));
+                    let exact = if h.text.eq_ignore_ascii_case(q) { 100.0 } else { 0.0 };
+                    hits.push((sc + 500.0 + exact + if is_active { 10.0 } else { 0.0 }, is_active, path.to_string(), h.line, h.text.clone(), idx));
                 } else {
                     let combined = format!("{base} {}", h.text);
                     if let Some((sc, _)) = md::fuzzy(q, &combined) {
@@ -501,7 +502,8 @@ impl Cache {
                 if q.is_empty() {
                     hits.push((open_bonus + act_bonus, !t.done, is_active, path.to_string(), t.line, t.text.clone(), Vec::new()));
                 } else if let Some((sc, idx)) = md::fuzzy(q, &t.text) {
-                    hits.push((sc + 500.0 + open_bonus + act_bonus, !t.done, is_active, path.to_string(), t.line, t.text.clone(), idx));
+                    let exact = if t.text.eq_ignore_ascii_case(q) { 100.0 } else { 0.0 };
+                    hits.push((sc + 500.0 + exact + open_bonus + act_bonus, !t.done, is_active, path.to_string(), t.line, t.text.clone(), idx));
                 } else {
                     let combined = format!("{base} {}", t.text);
                     if let Some((sc, _)) = md::fuzzy(q, &combined) {
