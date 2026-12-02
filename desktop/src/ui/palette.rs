@@ -1,27 +1,33 @@
-//! The quick switcher and command palette.
+//! Unified `Ctrl+K` command palette and quick switcher with inline scope pills (`P-PAL-01`).
 
 use crate::roles::Roles;
-use rune::{Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::components::{kbd, key_hint, label, tag_badge};
-use super::icons::{self, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
+use super::components::{TagBadge, TagTone, kbd, key_hint, label, tag_badge};
+use super::icons::{self, LOCK, WARNING};
 use super::layer::Card;
+use super::styles::{self, nav};
 use super::tokens::{Zone, motion, radius, size, space};
 use crate::app::{App, PalMode, Palette};
-use crate::commands::{self, CmdIcon, pal_data};
+use crate::commands::{self, CmdIcon, PalSection, pal_data};
 use crate::keymap::Ctx;
-use super::styles::{self, nav};
 
 const HEAD_H: f32 = 46.0;
+const PILL_H: f32 = 22.0;
+const SCOPE_BAR_H: f32 = 34.0;
+const SEC_HDR_H: f32 = 22.0;
+const SEC_TOP_GAP: f32 = space::PX_4;
 const LAYER_BOTTOM: f32 = 20.0;
-/// Match regular in-app menus (`ui/menu.rs`): 30 pt row height, 4 pt list padding, 2 pt row gap,
+/// Match regular in-app menus (`ui/menu.rs`): 30 pt row height, 4 pt list padding, 1 pt row gap,
 /// 14 pt leading Phosphor icon, and `styles::nav(scale::CONTROL, false)` labels.
 const ROW_H: f32 = size::MENU_ROW;
 const ROW_GAP: f32 = space::GAP_MICRO;
 const LIST_PAD: f32 = space::PX_4;
 const MENU_ICON: f32 = 14.0;
-/// The widest a row's folder or key runs: about two fifths of the row, so the name keeps the rest.
+/// Cap for dimmed directory prefixes before a note name so the note name keeps most of the row.
+const PREFIX_MAX_W: f32 = 180.0;
+/// The widest a row's trailing location or subtitle runs.
 const SUB_W: f32 = 220.0;
 
 fn cmd_icon(ic: CmdIcon) -> &'static rune::Icon {
@@ -57,117 +63,166 @@ fn cmd_icon(ic: CmdIcon) -> &'static rune::Icon {
         CmdIcon::Help => &icons::HELP,
         CmdIcon::Settings => &icons::GEAR,
         CmdIcon::Tag => &icons::TAG,
+        CmdIcon::Heading => &icons::HEADING,
+        CmdIcon::TaskOpen => &icons::CIRCLE_DASHED,
+        CmdIcon::TaskDone => &icons::TASK,
         CmdIcon::Plus => &icons::PLUS,
     }
 }
 
-/// The quick switcher or the command palette, near the window's top (`super::layer`).
+/// The unified palette / quick switcher, near the window's top (`super::layer`).
 pub(super) fn palette(v: V, pal: &Palette) -> Option<Card> {
     let d = pal_data(v.s, v.dark)?;
     Some(palette_card(v, d, pal))
 }
 
 /// Offscreen command palette built inside `Tx::prepare_text` to warm Inter Variable font loading
-/// and command-row text layouts at exact palette width before the first `Ctrl+Shift+K` (`COLDPACE`).
+/// and palette-row text layouts at exact palette width before the first `Ctrl+K` (`COLDPACE`).
 pub(super) fn prepare_commands(v: V) -> rune::El {
-    let d = commands::pal_data_for(v.s, v.dark, PalMode::Commands, "", 0, None);
+    let d = commands::pal_data_for(v.s, v.dark, PalMode::All, "", 0, None);
     let pal = Palette {
-        mode: PalMode::Commands,
+        mode: PalMode::All,
         q: rune::TextEdit::new(""),
         idx: 0,
         move_path: None,
         slide_dir: 0,
         slide_source: motion::InputSource::Pointer,
         mode_gen: 0,
-        mode_picker_open: false,
-        mode_picker_source: motion::InputSource::Pointer,
     };
     let card = palette_card(v, d, &pal);
     col().w_full().items_center().px(20.0).child(card.el)
 }
 
+fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool) -> rune::El {
+    let ink = styles::caption_ink(p);
+    let cap_font = styles::sans(styles::CAPTION, styles::weight::SEMIBOLD)
+        .tracking(1.0)
+        .features(styles::INTER_FEATURES_TNUM);
+    let mut r = row()
+        .key(sec.key())
+        .w_full()
+        .px(space::PX_8)
+        .center_y()
+        .child(text(format!("{} · {count}", sec.title().to_uppercase())).font(cap_font).color(ink));
+    if first {
+        r = r.h(SEC_HDR_H);
+    } else {
+        r = r.h(SEC_HDR_H + SEC_TOP_GAP).pt(SEC_TOP_GAP);
+    }
+    r
+}
+
 fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let p = v.p;
     let q = &pal.q;
-    let cmds = d.mode == PalMode::Commands;
-    let searching = d.mode == PalMode::Search;
     let moving = d.mode == PalMode::MoveFolder;
-    let badge_lbl = match d.mode {
-        PalMode::MoveFolder => "move",
-        PalMode::Commands => "commands",
-        PalMode::Search => "search",
-        PalMode::Files => "notes",
-    };
     let input_lbl = match d.mode {
         PalMode::MoveFolder => "Move to folder",
-        PalMode::Commands => "Command palette",
-        PalMode::Search => "Search tags and text",
+        PalMode::All => "Command palette",
         PalMode::Files => "Quick switcher",
+        PalMode::Commands => "Commands",
+        PalMode::Headings => "Headings",
+        PalMode::Tasks => "Tasks",
+        PalMode::Tags => "Tags",
     };
     let input_ph = match d.mode {
         PalMode::MoveFolder => "Choose destination folder…",
-        PalMode::Commands => "Type a command…",
-        PalMode::Search => "Search tags and text…",
+        PalMode::All => "Search notes, commands, headings, tasks, #tags…",
         PalMode::Files => "Find a note by name…",
+        PalMode::Commands => "Type a command…",
+        PalMode::Headings => "Jump to a heading…",
+        PalMode::Tasks => "Find a task…",
+        PalMode::Tags => "Filter by #tag…",
     };
     let list_lbl = match d.mode {
         PalMode::MoveFolder => "Folders",
-        PalMode::Commands => "Commands",
-        PalMode::Search => "Search results",
+        PalMode::All => "Results",
         PalMode::Files => "Notes",
+        PalMode::Commands => "Commands",
+        PalMode::Headings => "Headings",
+        PalMode::Tasks => "Tasks",
+        PalMode::Tags => "Tags",
     };
 
-    let badge_el = if moving {
-        tag_badge(p, badge_lbl)
-    } else {
-        let mut badge = super::components::TagBadge::new(p, badge_lbl)
-            .key("pal-mode-badge")
-            .dropdown(pal.mode_picker_open)
-            .aria_label(format!("Mode: {badge_lbl}"));
-        if !pal.mode_picker_open {
-            badge = badge.help("Switch palette mode");
-        }
-        badge.on_press("button", |s: &mut App, tx| {
-            let source = motion::InputSource::from_tx(tx);
-            if let Some(pal) = s.pal_mut() {
-                pal.mode_picker_open = !pal.mode_picker_open;
-                pal.mode_picker_source = source;
-            }
-            tx.focus("pal-input", false);
-        })
-    };
-
-    let head = super::components::SearchField::header(p, "pal-head")
+    let mut head_builder = super::components::SearchField::header(p, "pal-head")
         .min_h(HEAD_H)
-        .leading(badge_el)
         .clearable(!q.text.is_empty(), "pal-clear", "Clear palette query", |s: &mut App, tx| {
             if let Some(pal) = s.pal_mut() {
                 pal.q = rune::TextEdit::new("");
                 pal.idx = 0;
             }
             tx.focus("pal-input", false);
-        })
-        .build(
-            text_input(q, nav(styles::scale::CONTROL, false))
-                .key("pal-input")
-                .single_line()
-                .px(2.0)
-                .py(1.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .color(p.ink)
-                .label(input_lbl)
-                .placeholder(input_ph, super::styles::placeholder_ink(p))
-                .caret(p.ink, p.sel)
-                .on_edit(pal_field)
-                .on_input_change(|s: &mut App, _| {
-                    if let Some(p) = s.pal_mut() {
-                        p.idx = 0;
-                        p.mode_picker_open = false;
+        });
+    if moving {
+        head_builder = head_builder.leading(tag_badge(p, "move"));
+    }
+    let head_input = head_builder.build(
+        text_input(q, styles::palette_input())
+            .key("pal-input")
+            .single_line()
+            .px(2.0)
+            .py(1.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .color(p.ink)
+            .label(input_lbl)
+            .placeholder(input_ph, super::styles::placeholder_ink(p))
+            .caret(p.ink, p.sel)
+            .on_edit(pal_field)
+            .on_input_change(|s: &mut App, _| {
+                if let Some(p) = s.pal_mut() {
+                    p.idx = 0;
+                }
+            })
+            .on_input_key(on_pal_key),
+    );
+
+    let scope_strip = (!moving).then(|| {
+        let mut strip = row()
+            .key("pal-scopes")
+            .w_full()
+            .h(SCOPE_BAR_H)
+            .px(space::PX_16)
+            .gap(space::PX_6)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
+            .border_layout()
+            .role("tablist")
+            .label("Palette scope");
+        for scope in PalMode::SCOPES {
+            let on = d.mode == scope;
+            let mut pill = TagBadge::new(p, scope.label())
+                .key(scope.pill_key())
+                .tone(if on { TagTone::Accent } else { TagTone::Neutral })
+                .aria_label(format!("{} scope", scope.label()))
+                .on_press("tab", move |s: &mut App, tx| {
+                    let source = motion::InputSource::from_tx(tx);
+                    if let Some(pal) = s.pal_mut()
+                        && pal.mode != scope
+                    {
+                        let old_i = pal.mode.cycle_index().unwrap_or(0);
+                        let new_i = scope.cycle_index().unwrap_or(0);
+                        pal.slide_dir = if new_i >= old_i { 1 } else { -1 };
+                        pal.slide_source = source;
+                        pal.mode = scope;
+                        pal.mode_gen = pal.mode_gen.wrapping_add(1);
+                        pal.idx = 0;
                     }
+                    tx.focus("pal-input", false);
                 })
-                .on_input_key(on_pal_key),
-        );
+                .h(PILL_H)
+                .px(space::PX_8)
+                .radius(radius::CONTROL)
+                .checked(on);
+            if !on {
+                pill = pill.fill(Color::TRANSPARENT);
+            }
+            strip = strip.child(pill);
+        }
+        strip
+    });
+
+    let header = col().w_full().child(head_input).children(scope_strip);
 
     let mut list = col()
         .key("pal-items")
@@ -177,10 +232,20 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         .role("listbox")
         .label(list_lbl);
     let roles = Roles::new(p);
+    let panel_roles = Roles::panel(p);
     let lbl_style = nav(styles::scale::CONTROL, false);
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);
+    let show_sections = !moving;
+    let mut cur_sec: Option<PalSection> = None;
+
     for (i, it) in d.items.iter().enumerate() {
+        if show_sections && cur_sec != Some(it.section) {
+            let first = cur_sec.is_none();
+            let cnt = d.section_count(it.section);
+            list = list.child(section_hdr(p, it.section, cnt, first));
+            cur_sec = Some(it.section);
+        }
         let on = i == d.idx;
         let mut t = String::new();
         let mut spans = Vec::new();
@@ -192,9 +257,12 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             }
         }
         let action = it.action.clone();
-        let mut row_label = t.clone();
+        let mut row_label = if it.prefix.is_empty() { t.clone() } else { format!("{}{}", it.prefix, t) };
         if !it.sub.is_empty() {
             row_label.push_str(" — ");
+            if !it.sub_prefix.is_empty() {
+                row_label.push_str(&it.sub_prefix);
+            }
             row_label.push_str(&it.sub);
         }
         if it.locked {
@@ -205,8 +273,20 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         if it.conflict {
             row_label.push_str(" (sync conflict)");
         }
-        let text_ink = if it.destructive { err_ink } else { p.ink };
-        let ic_ink = if it.destructive { err_ink } else { icon_rest };
+        let text_ink = if it.destructive {
+            err_ink
+        } else if it.done {
+            p.mute
+        } else {
+            p.ink
+        };
+        let ic_ink = if it.destructive {
+            err_ink
+        } else if it.done {
+            p.mute
+        } else {
+            icon_rest
+        };
         let lead_icon = icon(cmd_icon(it.icon), MENU_ICON).color(ic_ink);
         let lock_badge = (it.locked || it.unlocked).then(|| {
             let (col, tip) = if it.locked { (p.mute, "Locked note") } else { (p.acc, "Unlocked in this session") };
@@ -215,21 +295,87 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         let conflict_badge = it.conflict.then(|| {
             icon(&WARNING, 12.0).color(roles.readable_err()).label("Sync conflict copy").help("Sync conflict copy")
         });
-        list = list.child(
-            super::components::Highlight::controlled(p, on).apply(
+
+        let title_el = if it.prefix.is_empty() {
+            rich(t.clone(), spans).font(lbl_style).color(text_ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t)
+        } else {
+            let full_tip = format!("{}{}", it.prefix, t);
+            row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .child(
+                    text(it.prefix.clone())
+                        .font(lbl_style)
+                        .color(p.mute)
+                        .truncate_head()
+                        .shrink()
+                        .min_w(0.0)
+                        .max_w(PREFIX_MAX_W),
+                )
+                .child(rich(t.clone(), spans).font(lbl_style).color(text_ink).truncate().grow(1.0).shrink().min_w(0.0))
+                .help_when_truncated(full_tip)
+        };
+
+        let trailing = (!it.sub.is_empty()).then(|| {
+            if it.section == PalSection::Commands {
+                kbd(p, it.sub.clone()).key("kbd")
+            } else if it.section == PalSection::Tags {
+                text(it.sub.clone()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(p.mute)
+            } else if !it.sub_prefix.is_empty() {
+                let full_loc = format!("{}{}", it.sub_prefix, it.sub);
                 row()
-                    .key(format!("pal-{i}"))
-                    .h(ROW_H)
-                    .w_full()
-                    .gap(space::GAP_CONTROL)
-                    .px(space::PX_8)
+                    .shrink()
+                    .min_w(0.0)
+                    .max_w(SUB_W)
                     .center_y()
-                    .radius(radius::CONTROL)
-                    .role("option")
-                    .checked(on)
-                    .label(row_label),
-            )
-            .on_hover(move |s: &mut App| {
+                    .child(
+                        text(it.sub_prefix.clone())
+                            .font(styles::literal(styles::scale::SMALL))
+                            .color(p.mute)
+                            .truncate_head()
+                            .shrink()
+                            .min_w(0.0),
+                    )
+                    .child(
+                        text(it.sub.clone())
+                            .font(styles::literal(styles::scale::SMALL))
+                            .color(panel_roles.dim)
+                            .truncate()
+                            .shrink()
+                            .min_w(0.0),
+                    )
+                    .help_when_truncated(full_loc)
+            } else {
+                let sub_ink = if matches!(it.section, PalSection::Headings | PalSection::Tasks) { panel_roles.dim } else { p.mute };
+                text(it.sub.clone())
+                    .font(styles::literal(styles::scale::SMALL))
+                    .color(sub_ink)
+                    .truncate_head()
+                    .shrink()
+                    .min_w(0.0)
+                    .max_w(SUB_W)
+                    .help_when_truncated(it.sub.clone())
+            }
+        });
+
+        list = list.child(
+            super::components::Highlight::controlled(p, on)
+                .apply(
+                    row()
+                        .key(format!("pal-{i}"))
+                        .h(ROW_H)
+                        .w_full()
+                        .gap(space::GAP_CONTROL)
+                        .px(space::PX_8)
+                        .center_y()
+                        .radius(radius::CONTROL)
+                        .role("option")
+                        .checked(on)
+                        .label(row_label),
+                )
+                .on_hover(move |s: &mut App| {
                     if let Some(p) = s.pal_mut()
                         && p.idx != i
                     {
@@ -238,41 +384,65 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                 })
                 .on_press_tx(move |s: &mut App, tx| commands::run(s, action.clone(), tx))
                 .child(lead_icon)
-                .child(rich(t.clone(), spans).font(lbl_style).color(text_ink).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(t))
+                .child(title_el)
                 .children(lock_badge)
                 .children(conflict_badge)
-                // The note's folder, or the command's key cap (`components::kbd`, `SCROLLFADE`).
-                .children((!it.sub.is_empty()).then(|| {
-                    if cmds {
-                        kbd(p, it.sub.clone()).key("kbd")
-                    } else {
-                        text(it.sub.clone()).font(styles::literal(styles::scale::SMALL)).color(p.mute).truncate_head().shrink().min_w(0.0).max_w(SUB_W).help_when_truncated(it.sub.clone())
-                    }
-                })),
+                .children(trailing),
         );
     }
     if d.items.is_empty() {
-        let empty_msg = if searching && q.text.trim().is_empty() {
-            "Type to search notes and #tags."
-        } else {
-            "Nothing matches."
+        let empty_msg = match d.mode {
+            PalMode::Headings => "No matching headings.",
+            PalMode::Tasks => "No matching tasks.",
+            PalMode::Tags => "No matching tags.",
+            _ => "Nothing matches.",
         };
         list = list.child(label(empty_msg, lbl_style, p.mute).py(12.0).px(space::PX_8));
     }
-    // The list is at most 392 tall, and less in a short window, snapped to whole rows so no
-    // command row is sliced in half across the bottom scrollport edge on open.
+
+    // Snap the scrollport height to whole rows (accounting for section captions and scope bar)
+    // so no row is sliced in half across the bottom edge on open (`PALFOLD`).
     let top = (v.vh * super::components::PICKER_TOP_FRAC).round();
-    let avail = (v.vh - top - LAYER_BOTTOM - HEAD_H - super::components::PICKER_FOOTER_H).clamp(0.0, 392.0);
-    let stride = ROW_H + ROW_GAP;
-    let visible_rows = ((avail - LIST_PAD + ROW_GAP) / stride).floor().max(0.0);
-    let rows_h = if visible_rows > 0.0 { visible_rows * ROW_H + (visible_rows - 1.0) * ROW_GAP } else { 0.0 };
+    let head_h = if moving { HEAD_H } else { HEAD_H + SCOPE_BAR_H };
+    let avail = (v.vh - top - LAYER_BOTTOM - head_h - super::components::PICKER_FOOTER_H).clamp(0.0, 392.0);
+    let mut y = LIST_PAD;
+    let mut snap_h = 0.0f32;
+    let mut first_child = true;
+    let mut snap_sec: Option<PalSection> = None;
+    let mut all_fit = true;
+    for it in &d.items {
+        if show_sections && snap_sec != Some(it.section) {
+            if !first_child {
+                y += ROW_GAP;
+            }
+            let sh = if snap_sec.is_some() { SEC_HDR_H + SEC_TOP_GAP } else { SEC_HDR_H };
+            y += sh;
+            first_child = false;
+            snap_sec = Some(it.section);
+        }
+        if !first_child {
+            y += ROW_GAP;
+        }
+        let row_end = y + ROW_H;
+        first_child = false;
+        if row_end <= avail {
+            snap_h = row_end;
+            y = row_end;
+        } else {
+            all_fit = false;
+            break;
+        }
+    }
     let scroll_max_h = if d.items.is_empty() {
         avail
-    } else if d.items.len() as f32 > visible_rows {
-        (LIST_PAD + rows_h).min(avail)
+    } else if all_fit {
+        (snap_h + LIST_PAD).min(avail)
+    } else if snap_h > 0.0 {
+        snap_h
     } else {
-        (2.0 * LIST_PAD + rows_h).min(avail)
+        avail
     };
+
     let (enter_t, exit_t) = super::tab_transition_for(pal.slide_dir, pal.slide_source);
     let body = el()
         .key("pal-pane-clip")
@@ -281,7 +451,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         .child_exit(exit_t)
         .child(el().key(format!("pal-pane-{}", pal.mode_gen)).w_full().transition(enter_t).child(list));
 
-    // A key cap in the shared `<kbd>` style, then what it does (C14, SCROLLFADE).
+    // Footer hints: `↑↓ Navigate`, `⏎ Open`, `⌃⏎ New tab`, `⇥ Scope`, plus right-aligned tabular match count.
     let hint = |k: String, what: &str| key_hint(p, k, what, p.mute);
     let km = &v.s.keymap;
     let prev_k = km.label("palette.previous");
@@ -297,74 +467,34 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let close_k = km.label("palette.close");
     let mut foot_hints = Vec::new();
     if !nav_k.is_empty() {
-        foot_hints.push(hint(nav_k, "select"));
-    }
-    if !moving {
-        foot_hints.push(hint("\u{2190} \u{2192}".into(), "mode"));
+        foot_hints.push(hint(nav_k, "Navigate"));
     }
     if !run_k.is_empty() {
-        foot_hints.push(hint(run_k, if moving { "move" } else if cmds { "run" } else { "open" }));
+        foot_hints.push(hint(run_k, if moving { "Move" } else { "Open" }));
     }
-    if !close_k.is_empty() {
-        foot_hints.push(hint(close_k, "close"));
+    if !moving {
+        foot_hints.push(hint(crate::keymap::label_of("Ctrl+Enter"), "New tab"));
+        foot_hints.push(hint("Tab".into(), "Scope"));
+    } else if !close_k.is_empty() {
+        foot_hints.push(hint(close_k, "Close"));
     }
-    let foot_right = if moving {
-        None
-    } else if !cmds && !searching && d.total > 50 {
-        Some(label(format!("Showing 50 of {}", d.total), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute))
-    } else if searching && d.total > 0 {
-        Some(label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute))
-    } else {
-        None
-    };
-
-    let mode_picker = (!moving && pal.mode_picker_open).then(|| {
-        let modes: [(PalMode, &'static str, &'static str, &'static rune::Icon); 3] = [
-            (PalMode::Commands, "pal-mode-commands", "Commands", &KEY_CMD),
-            (PalMode::Search, "pal-mode-search", "Search", &SEARCH),
-            (PalMode::Files, "pal-mode-notes", "Notes", &FILE_TEXT),
-        ];
-        let entries: Vec<super::components::MenuEntry> = modes
-            .into_iter()
-            .map(|(m, key, title, ic)| {
-                let mut it = super::components::menu_item(
-                    ic,
-                    title,
-                    Box::new(move |s: &mut App, tx| {
-                        let source = motion::InputSource::from_tx(tx);
-                        if let Some(pal) = s.pal_mut() {
-                            if pal.mode != m {
-                                let old_i = pal.mode.cycle_index().unwrap_or(0);
-                                let new_i = m.cycle_index().unwrap_or(0);
-                                pal.slide_dir = if new_i >= old_i { 1 } else { -1 };
-                                pal.slide_source = source;
-                                pal.mode = m;
-                                pal.mode_gen = pal.mode_gen.wrapping_add(1);
-                                pal.idx = 0;
-                            }
-                            pal.mode_picker_open = false;
-                            pal.mode_picker_source = source;
-                        }
-                        tx.focus("pal-input", false);
-                    }),
-                );
-                it.key = Some(key);
-                it.check = Some(super::components::MenuCheck::Radio(d.mode == m));
-                it.direct = true;
-                super::components::menu_row(it)
-            })
-            .collect();
-        super::components::menu_list(v, "pal-mode-picker", None, 180.0, None, 0.0, entries)
-            .transition(motion::modal_fade(pal.mode_picker_source))
-            .pin(Some(18.0), Some(HEAD_H - 4.0), None, None)
-            .paint_order(30)
+    let foot_right = (!moving && d.total > 0).then(|| {
+        label(
+            format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }),
+            styles::small().features(styles::INTER_FEATURES_TNUM),
+            p.mute,
+        )
+        .key("pal-count")
     });
 
     let dialog_lbl = match d.mode {
         PalMode::MoveFolder => "Move to folder",
+        PalMode::All => "Command palette",
         PalMode::Commands => "Commands",
-        PalMode::Search => "Search",
         PalMode::Files => "Quick switcher",
+        PalMode::Headings => "Headings",
+        PalMode::Tasks => "Tasks",
+        PalMode::Tags => "Tags",
     };
     let mut modal = super::components::PickerModal::new(
         p,
@@ -373,19 +503,13 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         "pal-scroll",
         "pal-foot",
         dialog_lbl,
-        head,
+        header,
         body,
     )
     .max_list_h(scroll_max_h)
     .footer_hints(foot_hints);
     if let Some(r) = foot_right {
         modal = modal.footer_right(r);
-    }
-    if let Some(ov) = mode_picker {
-        modal = modal.overlay(ov);
-    }
-    if pal.mode_picker_source.is_keyboard() {
-        modal = modal.overlay_exit(motion::modal_fade(motion::InputSource::Keyboard));
     }
     modal.build(v.vh)
 }
@@ -404,16 +528,22 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let dark = s.is_dark(dark);
     let Some(d) = pal_data(s, dark) else { return false };
     let n = d.items.len().max(1);
-    if matches!(ev.key, Key::Left | Key::Right) && ev.mods == rune::Mods::default() && d.mode != PalMode::MoveFolder {
+    // `Tab` / `Shift+Tab` cycles inline scope pills cleanly while keeping focus on the input.
+    if ev.key == Key::Tab && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.logo && d.mode != PalMode::MoveFolder {
         if let Some(p) = s.pal_mut() {
-            let dir = if ev.key == Key::Right { 1 } else { -1 };
+            let dir = if ev.mods.shift { -1 } else { 1 };
             p.mode = p.mode.cycle(dir);
             p.slide_dir = dir;
             p.slide_source = motion::InputSource::Keyboard;
             p.mode_gen = p.mode_gen.wrapping_add(1);
             p.idx = 0;
-            p.mode_picker_open = false;
-            p.mode_picker_source = motion::InputSource::Keyboard;
+        }
+        return true;
+    }
+    // `Ctrl+Enter` opens the selected result in a new tab (or opens tag search in the sidebar).
+    if ev.key == Key::Enter && ev.mods.cmd && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo {
+        if let Some(it) = d.items.into_iter().nth(d.idx) {
+            commands::run_new_tab(s, it.action, tx);
         }
         return true;
     }
@@ -440,13 +570,6 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             "palette.close" => {
-                if let Some(p) = s.pal_mut()
-                    && p.mode_picker_open
-                {
-                    p.mode_picker_open = false;
-                    p.mode_picker_source = motion::InputSource::Keyboard;
-                    return true;
-                }
                 // IX-03: Esc clears a non-empty filter first; the next Esc closes the palette.
                 if let Some(p) = s.pal_mut()
                     && !p.q.text.is_empty()
@@ -463,13 +586,6 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // Esc with Shift/Ctrl/Alt still dismisses when palette.close is bound to Esc (MODESC2).
     if matches!(ev.key, Key::Escape) && !ev.mods.logo && s.keymap.chords("palette.close").contains(&"Esc") {
-        if let Some(p) = s.pal_mut()
-            && p.mode_picker_open
-        {
-            p.mode_picker_open = false;
-            p.mode_picker_source = motion::InputSource::Keyboard;
-            return true;
-        }
         if let Some(p) = s.pal_mut()
             && !p.q.text.is_empty()
         {
@@ -535,11 +651,15 @@ mod tests {
     }
 
     #[test]
-    fn palette_has_no_footer_mode_shortcuts_or_legacy_mode_bindings() {
+    fn palette_scope_pills_cycle_with_tab_and_preserve_query() {
         let dir = std::env::temp_dir().join(format!("quire-pal-modes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Alpha.md"), "# Alpha\n").unwrap();
+        std::fs::create_dir_all(dir.join("docs/behavior")).unwrap();
+        std::fs::write(
+            dir.join("docs/behavior/board.md"),
+            "# Release Board\n\n## Sprint Goals\n\n- [ ] Ship inline scope pills #ui #p0\n- [x] Verify keyboard motion\n",
+        )
+        .unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -547,7 +667,7 @@ mod tests {
         let d = dir.clone();
         rt.update(move |s, tx| {
             s.open_vault(d, tx);
-            s.open_palette(PalMode::Commands, tx);
+            s.open_palette(PalMode::All, tx);
         });
         rt.frame(1.0 / 60.0);
 
@@ -560,18 +680,41 @@ mod tests {
                 .join(" ")
         };
 
-        // Commands mode footer has no "for notes" shortcut hint.
-        let cmd_foot = foot_text(&rt);
-        assert!(!cmd_foot.contains("for notes"), "commands footer must not advertise quick-switcher: {cmd_foot:?}");
+        let all_foot = foot_text(&rt);
+        assert!(all_foot.contains("Navigate"), "footer includes Navigate hint: {all_foot:?}");
+        assert!(all_foot.contains("Open"), "footer includes Open hint: {all_foot:?}");
+        assert!(all_foot.contains("New tab"), "footer includes New tab hint: {all_foot:?}");
+        assert!(all_foot.contains("Scope"), "footer includes Scope hint: {all_foot:?}");
+        assert!(!all_foot.contains("for notes"), "footer must not advertise legacy quick-switcher: {all_foot:?}");
 
-        // Backspace on an empty Commands query must not switch to Notes.
+        // Scope strip renders all 6 inline pills at 22 pt height, with no legacy mode picker dropdown.
+        for scope in PalMode::SCOPES {
+            let pill = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(scope.pill_key()) && !e.exiting)
+                .unwrap_or_else(|| panic!("missing scope pill {}", scope.pill_key()));
+            assert_eq!(pill.rect[3], PILL_H, "{} pill height must be 22 pt", scope.pill_key());
+        }
+        assert!(rt.elements().into_iter().all(|e| e.key.as_deref() != Some("pal-mode-badge")));
+
+        // Tab cycles All -> Notes -> Commands -> Headings -> Tasks -> Tags -> All, Shift+Tab reverses.
+        let tab = KeyEvent { key: Key::Tab, mods: rune::Mods::default() };
+        let shift_tab = KeyEvent { key: Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } };
+        for want in [PalMode::Files, PalMode::Commands, PalMode::Headings, PalMode::Tasks, PalMode::Tags, PalMode::All] {
+            rt.update(|s, tx| assert!(on_pal_key(s, &tab, tx)));
+            assert_eq!(rt.state.pal().unwrap().mode, want);
+        }
+        rt.update(|s, tx| assert!(on_pal_key(s, &shift_tab, tx)));
+        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Tags);
+
+        // Backspace on an empty query and Ctrl+Shift+O inside palette do not switch mode.
         let bs = KeyEvent { key: Key::Backspace, mods: rune::Mods::default() };
         rt.update(|s, tx| {
             let _ = on_pal_key(s, &bs, tx);
         });
-        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Commands, "Backspace must not switch palette mode");
+        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Tags);
 
-        // Ctrl+Shift+O inside the palette must not switch to Notes.
         let ctrl_shift_o = KeyEvent {
             key: Key::Command('o'),
             mods: rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), shift: true, ..rune::Mods::default() },
@@ -579,16 +722,40 @@ mod tests {
         rt.update(|s, tx| {
             let _ = crate::keys::on_key(s, &ctrl_shift_o, tx);
         });
-        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Commands, "Ctrl+Shift+O inside palette must not switch mode");
+        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Tags);
 
-        // Switch to Notes via Left arrow; footer has no "for commands" hint and typing '>' stays in Notes.
-        let left = KeyEvent { key: Key::Left, mods: rune::Mods::default() };
-        rt.update(|s, tx| assert!(on_pal_key(s, &left, tx)));
-        assert_eq!(rt.state.pal().unwrap().mode, PalMode::Files);
-        rt.frame(1.0 / 60.0);
-        let notes_foot = foot_text(&rt);
-        assert!(!notes_foot.contains("for commands"), "notes footer must not advertise '>' for commands: {notes_foot:?}");
+        // Headings, Tasks, and Tags providers return results and jump/filter cleanly.
+        rt.update(|s, _| {
+            let p = s.pal_mut().unwrap();
+            p.mode = PalMode::Headings;
+            p.q = rune::TextEdit::new("Sprint");
+        });
+        let h_data = pal_data(&rt.state, false).expect("headings data");
+        assert_eq!(h_data.items.len(), 1);
+        assert_eq!(h_data.items[0].sub_prefix, "docs/behavior/");
+        assert_eq!(h_data.items[0].sub, "board");
+        assert!(matches!(&h_data.items[0].action, commands::Action::OpenAt { path, line } if path == "docs/behavior/board.md" && *line == 2));
 
+        rt.update(|s, _| {
+            let p = s.pal_mut().unwrap();
+            p.mode = PalMode::Tasks;
+            p.q = rune::TextEdit::new("inline scope");
+        });
+        let t_data = pal_data(&rt.state, false).expect("tasks data");
+        assert_eq!(t_data.items.len(), 1);
+        assert!(!t_data.items[0].done);
+        assert!(matches!(&t_data.items[0].action, commands::Action::OpenAt { path, line } if path == "docs/behavior/board.md" && *line == 4));
+
+        // Note row carries dimmed folder prefix `docs/behavior/`.
+        rt.update(|s, _| {
+            let p = s.pal_mut().unwrap();
+            p.mode = PalMode::Files;
+            p.q = rune::TextEdit::new("board");
+        });
+        let n_data = pal_data(&rt.state, false).expect("notes data");
+        assert_eq!(n_data.items[0].prefix, "docs/behavior/");
+
+        // Typing '>' in Notes mode stays in Notes mode.
         rt.update(|s, _| {
             if let Some(p) = s.pal_mut() {
                 p.q = rune::TextEdit::new(">new");
@@ -630,6 +797,91 @@ mod tests {
             .iter()
             .any(|e| !e.exiting && e.role == "icon" && e.path.contains("/pal-0/") && (e.rect[2] - 14.0).abs() < 0.5);
         assert!(has_icon, "palette command row renders a 14 pt leading menu icon");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn palette_executes_heading_task_tag_and_ctrl_enter_new_tab() {
+        let dir = std::env::temp_dir().join(format!("quire-pal-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs/behavior")).unwrap();
+        std::fs::write(dir.join("Home.md"), "# Home\n\nWelcome.\n").unwrap();
+        std::fs::write(
+            dir.join("docs/behavior/board.md"),
+            "# Board\n\n## Deep Target\n\nBody\n\n- [ ] Finish palette task #ui\n",
+        )
+        .unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Home.md", None, tx);
+            s.mode = crate::app::Mode::Source;
+        });
+
+        // 1. Selecting a Heading opens the target note and jumps the caret to that heading line.
+        rt.update(|s, tx| {
+            s.open_palette(PalMode::Headings, tx);
+            s.pal_mut().unwrap().q = rune::TextEdit::new("Deep Target");
+        });
+        let enter = KeyEvent { key: Key::Enter, mods: rune::Mods::default() };
+        rt.update(|s, tx| assert!(on_pal_key(s, &enter, tx)));
+        assert!(rt.state.pal().is_none(), "selecting a heading closes the palette");
+        assert_eq!(rt.state.active.as_deref(), Some("docs/behavior/board.md"));
+        let edit = rt.state.edits.get("docs/behavior/board.md").expect("board edit");
+        let line_of_caret = edit.text[..edit.focus.min(edit.text.len())].bytes().filter(|&b| b == b'\n').count();
+        assert_eq!(line_of_caret, 2, "caret landed on heading line 2");
+
+        // 2. Selecting a Task opens the target note and jumps the caret to the task line.
+        rt.update(|s, tx| {
+            s.open_file("Home.md", None, tx);
+            s.open_palette(PalMode::Tasks, tx);
+            s.pal_mut().unwrap().q = rune::TextEdit::new("Finish palette");
+        });
+        rt.update(|s, tx| assert!(on_pal_key(s, &enter, tx)));
+        assert!(rt.state.pal().is_none());
+        assert_eq!(rt.state.active.as_deref(), Some("docs/behavior/board.md"));
+        let edit = rt.state.edits.get("docs/behavior/board.md").expect("board edit");
+        let task_line = edit.text[..edit.focus.min(edit.text.len())].bytes().filter(|&b| b == b'\n').count();
+        assert_eq!(task_line, 6, "caret landed on task line 6");
+
+        // 3. Selecting a Tag drills into #ui inside Tags scope, listing tagged notes; Ctrl+Enter opens sidebar search.
+        rt.update(|s, tx| {
+            s.open_palette(PalMode::Tags, tx);
+            s.pal_mut().unwrap().q = rune::TextEdit::new("ui");
+        });
+        rt.update(|s, tx| assert!(on_pal_key(s, &enter, tx)));
+        assert!(rt.state.pal().is_some(), "first Enter on a tag drills into #tag inside palette");
+        assert_eq!(rt.state.pal().unwrap().q.text, "#ui");
+        let drilled = pal_data(&rt.state, false).expect("drilled tag data");
+        assert!(drilled.items.iter().any(|it| matches!(&it.action, commands::Action::Open(p) if p == "docs/behavior/board.md")));
+
+        // Ctrl+Enter on a tag row opens sidebar search for #tag and closes palette.
+        rt.update(|s, tx| {
+            s.open_palette(PalMode::Tags, tx);
+            s.pal_mut().unwrap().q = rune::TextEdit::new("ui");
+        });
+        let ctrl_enter = KeyEvent {
+            key: Key::Enter,
+            mods: rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..rune::Mods::default() },
+        };
+        rt.update(|s, tx| assert!(on_pal_key(s, &ctrl_enter, tx)));
+        assert!(rt.state.pal().is_none(), "Ctrl+Enter closes palette");
+        assert_eq!(rt.state.query.text, "#ui", "Ctrl+Enter on tag opens sidebar #ui search");
+
+        // 4. Ctrl+Enter on a Note opens it in a tab while keeping Home.md open in tabs.
+        rt.update(|s, tx| {
+            s.close_tab("docs/behavior/board.md");
+            s.open_file("Home.md", None, tx);
+            s.open_palette(PalMode::Files, tx);
+            s.pal_mut().unwrap().q = rune::TextEdit::new("board");
+        });
+        rt.update(|s, tx| assert!(on_pal_key(s, &ctrl_enter, tx)));
+        assert_eq!(rt.state.active.as_deref(), Some("docs/behavior/board.md"));
+        assert!(rt.state.tabs.contains(&"Home.md".to_string()), "Home.md stays open in tabs");
+        assert!(rt.state.tabs.contains(&"docs/behavior/board.md".to_string()), "board.md opened as tab");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

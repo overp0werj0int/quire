@@ -358,10 +358,11 @@ fn long_names_stay_in_their_room() {
     rt.set_viewport((1280.0, 800.0), 1.0);
     rt.update(|s, tx| s.open_palette(crate::app::PalMode::Files, tx));
     settle(&mut rt);
-    let row = (0..4).map(|i| format!("pal-{i}")).find(|k| texts(&rt, k).iter().any(|(t, _)| t == folder)).expect("the switcher lists the note in the folder");
+    let folder_prefix = format!("{folder}/");
+    let row = (0..4).map(|i| format!("pal-{i}")).find(|k| texts(&rt, k).iter().any(|(t, _)| t == &folder_prefix)).expect("the switcher lists the note in the folder");
     let parts = texts(&rt, &row);
     let name = parts.iter().find(|(t, _)| t.starts_with(long)).unwrap().1;
-    let sub = parts.iter().find(|(t, _)| t == folder).unwrap().1;
+    let sub = parts.iter().find(|(t, _)| t == &folder_prefix).unwrap().1;
     assert!(name[2] >= 1.4 * sub[2], "the name keeps most of the row: {} wide, its folder {}", name[2], sub[2]);
     let _ = std::fs::remove_dir_all(&dir);
 }

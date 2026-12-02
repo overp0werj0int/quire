@@ -38,6 +38,7 @@ pub const MENU_SEP_H: f32 = space::PX_4 + space::PX_1 + space::PX_4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCheck {
     /// Exclusive radio option (`role="menuitemradio"`, trailing `CHECK` in fixed `16 pt` slot).
+    #[allow(dead_code)]
     Radio(bool),
     /// Toggleable checkbox option (`role="menuitemcheckbox"`, trailing `CHECK` in fixed `16 pt` slot).
     Checkbox(bool),
@@ -96,6 +97,7 @@ pub struct MenuItem {
     pub run: MenuAction,
 }
 
+#[allow(dead_code)]
 pub fn menu_item(
     icon: &'static Icon,
     label: impl Into<Cow<'static, str>>,
@@ -117,6 +119,7 @@ pub fn menu_item(
     }
 }
 
+#[allow(dead_code)]
 pub fn menu_row(it: MenuItem) -> MenuEntry {
     MenuEntry::Row(it)
 }

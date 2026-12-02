@@ -430,6 +430,57 @@ pub fn headings(text: &str) -> Vec<Heading> {
     out
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub text: String,
+    pub done: bool,
+    pub line: usize,
+}
+
+/// Every Markdown task item (`- [ ] ...`, `- [x] ...`) outside front matter and fenced code blocks.
+pub fn tasks(text: &str) -> Vec<Task> {
+    let mut out = Vec::new();
+    let mut fence = false;
+    let mut lines = text.split('\n').enumerate().peekable();
+    // Skip leading YAML front matter (`---` ... `---`).
+    if let Some((_, first)) = lines.peek()
+        && first.trim_end() == "---"
+    {
+        lines.next();
+        for (_, ln) in lines.by_ref() {
+            if matches!(ln.trim_end(), "---" | "...") {
+                break;
+            }
+        }
+    }
+    for (i, ln) in lines {
+        if ln.trim_start().starts_with("```") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        if let Some(l) = list_line(ln)
+            && let Some(task) = l.task
+        {
+            let mut t = ln[task.end..].to_string();
+            while let Some(a) = t.find("<!--")
+                && let Some(b) = t[a..].find("-->")
+            {
+                t.replace_range(a..a + b + 3, "");
+            }
+            let clean = t.trim().replace("**", "").replace("__", "").replace("[[", "").replace("]]", "");
+            let clean: String = clean.chars().filter(|c| !matches!(c, '*' | '_' | '`')).collect();
+            let clean = clean.trim().to_string();
+            if !clean.is_empty() {
+                out.push(Task { text: clean, done: l.done, line: i });
+            }
+        }
+    }
+    out
+}
+
 fn strip_code(t: &str) -> std::borrow::Cow<'_, str> {
     if !t.contains('`') {
         return std::borrow::Cow::Borrowed(t);
@@ -1116,6 +1167,19 @@ mod tests {
         assert_eq!(conflict_origin("Beta.md"), None);
         assert_eq!(conflict_origin(" (conflict Laptop).md"), None);
         assert_eq!(conflict_origin("Beta (conflict ).md"), None);
+    }
+
+    #[test]
+    fn tasks_extract_open_and_done_skipping_frontmatter_and_fences() {
+        let doc = "---\ntitle: Demo\n---\n\n# Plan\n\n- [ ] Ship **scope pills** #ui\n  - [x] Verify `tab` cycle <!-- note -->\n```\n- [ ] Not a real task\n```\n";
+        let got = tasks(doc);
+        assert_eq!(
+            got,
+            vec![
+                Task { text: "Ship scope pills #ui".into(), done: false, line: 6 },
+                Task { text: "Verify tab cycle".into(), done: true, line: 7 },
+            ]
+        );
     }
 }
 

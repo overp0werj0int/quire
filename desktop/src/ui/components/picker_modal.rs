@@ -80,7 +80,8 @@ impl<'a> PickerModal<'a> {
         self
     }
 
-    /// Optional child overlay anchored to the frame (such as Palette's mode dropdown).
+    /// Optional child overlay anchored to the frame.
+    #[allow(dead_code)]
     pub fn overlay(mut self, el: El) -> Self {
         self.overlay = Some(el);
         self
@@ -88,6 +89,7 @@ impl<'a> PickerModal<'a> {
 
     /// Optional child exit transition override for the frame's overlay (e.g. `Transition::none()`
     /// on keyboard `Esc` dismissal).
+    #[allow(dead_code)]
     pub fn overlay_exit(mut self, t: rune::Transition) -> Self {
         self.overlay_exit = Some(t);
         self

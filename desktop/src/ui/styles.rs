@@ -265,7 +265,6 @@ pub fn field() -> TextStyle {
 }
 
 /// Command palette search input (15 pt regular Inter Variable).
-#[allow(dead_code)]
 pub fn palette_input() -> TextStyle {
     sans(scale::PALETTE_INPUT, weight::REGULAR)
 }

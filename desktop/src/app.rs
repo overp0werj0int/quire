@@ -66,28 +66,60 @@ impl Mode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PalMode {
+    All,
     Files,
     Commands,
-    Search,
+    Headings,
+    Tasks,
+    Tags,
     MoveFolder,
 }
 
 impl PalMode {
-    /// Cycles through the three primary `Ctrl+K` modes (`Commands` ↔ `Search` ↔ `Files`).
+    /// The six inline scope pills in display order (`All | Notes | Commands | Headings | Tasks | Tags`).
+    pub const SCOPES: [PalMode; 6] = [
+        PalMode::All,
+        PalMode::Files,
+        PalMode::Commands,
+        PalMode::Headings,
+        PalMode::Tasks,
+        PalMode::Tags,
+    ];
+
+    /// Cycles through the six inline scope pills (`All` ↔ `Notes` ↔ `Commands` ↔ `Headings` ↔ `Tasks` ↔ `Tags`).
     pub fn cycle(self, dir: i8) -> Self {
-        const ORDER: [PalMode; 3] = [PalMode::Commands, PalMode::Search, PalMode::Files];
-        let Some(pos) = ORDER.iter().position(|&m| m == self) else { return self };
-        let next = if dir >= 0 { (pos + 1) % ORDER.len() } else { (pos + ORDER.len() - 1) % ORDER.len() };
-        ORDER[next]
+        let Some(pos) = Self::SCOPES.iter().position(|&m| m == self) else { return self };
+        let len = Self::SCOPES.len();
+        let next = if dir >= 0 { (pos + 1) % len } else { (pos + len - 1) % len };
+        Self::SCOPES[next]
     }
 
-    /// Position in the primary 3-mode cycle (`Commands` = 0, `Search` = 1, `Files` = 2).
+    /// Position in the 6-scope pill strip (`None` for `MoveFolder`).
     pub fn cycle_index(self) -> Option<usize> {
+        Self::SCOPES.iter().position(|&m| m == self)
+    }
+
+    pub const fn label(self) -> &'static str {
         match self {
-            PalMode::Commands => Some(0),
-            PalMode::Search => Some(1),
-            PalMode::Files => Some(2),
-            PalMode::MoveFolder => None,
+            PalMode::All => "All",
+            PalMode::Files => "Notes",
+            PalMode::Commands => "Commands",
+            PalMode::Headings => "Headings",
+            PalMode::Tasks => "Tasks",
+            PalMode::Tags => "Tags",
+            PalMode::MoveFolder => "Move",
+        }
+    }
+
+    pub const fn pill_key(self) -> &'static str {
+        match self {
+            PalMode::All => "pal-scope-all",
+            PalMode::Files => "pal-scope-notes",
+            PalMode::Commands => "pal-scope-commands",
+            PalMode::Headings => "pal-scope-headings",
+            PalMode::Tasks => "pal-scope-tasks",
+            PalMode::Tags => "pal-scope-tags",
+            PalMode::MoveFolder => "pal-scope-move",
         }
     }
 }
@@ -98,16 +130,12 @@ pub struct Palette {
     pub idx: usize,
     /// Target note path when `mode == PalMode::MoveFolder`.
     pub move_path: Option<String>,
-    /// Slide direction for mode switches (`-1` = left, `1` = right, `0` = initial open).
+    /// Slide direction for scope switches (`-1` = left, `1` = right, `0` = initial open).
     pub slide_dir: i8,
-    /// Input source of the most recent mode switch (keyboard switches instantly; pointer slides).
+    /// Input source of the most recent scope switch (keyboard switches instantly; pointer slides).
     pub slide_source: crate::motion::InputSource,
-    /// Monotonic counter incremented on each mode switch so the results pane slides cleanly.
+    /// Monotonic counter incremented on each scope switch so the results pane transitions cleanly.
     pub mode_gen: u64,
-    /// Whether the clickable mode badge dropdown selector is open.
-    pub mode_picker_open: bool,
-    /// Input source that opened or dismissed the mode badge dropdown selector.
-    pub mode_picker_source: crate::motion::InputSource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3230,8 +3258,6 @@ impl App {
                 slide_dir: 0,
                 slide_source: crate::motion::InputSource::Pointer,
                 mode_gen: 0,
-                mode_picker_open: false,
-                mode_picker_source: crate::motion::InputSource::Pointer,
             }),
             tx,
         );
@@ -3252,8 +3278,6 @@ impl App {
                 slide_dir: 0,
                 slide_source: crate::motion::InputSource::Pointer,
                 mode_gen: 0,
-                mode_picker_open: false,
-                mode_picker_source: crate::motion::InputSource::Pointer,
             }),
             tx,
         );

@@ -324,29 +324,61 @@ def fsm_settings_controls_and_sizes(tmp, fast, bin_path):
 
 
 def fsm_palette_menu_and_tag_badge(tmp, fast, bin_path):
-    """Verify PickerModal, TagBadge::dropdown, Menu (menuitemradio), and Tag Picker FSMs."""
+    """Verify PickerModal, inline TagBadge scope pills, Menu, and Tag Picker FSMs."""
     note = write_temp_note(tmp, "board.md", KANBAN_NOTE)
-    # 1. Command Palette PickerModal + TagBadge dropdown -> Menu radio -> switch mode -> Esc close
+    # 1. Command Palette PickerModal + inline 22 pt TagBadge scope pills -> Tab cycle -> click pill
     r1, _ = run_probe(
-        "key:k+cmd@0.2 tap:pal-mode-badge@0.6",
-        ["rect:palette", "rect:pal-mode-badge", "rect:pal-mode-picker", "role:pal-mode-commands"],
+        "key:k+cmd@0.2 key:Tab@0.5",
+        [
+            "rect:palette-frame",
+            "rect:pal-scopes",
+            "rect:pal-scope-all",
+            "rect:pal-scope-notes",
+            "rect:pal-scope-tags",
+            "text:pal-scopes",
+            "text:pal-sec-notes",
+        ],
+        ["--note", note, "--at", "0.9"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    frame = parse_rect(r1.get("rect:palette-frame"))
+    pill = parse_rect(r1.get("rect:pal-scope-notes"))
+    check(frame is not None and approx(frame[2], 600.0), f"PickerModal palette-frame expected 600 pt wide, got {frame}")
+    check(parse_rect(r1.get("rect:pal-scopes")) is not None, f"inline scope strip pal-scopes must render: {r1}")
+    check(pill is not None and approx(pill[3], 22.0), f"inline scope pill height expected 22 pt, got {pill}")
+    check(r1.get("text:pal-scopes", "").strip("'") == "All Notes Commands Headings Tasks Tags", f"unexpected scope pills: {r1}")
+    check(r1.get("text:pal-sec-notes", "").strip("'").startswith("NOTES · "), f"Tab should switch to Notes scope: {r1}")
+
+    r2, _ = run_probe(
+        "key:k+cmd@0.2 tap:pal-scope-commands@0.6",
+        ["text:pal-sec-commands", "focus"],
         ["--note", note, "--at", "1.0"],
         fast=fast,
         bin_path=bin_path,
     )
-    check(parse_rect(r1.get("rect:palette")) is not None, f"PickerModal palette must open: {r1}")
-    check(parse_rect(r1.get("rect:pal-mode-picker")) is not None, f"Menu pal-mode-picker must open: {r1}")
-    check(r1.get("role:pal-mode-commands") == "menuitemradio", f"mode option role expected menuitemradio, got {r1.get('role:pal-mode-commands')}")
+    check(r2.get("text:pal-sec-commands", "").strip("'").startswith("COMMANDS · "), f"clicking Commands pill should activate Commands scope: {r2}")
+    check("pal-input" in r2.get("focus", ""), f"clicking scope pill should keep focus on pal-input: {r2}")
 
-    r2, _ = run_probe(
-        "key:k+cmd@0.2 tap:pal-mode-badge@0.6 tap:pal-mode-commands@1.0",
-        ["text:pal-mode-badge", "rect:pal-mode-picker"],
+    # 1b. Menu FSM: Shift+F10 on a Kanban card opens Menu (board-card-menu) with menuitem rows and closes on Esc
+    r_menu, _ = run_probe(
+        "tap:mode-board@0.2 key:F10+shift@0.6",
+        ["rect:board-card-menu", "role:menu-board-edit"],
+        ["--note", note, "--at", "1.0"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r_menu.get("rect:board-card-menu")) is not None, f"Menu board-card-menu must open on Shift+F10: {r_menu}")
+    check(r_menu.get("role:menu-board-edit") == "menuitem", f"Menu item role expected menuitem, got {r_menu.get('role:menu-board-edit')}")
+
+    r_menu_close, _ = run_probe(
+        "tap:mode-board@0.2 key:F10+shift@0.6 key:Escape@1.0",
+        ["rect:board-card-menu"],
         ["--note", note, "--at", "1.4"],
         fast=fast,
         bin_path=bin_path,
     )
-    check("commands" in r2.get("text:pal-mode-badge", "").lower(), f"pal-mode-badge expected commands, got {r2}")
-    check(parse_rect(r2.get("rect:pal-mode-picker")) is None, f"pal-mode-picker should close after pick: {r2}")
+    check(parse_rect(r_menu_close.get("rect:board-card-menu")) is None, f"Menu board-card-menu should close on Esc: {r_menu_close}")
 
     # 2. Board Tag Picker PickerModal + removable TagBadge pill + canonical golden-standard Keycaps
     r3, _ = run_probe(

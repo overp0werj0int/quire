@@ -116,7 +116,8 @@ impl<'a> TagBadge<'a> {
         self
     }
 
-    /// Renders a rotating disclosure chevron for dropdown trigger chips (such as Palette mode).
+    /// Renders a rotating disclosure chevron for dropdown trigger chips.
+    #[allow(dead_code)]
     pub fn dropdown(mut self, open: bool) -> Self {
         self.dropdown_open = Some(open);
         self

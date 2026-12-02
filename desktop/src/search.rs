@@ -34,6 +34,8 @@ struct Entry {
     name: String,
     text: Lowered,
     tags: Vec<String>,
+    headings: Vec<md::Heading>,
+    tasks: Vec<md::Task>,
 }
 
 impl Entry {
@@ -44,6 +46,8 @@ impl Entry {
             name: md::base(path).to_lowercase(),
             text: if sealed { Lowered::Sealed } else { lower(text) },
             tags: if sealed { Vec::new() } else { md::all_tags(text) },
+            headings: if sealed { Vec::new() } else { md::headings(text) },
+            tasks: if sealed { Vec::new() } else { md::tasks(text) },
         }
     }
 
@@ -395,21 +399,151 @@ pub struct Cache {
     last: Option<((u64, u64), Rc<Results>)>,
 }
 
-/// Indexed results for `PalMode::Search` (reuses `Index` so typing or stepping in the palette
-/// never re-scans or re-lowercases the vault on every frame).
+/// Indexed results for palette Tag / search scopes (reuses `Index` so typing or stepping in the
+/// palette never re-scans or re-lowercases the vault on every frame).
 pub struct PaletteSearch {
     pub tags: Vec<(String, usize)>,
     pub tagged_notes: Vec<(String, String)>,
-    pub text_hits: Vec<(usize, String, usize, String)>,
+}
+
+/// One matched heading across the vault for the palette `Headings` / `All` scopes.
+pub struct HeadingHit {
+    pub score: f32,
+    pub path: String,
+    pub text: String,
+    pub line: usize,
+    pub segs: Vec<usize>,
+}
+
+/// One matched task across the vault for the palette `Tasks` / `All` scopes.
+pub struct TaskHit {
+    pub score: f32,
+    pub path: String,
+    pub text: String,
+    pub done: bool,
+    pub line: usize,
+    pub segs: Vec<usize>,
 }
 
 impl Cache {
-    /// Palette Search query over the incremental vault index.
+    /// Palette Headings query over the incremental vault index (including in-memory unlocked notes).
+    pub fn palette_headings(
+        &mut self,
+        vault: &Vault,
+        unlocked: &std::collections::HashMap<String, crate::app::Unlocked>,
+        q: &str,
+        active: Option<&str>,
+        limit: usize,
+    ) -> (Vec<HeadingHit>, usize) {
+        self.index.sync(vault);
+        let mut hits: Vec<(f32, bool, String, usize, String, Vec<usize>)> = Vec::new();
+        let mut visit = |path: &str, headings: &[md::Heading]| {
+            let is_active = active == Some(path);
+            let base = md::base(path);
+            for h in headings {
+                if q.is_empty() {
+                    hits.push((0.0, is_active, path.to_string(), h.line, h.text.clone(), Vec::new()));
+                } else if let Some((sc, idx)) = md::fuzzy(q, &h.text) {
+                    hits.push((sc + 500.0 + if is_active { 10.0 } else { 0.0 }, is_active, path.to_string(), h.line, h.text.clone(), idx));
+                } else {
+                    let combined = format!("{base} {}", h.text);
+                    if let Some((sc, _)) = md::fuzzy(q, &combined) {
+                        hits.push((sc + if is_active { 10.0 } else { 0.0 }, is_active, path.to_string(), h.line, h.text.clone(), Vec::new()));
+                    }
+                }
+            }
+        };
+        for (path, entry) in &self.index.notes {
+            if let Some(u) = unlocked.get(path) {
+                let hs = md::headings(&u.text);
+                visit(path, &hs);
+            } else if !matches!(entry.text, Lowered::Sealed) {
+                visit(path, &entry.headings);
+            }
+        }
+        if q.is_empty() {
+            hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)).then_with(|| a.3.cmp(&b.3)));
+        } else {
+            hits.sort_by(|a, b| {
+                b.0.partial_cmp(&a.0)
+                    .unwrap_or(Ordering::Equal)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| a.3.cmp(&b.3))
+            });
+        }
+        let total = hits.len();
+        let items = hits
+            .into_iter()
+            .take(limit)
+            .map(|(score, _, path, line, text, segs)| HeadingHit { score, path, text, line, segs })
+            .collect();
+        (items, total)
+    }
+
+    /// Palette Tasks query over the incremental vault index (including in-memory unlocked notes).
+    pub fn palette_tasks(
+        &mut self,
+        vault: &Vault,
+        unlocked: &std::collections::HashMap<String, crate::app::Unlocked>,
+        q: &str,
+        active: Option<&str>,
+        limit: usize,
+    ) -> (Vec<TaskHit>, usize) {
+        self.index.sync(vault);
+        let mut hits: Vec<(f32, bool, bool, String, usize, String, Vec<usize>)> = Vec::new();
+        let mut visit = |path: &str, tasks: &[md::Task]| {
+            let is_active = active == Some(path);
+            let base = md::base(path);
+            for t in tasks {
+                let open_bonus = if t.done { 0.0 } else { 50.0 };
+                let act_bonus = if is_active { 10.0 } else { 0.0 };
+                if q.is_empty() {
+                    hits.push((open_bonus + act_bonus, !t.done, is_active, path.to_string(), t.line, t.text.clone(), Vec::new()));
+                } else if let Some((sc, idx)) = md::fuzzy(q, &t.text) {
+                    hits.push((sc + 500.0 + open_bonus + act_bonus, !t.done, is_active, path.to_string(), t.line, t.text.clone(), idx));
+                } else {
+                    let combined = format!("{base} {}", t.text);
+                    if let Some((sc, _)) = md::fuzzy(q, &combined) {
+                        hits.push((sc + open_bonus + act_bonus, !t.done, is_active, path.to_string(), t.line, t.text.clone(), Vec::new()));
+                    }
+                }
+            }
+        };
+        for (path, entry) in &self.index.notes {
+            if let Some(u) = unlocked.get(path) {
+                let ts = md::tasks(&u.text);
+                visit(path, &ts);
+            } else if !matches!(entry.text, Lowered::Sealed) {
+                visit(path, &entry.tasks);
+            }
+        }
+        if q.is_empty() {
+            hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.3.cmp(&b.3)).then_with(|| a.4.cmp(&b.4)));
+        } else {
+            hits.sort_by(|a, b| {
+                b.0.partial_cmp(&a.0)
+                    .unwrap_or(Ordering::Equal)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| b.2.cmp(&a.2))
+                    .then_with(|| a.3.cmp(&b.3))
+                    .then_with(|| a.4.cmp(&b.4))
+            });
+        }
+        let total = hits.len();
+        let items = hits
+            .into_iter()
+            .take(limit)
+            .map(|(score, is_open, _, path, line, text, segs)| TaskHit { score, path, text, done: !is_open, line, segs })
+            .collect();
+        (items, total)
+    }
+
+    /// Palette Search / Tags query over the incremental vault index.
     pub fn palette_search(&mut self, vault: &Vault, q: &str) -> PaletteSearch {
         self.index.sync(vault);
         let ql = q.to_lowercase();
         let tag_only = ql.strip_prefix('#').map(|t| t.trim().to_string());
-        let files = vault.files();
 
         let tags: Vec<(String, usize)> = self
             .index
@@ -423,31 +557,20 @@ impl Cache {
             .collect();
 
         let mut tagged_notes = Vec::new();
-        let mut text_hits = Vec::new();
-        for (path, entry) in &self.index.notes {
-            if matches!(entry.text, Lowered::Sealed) {
-                continue;
-            }
-            if let Some(ref want) = tag_only {
-                if !want.is_empty() && entry.tags.iter().any(|t| t == want || t.contains(want.as_str())) {
+        if let Some(ref want) = tag_only
+            && !want.is_empty()
+        {
+            for (path, entry) in &self.index.notes {
+                if matches!(entry.text, Lowered::Sealed) {
+                    continue;
+                }
+                if entry.tags.iter().any(|t| t == want || t.contains(want.as_str())) {
                     tagged_notes.push((path.clone(), md::dir(path).to_string()));
                 }
-            } else if !ql.is_empty()
-                && let Some((count, first)) = entry.hits(&ql)
-            {
-                let ln = files.get(path).and_then(|b| b.split('\n').nth(first.line)).unwrap_or("");
-                let trimmed = ln.trim();
-                let snip = if trimmed.chars().count() > 64 {
-                    format!("{}…", trimmed.chars().take(64).collect::<String>())
-                } else {
-                    trimmed.to_string()
-                };
-                text_hits.push((count, path.clone(), first.line, snip));
             }
         }
         tagged_notes.sort_by(|a, b| a.0.cmp(&b.0));
-        text_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        PaletteSearch { tags, tagged_notes, text_hits }
+        PaletteSearch { tags, tagged_notes }
     }
 
     /// Every `#tag` in `vault` with its note count, omitting tags from `exclude`.

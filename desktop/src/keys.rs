@@ -371,7 +371,7 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.dismiss(tx);
             return true;
         }
-        // Inside the palette, modes switch via Left/Right arrows and the top mode selector
+        // Inside the palette, scopes switch via Tab/Shift+Tab and the inline scope pill strip
         // rather than re-triggering quick-switcher from the footer shortcut.
         if kind == Kind::Palette && a.id == "app.quick-switcher" && !s.note_mode() {
             return true;
@@ -441,7 +441,7 @@ pub fn handler(id: &str) -> Option<Run> {
         }
     }
     Some(match id {
-        "app.command-palette" => |s, tx| s.open_palette(PalMode::Commands, tx),
+        "app.command-palette" => |s, tx| s.open_palette(PalMode::All, tx),
         "app.quick-switcher" => |s, tx| s.quick_open(tx),
         "app.search-notes" => |s, tx| s.open_search(tx),
         "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" | "board.toggle-sidebar" => |s, tx| s.toggle_left(tx),
