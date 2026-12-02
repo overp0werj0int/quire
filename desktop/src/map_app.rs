@@ -754,10 +754,10 @@ impl App {
         self.map_move([x - wx * nz, y - wy * nz], nz, tx);
     }
 
-    /// `+`, `=` and `-`, and the canvas zoom HUD buttons (MAP-034): about the selected node's
-    /// centre, so it holds still on screen, and then by the least pan that keeps it inside the
-    /// free canvas. A selected node off screen is centred instead. Glides smoothly (snapping
-    /// under reduced motion) and chains from any in-flight glide target.
+    /// `+`, `=`, `-`, `Ctrl+=`, `Ctrl++`, `Ctrl+-`, and the canvas zoom HUD buttons (MAP-034):
+    /// about the selected node's centre, so it holds still on screen, and then by the least pan
+    /// that keeps it inside the free canvas. A selected node off screen is centred instead. Glides
+    /// smoothly (snapping under reduced motion) and chains from any in-flight glide target.
     pub fn map_zoom_step(&mut self, f: f32, tx: &mut Tx) {
         let (_, z) = self.map.glide.as_ref().map_or_else(|| self.map_camera(), |g| g.to);
         self.map_zoom_to(z * f, tx);
@@ -766,6 +766,9 @@ impl App {
     /// Glides to an absolute zoom level (clamped to `ZOOM_MIN..=ZOOM_MAX`) keeping the selected
     /// node anchored on screen.
     pub fn map_zoom_to(&mut self, target: f32, tx: &mut Tx) {
+        if self.active.is_none() || self.active_locked() {
+            return;
+        }
         let ([px, py], z) = self.map.glide.as_ref().map_or_else(|| self.map_camera(), |g| g.to);
         let nz = target.clamp(ZOOM_MIN, ZOOM_MAX);
         let sel = self.map_selected();
@@ -976,6 +979,9 @@ impl App {
 
     /// `Ctrl+0`: zoom 1.0 on the selected node (MAP-034).
     pub fn map_zoom_reset(&mut self, tx: &mut Tx) {
+        if self.active.is_none() || self.active_locked() {
+            return;
+        }
         self.map.drawer_return_pan = None;
         let cam = self.centred_on(self.map_selected(), 1.0);
         self.map_glide(cam, tx);

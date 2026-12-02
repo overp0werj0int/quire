@@ -5182,3 +5182,104 @@ fn settings_keybinding_editor_rebinds_validates_and_persists() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn map_ctrl_zoom_parity() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-map-ctrl-zoom-{}", std::process::id()));
+    let mut rt = garden(&dir, Mode::Map);
+    let cam = |rt: &mut Runtime<App>| -> ([f32; 2], f32, u32) {
+        let mut out = ([0.0, 0.0], 0.0, 0);
+        rt.update_if(|s, _| {
+            let (p, z) = s.map_camera();
+            out = (p, z, s.settings().size);
+            false
+        });
+        out
+    };
+    let size0 = cam(&mut rt).2;
+
+    // Reset to 100% baseline.
+    key(&mut rt, Key::Command('0'), ctrl(false));
+    glide(&mut rt);
+    let (_, z0, _) = cam(&mut rt);
+    assert!((z0 - 1.0).abs() < 0.001, "Ctrl+0 baseline is 1.0, got {z0}");
+
+    // Compare Ctrl+= against plain = from the exact same 100% baseline.
+    text_key(&mut rt, "=");
+    glide(&mut rt);
+    let (pan_plain_in, z_plain_in, _) = cam(&mut rt);
+    key(&mut rt, Key::Command('0'), ctrl(false));
+    glide(&mut rt);
+    key(&mut rt, Key::Command('='), ctrl(false));
+    let mut gliding = false;
+    rt.update_if(|s, _| {
+        gliding = s.map.glide.is_some();
+        false
+    });
+    assert!(gliding, "Ctrl+= starts a smooth camera glide");
+    glide(&mut rt);
+    let (pan_ctrl_in, z_ctrl_in, size_after_in) = cam(&mut rt);
+    assert!((z_ctrl_in - 1.25).abs() < 0.001, "Ctrl+= zooms to 1.25, got {z_ctrl_in}");
+    assert!((z_ctrl_in - z_plain_in).abs() < 0.001, "Ctrl+= matches = zoom");
+    assert!(
+        (pan_ctrl_in[0] - pan_plain_in[0]).abs() < 0.01 && (pan_ctrl_in[1] - pan_plain_in[1]).abs() < 0.01,
+        "Ctrl+= matches = pan: ctrl={pan_ctrl_in:?}, plain={pan_plain_in:?}"
+    );
+    assert_eq!(size_after_in, size0, "Ctrl+= in Map never changes text size");
+
+    // Ctrl++ (Key::Command('+') with shift) zooms in another × 1.25.
+    key(&mut rt, Key::Command('+'), ctrl(true));
+    glide(&mut rt);
+    let (_, z_ctrl_plus, _) = cam(&mut rt);
+    assert!((z_ctrl_plus - 1.5625).abs() < 0.001, "Ctrl++ zooms to 1.5625, got {z_ctrl_plus}");
+
+    // Ctrl+- zooms out by × 0.8, matching plain -.
+    key(&mut rt, Key::Command('0'), ctrl(false));
+    glide(&mut rt);
+    text_key(&mut rt, "-");
+    glide(&mut rt);
+    let (pan_plain_out, z_plain_out, _) = cam(&mut rt);
+    key(&mut rt, Key::Command('0'), ctrl(false));
+    glide(&mut rt);
+    key(&mut rt, Key::Command('-'), ctrl(false));
+    glide(&mut rt);
+    let (pan_ctrl_out, z_ctrl_out, size_after_out) = cam(&mut rt);
+    assert!((z_ctrl_out - 0.8).abs() < 0.001, "Ctrl+- zooms to 0.8, got {z_ctrl_out}");
+    assert!((z_ctrl_out - z_plain_out).abs() < 0.001, "Ctrl+- matches - zoom");
+    assert!(
+        (pan_ctrl_out[0] - pan_plain_out[0]).abs() < 0.01 && (pan_ctrl_out[1] - pan_plain_out[1]).abs() < 0.01,
+        "Ctrl+- matches - pan: ctrl={pan_ctrl_out:?}, plain={pan_plain_out:?}"
+    );
+    assert_eq!(size_after_out, size0, "Ctrl+- in Map never changes text size");
+
+    // On a locked note in Map mode, Ctrl+= / Ctrl+- / Ctrl+0 are inert and never change text size.
+    rt.update(|s, tx| {
+        let sealed = format!("{} v1 pbkdf2-sha256 1 AAAA\n\nLocked\n\nAAAA\n", crate::lock::MAGIC);
+        if let Some(a) = s.active.clone() {
+            s.unlocked.remove(&a);
+            if let Some(v) = s.vault.as_mut() {
+                v.put(a, sealed);
+            }
+        }
+        s.map.glide = None;
+        let _ = tx;
+    });
+    let (_, z_locked0, size_locked0) = cam(&mut rt);
+    key(&mut rt, Key::Command('='), ctrl(false));
+    key(&mut rt, Key::Command('+'), ctrl(true));
+    key(&mut rt, Key::Command('-'), ctrl(false));
+    key(&mut rt, Key::Command('0'), ctrl(false));
+    let mut locked_glide = false;
+    rt.update_if(|s, _| {
+        locked_glide = s.map.glide.is_some();
+        false
+    });
+    let (_, z_locked1, size_locked1) = cam(&mut rt);
+    assert!(!locked_glide, "locked Map note starts no zoom glide");
+    assert!((z_locked1 - z_locked0).abs() < 0.001, "locked Map note zoom stays unchanged");
+    assert_eq!(size_locked1, size_locked0, "locked Map note never changes text size");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+

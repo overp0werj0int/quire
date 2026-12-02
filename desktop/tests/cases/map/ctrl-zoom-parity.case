@@ -1,0 +1,21 @@
+Ctrl+=, Ctrl++ and Ctrl+- zoom the map in and out smoothly, matching + and - without changing text size.
+note: Trip.md
+events: key:m+cmd@0.3 key:0+cmd@0.7 key:=+cmd@1.1 key:++cmd+shift@1.5 key:-+cmd@1.9 key:-+cmd@2.3 key:-+cmd@2.7
+expect: text:zoom-pct: '80%'
+expect: scale:map-node:5: 0.800000011920929
+--- before
+---
+markmap:
+  layout: right
+---
+# Trip
+
+## Packing
+
+- Clothes
+- Passport
+
+## Days
+
+- Monday
+- Tuesday

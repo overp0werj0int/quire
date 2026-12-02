@@ -124,7 +124,12 @@ def parse_events(arg):
         if kind in ("tap", "rtap", "hover"):
             events.append(dict({"t": t, "type": {"tap": "tap", "rtap": "secondary-click", "hover": "move"}[kind]}, **at(body)))
         elif kind == "key":
-            name, *mods = body.split("+")
+            if body == "+":
+                name, mods = "+", []
+            elif body.startswith("++"):
+                name, mods = "+", body[2:].split("+")
+            else:
+                name, *mods = body.split("+")
             events.append(dict({"t": t, "type": "key", "name": name}, **{m: True for m in mods}))
         elif kind == "drag":
             body, *mods = body.split("+")
