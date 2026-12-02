@@ -35,7 +35,7 @@ pub use action_card::action_card;
 #[allow(unused_imports)]
 pub use badge::{
     TagBadge, TagTone, count_pill, count_pill_on, drag_stack_badge, error_line, note_status_icons, progress_dot,
-    status_dot, subtask_progress, tag_badge,
+    status_dot, subtask_progress, tag_badge, tag_badge_measure_w,
 };
 #[allow(unused_imports)]
 pub use button::{Button, ButtonSize, ButtonVariant};

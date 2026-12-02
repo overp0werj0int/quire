@@ -287,6 +287,14 @@ impl<'a> TagBadge<'a> {
     }
 }
 
+/// Measures the rendered width of a plain [`TagBadge`] (`11 pt` medium Inter Variable + `6 pt`
+/// horizontal padding on each side) for single-line overflow fitting (for example Kanban card tag
+/// rows collapsing overflow into a `+N` badge).
+pub fn tag_badge_measure_w(label_text: &str) -> f32 {
+    let style = styles::sans(styles::scale::SMALL, styles::weight::MEDIUM);
+    rune::text::measure(label_text, &[], style, None).0.ceil() + 2.0 * space::PX_6
+}
+
 /// Canonical accent-tinted tag badge (`radius::INNER`, `p.soft` fill, `p.acc` 11 pt medium ink).
 pub fn tag_badge(p: &Pal, label_: impl Into<String>) -> El {
     TagBadge::new(p, label_).el()

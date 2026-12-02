@@ -1529,7 +1529,7 @@ Paragraph leaf with details.
 }
 
 #[test]
-fn board_card_strips_edge_tags_to_footer_below_dots_and_keeps_middle_tags() {
+fn board_card_three_part_layout_tags_overflow_and_bottom_dots_with_attachment() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-board-tag-footer-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1544,8 +1544,12 @@ fn board_card_strips_edge_tags_to_footer_below_dots_and_keeps_middle_tags() {
             "# Sprint\n\n",
             "## Todo\n\n",
             "- [ ] #ui Fix #inline shadow #night\n",
+            "\n",
+            "  Details paragraph attached to this card.\n",
+            "\n",
             "  - [ ] Child subtask\n",
             "- [ ] Plain #mid task\n",
+            "- [ ] Overflowing tags card #alpha #bravo #charlie #delta #echo #foxtrot #golf\n",
         ),
     )
     .unwrap();
@@ -1558,14 +1562,18 @@ fn board_card_strips_edge_tags_to_footer_below_dots_and_keeps_middle_tags() {
 
     let app = crate::app::init();
     let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
-    let (compound_id, plain_id) = {
-        let mut ids = (0u64, 0u64);
+    let (compound_id, plain_id, overflow_id) = {
+        let mut ids = (0u64, 0u64, 0u64);
         rt.update_if(|s, tx| {
             s.open_vault(vault.clone(), tx);
             s.open_file("Board.md", None, tx);
             let t = s.map_tree();
             let b = crate::board::build(&t);
-            ids = (t.nodes[b.columns[0].cards[0].node].id, t.nodes[b.columns[0].cards[1].node].id);
+            ids = (
+                t.nodes[b.columns[0].cards[0].node].id,
+                t.nodes[b.columns[0].cards[1].node].id,
+                t.nodes[b.columns[0].cards[2].node].id,
+            );
             true
         });
         settle(&mut rt);
@@ -1580,28 +1588,64 @@ fn board_card_strips_edge_tags_to_footer_below_dots_and_keeps_middle_tags() {
     let tags_row = els
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags:{compound_id}").as_str()))
-        .expect("compound card has tag footer row");
+        .expect("compound card has tag row");
+    let body_mark = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-body-mark:{compound_id}").as_str()))
+        .expect("compound card has attachment/details mark");
+    // 3-part layout: (1) Text, (2) Tags row, (3) Subtasks dots + attachment icon LAST.
     assert!(
-        tags_row.rect[1] >= meta.rect[1] + meta.rect[3] - 1.0,
-        "tag footer row ({:?}) sits below the subtask dots row ({:?})",
-        tags_row.rect,
+        meta.rect[1] >= tags_row.rect[1] + tags_row.rect[3] - 1.0,
+        "subtask dots + attachment row ({:?}) must sit LAST below the tags row ({:?})",
+        meta.rect,
+        tags_row.rect
+    );
+    assert!(
+        body_mark.rect[1] >= meta.rect[1] - 1.0 && body_mark.rect[1] + body_mark.rect[3] <= meta.rect[1] + meta.rect[3] + 1.0,
+        "attachment/details icon ({:?}) sits inside the bottom dots row ({:?})",
+        body_mark.rect,
         meta.rect
     );
     let tag0 = els
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tag:{compound_id}:0").as_str()))
-        .expect("leading #ui tag in footer");
+        .expect("leading #ui tag in tag row");
     let tag1 = els
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tag:{compound_id}:1").as_str()))
-        .expect("trailing #night tag in footer");
+        .expect("trailing #night tag in tag row");
     assert_eq!(tag0.label.as_deref(), Some("#ui"));
     assert_eq!(tag1.label.as_deref(), Some("#night"));
+    assert!(
+        !els.iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags-more:{compound_id}").as_str())),
+        "non-overflowing tags show no +N badge"
+    );
 
-    // Plain card with only a mid-sentence tag has no tag footer row.
+    // Plain card with only a mid-sentence tag has no tag row.
     assert!(
         !els.iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags:{plain_id}").as_str())),
-        "mid-sentence tag stays in card text without creating a tag footer"
+        "mid-sentence tag stays in card text without creating a tag row"
+    );
+
+    // Overflowing tags collapse into a `+N` badge that fits cleanly inside the tags row.
+    let ov_tags_row = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags:{overflow_id}").as_str()))
+        .expect("overflowing card has tags row");
+    let more = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags-more:{overflow_id}").as_str()))
+        .expect("overflowing card shows +N tag indicator");
+    assert!(
+        more.label.as_deref().is_some_and(|l| l.contains("more tags:")),
+        "+N badge has accessible label listing hidden tags: {:?}",
+        more.label
+    );
+    assert!(
+        more.rect[0] + more.rect[2] <= ov_tags_row.rect[0] + ov_tags_row.rect[2] + 1.0,
+        "+N overflow badge ({:?}) fits inside tags row ({:?})",
+        more.rect,
+        ov_tags_row.rect
     );
 
     let _ = std::fs::remove_dir_all(&dir);

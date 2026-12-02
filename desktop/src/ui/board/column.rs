@@ -707,7 +707,94 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         return label_box;
     }
 
-    let mut stack = col().w_full().gap(space::PX_4).child(label_box);
+    // 3-part Kanban card layout: (1) Text, (2) single-line tags with `+N` overflow pill (never
+    // blurred/faded), (3) subtasks dots + attachment/details icon last (never blurred/faded).
+    let mut stack = col().w_full().gap(space::PX_6).child(label_box);
+
+    if has_tags {
+        let gap = space::PX_4;
+        let tag_widths: Vec<f32> = footer_tags
+            .iter()
+            .map(|tg| {
+                let lbl = format!("#{tg}");
+                let matched = rc.find.is_some_and(|f| !crate::md::find_in(&lbl, f.q).is_empty());
+                super::super::components::tag_badge_measure_w(&lbl) + if matched { 2.0 } else { 0.0 }
+            })
+            .collect();
+        let total_w: f32 = tag_widths.iter().sum::<f32>() + (tag_widths.len().saturating_sub(1) as f32) * gap;
+        let visible_count = if total_w <= inner_w || footer_tags.len() <= 1 {
+            footer_tags.len()
+        } else {
+            let mut used = 0.0f32;
+            let mut fit = 0usize;
+            for (ti, &w) in tag_widths.iter().enumerate() {
+                let next_used = if ti == 0 { w } else { used + gap + w };
+                let rem = tag_widths.len() - (ti + 1);
+                let need = if rem > 0 {
+                    let plus_w = super::super::components::tag_badge_measure_w(&format!("+{rem}"));
+                    next_used + gap + plus_w
+                } else {
+                    next_used
+                };
+                if need <= inner_w {
+                    used = next_used;
+                    fit = ti + 1;
+                } else {
+                    break;
+                }
+            }
+            fit
+        };
+        let hidden_tags = &footer_tags[visible_count..];
+        let hidden_count = hidden_tags.len();
+
+        let mut tags_row = row()
+            .key(format!("board-card-tags:{id}"))
+            .w_full()
+            .gap(gap)
+            .center_y();
+        for (ti, tg) in footer_tags[..visible_count].iter().enumerate() {
+            let tag_lbl = format!("#{tg}");
+            let matched = rc.find.is_some_and(|f| !crate::md::find_in(&tag_lbl, f.q).is_empty());
+            let tone = if checked && !matched {
+                super::super::components::TagTone::Neutral
+            } else {
+                super::super::components::TagTone::Accent
+            };
+            let badge = super::super::components::TagBadge::new(rc.v.p, tg.clone())
+                .hash()
+                .tone(tone)
+                .key(format!("board-card-tag:{id}:{ti}"))
+                .aria_label(tag_lbl);
+            let mut chip = if interactive {
+                let tag_click = tg.clone();
+                badge.on_press("link", move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx))
+            } else {
+                badge.el()
+            };
+            if matched {
+                chip = chip.fill(c.find).border(1.0, c.accent);
+            }
+            tags_row = tags_row.child(chip);
+        }
+        if hidden_count > 0 {
+            let hidden_list = hidden_tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(", ");
+            let hidden_matched = rc
+                .find
+                .is_some_and(|f| hidden_tags.iter().any(|t| !crate::md::find_in(&format!("#{t}"), f.q).is_empty()));
+            let mut more = super::super::components::TagBadge::new(rc.v.p, format!("+{hidden_count}"))
+                .tone(super::super::components::TagTone::Neutral)
+                .key(format!("board-card-tags-more:{id}"))
+                .aria_label(format!("{hidden_count} more tags: {hidden_list}"))
+                .help(hidden_list)
+                .el();
+            if hidden_matched {
+                more = more.fill(c.find).border(1.0, c.accent);
+            }
+            tags_row = tags_row.child(more);
+        }
+        stack = stack.child(tags_row);
+    }
 
     if has_meta {
         let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
@@ -753,40 +840,6 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             );
         }
         stack = stack.child(meta_row);
-    }
-
-    if has_tags {
-        let mut tags_row = row()
-            .key(format!("board-card-tags:{id}"))
-            .w_full()
-            .gap(space::PX_4)
-            .center_y()
-            .clip_fade_linear(0.0, 12.0, 0.0, 0.0);
-        for (ti, tg) in footer_tags.into_iter().enumerate() {
-            let tag_lbl = format!("#{tg}");
-            let matched = rc.find.is_some_and(|f| !crate::md::find_in(&tag_lbl, f.q).is_empty());
-            let tone = if checked && !matched {
-                super::super::components::TagTone::Neutral
-            } else {
-                super::super::components::TagTone::Accent
-            };
-            let badge = super::super::components::TagBadge::new(rc.v.p, tg.clone())
-                .hash()
-                .tone(tone)
-                .key(format!("board-card-tag:{id}:{ti}"))
-                .aria_label(tag_lbl);
-            let mut chip = if interactive {
-                let tag_click = tg;
-                badge.on_press("link", move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx))
-            } else {
-                badge.el()
-            };
-            if matched {
-                chip = chip.fill(c.find).border(1.0, c.accent);
-            }
-            tags_row = tags_row.child(chip);
-        }
-        stack = stack.child(tags_row);
     }
 
     stack
