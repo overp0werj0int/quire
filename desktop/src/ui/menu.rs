@@ -40,9 +40,16 @@ enum Entry {
     Sep,
 }
 
-/// A row of a menu: its icon, name, optional shortcut badge, and what it does. `key` names the
-/// row where a test or check reaches it; the others are `tm-<index>` (counting rows only, not
-/// dividers).
+/// Child submenu attached to a menu row (`Export ›`, `Move to ›`, `P-MOT-02`).
+struct Submenu {
+    key: &'static str,
+    min_w: f32,
+    entries: Vec<Entry>,
+}
+
+/// A row of a menu: its icon, name, optional shortcut badge, optional radio/checkbox indicator,
+/// optional trigger-aligned submenu, and what it does. `key` names the row where a test or check
+/// reaches it; the others are `tm-<index>` (counting rows only, not dividers).
 struct Item {
     key: Option<&'static str>,
     dyn_key: Option<String>,
@@ -50,6 +57,8 @@ struct Item {
     dot: Option<rune::Color>,
     label: Cow<'static, str>,
     keys: Option<String>,
+    check: Option<super::components::MenuCheck>,
+    submenu: Option<Submenu>,
     enabled: bool,
     destructive: bool,
     run: Run,
@@ -63,9 +72,19 @@ fn item(ic: &'static Icon, label: impl Into<Cow<'static, str>>, run: Run) -> Ite
         dot: None,
         label: label.into(),
         keys: None,
+        check: None,
+        submenu: None,
         enabled: true,
         destructive: false,
         run,
+    }
+}
+
+fn submenu_item(key: &'static str, ic: &'static Icon, label: impl Into<Cow<'static, str>>, sub_key: &'static str, min_w: f32, entries: Vec<Entry>) -> Item {
+    Item {
+        key: Some(key),
+        submenu: Some(Submenu { key: sub_key, min_w, entries }),
+        ..item(ic, label, Box::new(|_, _| {}))
     }
 }
 
@@ -93,16 +112,14 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::MapMove(id) => map_move(v, *id, m.at),
         MenuOf::BoardCard(id) => list(v, "board-card-menu", m.at, 216.0, None, 0.0, board_card(v, *id)),
         MenuOf::BoardMove(id) => board_move(v, *id, m.at),
-        MenuOf::MoveNote(path) => move_note_menu(v, path, m.at),
         MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
         MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
 
-/// Delegates to canonical [`super::components::menu_list`].
-fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f32, entries: Vec<Entry>) -> El {
-    let entries = entries
+fn into_component_entries(entries: Vec<Entry>) -> Vec<super::components::MenuEntry> {
+    entries
         .into_iter()
         .map(|e| match e {
             Entry::Sep => super::components::MenuEntry::Sep,
@@ -113,15 +130,24 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
                 dot: it.dot,
                 label: it.label,
                 keys: it.keys,
-                checked: None,
+                check: it.check,
+                submenu: it.submenu.map(|sub| super::components::MenuSubmenu {
+                    key: sub.key.to_string(),
+                    min_w: sub.min_w,
+                    entries: into_component_entries(sub.entries),
+                }),
                 enabled: it.enabled,
                 destructive: it.destructive,
                 direct: false,
                 run: it.run,
             }),
         })
-        .collect();
-    super::components::menu_list(v, key, Some(at), min_w, head, head_h, entries)
+        .collect()
+}
+
+/// Delegates to canonical [`super::components::menu_list`].
+fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f32, entries: Vec<Entry>) -> El {
+    super::components::menu_list(v, key, Some(at), min_w, head, head_h, into_component_entries(entries))
 }
 
 /// The vault label's menu, where it was opened: the folder's path, then Switch folder and New
@@ -222,18 +248,108 @@ fn lock_menu_items(v: V, path: &str) -> Vec<Item> {
     items
 }
 
-/// An Open shelf tab's context menu: note actions, lock actions, then tab close actions.
-fn tab_menu(v: V, t: &crate::app::Shelved, at: (f32, f32)) -> Vec<Entry> {
+/// Shared `Move to ›` destination folder rows (`1..9` shortcuts on the first 9, full list scrolls
+/// cleanly under `vh - 32` via native `El::scroll_fade`).
+fn move_to_entries(v: V, note_path: &str, key_prefix: &str) -> Vec<Entry> {
+    let cur_dir = md::dir(note_path);
+    let mut folders: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    folders.insert(String::new());
+    if let Some(vault) = &v.s.vault {
+        for f in &vault.folders {
+            if !f.is_empty() {
+                folders.insert(f.clone());
+            }
+        }
+        for path in vault.files().keys() {
+            let mut d = md::dir(path).to_string();
+            while !d.is_empty() {
+                folders.insert(d.clone());
+                d = md::dir(&d).to_string();
+            }
+        }
+    }
+    let dests: Vec<String> = folders.into_iter().filter(|f| f.as_str() != cur_dir).collect();
+    if dests.is_empty() {
+        return vec![entry(Item {
+            enabled: false,
+            ..item(&icons::FOLDER, "No other folders", Box::new(|_, _| {}))
+        })];
+    }
+    dests
+        .into_iter()
+        .enumerate()
+        .map(|(idx, folder)| {
+            let from = note_path.to_string();
+            let target = folder.clone();
+            let display = if folder.is_empty() { "Folder root".to_string() } else { folder };
+            entry(Item {
+                dyn_key: Some(format!("{key_prefix}-{idx}")),
+                keys: (idx < 9).then(|| (idx + 1).to_string()),
+                ..item(&icons::FOLDER, display, Box::new(move |s, tx| s.move_note(&from, &target, tx)))
+            })
+        })
+        .collect()
+}
+
+/// Shared `Export ›` submenu rows (`Markdown` / `HTML`).
+fn export_entries(note_path: &str, key_prefix: &str) -> Vec<Entry> {
+    let p_md = note_path.to_string();
+    let p_html = note_path.to_string();
+    vec![
+        entry(Item {
+            dyn_key: Some(format!("{key_prefix}-markdown")),
+            ..item(&icons::FILE_TEXT, "Markdown", Box::new(move |s, tx| s.export_note_markdown(&p_md, tx)))
+        }),
+        entry(Item {
+            dyn_key: Some(format!("{key_prefix}-html")),
+            ..item(&icons::CODE, "HTML", Box::new(move |s, tx| s.export_note_html(&p_html, tx)))
+        }),
+    ]
+}
+
+/// An Open shelf tab's context menu: note actions, `Move to ›` & `Export ›` submenus, lock actions,
+/// then tab close actions.
+fn tab_menu(v: V, t: &crate::app::Shelved, _at: (f32, f32)) -> Vec<Entry> {
     let mut entries = Vec::new();
     if let crate::app::Shelved::Tab(p) = t {
-        let (p1, p2) = (p.clone(), p.clone());
+        let p1 = p.clone();
         entries.push(entry(Item {
             key: Some("menu-tab-rename"),
             ..item(&icons::PENCIL, "Rename", Box::new(move |s, tx| s.rename_note_path(&p1, tx)))
         }));
+        entries.push(entry(submenu_item(
+            "menu-tab-move",
+            &icons::ARROW_RIGHT,
+            "Move to",
+            "menu-tab-move-sub",
+            184.0,
+            move_to_entries(v, p, "menu-tab-move-dir"),
+        )));
         entries.push(entry(Item {
-            key: Some("menu-tab-move"),
-            ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_note_menu(&p2, at, tx)))
+            enabled: !v.s.note_locked(p),
+            ..submenu_item(
+                "menu-tab-export",
+                &icons::EXTERNAL,
+                "Export",
+                "menu-tab-export-sub",
+                168.0,
+                export_entries(p, "menu-tab-export"),
+            )
+        }));
+    } else if let crate::app::Shelved::File(f) = t
+        && v.s.note_path().as_deref() == Some(f.as_path())
+        && let Some(a) = v.s.active.as_deref()
+    {
+        entries.push(entry(Item {
+            enabled: !v.s.note_locked(a),
+            ..submenu_item(
+                "menu-tab-export",
+                &icons::EXTERNAL,
+                "Export",
+                "menu-tab-export-sub",
+                168.0,
+                export_entries(a, "menu-tab-export"),
+            )
         }));
     }
     let (t1, t2, t3) = (t.clone(), t.clone(), t.clone());
@@ -301,7 +417,7 @@ fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
             ]
         }
         MenuOn::Note(n) => {
-            let (n1, n2, n3, n4) = (n.clone(), n.clone(), n.clone(), n.clone());
+            let (n1, n2) = (n.clone(), n.clone());
             let mut entries = vec![
                 entry(item(&icons::FILE_PLUS, "New note here", Box::new(move |s, tx| s.new_note_in(Some(md::dir(&n1)), None, tx)))),
                 Entry::Sep,
@@ -309,14 +425,26 @@ fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
                     s.open_file(&n2, None, tx);
                     s.start_rename(tx);
                 }))),
+                entry(submenu_item(
+                    "menu-move-folder",
+                    &icons::ARROW_RIGHT,
+                    "Move to",
+                    "menu-move-folder-sub",
+                    184.0,
+                    move_to_entries(v, &n, "menu-move-dir"),
+                )),
                 entry(Item {
-                    key: Some("menu-move-folder"),
-                    ..item(&icons::ARROW_RIGHT, "Move to folder…", Box::new(move |s, tx| s.open_move_note_menu(&n4, at, tx)))
+                    enabled: !v.s.note_locked(&n),
+                    ..submenu_item(
+                        "menu-export",
+                        &icons::EXTERNAL,
+                        "Export",
+                        "menu-export-sub",
+                        168.0,
+                        export_entries(&n, "menu-export"),
+                    )
                 }),
             ];
-            if !md::dir(&n).is_empty() {
-                entries.push(entry(item(&icons::FOLDER, "Move to folder root", Box::new(move |s, tx| s.move_note(&n3, "", tx)))));
-            }
             let lock_items = lock_menu_items(v, &n);
             if !lock_items.is_empty() {
                 push_sep(&mut entries);
@@ -324,6 +452,7 @@ fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
             }
             push_sep(&mut entries);
             entries.push(entry(Item {
+                key: Some("menu-delete-note"),
                 destructive: true,
                 ..item(&icons::TRASH, "Delete note", Box::new(move |s, tx| {
                     s.delete_path(&n);
@@ -358,8 +487,25 @@ fn edit(v: V) -> Vec<Entry> {
         entry(Item { keys: Some(keymap::label_of("Ctrl+Shift+Z")), ..item(&icons::REDO, "Redo", send('z', true)) }),
         entry(Item { keys: Some(keymap::cmd_label('a')), ..item(&icons::SELECTION_ALL, "Select all", send('a', false)) }),
     ];
-    let has_link = v.s.sheet().is_none()
-        && v.s.mode == crate::app::Mode::Source
+    let in_source_editor = v.s.sheet().is_none() && v.s.mode == crate::app::Mode::Source;
+    if in_source_editor {
+        let key_of = |id: &str| Some(v.s.keymap.label(id)).filter(|k| !k.is_empty());
+        let st = v.s.settings();
+        entries.push(Entry::Sep);
+        entries.push(entry(Item {
+            key: Some("menu-paragraph-focus"),
+            keys: key_of("writer.paragraph-focus"),
+            check: Some(super::components::MenuCheck::Checkbox(st.paragraph_focus)),
+            ..item(&icons::FOCUS, "Paragraph focus", Box::new(App::toggle_paragraph_focus))
+        }));
+        entries.push(entry(Item {
+            key: Some("menu-typewriter"),
+            keys: key_of("writer.typewriter"),
+            check: Some(super::components::MenuCheck::Checkbox(st.typewriter_scroll)),
+            ..item(&icons::TYPEWRITER, "Typewriter scrolling", Box::new(App::toggle_typewriter))
+        }));
+    }
+    let has_link = in_source_editor
         && v.s.active.as_deref().and_then(|a| v.s.edits.get(a)).is_some_and(|e| {
             crate::writer::link_at_caret(&e.text, e.focus.min(e.text.len())).is_some()
         });
@@ -725,58 +871,6 @@ fn map_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
     list(v, "map-move-menu", at, 208.0, head, head_h, entries)
 }
 
-/// Quick-move folder picker popup for sidebar/tab notes: lists up to 9 destination folders with
-/// `1`..`9` single-key shortcuts and falls back to the folder palette when more folders exist.
-fn move_note_menu(v: V, note_path: &str, at: (f32, f32)) -> El {
-    let p = v.p;
-    let cur_dir = md::dir(note_path);
-    let mut folders: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    folders.insert(String::new());
-    if let Some(vault) = &v.s.vault {
-        for f in &vault.folders {
-            if !f.is_empty() {
-                folders.insert(f.clone());
-            }
-        }
-        for path in vault.files().keys() {
-            let mut d = md::dir(path).to_string();
-            while !d.is_empty() {
-                folders.insert(d.clone());
-                d = md::dir(&d).to_string();
-            }
-        }
-    }
-    let dests: Vec<String> = folders.into_iter().filter(|f| f.as_str() != cur_dir).collect();
-    let mut entries = Vec::new();
-    if dests.is_empty() {
-        entries.push(entry(Item {
-            enabled: false,
-            ..item(&icons::FOLDER, "No other folders", Box::new(|_, _| {}))
-        }));
-    } else {
-        for (idx, folder) in dests.iter().take(9).enumerate() {
-            let from = note_path.to_string();
-            let target = folder.clone();
-            let display = if folder.is_empty() { "Folder root".to_string() } else { folder.clone() };
-            entries.push(entry(Item {
-                dyn_key: Some(format!("move-note-dir-{idx}")),
-                keys: Some((idx + 1).to_string()),
-                ..item(&icons::FOLDER, display, Box::new(move |s, tx| s.move_note(&from, &target, tx)))
-            }));
-        }
-        if dests.len() > 9 {
-            push_sep(&mut entries);
-            let from = note_path.to_string();
-            entries.push(entry(Item {
-                key: Some("move-note-more"),
-                ..item(&icons::SEARCH, "More folders…", Box::new(move |s, tx| s.open_move_picker(&from, tx)))
-            }));
-        }
-    }
-    let (head, head_h) = picker_head("Move to folder", p);
-    list(v, "move-note-menu", at, 208.0, head, head_h, entries)
-}
-
 /// The tree menu's second step for a folder with notes: what moves to the trash, and two
 /// buttons. Tab moves between them, Enter or Space presses the focused one, Esc cancels.
 fn confirm_delete_folder(v: V, folder: &str, at: (f32, f32)) -> El {
@@ -789,4 +883,294 @@ fn confirm_delete_folder(v: V, folder: &str, at: (f32, f32)) -> El {
         s.delete_folder(&f);
         s.row_deleted(tx);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    use crate::app::{App, Mode};
+    use crate::layer::point_in_safe_triangle;
+    use crate::ui::components::{MENU_PAD, MENU_SUB_GAP, MENU_TRAILING_SLOT, popup_max_h, submenu_pos};
+
+    const DT: f64 = 1.0 / 60.0;
+
+    fn rect_of(rt: &Runtime<App>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .map(|e| e.rect)
+    }
+
+    fn opacity_of(rt: &Runtime<App>, key: &str) -> Option<(f32, bool)> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| (e.opacity, e.exiting))
+    }
+
+    fn focused(rt: &Runtime<App>) -> Option<(String, bool)> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key.map(|k| (k, e.focus_visible)))
+    }
+
+    fn setup_runtime(dir: &std::path::Path, size: (f32, f32), folders: usize) -> Runtime<App> {
+        let _ = std::fs::remove_dir_all(dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(vault.join("Alpha.md"), "# Alpha\n\nSome **bold** text.\n").unwrap();
+        for i in 1..=folders {
+            let sub = vault.join(format!("Folder-{i:02}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("item.md"), "# Item\n").unwrap();
+        }
+        // SAFETY: callers hold `crate::scroll_tests::ENV`.
+        unsafe {
+            std::env::set_var("HOME", dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, size, Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.frame(DT);
+        let v = vault.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(v, tx);
+            s.open_file("Alpha.md", None, tx);
+            s.mode = Mode::Source;
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        rt
+    }
+
+    #[test]
+    fn submenu_pos_aligns_first_item_and_flips_near_edge() {
+        let parent = [100.0, 80.0, 208.0, 220.0];
+        let trigger = [104.0, 146.0, 200.0, 30.0];
+        let (sx, sy) = submenu_pos(1280.0, 800.0, parent, trigger, 168.0, 70.0);
+        assert_eq!(sx, 100.0 + 208.0 + MENU_SUB_GAP);
+        assert_eq!(sy, trigger[1] - MENU_PAD, "submenu top must satisfy y_sub = y_trigger - pad");
+        assert_eq!(sy + MENU_PAD, trigger[1], "first submenu item must align horizontally with parent trigger");
+
+        // Near right edge: flips cleanly to left side of parent.
+        let near_right = [1040.0, 80.0, 208.0, 220.0];
+        let (lx, ly) = submenu_pos(1280.0, 800.0, near_right, trigger, 168.0, 70.0);
+        assert_eq!(lx, 1040.0 - MENU_SUB_GAP - 168.0);
+        assert_eq!(ly, trigger[1] - MENU_PAD);
+
+        // Tall submenu capped at vh - 32 sits cleanly at y = 16.
+        let cap = popup_max_h(320.0);
+        assert_eq!(cap, 288.0);
+        let (_, ty) = submenu_pos(640.0, 320.0, parent, trigger, 184.0, cap);
+        assert_eq!(ty, 16.0);
+    }
+
+    #[test]
+    fn safe_triangle_hover_intent_geometry() {
+        let sub_right = [310.0, 142.0, 184.0, 200.0];
+        let origin = (220.0, 160.0);
+        assert!(point_in_safe_triangle((265.0, 195.0), origin, sub_right, true), "diagonal toward lower submenu stays in corridor");
+        assert!(point_in_safe_triangle((265.0, 155.0), origin, sub_right, true), "straight right stays in corridor");
+        assert!(!point_in_safe_triangle((210.0, 200.0), origin, sub_right, true), "moving back left exits corridor");
+        assert!(!point_in_safe_triangle((240.0, 380.0), origin, sub_right, true), "steep vertical move below submenu exits corridor");
+
+        let sub_left = [60.0, 142.0, 184.0, 200.0];
+        let origin_l = (300.0, 160.0);
+        assert!(point_in_safe_triangle((265.0, 195.0), origin_l, sub_left, false), "left-flipped diagonal stays in corridor");
+        assert!(!point_in_safe_triangle((315.0, 195.0), origin_l, sub_left, false), "moving right away from left submenu exits corridor");
+    }
+
+    #[test]
+    fn export_html_converts_markdown_cleanly() {
+        let html = crate::reader::markdown_to_html("---\ntitle: T\n---\n# Title\n\nHello **world** & `code` <x>.\n");
+        assert!(html.contains("<h1>Title</h1>"), "got: {html}");
+        assert!(html.contains("<strong>world</strong>"), "got: {html}");
+        assert!(html.contains("<code>code</code>"), "got: {html}");
+        assert!(html.contains("&amp;"), "got: {html}");
+    }
+
+    /// P-MOT-02 (1): checkable/radio menu rows reserve a fixed `16 pt` trailing indicator slot so
+    /// toggling never shifts labels or menu width horizontally.
+    #[test]
+    fn reserved_trailing_check_slot_never_shifts_labels_on_toggle() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pmot02-slot-{}", std::process::id()));
+        let mut rt = setup_runtime(&dir, (1280.0, 800.0), 1);
+
+        rt.update(|s, tx| s.focus_editor(tx));
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } });
+        rt.frame(DT);
+
+        let menu_before = rect_of(&rt, "edit-menu").expect("edit-menu mounted");
+        let slot_before = rect_of(&rt, "slot:menu-paragraph-focus").expect("16 pt trailing slot");
+        let lbl_before = rect_of(&rt, "lbl:menu-paragraph-focus").expect("label rect");
+        let cut_before = rect_of(&rt, "lbl:tm-0").expect("Cut label rect");
+        assert!((slot_before[2] - MENU_TRAILING_SLOT).abs() < 0.01, "slot must be 16 pt wide, got {slot_before:?}");
+
+        // Toggle Paragraph focus ON by clicking it.
+        let pf = rect_of(&rt, "menu-paragraph-focus").expect("menu-paragraph-focus");
+        let (px, py) = (pf[0] + pf[2] / 2.0, pf[1] + pf[3] / 2.0);
+        rt.pointer_move(px, py);
+        rt.frame(DT);
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        rt.frame(DT);
+        assert!(rt.state.settings().paragraph_focus, "clicking checkbox menu row toggles setting on");
+
+        // Re-open edit-menu and verify zero horizontal shift on menu width, label, and slot.
+        rt.key(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } });
+        rt.frame(DT);
+        let menu_after = rect_of(&rt, "edit-menu").expect("edit-menu re-opened");
+        let slot_after = rect_of(&rt, "slot:menu-paragraph-focus").expect("16 pt trailing slot checked");
+        let lbl_after = rect_of(&rt, "lbl:menu-paragraph-focus").expect("label rect checked");
+        let cut_after = rect_of(&rt, "lbl:tm-0").expect("Cut label rect after");
+        assert!((menu_after[2] - menu_before[2]).abs() < 0.01, "menu width must not shift: {menu_before:?} vs {menu_after:?}");
+        assert!((slot_after[2] - MENU_TRAILING_SLOT).abs() < 0.01, "checked slot must stay 16 pt: {slot_after:?}");
+        assert!((lbl_after[0] - lbl_before[0]).abs() < 0.01 && (lbl_after[2] - lbl_before[2]).abs() < 0.01, "checkbox label must not shift horizontally: {lbl_before:?} vs {lbl_after:?}");
+        assert!((cut_after[0] - cut_before[0]).abs() < 0.01 && (cut_after[2] - cut_before[2]).abs() < 0.01, "sibling action row label must not shift: {cut_before:?} vs {cut_after:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-MOT-02 (2): trigger-aligned submenus (`Export › Markdown / HTML`, `Move to ›`) align
+    /// `y_sub = y_trigger - pad`, support `ArrowRight`/`ArrowLeft` with keyboard-instant motion
+    /// (`P-MOT-01`), and preserve hover-intent safe-triangle grace across sibling rows.
+    #[test]
+    fn trigger_aligned_submenus_arrows_and_hover_intent_grace() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pmot02-sub-{}", std::process::id()));
+        let mut rt = setup_runtime(&dir, (1280.0, 800.0), 3);
+
+        // Open tree-menu on Alpha.md via keyboard Shift+F10.
+        rt.update(|_, tx| tx.focus("file:Alpha.md", true));
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } });
+        rt.frame(DT);
+        assert!(rect_of(&rt, "tree-menu").is_some(), "tree-menu must open");
+
+        // Move focus to Export and open submenu with ArrowRight (instant, opacity 1.0 on frame 1).
+        rt.update(|_, tx| tx.focus("menu-export", true));
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+        rt.frame(DT);
+
+        assert_eq!(opacity_of(&rt, "menu-export-sub"), Some((1.0, false)), "ArrowRight submenu opens at opacity 1.0 on frame 1");
+        let trig = rect_of(&rt, "menu-export").expect("menu-export trigger");
+        let sub = rect_of(&rt, "menu-export-sub").expect("menu-export-sub panel");
+        let first = rect_of(&rt, "menu-export-markdown").expect("first submenu row");
+        assert!((sub[1] - (trig[1] - MENU_PAD)).abs() < 0.5, "y_sub must equal y_trigger - pad: sub={sub:?} trig={trig:?}");
+        assert!((first[1] - trig[1]).abs() < 0.5, "first submenu item must align horizontally with trigger row: first={first:?} trig={trig:?}");
+        assert_eq!(focused(&rt), Some(("menu-export-markdown".into(), true)), "ArrowRight focuses first submenu item");
+
+        // ArrowDown steps to HTML; ArrowLeft closes submenu instantly and refocuses trigger row.
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        rt.frame(DT);
+        assert_eq!(focused(&rt), Some(("menu-export-html".into(), true)));
+        rt.key(KeyEvent { key: Key::Left, mods: Mods::default() });
+        rt.frame(DT);
+        assert_eq!(opacity_of(&rt, "menu-export-sub"), None, "ArrowLeft closes submenu immediately");
+        assert_eq!(focused(&rt), Some(("menu-export".into(), true)), "ArrowLeft returns focus to trigger row");
+
+        // Re-open Export › and pick HTML via keyboard Enter -> toast confirms HTML export.
+        rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.frame(DT);
+        assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Exported HTML"));
+
+        // Pointer hover + hover-intent safe-triangle grace: hover Move to ›, then move diagonally
+        // across Export › inside the triangle -> Move to › stays open while crossing!
+        let row_r = rect_of(&rt, "file:Alpha.md").expect("file:Alpha.md");
+        let (rx, ry) = (row_r[0] + row_r[2] / 2.0, row_r[1] + row_r[3] / 2.0);
+        rt.secondary_down(rx, ry);
+        rt.secondary_up(rx, ry);
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let mv = rect_of(&rt, "menu-move-folder").expect("menu-move-folder");
+        rt.pointer_move(mv[0] + mv[2] * 0.4, mv[1] + mv[3] * 0.5);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        let mv_sub = rect_of(&rt, "menu-move-folder-sub").expect("Move to submenu opens on hover");
+        let exp = rect_of(&rt, "menu-export").expect("Export sibling row");
+        // Move diagonally down-right across Export row (inside safe triangle toward bottom of mv_sub).
+        rt.pointer_move(exp[0] + exp[2] * 0.85, exp[1] + exp[3] * 0.5);
+        rt.frame(DT);
+        assert!(rect_of(&rt, "menu-move-folder-sub").is_some(), "diagonal hover inside safe triangle must keep Move to submenu open");
+        assert!(rect_of(&rt, "menu-export-sub").is_none(), "sibling submenu must not preempt while inside safe triangle");
+
+        // Continuing into Move to submenu clears grace and keeps it open past 0.4 s.
+        rt.pointer_move(mv_sub[0] + 24.0, mv_sub[1] + mv_sub[3] * 0.6);
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert!(rect_of(&rt, "menu-move-folder-sub").is_some(), "entering submenu locks it open");
+
+        // Moving left back onto Export and resting past SUBMENU_INTENT_GRACE_SECS switches cleanly.
+        rt.pointer_move(exp[0] + 20.0, exp[1] + exp[3] * 0.5);
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert!(rect_of(&rt, "menu-export-sub").is_some(), "resting on Export row switches to Export submenu");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-MOT-02 (3): tall menus and tall submenus cap height at `vh - 32` with native
+    /// `El::scroll_fade` vertical scrolling.
+    #[test]
+    fn tall_menus_cap_at_vh_minus_32_and_scroll() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pmot02-scroll-{}", std::process::id()));
+        let mut rt = setup_runtime(&dir, (640.0, 320.0), 16);
+
+        // Open tree-menu on Alpha.md and open Move to › (16 folder rows > 480 pt tall on 320 pt viewport).
+        rt.update(|s, tx| {
+            s.open_menu(
+                crate::layer::MenuOf::Tree(crate::folders::MenuOn::Note("Alpha.md".into())),
+                (40.0, 60.0),
+                tx,
+            );
+            tx.focus("menu-move-folder", true);
+        });
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+        rt.frame(DT);
+
+        let sub = rect_of(&rt, "menu-move-folder-sub").expect("Move to submenu mounted");
+        let cap = 320.0 - 32.0;
+        assert!(sub[3] <= cap + 0.5, "tall submenu must cap at vh - 32 ({cap}), got {sub:?}");
+        let scroll_r = rect_of(&rt, "menu-move-folder-sub-scroll").expect("tall submenu mounts scroll viewport");
+        let first_before = rect_of(&rt, "menu-move-dir-0").expect("first folder row");
+        rt.wheel(scroll_r[0] + scroll_r[2] / 2.0, scroll_r[1] + scroll_r[3] / 2.0, -160.0);
+        for _ in 0..8 {
+            rt.frame(DT);
+        }
+        let first_after = rect_of(&rt, "menu-move-dir-0").expect("first folder row after scroll");
+        assert!(first_after[1] < first_before[1] - 20.0, "tall submenu must scroll vertically: before={first_before:?} after={first_after:?}");
+
+        // Tall parent menu (edit-menu on very short 640x220 viewport -> cap = 188 pt).
+        let dir2 = std::env::temp_dir().join(format!("quire-pmot02-scroll-parent-{}", std::process::id()));
+        let mut short_rt = setup_runtime(&dir2, (640.0, 220.0), 1);
+        short_rt.update(|s, tx| s.focus_editor(tx));
+        short_rt.frame(DT);
+        short_rt.key(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } });
+        short_rt.frame(DT);
+        let edit_r = rect_of(&short_rt, "edit-menu").expect("edit-menu mounted on short window");
+        assert!(edit_r[3] <= (220.0 - 32.0) + 0.5, "tall parent menu must cap at vh - 32 (188), got {edit_r:?}");
+        assert!(rect_of(&short_rt, "edit-menu-scroll").is_some(), "tall parent menu mounts scroll viewport");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
 }

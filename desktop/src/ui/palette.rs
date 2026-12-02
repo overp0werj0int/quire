@@ -348,7 +348,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                     }),
                 );
                 it.key = Some(key);
-                it.checked = Some(d.mode == m);
+                it.check = Some(super::components::MenuCheck::Radio(d.mode == m));
                 it.direct = true;
                 super::components::menu_row(it)
             })

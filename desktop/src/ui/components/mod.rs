@@ -44,7 +44,10 @@ pub use choice::{CheckboxSize, checkbox_box, checkbox_box_sized, checkbox_contro
 #[allow(unused_imports)]
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
 #[allow(unused_imports)]
-pub use dialog::{SCROLL_FADE, bar_edge, dialog_frame, dialog_plane, faded, faded_h, popup_frame};
+pub use dialog::{
+    POPUP_SCROLL_FADE, POPUP_VIEWPORT_MARGIN, SCROLL_FADE, bar_edge, dialog_frame, dialog_plane, faded, faded_h,
+    popup_frame, popup_max_h, popup_scroll,
+};
 #[allow(unused_imports)]
 pub use diff_view::{DiffLineKind, DiffRow, DiffView, diff_line_colors};
 #[allow(unused_imports)]
@@ -59,8 +62,8 @@ pub use input::{InputSize, area_frame, input_frame, literal_field, mono_box, pas
 pub use kbd::{Keycap, kbd, kbd_measure_w, kbd_spacer, key_hint};
 #[allow(unused_imports)]
 pub use menu::{
-    MENU_ICON, MENU_PAD, MENU_SEP_H, MenuEntry, MenuItem, confirm_popover, menu_item, menu_list, menu_pos, menu_row,
-    menu_sep, picker_head, push_menu_sep,
+    MENU_ICON, MENU_PAD, MENU_SEP_H, MENU_SUB_GAP, MENU_TRAILING_SLOT, MenuCheck, MenuEntry, MenuItem, MenuSubmenu,
+    confirm_popover, menu_item, menu_list, menu_pos, menu_row, menu_sep, picker_head, push_menu_sep, submenu_pos,
 };
 #[allow(unused_imports)]
 pub use mini_bar::{

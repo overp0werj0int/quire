@@ -91,10 +91,100 @@ impl Lightbox {
     }
 }
 
+/// Grace window (seconds) keeping an open submenu alive while the pointer moves diagonally
+/// across sibling parent rows inside the hover-intent safe triangle (`P-MOT-02`).
+pub const SUBMENU_INTENT_GRACE_SECS: f64 = 0.30;
+
+/// Active child submenu anchored to a trigger row of the open [`Menu`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenSubmenu {
+    /// Key of the parent trigger row (e.g. `"menu-export"`, `"menu-move-folder"`).
+    pub trigger_key: String,
+    /// Trigger row's laid-out rect `[x, y, w, h]` in window coordinates.
+    pub trigger_rect: [f32; 4],
+    /// Input source that opened this submenu (`Pointer` animates, `Keyboard` snaps instantly, `P-MOT-01`).
+    pub opened_by: crate::motion::InputSource,
+}
+
+/// Deferred hover action queued while the pointer traverses the hover-intent safe triangle.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PendingSubmenuHover {
+    Close,
+    Open { trigger_key: String, trigger_rect: [f32; 4] },
+}
+
 /// A menu, at the point it opened at, on what it opened on.
 pub struct Menu {
     pub at: (f32, f32),
     pub of: MenuOf,
+    /// Currently open child submenu, if any.
+    pub submenu: Option<OpenSubmenu>,
+    /// Last recorded pointer position over the parent menu surface (window coordinates).
+    pub pointer: Option<(f32, f32)>,
+    /// Pointer apex where the user began heading from the trigger row toward the submenu.
+    pub intent_origin: Option<(f32, f32)>,
+    /// Deadline (`App::now`) when a guarded sibling hover commits if the pointer stays parked.
+    pub intent_until: Option<f64>,
+    /// Sibling hover target deferred while inside the safe triangle.
+    pub pending_hover: Option<PendingSubmenuHover>,
+    /// Whether the pointer is currently inside the open submenu panel.
+    pub in_submenu: bool,
+    /// True when the last submenu dismissal was keyboard-triggered (`Transition::none()`).
+    pub sub_instant_exit: bool,
+    /// Last laid-out parent menu panel rect `[x, y, w, h]`.
+    pub parent_rect: [f32; 4],
+    /// Last laid-out submenu panel rect `[x, y, w, h]`.
+    pub sub_rect: [f32; 4],
+    /// Live laid-out window rects for parent menu trigger rows (updated via `live_only`).
+    pub row_rects: std::collections::HashMap<String, [f32; 4]>,
+}
+
+impl Menu {
+    pub fn new(at: (f32, f32), of: MenuOf) -> Self {
+        Self {
+            at,
+            of,
+            submenu: None,
+            pointer: None,
+            intent_origin: None,
+            intent_until: None,
+            pending_hover: None,
+            in_submenu: false,
+            sub_instant_exit: false,
+            parent_rect: [0.0; 4],
+            sub_rect: [0.0; 4],
+            row_rects: std::collections::HashMap::new(),
+        }
+    }
+}
+
+/// Returns true when pointer `p` lies inside the hover-intent safe triangle stretching from
+/// `origin` to the near vertical edge of `sub_rect` (`sub_on_right` chooses the left or right
+/// edge of `sub_rect`), with small outer slop so brisk diagonal motion never drops the submenu.
+pub fn point_in_safe_triangle(p: (f32, f32), origin: (f32, f32), sub_rect: [f32; 4], sub_on_right: bool) -> bool {
+    let [sx, sy, sw, sh] = sub_rect;
+    if sw <= 0.0 || sh <= 0.0 {
+        return false;
+    }
+    const APEX_SLOP: f32 = 4.0;
+    const EDGE_SLOP: f32 = 6.0;
+    let a = if sub_on_right { (origin.0 - APEX_SLOP, origin.1) } else { (origin.0 + APEX_SLOP, origin.1) };
+    let edge_x = if sub_on_right { sx } else { sx + sw };
+    let b = (edge_x, sy - EDGE_SLOP);
+    let c = (edge_x, sy + sh + EDGE_SLOP);
+    // Require `p` to lie between the apex and the submenu edge along X so moving backward away
+    // from the submenu immediately exits grace.
+    let in_x = if sub_on_right { p.0 >= a.0 && p.0 <= edge_x + 2.0 } else { p.0 <= a.0 && p.0 >= edge_x - 2.0 };
+    if !in_x {
+        return false;
+    }
+    let cross = |u: (f32, f32), v: (f32, f32), q: (f32, f32)| (v.0 - u.0) * (q.1 - u.1) - (v.1 - u.1) * (q.0 - u.0);
+    let d1 = cross(a, b, p);
+    let d2 = cross(b, c, p);
+    let d3 = cross(c, a, p);
+    let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_neg && has_pos)
 }
 
 /// What a menu was opened on.
@@ -117,8 +207,6 @@ pub enum MenuOf {
     BoardCard(crate::map::NodeId),
     /// Quick-move column picker for a board card (`M`).
     BoardMove(crate::map::NodeId),
-    /// Quick-move folder picker for a sidebar/tab note.
-    MoveNote(String),
     /// A recent folder row on the welcome screen.
     RecentVault(std::path::PathBuf),
     /// An Open shelf tab in the sidebar: rename, copy path, close, close others.
@@ -302,6 +390,242 @@ impl App {
         })
     }
 
+    /// Mutable access to the open menu.
+    pub fn menu_mut(&mut self) -> Option<&mut Menu> {
+        self.layers.iter_mut().find_map(|o| match &mut o.layer {
+            Layer::Menu(m) => Some(m),
+            _ => None,
+        })
+    }
+
+    /// Records the parent menu's laid-out window rectangle without triggering a view rebuild.
+    pub fn menu_record_parent_rect(&mut self, rect: [f32; 4], tx: &mut Tx) {
+        if let Some(m) = self.menu_mut() {
+            m.parent_rect = rect;
+        }
+        tx.live_only();
+    }
+
+    /// Records the open submenu's laid-out window rectangle without triggering a view rebuild.
+    pub fn menu_record_sub_rect(&mut self, rect: [f32; 4], tx: &mut Tx) {
+        if let Some(m) = self.menu_mut() {
+            m.sub_rect = rect;
+        }
+        tx.live_only();
+    }
+
+    /// Records a parent menu trigger row's live window rectangle without triggering a view rebuild.
+    pub fn menu_record_row_rect(&mut self, key: &str, rect: [f32; 4], tx: &mut Tx) {
+        if let Some(m) = self.menu_mut() {
+            m.row_rects.insert(key.to_string(), rect);
+            if let Some(open) = &mut m.submenu
+                && open.trigger_key == key
+            {
+                open.trigger_rect = rect;
+            }
+        }
+        tx.live_only();
+    }
+
+    /// Opens the child submenu anchored to `trigger_key`. Keyboard opens (`ArrowRight`, `Enter`,
+    /// `Space`) snap immediately (`InputSource::Keyboard`, `P-MOT-01`) and focus `sub_key`'s
+    /// first item with a visible ring.
+    pub fn open_submenu(
+        &mut self,
+        trigger_key: String,
+        fallback_rect: [f32; 4],
+        sub_key: &str,
+        source: crate::motion::InputSource,
+        tx: &mut Tx,
+    ) {
+        let Some(m) = self.menu_mut() else { return };
+        let trigger_rect = m.row_rects.get(&trigger_key).copied().unwrap_or(fallback_rect);
+        let center = (trigger_rect[0] + trigger_rect[2] * 0.5, trigger_rect[1] + trigger_rect[3] * 0.5);
+        m.submenu = Some(OpenSubmenu { trigger_key, trigger_rect, opened_by: source });
+        m.pending_hover = None;
+        m.intent_until = None;
+        m.in_submenu = false;
+        m.sub_instant_exit = source.is_keyboard();
+        m.intent_origin = m.pointer.or(Some(center));
+        if source.is_keyboard() {
+            tx.focus(sub_key.to_string(), true);
+        }
+    }
+
+    /// Closes the active child submenu. When `refocus_trigger` is true (`ArrowLeft`), keyboard
+    /// focus returns to the parent trigger row with its ring visible.
+    pub fn close_submenu(&mut self, refocus_trigger: bool, source: crate::motion::InputSource, tx: &mut Tx) {
+        let Some(m) = self.menu_mut() else { return };
+        let prev = m.submenu.take();
+        m.pending_hover = None;
+        m.intent_until = None;
+        m.in_submenu = false;
+        m.sub_rect = [0.0; 4];
+        m.sub_instant_exit = source.is_keyboard();
+        if refocus_trigger && let Some(open) = prev {
+            tx.focus(open.trigger_key, true);
+        }
+    }
+
+    /// Handles pointer hover entering a parent menu row, applying hover-intent safe-triangle grace
+    /// so diagonal movement from an open submenu's trigger toward the submenu never drops it.
+    pub fn menu_hover_row(&mut self, row_key: &str, submenu_fallback: Option<[f32; 4]>, tx: &mut Tx) {
+        let now = self.now.get();
+        let Some(m) = self.menu_mut() else { return };
+        match &m.submenu {
+            None => {
+                if let Some(fb) = submenu_fallback {
+                    let trigger_rect = m.row_rects.get(row_key).copied().unwrap_or(fb);
+                    let center = (trigger_rect[0] + trigger_rect[2] * 0.5, trigger_rect[1] + trigger_rect[3] * 0.5);
+                    m.submenu = Some(OpenSubmenu {
+                        trigger_key: row_key.to_string(),
+                        trigger_rect,
+                        opened_by: crate::motion::InputSource::Pointer,
+                    });
+                    m.intent_origin = m.pointer.or(Some(center));
+                    m.pending_hover = None;
+                    m.intent_until = None;
+                    m.sub_instant_exit = false;
+                } else {
+                    tx.live_only();
+                }
+            }
+            Some(open) if open.trigger_key == row_key => {
+                m.pending_hover = None;
+                m.intent_until = None;
+                if let Some(ptr) = m.pointer {
+                    m.intent_origin = Some(ptr);
+                }
+                tx.live_only();
+            }
+            Some(_) => {
+                let in_grace = m.pointer.zip(m.intent_origin).is_some_and(|(ptr, origin)| {
+                    let sub_on_right = m.sub_rect[0] >= m.parent_rect[0];
+                    point_in_safe_triangle(ptr, origin, m.sub_rect, sub_on_right)
+                });
+                if in_grace {
+                    m.pending_hover = Some(match submenu_fallback {
+                        Some(fb) => {
+                            let trigger_rect = m.row_rects.get(row_key).copied().unwrap_or(fb);
+                            PendingSubmenuHover::Open { trigger_key: row_key.to_string(), trigger_rect }
+                        }
+                        None => PendingSubmenuHover::Close,
+                    });
+                    m.intent_until = Some(now + SUBMENU_INTENT_GRACE_SECS);
+                    tx.wake_after(std::time::Duration::from_secs_f64(SUBMENU_INTENT_GRACE_SECS + 0.01));
+                    tx.live_only();
+                } else if let Some(fb) = submenu_fallback {
+                    let trigger_rect = m.row_rects.get(row_key).copied().unwrap_or(fb);
+                    let center = (trigger_rect[0] + trigger_rect[2] * 0.5, trigger_rect[1] + trigger_rect[3] * 0.5);
+                    m.submenu = Some(OpenSubmenu {
+                        trigger_key: row_key.to_string(),
+                        trigger_rect,
+                        opened_by: crate::motion::InputSource::Pointer,
+                    });
+                    m.intent_origin = m.pointer.or(Some(center));
+                    m.pending_hover = None;
+                    m.intent_until = None;
+                    m.sub_rect = [0.0; 4];
+                    m.sub_instant_exit = false;
+                } else {
+                    m.submenu = None;
+                    m.pending_hover = None;
+                    m.intent_until = None;
+                    m.sub_rect = [0.0; 4];
+                    m.sub_instant_exit = false;
+                }
+            }
+        }
+    }
+
+    /// Tracks pointer movement over the parent menu body to maintain the safe-triangle apex and
+    /// immediately commit a deferred sibling hover once the pointer leaves the corridor.
+    pub fn menu_pointer_move(&mut self, x: f32, y: f32, tx: &mut Tx) {
+        let now = self.now.get();
+        let Some(m) = self.menu_mut() else {
+            tx.live_only();
+            return;
+        };
+        m.pointer = Some((x, y));
+        let Some(open) = &m.submenu else {
+            tx.live_only();
+            return;
+        };
+        let tr = m.row_rects.get(&open.trigger_key).copied().unwrap_or(open.trigger_rect);
+        let on_trigger = x >= tr[0] && x <= tr[0] + tr[2] && y >= tr[1] && y <= tr[1] + tr[3];
+        if on_trigger {
+            m.intent_origin = Some((x, y));
+            m.pending_hover = None;
+            m.intent_until = None;
+            tx.live_only();
+            return;
+        }
+        if m.pending_hover.is_some() {
+            let sub_on_right = m.sub_rect[0] >= m.parent_rect[0];
+            let still_in = m.intent_origin.is_some_and(|origin| point_in_safe_triangle((x, y), origin, m.sub_rect, sub_on_right));
+            if still_in {
+                m.intent_until = Some(now + SUBMENU_INTENT_GRACE_SECS);
+                tx.wake_after(std::time::Duration::from_secs_f64(SUBMENU_INTENT_GRACE_SECS + 0.01));
+                tx.live_only();
+            } else {
+                Self::commit_pending_submenu(m);
+            }
+        } else {
+            tx.live_only();
+        }
+    }
+
+    /// Tracks pointer enter/leave on the open submenu panel; entering cancels any pending sibling close.
+    pub fn menu_submenu_hover(&mut self, inside: bool, tx: &mut Tx) {
+        if let Some(m) = self.menu_mut() {
+            m.in_submenu = inside;
+            if inside {
+                m.pending_hover = None;
+                m.intent_until = None;
+            }
+        }
+        tx.live_only();
+    }
+
+    fn commit_pending_submenu(m: &mut Menu) -> bool {
+        m.intent_until = None;
+        let Some(pending) = m.pending_hover.take() else { return false };
+        match pending {
+            PendingSubmenuHover::Close => {
+                m.sub_rect = [0.0; 4];
+                m.sub_instant_exit = false;
+                m.submenu.take().is_some()
+            }
+            PendingSubmenuHover::Open { trigger_key, trigger_rect } => {
+                let center = (trigger_rect[0] + trigger_rect[2] * 0.5, trigger_rect[1] + trigger_rect[3] * 0.5);
+                m.submenu = Some(OpenSubmenu {
+                    trigger_key,
+                    trigger_rect,
+                    opened_by: crate::motion::InputSource::Pointer,
+                });
+                m.intent_origin = m.pointer.or(Some(center));
+                m.sub_rect = [0.0; 4];
+                m.sub_instant_exit = false;
+                true
+            }
+        }
+    }
+
+    /// Expires a parked hover-intent grace timer once the pointer rests outside the trigger row.
+    pub(crate) fn poll_menu(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let Some(m) = self.menu_mut() else { return false };
+        if m.in_submenu {
+            return false;
+        }
+        let Some(until) = m.intent_until else { return false };
+        if t >= until {
+            Self::commit_pending_submenu(m)
+        } else {
+            tx.wake_after(std::time::Duration::from_secs_f64((until - t).max(0.01)));
+            false
+        }
+    }
+
     /// The open edit sheet.
     pub fn sheet(&self) -> Option<&Sheet> {
         self.open_layers().find_map(|l| match l {
@@ -417,7 +741,7 @@ impl App {
     /// (`RecentVault`) show visible focus on their item right away (`REVEALWEL`).
     pub fn open_menu(&mut self, of: MenuOf, at: (f32, f32), tx: &mut Tx) {
         let arm = matches!(of, MenuOf::RecentVault(_));
-        self.open_layer(Layer::Menu(Menu { at, of }), tx);
+        self.open_layer(Layer::Menu(Menu::new(at, of)), tx);
         if arm {
             tx.focus("recent-menu", true);
         }

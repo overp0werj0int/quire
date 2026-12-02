@@ -4310,7 +4310,7 @@ fn every_stop_follows_the_focus_rule() {
     rt.update(|_, tx| tx.focus("file:note.md", true));
     settle(&mut rt);
     key(&mut rt, Key::Function(10), Mods { shift: true, ..Mods::default() });
-    for k in [Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter] {
+    for k in [Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter] {
         key(&mut rt, k, Mods::default());
     }
     let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("editor")).and_then(|e| e.text).unwrap_or_default();

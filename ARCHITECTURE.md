@@ -323,13 +323,21 @@ spring motion.
   presses and the wheel stay in it, and it dims the page behind. The toast and the notice are
   not layers. They paint over everything (`El::raise`), stay live to the pointer and never
   take focus.
-- The menus (`ui::menu`) are Rune `menu` focus groups. Up and Down move and wrap, a letter
-  jumps to its item, and Enter or Space picks one. A menu opened from the keyboard marks its
-  first item. In preview, where nothing has focus, `keys::on_key` takes the Menu key and
-  Shift+F10 itself and opens the block menu. With a control focused, Rune opens that
-  control's right-click menu below it instead: a tree row's, with the same layer rule. The tree menu's question before it deletes a folder with notes is a menu layer
-  too, with two buttons: focus starts on Cancel with its ring, Tab moves between them, Enter
-  or Space presses one, and Esc cancels.
+- The menus (`ui::menu`, backed by `ui::components::menu` and `ui::components::dialog`) are Rune
+  `menu` focus groups. Up and Down move and wrap, a letter jumps to its item, and Enter or Space
+  picks one. Checkable/radio rows (`menuitemcheckbox` / `menuitemradio`) reserve a fixed `16 pt`
+  trailing indicator slot (`MENU_TRAILING_SLOT`) so toggling never shifts labels or keycaps.
+  Trigger-aligned submenus (`Move to ›`, `Export › Markdown / HTML`) align their first item's top
+  edge with the parent trigger row (`y_sub = y_trigger - pad`), open/close via `ArrowRight` /
+  `ArrowLeft` (snapping instantly per `P-MOT-01`) or pointer hover with safe-triangle hover-intent
+  grace (`layer::point_in_safe_triangle`), and flip left near the right viewport edge. Tall menus
+  and submenus cap at `vh - 32` (`popup_max_h`) with native `El::scroll_fade` vertical scrolling
+  (`popup_scroll`). A menu opened from the keyboard marks its first item. In preview, where
+  nothing has focus, `keys::on_key` takes the Menu key and Shift+F10 itself and opens the block
+  menu. With a control focused, Rune opens that control's right-click menu below it instead: a
+  tree row's, with the same layer rule. The tree menu's question before it deletes a folder with
+  notes is a menu layer too, with two buttons: focus starts on Cancel with its ring, Tab moves
+  between them, Enter or Space presses one, and Esc cancels.
 
 ### Focus
 

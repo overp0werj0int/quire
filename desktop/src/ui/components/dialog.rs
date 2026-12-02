@@ -6,14 +6,37 @@
 //! border edge on dark scrims. Every lightweight popup (menus, find bar, layout picker) takes
 //! `Elevation::Popup`.
 
-use rune::{Color, El, col, el};
+use rune::{Color, El, ScrollFade, ScrollSpec, col, el};
 
 use crate::roles::{Roles, mix};
 use crate::theme::Pal;
-use crate::ui::tokens::{Elevation, radius, space};
+use crate::ui::tokens::{Elevation, radius, size, space};
 
 /// Edge fade height for scrolling modal sheets (`Settings`, `Help`).
 pub const SCROLL_FADE: f32 = space::SCROLL_FADE_DIALOG;
+/// Total vertical viewport clearance (`16 pt` top + `16 pt` bottom = `32 pt`) for capped popups
+/// and menus (`vh - 32`, `P-MOT-02`).
+pub const POPUP_VIEWPORT_MARGIN: f32 = space::PX_32;
+/// Native `El::scroll_fade` edge strength for tall scrolling popups and menus (`P-MOT-02`).
+pub const POPUP_SCROLL_FADE: f32 = space::SCROLL_FADE_PANEL;
+
+/// Maximum height of a floating popup or menu inside a viewport of height `vh` (`vh - 32`).
+pub fn popup_max_h(vh: f32) -> f32 {
+    (vh - POPUP_VIEWPORT_MARGIN).max(size::MENU_ROW + 2.0 * space::PX_4)
+}
+
+/// Vertically scrollable popup body capped at `max_h` with native `El::scroll_fade` (`P-MOT-02`).
+pub fn popup_scroll(scroll_key: impl Into<String>, max_h: f32, content: El) -> El {
+    col()
+        .key(scroll_key.into())
+        .w_full()
+        .min_h(0.0)
+        .max_h(max_h)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_fade(ScrollFade::strength(POPUP_SCROLL_FADE).full_at(1.0).linear())
+        .scroll_margin(space::PX_8)
+        .child(content)
+}
 
 /// Outer modal dialog frame: `radius::DIALOG` (12 pt), page background, hairline border lifted on
 /// dark themes so the card edge separates cleanly from the scrim, and `Elevation::Dialog`.

@@ -903,6 +903,7 @@ impl App {
         changed |= self.poll_reveal(tx);
         changed |= self.expire_sheet(t);
         changed |= self.drop_stale_layers(tx);
+        changed |= self.poll_menu(t, tx);
         changed |= self.expire_deleted(t, tx);
         self.poll_writer(t, tx);
         changed |= self.poll_map(t, tx);
@@ -3113,15 +3114,6 @@ impl App {
             tx,
         );
         tx.focus("pal-input", false);
-    }
-
-    /// Opens the lightweight `1`..`9` folder quick-move popup menu at `at` for `note_path`.
-    pub fn open_move_note_menu(&mut self, note_path: &str, at: (f32, f32), tx: &mut Tx) {
-        if self.refuse_in_note_mode() || !self.files().contains_key(note_path) {
-            return;
-        }
-        self.open_menu(crate::layer::MenuOf::MoveNote(note_path.to_string()), at, tx);
-        tx.focus("move-note-menu", true);
     }
 
     /// Esc with the keyboard on a stop or in a field of the page, or anywhere in a drawer: a

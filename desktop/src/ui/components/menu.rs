@@ -1,40 +1,80 @@
-//! Unified popup menu (`menu_list`), menu items (standard `menuitem` and checked
-//! `menuitemradio`), picker headers, and inline confirmation popovers.
+//! Unified popup menu (`menu_list`), menu items (standard `menuitem`, radio `menuitemradio`,
+//! checkbox `menuitemcheckbox`, and trigger-aligned submenus), picker headers, and inline
+//! confirmation popovers (`P-MOT-02`).
 //!
 //! Promoted from `ui/menu.rs` into `components/` so every context menu, quick-move picker, and
 //! dropdown selector (including Command Palette's mode picker) shares one implementation with
-//! `popup_frame`, `Highlight::menu`, `30 pt` `MENU_ROW` height, and `1..9` digit shortcuts.
+//! `popup_frame`, `Highlight::menu`, `30 pt` `MENU_ROW` height, reserved `16 pt` trailing
+//! indicator slots, trigger-aligned submenus (`y_sub = y_trigger - pad`) with `ArrowRight`/`Left`
+//! and hover-intent triangle grace, `vh - 32` vertical scroll cap with native `El::scroll_fade`,
+//! and `1..9` digit shortcuts.
 
 use std::borrow::Cow;
 
 use rune::{Color, Cursor, El, Icon, Key, KeyEvent, Mods, Tx, col, el, icon, row};
 
-use super::{Button, Highlight, kbd, kbd_measure_w, label, popup_frame};
+use super::{Button, Highlight, kbd, kbd_measure_w, label, popup_frame, popup_max_h, popup_scroll};
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::V;
-use crate::ui::icons::CHECK;
+use crate::ui::icons::{CHECK, CHEVRON_RIGHT};
 use crate::ui::panel;
 use crate::ui::styles::{self, nav};
-use crate::ui::tokens::{Zone, radius, size, space, state};
+use crate::ui::tokens::{Zone, motion, radius, size, space, state};
 
 /// Menu panel inner padding (`4 pt`).
 pub const MENU_PAD: f32 = space::PX_4;
 /// Menu leading icon box (`14 pt`).
 pub const MENU_ICON: f32 = 14.0;
+/// Fixed trailing indicator slot width (`16 pt`) reserved on checkable/radio and submenu menus so
+/// toggling an indicator never shifts text or keycaps horizontally (`P-MOT-02`).
+pub const MENU_TRAILING_SLOT: f32 = space::PX_16;
+/// Horizontal separation between a parent menu and an attached child submenu (`2 pt`).
+pub const MENU_SUB_GAP: f32 = space::PX_2;
 /// Menu horizontal divider height (`9 pt`: `4 pt` top + `1 pt` rule + `4 pt` bottom).
 pub const MENU_SEP_H: f32 = space::PX_4 + space::PX_1 + space::PX_4;
 
-/// Menu entry: either an action/radio row or a horizontal hairline separator.
+/// Selection indicator kind for checkable or radio menu rows (`P-MOT-02`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuCheck {
+    /// Exclusive radio option (`role="menuitemradio"`, trailing `CHECK` in fixed `16 pt` slot).
+    Radio(bool),
+    /// Toggleable checkbox option (`role="menuitemcheckbox"`, trailing `CHECK` in fixed `16 pt` slot).
+    Checkbox(bool),
+}
+
+impl MenuCheck {
+    pub const fn is_checked(self) -> bool {
+        match self {
+            MenuCheck::Radio(on) | MenuCheck::Checkbox(on) => on,
+        }
+    }
+
+    pub const fn role(self) -> &'static str {
+        match self {
+            MenuCheck::Radio(_) => "menuitemradio",
+            MenuCheck::Checkbox(_) => "menuitemcheckbox",
+        }
+    }
+}
+
+/// Child submenu specification attached to a parent [`MenuItem`] trigger row (`P-MOT-02`).
+pub struct MenuSubmenu {
+    pub key: String,
+    pub min_w: f32,
+    pub entries: Vec<MenuEntry>,
+}
+
+/// Menu entry: either an action/radio/checkbox/submenu row or a horizontal hairline separator.
 pub enum MenuEntry {
     Row(MenuItem),
     Sep,
 }
 
-/// One row of a popup menu (`role="menuitem"` or `role="menuitemradio"` when `checked.is_some()`).
 /// Callback invoked when a menu item is chosen.
 pub type MenuAction = Box<dyn Fn(&mut App, &mut Tx)>;
 
+/// One row of a popup menu (`menuitem`, `menuitemradio`, `menuitemcheckbox`, or submenu trigger).
 pub struct MenuItem {
     pub key: Option<&'static str>,
     pub dyn_key: Option<String>,
@@ -44,9 +84,10 @@ pub struct MenuItem {
     pub label: Cow<'static, str>,
     /// Optional compact `<kbd>` shortcut badge (single digits `1..9` also bind keyboard selection).
     pub keys: Option<String>,
-    /// When `Some(on)`, renders as `role="menuitemradio"` with `checked(on)`, trailing `CHECK`,
-    /// and accent icon tint when `on` is true.
-    pub checked: Option<bool>,
+    /// Optional radio/checkbox state; reserves the `16 pt` trailing indicator slot on every row.
+    pub check: Option<MenuCheck>,
+    /// Optional trigger-aligned child submenu (`y_sub = y_trigger - MENU_PAD`).
+    pub submenu: Option<MenuSubmenu>,
     pub enabled: bool,
     pub destructive: bool,
     /// When true, clicking invokes `run` directly instead of wrapping in `App::pick` (for nested
@@ -67,7 +108,8 @@ pub fn menu_item(
         dot: None,
         label: label.into(),
         keys: None,
-        checked: None,
+        check: None,
+        submenu: None,
         enabled: true,
         destructive: false,
         direct: false,
@@ -115,6 +157,37 @@ pub fn menu_pos(vw: f32, vh: f32, at: (f32, f32), w: f32, h: f32) -> (f32, f32) 
     (x, y)
 }
 
+/// Places a trigger-aligned child submenu beside `parent_rect` so its first item aligns
+/// horizontally with `trigger_rect` (`y_sub = y_trigger - MENU_PAD`), flipping left when near
+/// the right viewport edge and clamping inside `(vw, vh)` (`P-MOT-02`).
+pub fn submenu_pos(
+    vw: f32,
+    vh: f32,
+    parent_rect: [f32; 4],
+    trigger_rect: [f32; 4],
+    sub_w: f32,
+    sub_h: f32,
+) -> (f32, f32) {
+    let [px, _, pw, _] = parent_rect;
+    let right_x = px + pw + MENU_SUB_GAP;
+    let left_x = px - MENU_SUB_GAP - sub_w;
+    let x = if right_x + sub_w <= vw - space::PX_8 {
+        right_x
+    } else if left_x >= space::PX_8 {
+        left_x
+    } else {
+        right_x.min(vw - sub_w - space::PX_8).max(space::PX_8)
+    };
+    let max_h = popup_max_h(vh);
+    let y = if sub_h >= max_h - 0.5 {
+        space::PX_16
+    } else {
+        let ideal_y = trigger_rect[1] - MENU_PAD;
+        ideal_y.min(vh - sub_h - space::PX_8).max(space::PX_8)
+    };
+    (x, y)
+}
+
 fn trim_entries(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
     while matches!(entries.last(), Some(MenuEntry::Sep)) {
         entries.pop();
@@ -122,8 +195,52 @@ fn trim_entries(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
     entries
 }
 
+struct MeasuredMenu {
+    w: f32,
+    natural_h: f32,
+    h: f32,
+    max_h: f32,
+    overflows: bool,
+    reserve_trailing: bool,
+    any_submenu: bool,
+}
+
+fn measure_menu(v: V, min_w: f32, head_h: f32, entries: &[MenuEntry]) -> MeasuredMenu {
+    let lbl_style = nav(styles::scale::CONTROL, false);
+    let any_check = entries.iter().any(|e| matches!(e, MenuEntry::Row(it) if it.check.is_some()));
+    let any_submenu = entries.iter().any(|e| matches!(e, MenuEntry::Row(it) if it.submenu.is_some()));
+    let reserve_trailing = any_check || any_submenu;
+
+    let row_need = |it: &MenuItem| -> f32 {
+        let lbl_w = rune::text::measure(it.label.as_ref(), &[], lbl_style, None).0;
+        let kbd_w = it.keys.as_deref().map_or(0.0, |k| space::GAP_SECTION + kbd_measure_w(k));
+        let trailing_w = if reserve_trailing { space::GAP_CONTROL + MENU_TRAILING_SLOT } else { 0.0 };
+        2.0 * MENU_PAD + 2.0 * space::PX_8 + MENU_ICON + space::GAP_CONTROL + lbl_w + kbd_w + trailing_w + 4.0
+    };
+    let w = entries
+        .iter()
+        .filter_map(|e| match e {
+            MenuEntry::Row(it) => Some(row_need(it)),
+            MenuEntry::Sep => None,
+        })
+        .fold(min_w, f32::max)
+        .min((v.vw - space::PX_16).max(min_w))
+        .ceil();
+
+    let n_rows = entries.iter().filter(|e| matches!(e, MenuEntry::Row(_))).count();
+    let n_seps = entries.len() - n_rows;
+    let gaps = entries.len().saturating_sub(1) as f32 * space::GAP_MICRO;
+    let head_gap = if head_h > 0.0 && !entries.is_empty() { space::GAP_MICRO } else { 0.0 };
+    let natural_h = (2.0 * MENU_PAD + head_h + head_gap + size::MENU_ROW * n_rows as f32 + MENU_SEP_H * n_seps as f32 + gaps).ceil();
+    let max_h = popup_max_h(v.vh);
+    let overflows = natural_h > max_h;
+    let h = natural_h.min(max_h);
+    MeasuredMenu { w, natural_h, h, max_h, overflows, reserve_trailing, any_submenu }
+}
+
 /// Renders the unified popup menu surface (`popup_frame`, `role("menu").focus_group()`,
-/// `Highlight::menu`, `MENU_ROW` rows, optional `menuitemradio` checkmarks, and `1..9` shortcuts).
+/// `Highlight::menu`, `MENU_ROW` rows, fixed `16 pt` trailing check/submenu slots, trigger-aligned
+/// submenus, `vh - 32` scroll cap with native `El::scroll_fade`, and `1..9` digit shortcuts).
 /// When `at` is `Some((x, y))`, positions absolutely clamped inside `(v.vw, v.vh)`; when `None`,
 /// returns an unpositioned popup for the caller to pin (such as Palette's mode picker).
 #[allow(clippy::too_many_arguments)]
@@ -136,59 +253,62 @@ pub fn menu_list(
     head_h: f32,
     entries: Vec<MenuEntry>,
 ) -> El {
+    render_menu_surface(v, key, at, min_w, head, head_h, entries, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_menu_surface(
+    v: V,
+    key: &str,
+    at: Option<(f32, f32)>,
+    min_w: f32,
+    head: Option<El>,
+    head_h: f32,
+    entries: Vec<MenuEntry>,
+    is_submenu: bool,
+) -> El {
     let p = v.p;
     let entries = trim_entries(entries);
     let lbl_style = nav(styles::scale::CONTROL, false);
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);
+    let m = measure_menu(v, min_w, head_h, &entries);
 
-    let row_need = |it: &MenuItem| -> f32 {
-        let lbl_w = rune::text::measure(it.label.as_ref(), &[], lbl_style, None).0;
-        let kbd_w = it.keys.as_deref().map_or(0.0, |k| space::GAP_SECTION + kbd_measure_w(k));
-        let check_w = if it.checked.is_some() { space::GAP_CONTROL + 13.0 } else { 0.0 };
-        2.0 * MENU_PAD + 2.0 * space::PX_8 + MENU_ICON + space::GAP_CONTROL + lbl_w + kbd_w + check_w + 4.0
-    };
-    let w = entries
-        .iter()
-        .filter_map(|e| match e {
-            MenuEntry::Row(it) => Some(row_need(it)),
-            MenuEntry::Sep => None,
-        })
-        .fold(min_w, f32::max)
-        .ceil();
+    let placed = at.map(|pos| {
+        if m.overflows {
+            (pos.0.min(v.vw - m.w - space::PX_8).max(space::PX_8), space::PX_16)
+        } else {
+            menu_pos(v.vw, v.vh, pos, m.w, m.h)
+        }
+    });
+    let (panel_x, panel_y) = placed.unwrap_or((0.0, 0.0));
+    let active_sub = (!is_submenu).then(|| v.s.menu().and_then(|menu| menu.submenu.clone())).flatten();
 
-    let n_rows = entries.iter().filter(|e| matches!(e, MenuEntry::Row(_))).count();
-    let n_seps = entries.len() - n_rows;
-    let gaps = entries.len().saturating_sub(1) as f32 * space::GAP_MICRO;
-    let h = (2.0 * MENU_PAD + head_h + size::MENU_ROW * n_rows as f32 + MENU_SEP_H * n_seps as f32 + gaps).ceil();
-
-    let mut panel_el = popup_frame(col(), p)
-        .key(key)
-        .w(w)
-        .padding(MENU_PAD)
-        .gap(space::GAP_MICRO)
-        .radius(radius::FIELD)
-        .role("menu")
-        .focus_group()
-        .children(head);
-
-    if let Some(pos) = at {
-        let (x, y) = menu_pos(v.vw, v.vh, pos, w, h);
-        panel_el = panel_el.absolute(x, y);
-    }
-
+    let mut items_col = col().w_full().gap(space::GAP_MICRO);
     type DigitRun = (char, bool, std::rc::Rc<dyn Fn(&mut App, &mut Tx)>);
     let mut item_idx = 0usize;
     let mut digit_runs: Vec<DigitRun> = Vec::new();
+    let mut open_submenu_spec: Option<(String, [f32; 4], MenuSubmenu, motion::InputSource)> = None;
+    let head_gap = if head_h > 0.0 { space::GAP_MICRO } else { 0.0 };
+    let mut cur_y = panel_y + MENU_PAD + head_h + head_gap;
+
     for entry in entries {
         match entry {
             MenuEntry::Sep => {
-                panel_el = panel_el.child(menu_sep(p));
+                items_col = items_col.child(menu_sep(p));
+                cur_y += MENU_SEP_H + space::GAP_MICRO;
             }
             MenuEntry::Row(it) => {
                 let idx = item_idx;
                 item_idx += 1;
-                let is_checked = it.checked == Some(true);
+                let row_y = cur_y;
+                cur_y += size::MENU_ROW + space::GAP_MICRO;
+
+                let is_checked = it.check.is_some_and(MenuCheck::is_checked);
+                let has_sub = it.submenu.is_some();
+                let row_key = it.dyn_key.or_else(|| it.key.map(str::to_string)).unwrap_or_else(|| format!("tm-{idx}"));
+                let is_active_trigger = has_sub && active_sub.as_ref().is_some_and(|s| s.trigger_key == row_key);
+
                 let text_ink = if it.destructive { err_ink } else { p.ink };
                 let ic_ink = if it.destructive {
                     err_ink
@@ -197,7 +317,7 @@ pub fn menu_list(
                 } else {
                     icon_rest
                 };
-                let row_key = it.dyn_key.or_else(|| it.key.map(str::to_string)).unwrap_or_else(|| format!("tm-{idx}"));
+
                 let lead = if let Some(col) = it.dot {
                     row()
                         .size(MENU_ICON, MENU_ICON)
@@ -206,8 +326,9 @@ pub fn menu_list(
                 } else {
                     icon(it.icon, MENU_ICON).color(ic_ink)
                 };
+
                 let mut r = row()
-                    .key(row_key)
+                    .key(row_key.clone())
                     .w_full()
                     .h(size::MENU_ROW)
                     .px(space::PX_8)
@@ -216,15 +337,20 @@ pub fn menu_list(
                     .radius(radius::CONTROL)
                     .label(it.label.as_ref())
                     .child(lead)
-                    .child(label(it.label.as_ref(), lbl_style, text_ink).grow(1.0));
-                if let Some(on) = it.checked {
-                    r = r.role("menuitemradio").checked(on);
-                    if on {
-                        r = r.fill(p.act).child(icon(&CHECK, 13.0).color(p.acc));
+                    .child(label(it.label.as_ref(), lbl_style, text_ink).key(format!("lbl:{row_key}")).grow(1.0).min_w(0.0).truncate());
+
+                if let Some(chk) = it.check {
+                    r = r.role(chk.role()).checked(chk.is_checked());
+                    if matches!(chk, MenuCheck::Radio(true)) {
+                        r = r.fill(p.act);
                     }
                 } else {
                     r = r.role("menuitem");
                 }
+                if is_active_trigger {
+                    r = r.fill(p.hover);
+                }
+
                 let digit_key = it
                     .keys
                     .as_deref()
@@ -233,44 +359,182 @@ pub fn menu_list(
                 if let Some(k) = it.keys {
                     r = r.child(el().ml(space::GAP_CONTROL).child(kbd(p, k)));
                 }
-                if it.enabled {
+
+                if m.reserve_trailing {
+                    let mut slot = row()
+                        .key(format!("slot:{row_key}"))
+                        .size(MENU_TRAILING_SLOT, MENU_TRAILING_SLOT)
+                        .center();
+                    if is_checked {
+                        slot = slot.child(icon(&CHECK, 13.0).color(p.acc));
+                    } else if has_sub {
+                        slot = slot.child(icon(&CHEVRON_RIGHT, 12.0).color(icon_rest));
+                    }
+                    r = r.child(slot);
+                }
+
+                let fallback_rect = [panel_x + MENU_PAD, row_y, (m.w - 2.0 * MENU_PAD).max(1.0), size::MENU_ROW];
+                if let Some(sub) = it.submenu {
+                    let sub_key = sub.key.clone();
+                    if is_active_trigger && let Some(open) = &active_sub {
+                        let live_rect = v
+                            .s
+                            .menu()
+                            .and_then(|menu| menu.row_rects.get(&row_key).copied())
+                            .unwrap_or(open.trigger_rect);
+                        open_submenu_spec = Some((row_key.clone(), live_rect, sub, open.opened_by));
+                    }
+                    r = r.expanded(is_active_trigger);
+                    if it.enabled {
+                        let layout_key = row_key.clone();
+                        let hover_key = row_key.clone();
+                        let press_key = row_key.clone();
+                        let press_sub_key = sub_key.clone();
+                        let key_trigger = row_key.clone();
+                        let key_sub = sub_key.clone();
+                        r = Highlight::menu(p).apply(
+                            r.cursor(Cursor::Pointer)
+                                .focusable(true)
+                                .on_layout_tx(move |s: &mut App, rect, tx| s.menu_record_row_rect(&layout_key, rect, tx))
+                                .on_hover_change(move |s: &mut App, inside, tx| {
+                                    if inside {
+                                        s.menu_hover_row(&hover_key, Some(fallback_rect), tx);
+                                    } else {
+                                        tx.live_only();
+                                    }
+                                })
+                                .on_press_tx(move |s: &mut App, tx| {
+                                    let src = motion::InputSource::from_tx(tx);
+                                    s.open_submenu(press_key.clone(), fallback_rect, &press_sub_key, src, tx);
+                                })
+                                .on_key(move |s: &mut App, ev: &KeyEvent, tx| {
+                                    let activate = ev.mods == Mods::default()
+                                        && matches!(ev.key, Key::Right | Key::Enter)
+                                        || (ev.mods == Mods::default() && matches!(&ev.key, Key::Text(t) if t == " "));
+                                    if activate {
+                                        s.open_submenu(key_trigger.clone(), fallback_rect, &key_sub, motion::InputSource::Keyboard, tx);
+                                        return true;
+                                    }
+                                    false
+                                }),
+                        );
+                    } else {
+                        r = r.opacity(state::DISABLED_CONTENT).disabled(true);
+                    }
+                } else if it.enabled {
                     let direct = it.direct;
                     let run = std::rc::Rc::new(it.run);
                     if let Some(ch) = digit_key {
                         digit_runs.push((ch, direct, run.clone()));
                     }
                     let on_enter = run.clone();
-                    r = Highlight::menu(p).apply(
-                        r.cursor(Cursor::Pointer)
-                            .focusable(true)
-                            .on_press_tx(move |s: &mut App, tx| {
+                    let mut interactive = r
+                        .cursor(Cursor::Pointer)
+                        .focusable(true)
+                        .on_press_tx(move |s: &mut App, tx| {
+                            if direct {
+                                run(s, tx);
+                            } else {
+                                s.pick(&*run, tx);
+                            }
+                        })
+                        .on_key(move |s: &mut App, ev: &KeyEvent, tx| {
+                            if ev.key == Key::Enter && ev.mods == Mods::default() && tx.focus_visible() {
                                 if direct {
-                                    run(s, tx);
+                                    on_enter(s, tx);
                                 } else {
-                                    s.pick(&*run, tx);
+                                    s.pick(&*on_enter, tx);
+                                }
+                                return true;
+                            }
+                            false
+                        });
+                    if !is_submenu && m.any_submenu {
+                        let hover_key = row_key.clone();
+                        interactive = interactive
+                            .on_hover_change(move |s: &mut App, inside, tx| {
+                                if inside {
+                                    s.menu_hover_row(&hover_key, None, tx);
+                                } else {
+                                    tx.live_only();
                                 }
                             })
-                            .on_key(move |s: &mut App, ev: &KeyEvent, tx| {
-                                if ev.key == Key::Enter && ev.mods == Mods::default() && tx.focus_visible() {
-                                    if direct {
-                                        on_enter(s, tx);
-                                    } else {
-                                        s.pick(&*on_enter, tx);
-                                    }
-                                    return true;
+                            .on_focus_change(|s: &mut App, focused, tx| {
+                                if focused && tx.by_keys() && s.menu().is_some_and(|menu| menu.submenu.is_some()) {
+                                    s.close_submenu(false, motion::InputSource::Keyboard, tx);
+                                } else {
+                                    tx.live_only();
                                 }
-                                false
-                            }),
-                    );
+                            });
+                    }
+                    r = Highlight::menu(p).apply(interactive);
                 } else {
                     r = r.opacity(state::DISABLED_CONTENT).disabled(true);
                 }
-                panel_el = panel_el.child(r);
+                items_col = items_col.child(r);
             }
         }
     }
-    if !digit_runs.is_empty() {
+
+    let mut body = if m.overflows {
+        let scroll_max_h = (m.max_h - 2.0 * MENU_PAD - head_h - head_gap).max(size::MENU_ROW);
+        popup_scroll(format!("{key}-scroll"), scroll_max_h, items_col)
+    } else {
+        items_col
+    };
+    if !is_submenu && m.any_submenu {
+        body = body.on_pointer_move_local(|s: &mut App, ev, tx| s.menu_pointer_move(ev.window_x, ev.window_y, tx));
+    }
+
+    let mut panel_el = popup_frame(col(), p)
+        .key(key)
+        .w(m.w)
+        .padding(MENU_PAD)
+        .gap(space::GAP_MICRO)
+        .radius(radius::FIELD)
+        .role("menu")
+        .focus_group()
+        .children(head)
+        .child(body);
+
+    if m.overflows {
+        panel_el = panel_el.max_h(m.max_h);
+    }
+    if let Some((x, y)) = placed {
+        panel_el = panel_el.absolute(x, y);
+    }
+    if !is_submenu && m.any_submenu {
+        panel_el = panel_el.on_layout_tx(|s: &mut App, rect, tx| s.menu_record_parent_rect(rect, tx));
+        if v.s.menu().is_some_and(|menu| menu.sub_instant_exit) {
+            panel_el = panel_el.child_exit(motion::modal_fade(motion::InputSource::Keyboard));
+        }
+    }
+
+    if let Some((_, trigger_rect, sub, sub_source)) = open_submenu_spec {
+        let sub_trimmed = trim_entries(sub.entries);
+        let sub_m = measure_menu(v, sub.min_w, 0.0, &sub_trimmed);
+        let live_parent = v
+            .s
+            .menu()
+            .map(|menu| menu.parent_rect)
+            .filter(|r| r[2] > 0.0)
+            .unwrap_or([panel_x, panel_y, m.w, m.h]);
+        let (sub_x, sub_y) = submenu_pos(v.vw, v.vh, live_parent, trigger_rect, sub_m.w, sub_m.h);
+        let sub_el = render_menu_surface(v, &sub.key, None, sub.min_w, None, 0.0, sub_trimmed, true)
+            .absolute(sub_x - live_parent[0], sub_y - live_parent[1])
+            .paint_order(2)
+            .transition(motion::modal_fade(sub_source))
+            .on_layout_tx(|s: &mut App, rect, tx| s.menu_record_sub_rect(rect, tx))
+            .on_hover_change(|s: &mut App, inside, tx| s.menu_submenu_hover(inside, tx));
+        panel_el = panel_el.child(sub_el);
+    }
+
+    if is_submenu || !digit_runs.is_empty() {
         panel_el = panel_el.on_key(move |s: &mut App, ev: &KeyEvent, tx| {
+            if is_submenu && ev.key == Key::Left && ev.mods == Mods::default() {
+                s.close_submenu(true, motion::InputSource::Keyboard, tx);
+                return true;
+            }
             if ev.mods == Mods::default()
                 && let Key::Text(ch) = &ev.key
                 && let Some(c) = ch.chars().next()
@@ -287,6 +551,8 @@ pub fn menu_list(
             false
         });
     }
+
+    let _ = m.natural_h;
     panel_el
 }
 
