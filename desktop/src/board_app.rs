@@ -2605,14 +2605,48 @@ impl App {
         }
         let slot = Slot { parent, index: next_ki };
         match board::slot_add(&model, &t, cur, slot) {
-            Ok(add) => self.board_run_move(&t, cur, add, tx),
+            Ok(add) => self.board_run_move(&t, cur, add, None, tx),
             Err(Some(why)) => self.toast(why, tx),
             Err(None) => {}
         }
     }
 
+    /// Picks the outline target that stays in source column `src_ci` after moving `moved` card(s)
+    /// to another column: the next remaining visible card at or after the first moved card's
+    /// visual slot (falling back to the last remaining visible card), or the source column header
+    /// when no visible cards remain.
+    fn board_source_stay_target(
+        &self,
+        t: &map::Tree,
+        model: &Board,
+        src_ci: usize,
+        moved: &[usize],
+    ) -> Option<NodeId> {
+        let col = model.columns.get(src_ci)?;
+        let expanded = self.board_expanded();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(t, model);
+        let lanes = self.board_open_lanes(t, model, filters, &tag_order);
+        let vis: Vec<usize> = match &lanes {
+            Some(ls) => col.visible_cards_in_lanes(t, &expanded, None, filters, ls),
+            None => col.visible_cards_filtered(t, &expanded, None, filters),
+        }
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+        let is_moved = |n: usize| moved.iter().any(|&m| n >= m && n < t.nodes[m].end);
+        let first_pos = vis.iter().position(|&n| is_moved(n)).unwrap_or(0);
+        let remaining: Vec<usize> = vis.into_iter().filter(|&n| !is_moved(n)).collect();
+        remaining
+            .get(first_pos)
+            .or_else(|| remaining.last())
+            .map(|&n| t.nodes[n].id)
+            .or_else(|| Some(col.key_id(t)))
+    }
+
     /// `Alt+Left` (`dir = -1`) and `Alt+Right` (`dir = 1`): moves the selected card(s) to the end
-    /// of the adjacent column, or moves the selected column(s) left/right (BRD-026, decision 0016).
+    /// of the adjacent column (keeping the outline in the source column), or moves the selected
+    /// column(s) left/right (BRD-026, decision 0016).
     pub fn board_move_h(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -2643,7 +2677,7 @@ impl App {
                 return;
             }
             match board::column_add(&model, &t, col_node, next_ci) {
-                Ok(add) => self.board_run_move(&t, col_node, add, tx),
+                Ok(add) => self.board_run_move(&t, col_node, add, None, tx),
                 Err(Some(why)) => self.toast(why, tx),
                 Err(None) => {}
             }
@@ -2655,25 +2689,36 @@ impl App {
                 .board_selected_index(&t)
                 .filter(|cur| sel_cards.contains(cur))
                 .unwrap_or(sel_cards[0]);
-            let Some(ci) = model.find_card_column(anchor_card) else { return };
-            let Some(next_ci) = ci.checked_add_signed(dir) else { return };
+            let Some(src_ci) = model.find_card_column(anchor_card) else { return };
+            let Some(next_ci) = src_ci.checked_add_signed(dir) else { return };
             let Some(target_col) = model.columns.get(next_ci) else { return };
+            let stay_id = self.board_source_stay_target(&t, &model, src_ci, &sel_cards);
             let slot = Slot { parent: SlotParent::Column(next_ci), index: target_col.cards.len() };
             match board::move_cards_to_slot(self.active_text(), &t, &model, &sel_cards, slot) {
-                Ok(sp) => self.board_apply(&t, &sp, tx),
+                Ok(sp) => {
+                    self.board_apply(&t, &sp, tx);
+                    self.board_clear_multi();
+                    let new_t = self.map_tree();
+                    if let Some(stay_next) = stay_id.and_then(|sid| map::follow(&t, &new_t, &sp, sid)) {
+                        self.board_select(stay_next);
+                        self.board.pending_reveal = Some(stay_next);
+                        tx.wake_after(std::time::Duration::ZERO);
+                    }
+                }
                 Err(Some(why)) => self.toast(why, tx),
                 Err(None) => {}
             }
             return;
         }
         if let Some(&cur) = sel_cards.first() {
-            let Some(ci) = model.find_card_column(cur) else { return };
-            let Some(next_ci) = ci.checked_add_signed(dir) else { return };
+            let Some(src_ci) = model.find_card_column(cur) else { return };
+            let Some(next_ci) = src_ci.checked_add_signed(dir) else { return };
             let Some(target_col) = model.columns.get(next_ci) else { return };
+            let stay_id = self.board_source_stay_target(&t, &model, src_ci, &[cur]);
             let want = Slot { parent: SlotParent::Column(next_ci), index: target_col.cards.len() };
             if let Some(allowed) = board::nearest_allowed(&model, &t, cur, want) {
                 match board::slot_add(&model, &t, cur, allowed) {
-                    Ok(add) => self.board_run_move(&t, cur, add, tx),
+                    Ok(add) => self.board_run_move(&t, cur, add, stay_id, tx),
                     Err(Some(why)) => self.toast(why, tx),
                     Err(None) => {}
                 }
@@ -2684,29 +2729,54 @@ impl App {
     }
 
     /// Moves card `id` (or the entire multi-card selection when `id` is part of it) to the end of
-    /// the column identified by `target_col_key_id` (BRD-028, decision 0016).
+    /// the column identified by `target_col_key_id`, keeping the outline in the source column when
+    /// moving across columns (BRD-028, decision 0016).
     pub fn board_move_card_to_column(&mut self, id: NodeId, target_col_key_id: u64, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         let (t, model) = self.board_model();
-        let Some(ci) = model.columns.iter().position(|c| c.key_id(&t) == target_col_key_id) else { return };
+        let Some(target_ci) = model.columns.iter().position(|c| c.key_id(&t) == target_col_key_id) else { return };
         let sel_cards = self.board_selected_cards(&t, &model);
         if !self.board.multi_sel.is_empty() && self.board.multi_sel.contains(&id) && sel_cards.len() > 1 {
-            let want = Slot { parent: SlotParent::Column(ci), index: model.columns[ci].cards.len() };
+            let anchor_card = t
+                .find(id)
+                .filter(|cur| sel_cards.contains(cur))
+                .or_else(|| self.board_selected_index(&t).filter(|cur| sel_cards.contains(cur)))
+                .unwrap_or(sel_cards[0]);
+            let src_ci = model.find_card_column(anchor_card);
+            let stay_id = src_ci
+                .filter(|&s| s != target_ci)
+                .and_then(|s| self.board_source_stay_target(&t, &model, s, &sel_cards));
+            let want = Slot { parent: SlotParent::Column(target_ci), index: model.columns[target_ci].cards.len() };
             match board::move_cards_to_slot(self.active_text(), &t, &model, &sel_cards, want) {
-                Ok(sp) => self.board_apply(&t, &sp, tx),
+                Ok(sp) => {
+                    self.board_apply(&t, &sp, tx);
+                    if stay_id.is_some() {
+                        self.board_clear_multi();
+                        let new_t = self.map_tree();
+                        if let Some(stay_next) = stay_id.and_then(|sid| map::follow(&t, &new_t, &sp, sid)) {
+                            self.board_select(stay_next);
+                            self.board.pending_reveal = Some(stay_next);
+                            tx.wake_after(std::time::Duration::ZERO);
+                        }
+                    }
+                }
                 Err(Some(why)) => self.toast(why, tx),
                 Err(None) => {}
             }
             return;
         }
         let Some(cur) = t.find(id) else { return };
-        let want = Slot { parent: SlotParent::Column(ci), index: model.columns[ci].cards.len() };
+        let src_ci = model.find_card_column(cur);
+        let stay_id = src_ci
+            .filter(|&s| s != target_ci)
+            .and_then(|s| self.board_source_stay_target(&t, &model, s, &[cur]));
+        let want = Slot { parent: SlotParent::Column(target_ci), index: model.columns[target_ci].cards.len() };
         if let Some(allowed) = board::nearest_allowed(&model, &t, cur, want) {
             if !board::is_same_slot(&model, cur, allowed) {
                 match board::slot_add(&model, &t, cur, allowed) {
-                    Ok(add) => self.board_run_move(&t, cur, add, tx),
+                    Ok(add) => self.board_run_move(&t, cur, add, stay_id, tx),
                     Err(Some(why)) => self.toast(why, tx),
                     Err(None) => {}
                 }
@@ -2716,7 +2786,7 @@ impl App {
         }
     }
 
-    fn board_run_move(&mut self, t: &map::Tree, cur: usize, add: map::Add, tx: &mut Tx) {
+    fn board_run_move(&mut self, t: &map::Tree, cur: usize, add: map::Add, stay_id: Option<NodeId>, tx: &mut Tx) {
         let old_id = t.nodes[cur].id;
         let is_head = t.nodes[cur].parent == Some(map::ROOT) && board::is_heading(t, cur);
         let old_model = board::build(t);
@@ -2745,35 +2815,45 @@ impl App {
         match map::move_to(self.active_text(), t, cur, add) {
             Ok(splice) => {
                 self.board_apply(t, &splice, tx);
-                let next_id = self.board_selected();
-                // Drop stale layout entries for the moved item so post-layout reveal uses fresh
-                // column geometry and updated `col_content_h`.
+                let new_t = self.map_tree();
+                let moved_id = map::follow(t, &new_t, &splice, old_id).or_else(|| self.board_selected());
+                let stay_next = stay_id.and_then(|sid| map::follow(t, &new_t, &splice, sid));
+                if stay_id.is_some() {
+                    self.board_clear_multi();
+                    if let Some(sid) = stay_next {
+                        self.board_select(sid);
+                    }
+                }
+                // Drop stale layout entries for the moved item so post-layout slide / reveal uses
+                // fresh column geometry and updated `col_content_h`.
                 {
                     let mut l = self.board.layout.borrow_mut();
                     l.cards.remove(&old_id);
                     l.card_scroll.remove(&old_id);
-                    if let Some(id) = next_id {
+                    if let Some(id) = moved_id {
                         l.cards.remove(&id);
                         l.card_scroll.remove(&id);
                     }
                 }
-                let new_t = self.map_tree();
                 let new_model = board::build(&new_t);
-                let new_col = next_id
+                let new_col = moved_id
                     .and_then(|id| new_t.find(id))
                     .and_then(|i| new_model.find_card_column(i))
                     .map(|ci| new_model.columns[ci].key_id(&new_t));
+                let dest_folded = new_col.is_some_and(|cid| self.board_is_col_folded(cid));
+                let reveal_target = if stay_id.is_some() { stay_next } else { moved_id };
                 if !is_head
                     && !crate::motion::reduced()
+                    && !dest_folded
                     && old_col.is_some()
                     && new_col.is_some()
                     && old_col != new_col
-                    && let (Some(id), Some((from, size))) = (next_id, old_rect)
+                    && let (Some(id), Some((from, size))) = (moved_id, old_rect)
                 {
-                    self.board.pending_reveal = None;
+                    self.board.pending_reveal = reveal_target;
                     self.start_key_slide(id, from, size, tx);
                 } else {
-                    self.board.pending_reveal = next_id;
+                    self.board.pending_reveal = reveal_target;
                     tx.wake_after(std::time::Duration::ZERO);
                 }
             }

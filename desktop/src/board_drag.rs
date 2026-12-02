@@ -1115,6 +1115,13 @@ impl App {
                         return true;
                     };
                     let cid = model.columns[ci].key_id(&t);
+                    if self.board_is_col_folded(cid) {
+                        self.board.hold = Hold::None;
+                        if self.board.pending_reveal.is_some() {
+                            tx.wake_after(Duration::ZERO);
+                        }
+                        return true;
+                    }
                     let scroll_cid = if in_swimlanes { crate::board_app::LANES_SCROLL_ID } else { cid };
                     let ready = {
                         let l = self.board.layout.borrow();
@@ -1128,10 +1135,7 @@ impl App {
                         tx.wake_after(Duration::from_millis(16));
                         return false;
                     };
-                    let old_x = self.board.scroll_x.get();
-                    let old_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
-                    let (new_x, new_y) = self.board_scroll_to_item(sel, &t, tx);
-                    let dest = [r[0] - view[0] - (new_x - old_x), r[1] - view[1] - (new_y - old_y)];
+                    let dest = [r[0] - view[0], r[1] - view[1]];
                     if let Hold::Settling { to, start, awaiting_target, .. } = &mut self.board.hold {
                         *to = dest;
                         *start = now;

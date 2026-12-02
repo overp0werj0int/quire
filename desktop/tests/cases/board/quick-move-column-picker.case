@@ -1,7 +1,9 @@
-Pressing M on a selected board card opens the quick-move column picker popup, and pressing a column's digit shortcut moves the card to that column on disk.
+Pressing M on a selected board card opens the quick-move column picker popup, and pressing a column's digit shortcut moves the card on disk while moving the outline to the next remaining card in the source column.
 state: {"mode": "board", "left_open": false, "right_open": false}
 events: key:M+shift@0.3 key:2@0.6 key:s+cmd@1.0
 expect: rect:board-move-menu: None
+expect: selected: board-card:14672087047627959266
+expect: rect:board-selection: [20.0, 142.39, 272.0, 41.22]
 --- before
 ---
 kanban-plugin: board

@@ -190,7 +190,7 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
                 .rotate_motion(Spring::NONE)
                 .role("listitem")
                 .label(t.nodes[i].label.clone())
-                .focus_selected(true)
+                .focus_selected(rc.sel == Some(id))
                 .paint_order(40)
                 .inert()
                 .child(body);

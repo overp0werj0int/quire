@@ -1891,7 +1891,8 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
     );
     send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
 
-    // 1e. Batch `M` move-to-column moves BOTH Card A and Card B into Doing in one undo step.
+    // 1e. Batch `M` move-to-column moves BOTH Card A and Card B into Doing in one undo step,
+    // clears multi-selection, and leaves keyboard outline on Card C in Todo (never focusing Doing).
     rt.key(KeyEvent { key: Key::Text("M".into()), mods: Mods { shift: true, ..Default::default() } });
     settle(&mut rt);
     assert!(has_key(&rt, "board-move-menu"), "M opens board-move-menu for multi-selected cards");
@@ -1903,7 +1904,21 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
         doing_sec_m.contains("- [ ] Card A") && doing_sec_m.contains("- [ ] Card B"),
         "M move-to-column moves all selected cards into Doing:\n{after_m}"
     );
+    assert!(rt.state.board.multi_sel.is_empty(), "cross-column M clears multi-selection");
+    assert!(!has_key(&rt, "board-multi-bar"), "multi-bar hides after cross-column M");
+    assert_eq!(
+        rt.state.board_selected(),
+        Some(card_c_id),
+        "outline moves to remaining Card C in source column instead of destination column"
+    );
     send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    // Re-select Card A + Card B for the remaining batch action checks.
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_a_id);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
 
     // 2. Batch tick (`x`) marks both Card A and Card B done in one undo step; Ctrl+Z reverts both.
     rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
@@ -2152,6 +2167,170 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
             && !after_ctx_del.contains("Card C")
             && !after_ctx_del.contains("Active D"),
         "right-click Delete removes all 4 multi-selected cards:\n{after_ctx_del}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn board_move_card_to_column_keeps_outline_in_source_column() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-board-move-focus-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let board_md = concat!(
+        "---\n",
+        "kanban-plugin: board\n",
+        "---\n\n",
+        "# Sprint\n\n",
+        "## Todo\n\n",
+        "- [ ] Card A\n",
+        "  - [ ] Sub A1\n",
+        "- [ ] Card B\n",
+        "- [ ] Card C\n\n",
+        "## Doing\n\n",
+        "- [ ] Active D\n\n",
+        "## Done\n\n",
+        "- [x] Shipped E\n",
+    );
+    let mut rt = vault(&dir, &[("Board.md", board_md)], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    let selected_label = |rt: &rune::Runtime<crate::app::App>| -> Option<String> {
+        let t = rt.state.map_tree();
+        rt.state.board_selected_index(&t).map(|i| t.nodes[i].label.clone())
+    };
+    let selected_col_label = |rt: &rune::Runtime<crate::app::App>| -> Option<String> {
+        let (t, b) = rt.state.board_model();
+        let i = rt.state.board_selected_index(&t)?;
+        let ci = b.find_column(i).or_else(|| b.find_card_column(i))?;
+        Some(t.nodes[b.columns[ci].heading].label.clone())
+    };
+
+    rt.update_if(|s, tx| {
+        crate::commands::show(Mode::Board)(s, tx);
+        true
+    });
+    settle(&mut rt);
+
+    // Unfold Card A so we also verify moving a parent card with unfolded subtasks never focuses its own moved subtask.
+    rt.key(KeyEvent { key: Key::Text("]".into()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card A"));
+
+    // (a) Alt+Right on first card [A (unfolded Sub A1), B, C] -> outline moves to B in Todo.
+    send_key(&mut rt, Key::Right, Mods { alt: true, ..Default::default() });
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card B"), "outline advances to next card B in source column");
+    assert_eq!(selected_col_label(&rt).as_deref(), Some("Todo"), "outline stays in Todo, not Doing");
+
+    // (b) Alt+Right on last card C of [B, C] -> outline falls back to B in Todo.
+    send_key(&mut rt, Key::Down, Mods::default());
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card C"));
+    send_key(&mut rt, Key::Right, Mods { alt: true, ..Default::default() });
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card B"), "moving last card C moves outline to previous card B");
+    assert_eq!(selected_col_label(&rt).as_deref(), Some("Todo"), "outline stays in Todo");
+
+    // (c) Alt+Right on sole remaining card [B] -> outline moves to source column header (Todo).
+    send_key(&mut rt, Key::Right, Mods { alt: true, ..Default::default() });
+    assert_eq!(selected_label(&rt).as_deref(), Some("Todo"), "emptying column moves outline to source column header");
+    assert_eq!(selected_col_label(&rt).as_deref(), Some("Todo"), "outline stays on Todo header");
+
+    // Undo all three moves to restore [A, B, C] in Todo.
+    for _ in 0..3 {
+        send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    }
+    let (card_a_id, card_b_id, todo_id) = {
+        let (t, b) = rt.state.board_model();
+        (
+            t.nodes[b.columns[0].cards[0].node].id,
+            t.nodes[b.columns[0].cards[1].node].id,
+            b.columns[0].key_id(&t),
+        )
+    };
+
+    // (d) M quick-move picker moves single card to Done and moves outline to next remaining card in Todo (or header when empty).
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_a_id);
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("M".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("2".into()), mods: Mods::default() }); // Done
+    settle(&mut rt);
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card B"), "M moves outline to next remaining card Card B in Todo");
+    assert_eq!(selected_col_label(&rt).as_deref(), Some("Todo"), "M never focuses destination column Done");
+
+    // Move remaining single card from Doing using M -> Doing becomes empty -> outline moves to Doing header.
+    let active_d_id = {
+        let (t, b) = rt.state.board_model();
+        t.nodes[b.columns[1].cards[0].node].id
+    };
+    rt.update(|s, _| s.board_select(active_d_id));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("M".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("2".into()), mods: Mods::default() }); // Done
+    settle(&mut rt);
+    assert_eq!(selected_label(&rt).as_deref(), Some("Doing"), "M emptying Doing moves outline to Doing header");
+
+    // Undo the two M moves to restore [A, B, C] in Todo.
+    for _ in 0..2 {
+        send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+    }
+
+    // (e) Multi-selected cards moved with Alt+Right clear multi_sel and move outline to next remaining card (or header when all moved).
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_a_id);
+    });
+    settle(&mut rt);
+    // Fold Card A so Shift+Down steps directly across top-level [Card A, Card B, Card C].
+    rt.key(KeyEvent { key: Key::Text("[".into()), mods: Mods::default() });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() }); // select A, B
+    send_key(&mut rt, Key::Right, Mods { alt: true, ..Default::default() });
+    assert!(rt.state.board.multi_sel.is_empty(), "Alt+Right multi-move clears multi_sel");
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card C"), "Alt+Right multi-move moves outline to remaining Card C");
+    assert_eq!(selected_col_label(&rt).as_deref(), Some("Todo"));
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // Multi-select all 3 cards in Todo and move via M -> clears multi_sel and moves outline to Todo header.
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_a_id);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    send_key(&mut rt, Key::Down, Mods { shift: true, ..Default::default() });
+    rt.key(KeyEvent { key: Key::Text("M".into()), mods: Mods { shift: true, ..Default::default() } });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("1".into()), mods: Mods::default() }); // Doing
+    settle(&mut rt);
+    assert!(rt.state.board.multi_sel.is_empty(), "M multi-move clears multi_sel");
+    assert_eq!(selected_label(&rt).as_deref(), Some("Todo"), "M emptying Todo moves outline to Todo header");
+    send_key(&mut rt, Key::Command('z'), Mods { cmd: true, ..Default::default() });
+
+    // (f) Alt+Up/Alt+Down within same column and Alt+Right on column header still follow the moved item.
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(card_b_id);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Down, Mods { alt: true, ..Default::default() });
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card B"), "Alt+Down keeps outline on moved Card B");
+    send_key(&mut rt, Key::Up, Mods { alt: true, ..Default::default() });
+    assert_eq!(selected_label(&rt).as_deref(), Some("Card B"), "Alt+Up keeps outline on moved Card B");
+
+    rt.update(|s, _| {
+        s.board_clear_multi();
+        s.board_select(todo_id);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Right, Mods { alt: true, ..Default::default() });
+    assert_eq!(selected_label(&rt).as_deref(), Some("Todo"), "Alt+Right on column header keeps outline on moved Todo column");
+    let after_col = rt.state.active_text().to_string();
+    assert!(
+        after_col.find("## Doing").unwrap() < after_col.find("## Todo").unwrap(),
+        "Todo column moved past Doing:\n{after_col}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

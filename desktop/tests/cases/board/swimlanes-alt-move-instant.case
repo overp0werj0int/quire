@@ -1,8 +1,10 @@
-Moving a card across columns with Alt+Right while horizontal swimlanes are enabled settles within the 180 ms slide instead of stalling on awaiting_target.
+Moving a card across columns with Alt+Right while horizontal swimlanes are enabled settles within the 180 ms slide and moves the outline to the next remaining card in the source column.
 state: {"mode": "board", "right_open": false}
 events: tap:board-swimlanes@0.2 key:Right+alt@0.5 key:s+cmd@0.72
 at: 0.75
-expect: rect:board-selection: [560.0, 256.39, 272.0, 41.22]
+expect: selected: board-card:18051551854686829022
+expect: rect:board-selection: [268.0, 195.52, 272.0, 100.97]
+expect: rect:board-card:16696281313762438076: [564.0, 267.0, 264.0, 62.0]
 expect: text:board-count:10856064137881781609: '3'
 --- before
 ---
