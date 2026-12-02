@@ -265,8 +265,10 @@ defers post-scroll re-aiming to the next frame's layout. While a hold is active,
 do nothing except Esc, and mouse-up after Esc leaves `Hold::Settling` to finish its 180 ms glide.
 Board keys live in `Ctx::Board` (falling through to `Ctx::Global`), card right-click opens
 `MenuOf::BoardCard`, Find searches column titles and task cards (including folded subtasks,
-unfolding ancestors on jump) in note order (`App::board_hits`), and the outline highlights and jumps
-to the owning heading (`App::board_jump`).
+unfolding ancestors on jump) in note order (`App::board_hits`), and the outline lists the board's
+columns (`Columns`, with `3 × 12` branch bars, open/folded badges, card counts, live column filter,
+and `Linked from` backlinks below), highlighting the active column and jumping straight to any
+clicked column (`App::board_jump`).
 
 `main.rs` connects these parts. It builds a `rune::AppSpec` from `app::init`, `ui::view`,
 `keys::on_key`, `App::poll` and `App::set_waker`. It calls `App::flush_all` when the window
@@ -361,8 +363,9 @@ or the outline. A test checks that every focusable element in the panes is in it
   chords (undo, redo, select all, the clipboard's) live in its text field, so in the writer
   `App::edit_chord_to_note` closes the light layers, gives the editor the keyboard and sends
   the chord on to it (`Tx::send_key`).
-- A text field on the page (`focus::FIELDS`: the search field, find's, the note's name, a
-  new folder's, the map's inline field) keeps its own editing keys. The writer's actions at the caret
+- A text field on the page (`focus::FIELDS`: the search field, the outline filter field
+  `outline-filter`, find's, the note's name, a new folder's, the map's inline field, the board's
+  new-column field) keeps its own editing keys. The writer's actions at the caret
   (`focus::at_caret`: a format, a heading, indent, a list's Enter, following a link) do
   nothing from a text field or when no unlocked note is being edited in Source mode, so
   Ctrl+B never writes into the note from a field and Tab on an empty vault or no-tab screen
@@ -406,8 +409,10 @@ or the outline. A test checks that every focusable element in the panes is in it
   (`toggle-left` → `vault-switcher` → `new-note`), Open tabs (`open-notes`), Vault tree (`tree`),
   Search (`search`), Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`), Topbar right zone
   (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll) or Kanban stops
-  (`board-title-fold` → `board-columns` → `board-folded`), and Outline `Contents` / `Linked from`
-  lists, with arrow keys navigating inside each composite stop while Map and Source keep their
+  (`board-title-fold` → `board-columns` → `board-folded`), and Outline filter (`outline-filter`,
+  `App::outline_escape` clearing query before returning to the note or closing the drawer) /
+  `Contents` (with per-tab `10 pt` collapsible heading groups, `Left`/`Right` collapse/expand) or
+  Board `Columns` / `Linked from` lists, with arrow keys navigating inside each composite stop while Map and Source keep their
   special `Tab`/`Enter` behaviors. Tab from the toolbar and Shift+Tab from the outline give the
   writer the keyboard as F6 does (`App::tab_into_note`), with the caret where it was: Rune's Tab
   would scroll the whole editor into view.

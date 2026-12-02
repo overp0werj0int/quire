@@ -1909,7 +1909,12 @@ fn a_drawer_holds_the_keyboard_and_the_scroll() {
         rt.wheel(x, 300.0, -600.0);
         settle(&mut rt);
         assert_eq!(shown(&rt, "editor").unwrap().0, page, "{drawer}: a wheel over the scrim scrolls nothing");
+        let in_filter = focus(&rt).is_some_and(|f| f.ends_with("/search") || f.ends_with("/outline-filter"));
         key(&mut rt, Key::Escape);
+        if in_filter {
+            assert!(shown(&rt, drawer).is_some(), "{drawer}: first Esc clears typed filter query before closing");
+            key(&mut rt, Key::Escape);
+        }
         assert!(shown(&rt, drawer).is_none(), "{drawer}: Esc closes it");
         assert_eq!(focus(&rt).as_deref(), Some(editor.as_str()), "{drawer}: the keyboard goes back to the note");
     }

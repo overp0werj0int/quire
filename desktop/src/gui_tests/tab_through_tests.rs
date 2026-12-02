@@ -174,10 +174,12 @@ fn tab_through_preview_full_cycle_and_arrows() {
     let sec2 = focused(&rt).unwrap_or_default();
     assert!(sec2.starts_with("preview-sec:") && sec2 != sec1, "Tab advances to third Preview section: {sec1} -> {sec2}");
 
-    // 9. Outline: Tab enters Contents (arrows inside) -> Tab enters Linked from (arrows inside).
+    // 9. Outline: Tab enters filter input -> Tab enters Contents (arrows inside) -> Tab enters Linked from (arrows inside).
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "Tab past last Preview section enters Outline filter input");
     send_key(&mut rt, Key::Tab, Mods::default());
     let ol0 = focused(&rt).unwrap_or_default();
-    assert!(ol0.starts_with("ol-"), "Tab past last Preview section enters Outline Contents, got {ol0:?}");
+    assert!(ol0.starts_with("ol-"), "Tab past Outline filter enters Outline Contents, got {ol0:?}");
     send_key(&mut rt, Key::Down, Mods::default());
     let ol1 = focused(&rt).unwrap_or_default();
     assert!(ol1.starts_with("ol-") && ol1 != ol0, "Down arrow steps inside Outline Contents: {ol0} -> {ol1}");
@@ -293,9 +295,11 @@ Sprint scope notes that fold and unfold.
     });
     assert!(sel_is_folded, "board-folded selects the folded column tile");
 
-    // 4. Outline Contents stop, then wrap to `toggle-left`.
+    // 4. Outline filter -> Outline Columns stop, then wrap to `toggle-left`.
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert!(focused(&rt).is_some_and(|k| k.starts_with("ol-")), "Tab moves from folded dock into Outline");
+    assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "Tab moves from folded dock into Outline filter");
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert!(focused(&rt).is_some_and(|k| k.starts_with("ol-")), "Tab moves from Outline filter into Outline Columns");
     send_key(&mut rt, Key::Tab, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("toggle-left"), "Tab wraps back to sidebar toggle");
 

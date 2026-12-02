@@ -81,6 +81,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("table-expand:", Pane::Note),
     ("page-img:", Pane::Note),
     ("board-lane-fold:", Pane::Note),
+    ("outline-filter", Pane::Outline),
     ("ol-", Pane::Outline),
     ("bl-", Pane::Outline),
 ];
@@ -149,7 +150,7 @@ const NOTE_BUTTONS: &[&str] = &[
 /// and a new folder's. While one has focus its own keys edit it, and the writer's chords at
 /// the caret (`at_caret`) do nothing; the window's shortcuts still act. The palette's,
 /// Settings' and the lock dialog's fields sit in layers, which take only the window's keys.
-pub const FIELDS: &[&str] = &["search", "find-input", "replace-input", "rename", "new-folder", "rename-folder", crate::map_app::FIELD, crate::map_app::ZOOM_FIELD, crate::board_app::NEW_COL_FIELD];
+pub const FIELDS: &[&str] = &["search", "outline-filter", "find-input", "replace-input", "rename", "new-folder", "rename-folder", crate::map_app::FIELD, crate::map_app::ZOOM_FIELD, crate::board_app::NEW_COL_FIELD];
 
 /// Whether the element keyed `key` is one of the page's text fields.
 pub fn field(key: &str) -> bool {
@@ -279,7 +280,7 @@ impl App {
         let shift = ev.mods.shift;
         let into = match from {
             Pane::Note => !shift,
-            Pane::Outline => shift && self.docked().1 && tx.focused().is_some_and(|k| k.starts_with("ol-") || !self.outline_stop().starts_with("ol-")),
+            Pane::Outline => shift && self.docked().1 && tx.focused().is_some_and(|k| k == "outline-filter" || k.starts_with("ol-") || !self.outline_stop().starts_with("ol-")),
             Pane::Sidebar => false,
         };
         if into {
@@ -375,24 +376,51 @@ impl App {
         }
     }
 
-    /// Where F6 puts the keyboard in the outline: the heading being read or written, else the
-    /// first row.
+    /// Where F6 puts the keyboard in the outline: the heading being read or written (or the active
+    /// Kanban column in Board mode), else the first visible row, else the filter field.
     fn outline_stop(&self) -> String {
         let doc = self.active_text();
         let heads = crate::md::headings(doc);
-        let shown: Vec<usize> = (0..heads.len()).filter(|&i| heads[i].level <= 4).collect();
-        let cur = self.reader.map.borrow().outline.marked.or_else(|| match self.mode {
-            Mode::Source => {
-                let caret = self.active.as_ref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
-                let (line, _) = crate::md::line_col(doc, caret);
-                shown.iter().rposition(|&i| heads[i].line <= line)
-            }
-            Mode::Map | Mode::Board => self.map_heading_line(4).and_then(|l| shown.iter().position(|&i| heads[i].line == l)),
-            Mode::Preview => None,
-        });
-        match cur.or((!shown.is_empty()).then_some(0)) {
-            Some(n) => format!("ol-{}", shown[n]),
-            None => "outline-links".into(),
+        if self.mode == Mode::Board && self.active_is_kanban() {
+            let cols = self.outline_board_columns(&heads);
+            let cur = cols.iter().position(|c| c.active).or((!cols.is_empty()).then_some(0));
+            return match cur {
+                Some(n) => format!("ol-{}", cols[n].head_idx),
+                None => "outline-filter".into(),
+            };
+        }
+        let rows = self.outline_rows(&heads);
+        let filtering = !self.outline_query.text.trim().is_empty();
+        let cur = self
+            .reader
+            .map
+            .borrow()
+            .outline
+            .marked
+            .filter(|&n| n < rows.len())
+            .or_else(|| match self.mode {
+                Mode::Source => {
+                    let caret = self.active.as_ref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+                    let (line, _) = crate::md::line_col(doc, caret);
+                    if filtering {
+                        let owner = (0..heads.len()).rfind(|&i| heads[i].level <= 4 && heads[i].line <= line)?;
+                        rows.iter().position(|r| r.head_idx == owner)
+                    } else {
+                        rows.iter().rposition(|r| r.line <= line)
+                    }
+                }
+                Mode::Map => self.map_heading_line(4).and_then(|l| {
+                    if filtering {
+                        rows.iter().position(|r| r.line == l)
+                    } else {
+                        rows.iter().rposition(|r| r.line <= l)
+                    }
+                }),
+                Mode::Preview | Mode::Board => None,
+            });
+        match cur.or((!rows.is_empty()).then_some(0)) {
+            Some(n) => format!("ol-{}", rows[n].head_idx),
+            None => "outline-filter".into(),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Quire's state and the actions that change it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -192,6 +192,152 @@ impl Shelved {
     }
 }
 
+/// Stable per-heading identity for Outline collapse state (`P-SIDE-02`), surviving edits above
+/// the heading while distinguishing duplicate titles at the same level by occurrence ordinal.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OutlineKey {
+    pub level: usize,
+    pub text: String,
+    pub nth: usize,
+}
+
+/// One visible heading row in the Outline `Contents` list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineRow {
+    /// Index into `md::headings(doc)`.
+    pub head_idx: usize,
+    pub level: usize,
+    pub line: usize,
+    pub key: OutlineKey,
+    pub has_children: bool,
+    pub collapsed: bool,
+    /// `head_idx` of the nearest visible enclosing heading, for `Left` arrow navigation.
+    pub parent_head_idx: Option<usize>,
+    /// `head_idx` of the first visible child heading when expanded, for `Right` arrow navigation.
+    pub first_child_head_idx: Option<usize>,
+}
+
+/// One visible column jump entry in the Outline `Columns` list when viewing a Kanban board.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineBoardCol {
+    /// Index into `md::headings(doc)` for `ol-{head_idx}` stability, falling back to column index.
+    pub head_idx: usize,
+    pub col_id: u64,
+    pub line: usize,
+    pub title: String,
+    pub branch: usize,
+    pub card_count: usize,
+    pub folded: bool,
+    pub active: bool,
+}
+
+/// Projects `heads` (H1..H4) into visible Outline rows given a live filter `query` and the active
+/// tab's `collapsed` heading set (`P-SIDE-02`).
+///
+/// While `query` is empty, descendants of any collapsed heading are hidden and each parent row
+/// exposes its `has_children` / `collapsed` state and parent/first-child links for `Left`/`Right`
+/// keyboard navigation. While `query` is non-empty, every matching H1..H4 heading is shown
+/// directly (regardless of collapse state) so filtering finds headings inside collapsed groups
+/// without mutating per-tab collapse state.
+pub fn project_outline_rows(
+    heads: &[md::Heading],
+    query: &str,
+    collapsed: &HashSet<OutlineKey>,
+) -> Vec<OutlineRow> {
+    let shown: Vec<usize> = (0..heads.len()).filter(|&i| heads[i].level <= 4).collect();
+    if shown.is_empty() {
+        return Vec::new();
+    }
+    let mut counts: HashMap<(usize, &str), usize> = HashMap::new();
+    let keys: Vec<OutlineKey> = shown
+        .iter()
+        .map(|&i| {
+            let h = &heads[i];
+            let entry = counts.entry((h.level, h.text.as_str())).or_insert(0);
+            let nth = *entry;
+            *entry += 1;
+            OutlineKey { level: h.level, text: h.text.clone(), nth }
+        })
+        .collect();
+    let mut parents: Vec<Option<usize>> = vec![None; shown.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for s_idx in 0..shown.len() {
+        let lv = heads[shown[s_idx]].level;
+        while let Some(&top) = stack.last() {
+            if heads[shown[top]].level < lv {
+                break;
+            }
+            stack.pop();
+        }
+        parents[s_idx] = stack.last().copied();
+        stack.push(s_idx);
+    }
+    let has_children: Vec<bool> = (0..shown.len())
+        .map(|s_idx| {
+            shown
+                .get(s_idx + 1)
+                .is_some_and(|&next| heads[next].level > heads[shown[s_idx]].level)
+        })
+        .collect();
+
+    let q = query.trim().to_ascii_lowercase();
+    if !q.is_empty() {
+        let mut out = Vec::new();
+        for (s_idx, &head_idx) in shown.iter().enumerate() {
+            let h = &heads[head_idx];
+            let label = if h.text.is_empty() { "Untitled" } else { h.text.as_str() };
+            if label.to_ascii_lowercase().contains(&q) {
+                out.push(OutlineRow {
+                    head_idx,
+                    level: h.level,
+                    line: h.line,
+                    key: keys[s_idx].clone(),
+                    has_children: false,
+                    collapsed: false,
+                    parent_head_idx: None,
+                    first_child_head_idx: None,
+                });
+            }
+        }
+        return out;
+    }
+
+    let mut is_collapsed = vec![false; shown.len()];
+    let mut visible = vec![true; shown.len()];
+    for s_idx in 0..shown.len() {
+        is_collapsed[s_idx] = has_children[s_idx] && collapsed.contains(&keys[s_idx]);
+        if let Some(p) = parents[s_idx]
+            && (!visible[p] || is_collapsed[p])
+        {
+            visible[s_idx] = false;
+        }
+    }
+
+    let mut out = Vec::new();
+    for (s_idx, &head_idx) in shown.iter().enumerate() {
+        if !visible[s_idx] {
+            continue;
+        }
+        let h = &heads[head_idx];
+        let first_child_head_idx = if has_children[s_idx] && !is_collapsed[s_idx] {
+            shown.get(s_idx + 1).copied()
+        } else {
+            None
+        };
+        out.push(OutlineRow {
+            head_idx,
+            level: h.level,
+            line: h.line,
+            key: keys[s_idx].clone(),
+            has_children: has_children[s_idx],
+            collapsed: is_collapsed[s_idx],
+            parent_head_idx: parents[s_idx].map(|p| shown[p]),
+            first_child_head_idx,
+        });
+    }
+    out
+}
+
 pub struct App {
     pub screen: Screen,
     pub persist: Persist,
@@ -203,6 +349,12 @@ pub struct App {
     pub expanded: BTreeSet<String>,
     pub mode: Mode,
     pub query: TextEdit,
+    /// Live heading/column filter input at the top of the right Outline panel (`P-SIDE-02`).
+    pub outline_query: TextEdit,
+    /// Collapsed Outline heading groups per open tab path (`P-SIDE-02`, ephemeral per session).
+    pub outline_collapsed: HashMap<String, HashSet<OutlineKey>>,
+    /// Monotonic counter bumped when `outline_collapsed` changes so `outline-heads` memo rebuilds.
+    pub outline_collapse_gen: u64,
     /// Search's results for `query`, kept until the query or the notes change (`results`).
     pub search: std::cell::RefCell<crate::search::Cache>,
     /// The vault's tree with its folders' counts, kept until its notes or folders change.
@@ -507,6 +659,7 @@ struct Parked {
     edit: Option<TextEdit>,
     unlocked: Option<Unlocked>,
     map: Option<crate::map_app::MapView>,
+    outline_collapsed: Option<HashSet<OutlineKey>>,
 }
 
 pub fn init() -> App {
@@ -525,6 +678,9 @@ pub fn init() -> App {
         expanded: BTreeSet::new(),
         mode: Mode::Source,
         query: TextEdit::new(""),
+        outline_query: TextEdit::new(""),
+        outline_collapsed: HashMap::new(),
+        outline_collapse_gen: 0,
         search: Default::default(),
         tree: Default::default(),
         res_focus: None,
@@ -1293,6 +1449,9 @@ impl App {
             self.conflict_diff = Some(to.to_string());
         }
         self.reader.remap_position(from, to);
+        if let Some(c) = self.outline_collapsed.remove(from) {
+            self.outline_collapsed.insert(to.to_string(), c);
+        }
         self.drop_map(from);
         self.board_remap_path(from, to);
     }
@@ -1655,6 +1814,10 @@ impl App {
                 if let Some(m) = parked.as_mut().and_then(|p| p.map.take()) {
                     self.map.views.insert(rel.clone(), m);
                 }
+                if let Some(c) = parked.as_mut().and_then(|p| p.outline_collapsed.take()) {
+                    self.outline_collapsed.insert(rel.clone(), c);
+                    self.outline_collapse_gen = self.outline_collapse_gen.wrapping_add(1);
+                }
                 if let Some(p) = parked.filter(|p| self.files().get(&rel) == Some(&p.text)) {
                     if let Some(u) = p.unlocked {
                         self.unlocked.insert(rel.clone(), u);
@@ -1700,8 +1863,13 @@ impl App {
         let Some(file) = self.note_path() else { return };
         let Some(rel) = self.active.clone() else { return };
         let Some(text) = self.files().get(&rel).cloned() else { return };
-        let (edit, unlocked, map) = (self.edits.remove(&rel), self.unlocked.remove(&rel), self.map.views.remove(&rel));
-        self.parked.insert(file, Parked { text, edit, unlocked, map });
+        let (edit, unlocked, map, outline_collapsed) = (
+            self.edits.remove(&rel),
+            self.unlocked.remove(&rel),
+            self.map.views.remove(&rel),
+            self.outline_collapsed.remove(&rel),
+        );
+        self.parked.insert(file, Parked { text, edit, unlocked, map, outline_collapsed });
     }
 
     /// Starts the app in Note mode on `file`, in zen; leaving zen shows the page with the
@@ -1928,6 +2096,9 @@ impl App {
         self.expanded = ses.expanded.into_iter().collect();
         self.board.expanded.clear();
         self.reader.fm_expanded.clear();
+        self.outline_query = TextEdit::new("");
+        self.outline_collapsed.clear();
+        self.outline_collapse_gen = self.outline_collapse_gen.wrapping_add(1);
         self.board.note_modes = ses
             .note_modes
             .into_iter()
@@ -2251,6 +2422,7 @@ impl App {
         self.tab_gen = self.tab_gen.wrapping_add(1);
         self.tab_slide = dir;
         self.mode_swapped = false;
+        self.outline_query = TextEdit::new("");
     }
 
     pub fn open_file(&mut self, path: &str, sel: Option<Sel>, tx: &mut Tx) {
@@ -2335,6 +2507,7 @@ impl App {
         self.drop_map(p);
         self.board.expanded.remove(p);
         self.reader.fm_expanded.remove(p);
+        self.outline_collapsed.remove(p);
         // A closed note locks again.
         self.unlocked.remove(p);
         if self.active.as_deref() == Some(p) {
@@ -3199,6 +3372,96 @@ impl App {
         self.open_result(row.note().unwrap_or_default(), at, tx);
         self.close_drawer(tx);
         self.keys_to_note(tx);
+    }
+
+    /// Esc in Outline filter or rows (`P-SIDE-02`): a showing notice goes first; then a non-empty
+    /// filter query clears and focus returns to `outline-filter` with its ring, docked or in the
+    /// drawer. False when the filter was empty already, so the caller returns focus to the note
+    /// or closes the outline drawer.
+    pub fn outline_escape(&mut self, tx: &mut Tx) -> bool {
+        if self.esc_takes_notice() {
+            return true;
+        }
+        if self.outline_query.text.is_empty() {
+            return false;
+        }
+        self.outline_query = TextEdit::new("");
+        self.outline_query.focused = true;
+        tx.focus("outline-filter", true);
+        true
+    }
+
+    /// Borrowed set of collapsed Outline heading keys for the active tab (zero allocation on view frames).
+    pub fn outline_collapsed_ref(&self) -> &HashSet<OutlineKey> {
+        static EMPTY: std::sync::OnceLock<HashSet<OutlineKey>> = std::sync::OnceLock::new();
+        self.active
+            .as_deref()
+            .and_then(|rel| self.outline_collapsed.get(rel))
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
+
+    /// Toggles collapsed state of Outline heading `key` on the active tab.
+    pub fn toggle_outline_collapse(&mut self, key: OutlineKey) {
+        let Some(rel) = self.active.clone() else { return };
+        let set = self.outline_collapsed.entry(rel).or_default();
+        if !set.remove(&key) {
+            set.insert(key);
+        }
+        self.outline_collapse_gen = self.outline_collapse_gen.wrapping_add(1);
+    }
+
+    /// Explicitly collapses (`collapsed = true`) or expands (`collapsed = false`) Outline heading
+    /// `key` on the active tab. Returns true when state changed.
+    pub fn set_outline_collapse(&mut self, key: OutlineKey, collapsed: bool) -> bool {
+        let Some(rel) = self.active.clone() else { return false };
+        let set = self.outline_collapsed.entry(rel).or_default();
+        let changed = if collapsed { set.insert(key) } else { set.remove(&key) };
+        if changed {
+            self.outline_collapse_gen = self.outline_collapse_gen.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Visible Outline heading rows for the active tab, respecting live filter and per-tab collapse.
+    pub fn outline_rows(&self, heads: &[md::Heading]) -> Vec<OutlineRow> {
+        project_outline_rows(heads, &self.outline_query.text, self.outline_collapsed_ref())
+    }
+
+    /// Visible Kanban column jump rows for Outline in Board mode, respecting live filter.
+    pub fn outline_board_columns(&self, heads: &[md::Heading]) -> Vec<OutlineBoardCol> {
+        if self.mode != Mode::Board || !self.active_is_kanban() {
+            return Vec::new();
+        }
+        let (t, board) = self.board_model();
+        let filters = self.board_filters();
+        let active_col_id = self
+            .board_selected()
+            .and_then(|id| t.find(id))
+            .and_then(|idx| board.find_column(idx).or_else(|| board.find_card_column(idx)))
+            .map(|ci| board.columns[ci].key_id(&t));
+        let q = self.outline_query.text.trim().to_ascii_lowercase();
+        let mut out = Vec::with_capacity(board.columns.len());
+        for (ci, col_data) in board.columns.iter().enumerate() {
+            let n = &t.nodes[col_data.heading];
+            let title = if n.label.is_empty() { "Untitled".to_string() } else { n.label.clone() };
+            if !q.is_empty() && !title.to_ascii_lowercase().contains(&q) {
+                continue;
+            }
+            let line = n.own.start;
+            let col_id = n.id;
+            let head_idx = heads.iter().position(|h| h.line == line).unwrap_or(ci);
+            out.push(OutlineBoardCol {
+                head_idx,
+                col_id,
+                line,
+                title,
+                branch: n.branch,
+                card_count: col_data.filtered_cards(&t, filters).len(),
+                folded: self.board_is_col_folded(col_id),
+                active: active_col_id == Some(col_id),
+            });
+        }
+        out
     }
 
     /// Esc in search, from the field or a result (SB-89, SB-90, SB-92, SB-93): a showing

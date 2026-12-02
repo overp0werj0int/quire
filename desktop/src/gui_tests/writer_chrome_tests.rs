@@ -126,7 +126,16 @@ fn the_current_section_is_shaded_and_has_no_dot() {
         assert!(rows.len() > 3, "the outline lists the headings");
         for &r in &rows {
             let kids: Vec<_> = all.iter().filter(|e| e.parent == Some(r)).collect();
-            assert!(kids.len() == 1 && kids[0].text.is_some(), "a heading row holds its text and nothing else: {:?}", kids.iter().map(|k| (&k.key, k.rect)).collect::<Vec<_>>());
+            let text_kids = kids.iter().filter(|k| k.text.is_some()).count();
+            let other_ok = kids.iter().filter(|k| k.text.is_none()).all(|k| {
+                k.key.as_deref().is_some_and(|key| key.starts_with("outline-toggle-"))
+                    || (k.key.is_none() && (k.rect[2] - 20.0).abs() < 0.5 && k.rect[3] <= 0.5)
+            });
+            assert!(
+                text_kids == 1 && kids.len() <= 2 && other_ok,
+                "a heading row holds only its optional collapse chevron/spacer and its text (no dot): {:?}",
+                kids.iter().map(|k| (&k.key, k.rect)).collect::<Vec<_>>(),
+            );
         }
         assert!(all.iter().all(|e| e.key.as_deref() != Some("dot")), "no dot anywhere");
         rows.iter().filter(|&&r| all[r].fill.a > 0.02).map(|&r| all[r].rect[1]).collect::<Vec<_>>()

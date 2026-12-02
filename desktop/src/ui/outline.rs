@@ -1,20 +1,96 @@
-//! The right panel: the outline and backlinks, the word count and reading time under them, and
-//! in the writer a footer with the caret's line and column.
+//! The right panel: a live heading/column filter, the outline (or Kanban columns in Board mode)
+//! and backlinks, the word count and reading time under them, and in the writer a footer with the
+//! caret's line and column.
 
-use rune::{El, Live, col, row, text};
+use rune::{El, Key, KeyEvent, Live, Mods, col, el, row, text, text_input};
 
-use super::{V, lists, panel, styles};
+use super::components::{
+    IconButton, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill, count_pill_on, label, name_tip,
+    panel_scroll, section_header,
+};
 use super::editor::group;
-use crate::writer::{CaretLink, link_at_caret};
-use super::components::{branch_bar, label, name_tip, panel_scroll, section_header};
+use super::tokens::{Zone, space};
+use super::{V, lists, panel, styles};
 use crate::app::{App, Mode};
 use crate::keys::mod_click;
 use crate::md;
 use crate::roles::Roles;
+use crate::writer::{CaretLink, link_at_caret};
 
 /// The panel's width, and the side padding of its counts and footer.
 pub(super) const PANEL_W: f32 = super::tokens::size::OUTLINE_W;
 const PANEL_X: f32 = 16.0;
+/// Scale factor for `IconButton::disclosure` (`12 pt` base glyph -> `10 pt` chevron, `20 pt` target).
+const CHEVRON_SCALE: f32 = 10.0 / 12.0;
+const CHEVRON_W: f32 = super::tokens::size::CONTROL_BAR * CHEVRON_SCALE;
+
+/// Shared clickable row wrapper for Outline heading and Kanban column rows (keeps one canonical
+/// row button site in `outline.rs`).
+fn outline_row_btn(shade: El, p: &crate::theme::Pal, on: bool, line: usize) -> El {
+    lists::opener(shade.role("button"), p, on, move |s: &mut App, tx| s.jump(line, tx))
+}
+
+/// Compact `28 pt` live filter bar at the top of the right Outline matching sidebar search styling
+/// (`InputSize::Panel`, `radius::CONTROL`).
+fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Option<usize>) -> El {
+    let p = v.p;
+    let c = Roles::panel(p);
+    let s = v.s;
+    let ph = if boarding { "Filter columns…" } else { "Filter headings…" };
+    let field = super::focus::stop(text_input(&s.outline_query, styles::nav(panel::BODY, false)))
+        .key("outline-filter")
+        .single_line()
+        .py(1.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .color(c.text)
+        .placeholder(ph, c.faint)
+        .caret(p.ink, p.sel)
+        .label(ph)
+        .on_edit(|s: &mut App| &mut s.outline_query)
+        .on_input_key(move |s: &mut App, ev: &KeyEvent, tx: &mut rune::Tx| {
+            if crate::keys::esc_again(ev, tx) {
+                return true;
+            }
+            if ev.mods != Mods::default() {
+                return false;
+            }
+            match (&ev.key, &first_key, first_line) {
+                (Key::Escape, _, _) if s.outline_escape(tx) => {}
+                (Key::Escape, _, _) if s.layer().is_none() => s.keys_to_note(tx),
+                (Key::Escape, _, _) => return false,
+                (Key::Down, Some(k), _) => {
+                    tx.focus(k.clone(), true);
+                    tx.scroll_into_view(k.clone());
+                }
+                (Key::Enter, _, Some(line)) => s.jump(line, tx),
+                (Key::Enter, _, None) => {}
+                _ => return false,
+            }
+            true
+        });
+    let sf = SearchField::framed(p, "outline-filter-box", InputSize::Panel, s.outline_query.focused)
+        .zone(Zone::Panel)
+        .fill(c.shelf)
+        .clearable(
+            !s.outline_query.text.is_empty(),
+            "outline-filter-clear",
+            "Clear filter",
+            |s: &mut App, tx| {
+                s.outline_query = rune::TextEdit::new("");
+                s.outline_query.focused = true;
+                tx.focus("outline-filter", false);
+            },
+        );
+    row()
+        .key("outline-filter-bar")
+        .w_full()
+        .px(panel::INSET)
+        .pt(space::PX_8)
+        .pb(space::PX_4)
+        .center_y()
+        .child(sf.build(field).grow(1.0).min_w(0.0))
+}
 
 pub fn outline(v: V) -> El {
     use std::hash::{Hash, Hasher};
@@ -26,121 +102,304 @@ pub fn outline(v: V) -> El {
     let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
     let pos = edit.map_or(0, |e| e.focus.min(doc.len()));
     let line_col = (s.mode == Mode::Source).then(|| md::line_col(doc, pos));
-    // omarky lists h1 to h4. Under a deeper heading, the h1 to h4 above it is current.
-    let shown: Vec<usize> = (0..heads.len()).filter(|&i| heads[i].level <= 4).collect();
-    let row_of = |i: usize| shown.iter().rposition(|&j| j <= i);
-    // In both reader and writer the scroll handler moves the highlight (`reader::PageMap::mark`),
-    // so a scroll runs no view (VER-32). In source mode, caret moves also update the live mark
-    // without rebuilding the outline memo.
-    let (live, reading, outline_gen) = {
-        let mut map = s.reader.map.borrow_mut();
-        let caret_key = (s.doc_hash(), pos);
-        if map.writing && map.source_caret != Some(caret_key) {
-            map.source_caret = Some(caret_key);
-            map.source_from_caret = true;
-            if let Some((line, _)) = line_col {
-                map.mark_line(line);
-            }
-        }
-        (map.reading || map.writing, map.reading, map.outline_gen)
-    };
-    // On the map or board, the row of the heading holding the selected node is marked (MAP-067, BRD-030),
-    // and top-level branch headings show their matching 3 × 12 branch-colour bar for visual unity.
-    let spatial = super::mapping(s) || super::boarding(s);
-    let on_map = spatial.then(|| s.map_heading_line(4).and_then(|l| shown.iter().position(|&j| heads[j].line == l)));
-    let branch_by_line: std::collections::HashMap<usize, usize> = if spatial {
-        let t = s.map_tree();
-        t.nodes
-            .iter()
-            .filter(|n| {
-                n.parent == Some(crate::map::ROOT)
-                    && n.branch > 0
-                    && matches!(n.kind, crate::map::NodeKind::Heading { .. })
-                    && !n.own.is_empty()
-            })
-            .map(|n| (n.own.start, n.branch))
-            .collect()
-    } else {
-        std::collections::HashMap::new()
-    };
+    let boarding = super::boarding(s);
+    let mapping = super::mapping(s);
     let pal_id = p as *const crate::theme::Pal as usize;
     let panel_font = &s.settings().panel_font;
-    let heads_version = {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (heads_ver, live, reading, outline_gen, if reading { s.doc_hash() } else { None }, pal_id, panel_font, on_map, spatial).hash(&mut h);
-        h.finish()
-    };
-    let contents = rune::memo("outline-heads", heads_version, || {
-        let mut map = s.reader.map.borrow_mut();
-        let cur = if live {
-            map.outline.clear();
-            if !heads.is_empty() {
-                if map.reading {
-                    let blocks = s.doc();
-                    map.outline.heads = heads
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, h)| {
-                            let k = blocks.blocks.partition_point(|b| b.lines.start < h.line);
-                            (blocks.blocks.get(k).is_some_and(|b| b.lines.start == h.line)).then_some((k, row_of(i)))
-                        })
-                        .collect();
-                } else {
-                    map.outline.heads = heads.iter().enumerate().map(|(i, h)| (h.line, row_of(i))).collect();
-                }
-                map.outline.first_row = row_of(0);
-                let cur = if map.writing && map.source_from_caret {
-                    crate::reader::PageMap::head_row_line(&map.outline, line_col.map_or(0, |(l, _)| l))
-                } else {
-                    map.head_row(&map.outline, s.reader.scroll.get())
-                };
-                map.outline.marked = cur;
-                cur
-            } else {
-                None
+
+    let (section_title, contents, empty_msg, first_key, first_line) = if boarding {
+        let has_any_cols = !s.board_model().1.columns.is_empty();
+        let cols = s.outline_board_columns(&heads);
+        let first_key = cols.first().map(|col| format!("ol-{}", col.head_idx));
+        let first_line = cols.first().map(|col| col.line);
+        let heads_version = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (heads_ver, pal_id, panel_font, s.active.as_deref(), &s.outline_query.text, true).hash(&mut h);
+            for col in &cols {
+                (col.head_idx, col.col_id, &col.title, col.branch, col.card_count, col.folded, col.active).hash(&mut h);
             }
-        } else {
-            on_map.flatten()
+            h.finish()
         };
-        let min_lv = shown.iter().map(|&i| heads[i].level).min().unwrap_or(1);
-        let mut contents = lists::list(col().w_full().child_exit(rune::Transition::none()), "list");
-        for (n, &i) in shown.iter().enumerate() {
-            let h = &heads[i];
-            let on = cur == Some(n);
-            let depth = h.level - min_lv;
-            let line = h.line;
-            let text_ = if h.text.is_empty() { "Untitled".to_string() } else { h.text.clone() };
-            let size = if depth == 0 { panel::BODY } else { panel::BODY_SMALL };
-            // A heading cut short offers its whole text; one shown in full has no tooltip (C7).
-            let mut name = text(text_.clone()).font(panel::row_font(depth)).color(panel::ink(&c, depth, on)).truncate().shrink().min_w(0.0).help_when_truncated(text_.clone());
-            let mut shade = panel::shade(format!("ol-{i}"), size, depth, 0.0, &c, on).label(text_);
-            // The current row is marked by its shade and its ink, nothing else (RD-47).
-            if live {
-                let mark = crate::reader::Mark {
-                    on: [panel::shade_fill(&c, true), panel::ink(&c, depth, true)],
-                    off: [panel::shade_fill(&c, false), panel::ink(&c, depth, false)],
-                    fill: Live::new(panel::shade_fill(&c, on)),
-                    ink: Live::new(panel::ink(&c, depth, on)),
+        let contents = rune::memo("outline-heads", heads_version, || {
+            let page_roles = Roles::new(p);
+            let mut contents = lists::list(col().w_full().child_exit(rune::Transition::none()), "list");
+            for col_item in &cols {
+                let aria = if col_item.folded {
+                    format!("{}, {} cards, folded", col_item.title, col_item.card_count)
+                } else {
+                    format!("{}, {} cards", col_item.title, col_item.card_count)
                 };
-                shade = shade.live_fill(&mark.fill);
-                name = name.live_text_color(&mark.ink);
-                map.outline.marks.push(mark);
+                let title_ink = if col_item.folded && !col_item.active {
+                    c.faint
+                } else {
+                    panel::ink(&c, 0, col_item.active)
+                };
+                let name = text(col_item.title.clone())
+                    .font(panel::row_font(0))
+                    .color(title_ink)
+                    .truncate()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .help_when_truncated(col_item.title.clone());
+                let shade = panel::shade(
+                    format!("ol-{}", col_item.head_idx),
+                    panel::BODY,
+                    0,
+                    0.0,
+                    &c,
+                    col_item.active,
+                )
+                .label(aria);
+                let mut row_el = outline_row_btn(shade, v.p, col_item.active, col_item.line)
+                    .gap(space::PX_6)
+                    .on_key(|s: &mut App, ev: &KeyEvent, tx| {
+                        if crate::keys::esc_again(ev, tx) {
+                            return true;
+                        }
+                        ev.key == Key::Escape && ev.mods == Mods::default() && s.outline_escape(tx)
+                    });
+                if col_item.branch > 0 {
+                    let base = Roles::readable_on(super::map::branch_color(&page_roles, col_item.branch), p.side, 3.1);
+                    let bar_col = if col_item.folded && !col_item.active { base.alpha(0.55) } else { base };
+                    row_el = row_el.child(branch_bar(bar_col, 12.0));
+                }
+                row_el = row_el.child(name);
+                if col_item.folded {
+                    row_el = row_el.child(
+                        TagBadge::new(p, "Folded")
+                            .key(format!("outline-folded-{}", col_item.head_idx))
+                            .tone(TagTone::Neutral)
+                            .el(),
+                    );
+                }
+                row_el = row_el.child(count_pill_on(
+                    p,
+                    format!("outline-count-{}", col_item.head_idx),
+                    col_item.card_count,
+                    col_item.active,
+                ));
+                contents = contents.child(row_el);
             }
-            let mut row_el = lists::opener(shade.role("button"), v.p, on, move |s: &mut App, tx| s.jump(line, tx));
-            if let Some(&branch) = branch_by_line.get(&line) {
-                let page_roles = Roles::new(p);
-                let bar_col = Roles::readable_on(super::map::branch_color(&page_roles, branch), p.side, 3.1);
-                row_el = row_el
-                    .gap(super::tokens::space::PX_8)
-                    .child(branch_bar(bar_col, 12.0));
+            contents
+        });
+        let empty = if !has_any_cols {
+            Some("No columns on this board.")
+        } else if cols.is_empty() {
+            Some("No matching columns.")
+        } else {
+            None
+        };
+        ("Columns", contents, empty, first_key, first_line)
+    } else {
+        // omarky lists h1 to h4. Under a deeper heading, the h1 to h4 above it is current.
+        let shown: Vec<usize> = (0..heads.len()).filter(|&i| heads[i].level <= 4).collect();
+        let rows = s.outline_rows(&heads);
+        let filtering = !s.outline_query.text.trim().is_empty();
+        let has_any_collapsible = !filtering && rows.iter().any(|r| r.has_children);
+        let first_key = rows.first().map(|r| format!("ol-{}", r.head_idx));
+        let first_line = rows.first().map(|r| r.line);
+        let row_of = |i: usize| -> Option<usize> {
+            if filtering {
+                let owner = shown.iter().copied().rfind(|&j| j <= i)?;
+                rows.iter().position(|r| r.head_idx == owner)
+            } else {
+                rows.iter().rposition(|r| r.head_idx <= i)
             }
-            contents = contents.child(row_el.child(name));
-        }
-        contents
-    });
-    let mut list = col().key("outline-list").w_full().pb(12.0).child_exit(rune::Transition::none()).child(section_header(p, "Contents", false).pl(panel::TEXT_X).pt(panel::CAPTION_Y).pb(panel::CAPTION_GAP)).child(contents);
-    if shown.is_empty() {
-        list = list.child(text("No headings in this note.").font(styles::nav(panel::BODY_SMALL, false)).color(c.faint).pl(panel::TEXT_X));
+        };
+        // In both reader and writer the scroll handler moves the highlight (`reader::PageMap::mark`),
+        // so a scroll runs no view (VER-32). In source mode, caret moves also update the live mark
+        // without rebuilding the outline memo.
+        let (live, reading, outline_gen) = {
+            let mut map = s.reader.map.borrow_mut();
+            let caret_key = (s.doc_hash(), pos);
+            if map.writing && map.source_caret != Some(caret_key) {
+                map.source_caret = Some(caret_key);
+                map.source_from_caret = true;
+                if let Some((line, _)) = line_col {
+                    map.mark_line(line);
+                }
+            }
+            (map.reading || map.writing, map.reading, map.outline_gen)
+        };
+        // On the map, the row of the heading holding the selected node is marked (MAP-067),
+        // and top-level branch headings show their matching 3 × 12 branch-colour bar for visual unity.
+        let on_map = mapping.then(|| {
+            s.map_heading_line(4)
+                .and_then(|l| heads.iter().position(|h| h.line == l))
+                .and_then(row_of)
+        });
+        let branch_by_line: std::collections::HashMap<usize, usize> = if mapping {
+            let t = s.map_tree();
+            t.nodes
+                .iter()
+                .filter(|n| {
+                    n.parent == Some(crate::map::ROOT)
+                        && n.branch > 0
+                        && matches!(n.kind, crate::map::NodeKind::Heading { .. })
+                        && !n.own.is_empty()
+                })
+                .map(|n| (n.own.start, n.branch))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+        let heads_version = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (heads_ver, live, reading, outline_gen, if reading { s.doc_hash() } else { None }, pal_id, panel_font, on_map, mapping, false).hash(&mut h);
+            (s.active.as_deref(), &s.outline_query.text, s.outline_collapse_gen).hash(&mut h);
+            h.finish()
+        };
+        let contents = rune::memo("outline-heads", heads_version, || {
+            let mut map = s.reader.map.borrow_mut();
+            let cur = if live {
+                map.outline.clear();
+                if !heads.is_empty() {
+                    if map.reading {
+                        let blocks = s.doc();
+                        map.outline.heads = heads
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, h)| {
+                                let k = blocks.blocks.partition_point(|b| b.lines.start < h.line);
+                                (blocks.blocks.get(k).is_some_and(|b| b.lines.start == h.line)).then_some((k, row_of(i)))
+                            })
+                            .collect();
+                    } else {
+                        map.outline.heads = heads.iter().enumerate().map(|(i, h)| (h.line, row_of(i))).collect();
+                    }
+                    map.outline.first_row = if filtering { None } else { row_of(0) };
+                    let cur = if map.writing && map.source_from_caret {
+                        crate::reader::PageMap::head_row_line(&map.outline, line_col.map_or(0, |(l, _)| l))
+                    } else {
+                        map.head_row(&map.outline, s.reader.scroll.get())
+                    };
+                    map.outline.marked = cur;
+                    cur
+                } else {
+                    None
+                }
+            } else {
+                on_map.flatten()
+            };
+            let min_lv = rows.iter().map(|r| r.level).min().unwrap_or(1);
+            let lead = if has_any_collapsible { 4.0 } else { 0.0 };
+            let page_roles = Roles::new(p);
+            let mut contents = lists::list(col().w_full().child_exit(rune::Transition::none()), "list");
+            for (n, r) in rows.iter().enumerate() {
+                let i = r.head_idx;
+                let h = &heads[i];
+                let on = cur == Some(n);
+                let depth = r.level.saturating_sub(min_lv);
+                let line = h.line;
+                let text_ = if h.text.is_empty() { "Untitled".to_string() } else { h.text.clone() };
+                let size = if depth == 0 { panel::BODY } else { panel::BODY_SMALL };
+                // A heading cut short offers its whole text; one shown in full has no tooltip (C7).
+                let mut name = text(text_.clone())
+                    .font(panel::row_font(depth))
+                    .color(panel::ink(&c, depth, on))
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .help_when_truncated(text_.clone());
+                let mut shade = panel::shade(format!("ol-{i}"), size, depth, lead, &c, on).label(text_);
+                if r.has_children && !filtering {
+                    shade = shade.expanded(!r.collapsed);
+                }
+                // The current row is marked by its shade and its ink, nothing else (RD-47).
+                if live {
+                    let mark = crate::reader::Mark {
+                        on: [panel::shade_fill(&c, true), panel::ink(&c, depth, true)],
+                        off: [panel::shade_fill(&c, false), panel::ink(&c, depth, false)],
+                        fill: Live::new(panel::shade_fill(&c, on)),
+                        ink: Live::new(panel::ink(&c, depth, on)),
+                    };
+                    shade = shade.live_fill(&mark.fill);
+                    name = name.live_text_color(&mark.ink);
+                    map.outline.marks.push(mark);
+                }
+                let row_key = r.key.clone();
+                let can_collapse = r.has_children && !filtering;
+                let collapsed = r.collapsed;
+                let parent_key = r.parent_head_idx.map(|pi| format!("ol-{pi}"));
+                let first_child_key = r.first_child_head_idx.map(|ci| format!("ol-{ci}"));
+                let mut row_el = outline_row_btn(shade, v.p, on, line).on_key(move |s: &mut App, ev: &KeyEvent, tx| {
+                    if crate::keys::esc_again(ev, tx) {
+                        return true;
+                    }
+                    if ev.mods != Mods::default() {
+                        return false;
+                    }
+                    match ev.key {
+                        Key::Escape => s.outline_escape(tx),
+                        Key::Left => {
+                            if can_collapse && !collapsed {
+                                s.set_outline_collapse(row_key.clone(), true);
+                            } else if let Some(pk) = &parent_key {
+                                tx.focus(pk.clone(), true);
+                                tx.scroll_into_view(pk.clone());
+                            }
+                            true
+                        }
+                        Key::Right => {
+                            if can_collapse && collapsed {
+                                s.set_outline_collapse(row_key.clone(), false);
+                            } else if let Some(ck) = &first_child_key {
+                                tx.focus(ck.clone(), true);
+                                tx.scroll_into_view(ck.clone());
+                            }
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+                if has_any_collapsible {
+                    row_el = row_el.gap(space::PX_2);
+                    if r.has_children {
+                        let toggle_key = r.key.clone();
+                        let tip = if r.collapsed { "Expand section" } else { "Collapse section" };
+                        let chev = IconButton::disclosure(p, format!("outline-toggle-{i}"), !r.collapsed, tip)
+                            .zone(Zone::Panel)
+                            .scale(CHEVRON_SCALE)
+                            .tint(c.faint, c.text)
+                            .keeps_text_selection()
+                            .on_press_pointer(move |s: &mut App, _| s.toggle_outline_collapse(toggle_key.clone()));
+                        row_el = row_el.child(chev);
+                    } else {
+                        row_el = row_el.child(el().w(CHEVRON_W));
+                    }
+                }
+                if let Some(&branch) = branch_by_line.get(&line) {
+                    let bar_col = Roles::readable_on(super::map::branch_color(&page_roles, branch), p.side, 3.1);
+                    if has_any_collapsible {
+                        row_el = row_el.child(branch_bar(bar_col, 12.0).mr(space::PX_4));
+                    } else {
+                        row_el = row_el.gap(space::PX_8).child(branch_bar(bar_col, 12.0));
+                    }
+                }
+                contents = contents.child(row_el.child(name));
+            }
+            contents
+        });
+        let empty = if shown.is_empty() {
+            Some("No headings in this note.")
+        } else if rows.is_empty() {
+            Some("No matching headings.")
+        } else {
+            None
+        };
+        ("Contents", contents, empty, first_key, first_line)
+    };
+
+    let mut list = col()
+        .key("outline-list")
+        .w_full()
+        .pb(12.0)
+        .child_exit(rune::Transition::none())
+        .child(section_header(p, section_title, false).pl(panel::TEXT_X).pt(space::PX_12).pb(panel::CAPTION_GAP))
+        .child(contents);
+    if let Some(msg) = empty_msg {
+        list = list.child(text(msg).font(styles::nav(panel::BODY_SMALL, false)).color(c.faint).pl(panel::TEXT_X));
     }
     list = list.child(section_header(p, "Linked from", false).pl(panel::TEXT_X).pt(panel::CAPTION_Y + 6.0).pb(panel::CAPTION_GAP));
     let (back, back_ver) = s.backlinks_cached();
@@ -164,7 +423,7 @@ pub fn outline(v: V) -> El {
                 .child(text(md::base(bp)).font(name_style).color(c.dim).group_color(c.text).truncate().shrink().min_w(0.0).help_when_truncated(name_tip(bp)))
                 .child(text(md::dir(bp)).font(small).color(c.faint).truncate().grow(1.0).shrink().min_w(0.0).mt(shift).help_when_truncated(name_tip(bp)));
             if bl.count > 1 {
-                head = head.child(super::components::count_pill(v.p, format!("bl-count-{i}"), bl.count));
+                head = head.child(count_pill(v.p, format!("bl-count-{i}"), bl.count));
             }
             let mut item_col = col().w_full().gap(2.0).child(head);
             if !bl.snippet.is_empty() {
@@ -206,6 +465,7 @@ pub fn outline(v: V) -> El {
         .fill(c.wash)
         .border_sides([0.0, 0.0, 0.0, 1.0], v.p.line)
         .border_layout()
+        .child(filter_bar(v, boarding, first_key, first_line))
         .child(scroll)
         .child(counts(v))
         .children(footer(v, line_col))
@@ -298,4 +558,325 @@ fn footer(v: V, line_col: Option<(usize, usize)>) -> Option<El> {
         None => {}
     }
     Some(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    use crate::app::{App, Drawer, Mode, OutlineKey, project_outline_rows};
+    use crate::md;
+
+    const DT: f64 = 1.0 / 60.0;
+
+    #[test]
+    fn outline_projection_handles_collapse_duplicates_and_filter() {
+        let doc = "\
+# Alpha
+## Setup
+### Details
+## Usage
+# Beta
+## Details
+";
+        let heads = md::headings(doc);
+        let empty = HashSet::new();
+        let all = project_outline_rows(&heads, "", &empty);
+        assert_eq!(all.len(), 6);
+        assert!(all[0].has_children); // Alpha
+        assert!(all[1].has_children); // Setup
+        assert!(!all[2].has_children); // Details (H3)
+        assert!(!all[3].has_children); // Usage
+        assert!(all[4].has_children); // Beta
+        assert!(!all[5].has_children); // Details (H2)
+        assert_eq!(all[0].first_child_head_idx, Some(1));
+        assert_eq!(all[1].parent_head_idx, Some(0));
+        assert_eq!(all[2].parent_head_idx, Some(1));
+
+        // Collapse Alpha: hides Setup, Details (H3), and Usage, keeping Beta and its child.
+        let mut collapsed = HashSet::new();
+        collapsed.insert(all[0].key.clone());
+        let after_collapse = project_outline_rows(&heads, "", &collapsed);
+        let names: Vec<&str> = after_collapse.iter().map(|r| heads[r.head_idx].text.as_str()).collect();
+        assert_eq!(names, vec!["Alpha", "Beta", "Details"]);
+        assert!(after_collapse[0].collapsed);
+        assert_eq!(after_collapse[0].first_child_head_idx, None);
+
+        // Live filter surfaces matching headings even inside collapsed groups without mutating collapse state.
+        let filtered = project_outline_rows(&heads, "set", &collapsed);
+        let fnames: Vec<&str> = filtered.iter().map(|r| heads[r.head_idx].text.as_str()).collect();
+        assert_eq!(fnames, vec!["Setup"]);
+
+        // Duplicate titles at the same level get distinct nth keys.
+        let dup_doc = "# Same\n## A\n# Same\n## B\n";
+        let dup_heads = md::headings(dup_doc);
+        let dup_rows = project_outline_rows(&dup_heads, "", &empty);
+        assert_eq!(dup_rows[0].key, OutlineKey { level: 1, text: "Same".into(), nth: 0 });
+        assert_eq!(dup_rows[2].key, OutlineKey { level: 1, text: "Same".into(), nth: 1 });
+        let mut only_first = HashSet::new();
+        only_first.insert(dup_rows[0].key.clone());
+        let dup_after = project_outline_rows(&dup_heads, "", &only_first);
+        let dup_names: Vec<&str> = dup_after.iter().map(|r| dup_heads[r.head_idx].text.as_str()).collect();
+        assert_eq!(dup_names, vec!["Same", "Same", "B"]);
+    }
+
+    #[test]
+    fn outline_filter_collapse_per_tab_esc_and_board_columns() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-outline-pside02-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+
+        let note_a = "\
+# Overview
+
+Intro paragraph.
+
+## Setup
+
+Setup body.
+
+## Usage
+
+Usage body.
+
+# Architecture
+
+Arch body.
+
+## Storage
+
+Storage body.
+";
+        let note_b = "\
+# Second Note
+
+Links back to [[Board]].
+
+## Details
+
+More info.
+";
+        let board_md = "\
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Board intro.
+
+## Todo
+
+- [ ] First task
+- [ ] Second task
+
+## Doing
+
+- [ ] Active task
+
+## Done
+
+- [x] Shipped task
+";
+        std::fs::write(vault.join("Alpha.md"), note_a).unwrap();
+        std::fs::write(vault.join("Beta.md"), note_b).unwrap();
+        std::fs::write(vault.join("Board.md"), board_md).unwrap();
+
+        // SAFETY: serialized by scroll_tests::ENV lock.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.frame(DT);
+
+        let vpath = vault.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(vpath, tx);
+            s.open_file("Alpha.md", None, tx);
+            s.mode = Mode::Preview;
+            s.persist.right_open = true;
+            s.keys_to_note(tx);
+        });
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+
+        let ol_keys = |rt: &Runtime<App>| -> Vec<String> {
+            rt.elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("ol-")))
+                .filter_map(|e| e.key)
+                .collect()
+        };
+        let focused = |rt: &Runtime<App>| -> Option<String> {
+            rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+        };
+
+        // 1. 28 pt filter input exists at top of Outline.
+        let filter_box = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("outline-filter-box"))
+            .expect("outline-filter-box");
+        assert!((filter_box.rect[3] - 28.0).abs() < 0.5, "filter input height is 28 pt: {:?}", filter_box.rect);
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-1", "ol-2", "ol-3", "ol-4"]);
+
+        // 2. Live heading filter narrows rows immediately, Esc clears query first, second Esc returns to note.
+        rt.update(|_, tx| tx.focus("outline-filter", true));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        for ch in ["s", "t", "o", "r"] {
+            rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::default() });
+        }
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert_eq!(ol_keys(&rt), vec!["ol-4"], "live filter shows only Storage");
+
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "first Esc clears filter and stays in input");
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-1", "ol-2", "ol-3", "ol-4"], "clearing filter restores all rows");
+
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert!(
+            matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)),
+            "second Esc on empty filter returns focus to note, got {:?}",
+            focused(&rt)
+        );
+
+        // 3. Click 10 pt chevron `outline-toggle-0` to collapse Overview, hiding Setup & Usage.
+        let toggle0 = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("outline-toggle-0"))
+            .expect("outline-toggle-0 chevron");
+        let (tx0, ty0) = (toggle0.rect[0] + toggle0.rect[2] / 2.0, toggle0.rect[1] + toggle0.rect[3] / 2.0);
+        rt.pointer_move(tx0, ty0);
+        rt.pointer_down(tx0, ty0);
+        rt.pointer_up(tx0, ty0);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-3", "ol-4"], "collapsing Overview hides Setup & Usage");
+
+        // 4. Keyboard Right expands Overview; Left collapses it again.
+        rt.update(|_, tx| tx.focus("ol-0", true));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-1", "ol-2", "ol-3", "ol-4"], "Right expands collapsed heading");
+        rt.key(KeyEvent { key: Key::Left, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-3", "ol-4"], "Left collapses expanded heading");
+
+        // 5. Switch to Beta.md and back to Alpha.md: collapsed state is preserved per tab.
+        rt.update(|s, tx| s.open_file("Beta.md", None, tx));
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-1"], "Beta.md starts expanded");
+        rt.update(|s, tx| s.open_file("Alpha.md", None, tx));
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-3", "ol-4"], "Alpha.md preserved its collapsed heading across tab switch");
+
+        // 6. Narrow Outline drawer: Esc clears filter first, second Esc closes drawer.
+        rt.set_viewport((700.0, 800.0), 1.0);
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        rt.update(|s, tx| s.open_layer(crate::layer::Layer::Drawer(Drawer::Outline), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        rt.update(|_, tx| tx.focus("outline-filter", true));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        rt.key(KeyEvent { key: Key::Text("a".into()), mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-over")), "first Esc keeps drawer open");
+        assert_eq!(focused(&rt).as_deref(), Some("outline-filter"));
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert!(rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("outline-over")), "second Esc closes outline drawer");
+
+        // 7. Board mode: Outline shows columns with card counts, folded indicator, backlinks, and click jump.
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        let done_id = {
+            let mut id = 0u64;
+            rt.update(|s, tx| {
+                s.open_file("Board.md", None, tx);
+                s.mode = Mode::Board;
+                let (t, model) = s.board_model();
+                id = model.columns[2].key_id(&t);
+            });
+            for _ in 0..6 {
+                rt.frame(DT);
+            }
+            id
+        };
+        rt.update(|s, tx| s.board_toggle_fold_column(done_id, tx));
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        // Columns are Todo (ol-1, 2 cards), Doing (ol-2, 1 card), Done (ol-3, 1 card, Folded).
+        assert_eq!(ol_keys(&rt), vec!["ol-1", "ol-2", "ol-3"], "Board outline lists columns only");
+        let els = rt.elements();
+        assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-count-1")), "Todo count pill");
+        assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-count-2")), "Doing count pill");
+        assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-folded-3")), "Done folded badge");
+        assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("bl-0")), "Linked from backlink accessible in Board mode");
+
+        // Clicking Doing (`ol-2`) selects Doing's column header on the board.
+        let doing_row = els.into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("ol-2")).expect("ol-2");
+        let (dx, dy) = (doing_row.rect[0] + doing_row.rect[2] / 2.0, doing_row.rect[1] + doing_row.rect[3] / 2.0);
+        rt.pointer_move(dx, dy);
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        let mut selected_doing = false;
+        rt.update_if(|s, _| {
+            let (t, model) = s.board_model();
+            selected_doing = s.board_selected() == Some(model.columns[1].key_id(&t));
+            false
+        });
+        assert!(selected_doing, "clicking Board outline column selects that column header");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
