@@ -2,39 +2,94 @@
 //!
 //! Every component reads its geometry, radius, elevation, motion and interaction states from
 //! `super::tokens` and `super::styles`, so changing a token or component updates every screen.
+//! Every sized component is locked to at most two sizes (`Sm` / `Md` or `Panel` / `Dialog`).
 
+pub mod action_card;
 pub mod badge;
 pub mod button;
 pub mod choice;
 pub mod chrome;
 pub mod dialog;
+pub mod diff_view;
+pub mod empty_state;
 pub mod highlight;
 pub mod icon_button;
 pub mod input;
 pub mod kbd;
+pub mod menu;
 pub mod mini_bar;
 pub mod mini_card;
+pub mod panel_card;
+pub mod picker_modal;
+pub mod search_field;
 pub mod segmented;
+pub mod selection;
+pub mod status_toggle;
+pub mod stepper;
 pub mod switch;
+pub mod toast;
 pub mod tooltip;
 
-pub use badge::{count_pill, count_pill_on, error_line, progress_dot, status_dot, subtask_progress, tag_badge};
-pub use button::{Button, ButtonVariant};
-pub use choice::{checkbox_box, choice_card, choice_pill};
+#[allow(unused_imports)]
+pub use action_card::action_card;
+#[allow(unused_imports)]
+pub use badge::{
+    TagBadge, TagTone, count_pill, count_pill_on, drag_stack_badge, error_line, note_status_icons, progress_dot,
+    status_dot, subtask_progress, tag_badge,
+};
+#[allow(unused_imports)]
+pub use button::{Button, ButtonSize, ButtonVariant};
+#[allow(unused_imports)]
+pub use choice::{CheckboxSize, checkbox_box, checkbox_box_sized, checkbox_control, choice_card, choice_pill};
+#[allow(unused_imports)]
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
+#[allow(unused_imports)]
 pub use dialog::{SCROLL_FADE, bar_edge, dialog_frame, dialog_plane, faded, faded_h, popup_frame};
 #[allow(unused_imports)]
+pub use diff_view::{DiffLineKind, DiffRow, DiffView, diff_line_colors};
+#[allow(unused_imports)]
+pub use empty_state::{EmptyState, EmptyStateSize};
+#[allow(unused_imports)]
 pub use highlight::{GLASS_R, GlassBackdrop, GlassConfig, Highlight, LineType, OutlineConfig};
+#[allow(unused_imports)]
 pub use icon_button::{IconButton, IconButtonSize, ToggleKind};
-pub use input::{InputSize, area_frame, input_frame, literal_field, password_field, secret_display};
-pub use kbd::{kbd, key_hint};
+#[allow(unused_imports)]
+pub use input::{InputSize, area_frame, input_frame, literal_field, mono_box, password_field, secret_display};
+#[allow(unused_imports)]
+pub use kbd::{KbdSize, kbd, kbd_sized, kbd_spacer, key_hint};
+#[allow(unused_imports)]
+pub use menu::{
+    MENU_ICON, MENU_PAD, MENU_SEP_H, MenuEntry, MenuItem, confirm_popover, menu_item, menu_list, menu_pos, menu_row,
+    menu_sep, picker_head, push_menu_sep,
+};
+#[allow(unused_imports)]
 pub use mini_bar::{
     MINI_BAR_GAP, MINI_BAR_H, MINI_BAR_PX, MINI_BAR_RADIUS, MINI_BTN, MINI_BTN_RADIUS, MINI_DISABLED_ALPHA, MINI_ICON,
     mini_bar, mini_bar_at, mini_bar_w, mini_button, mini_button_at, toolbar_surface,
 };
+#[allow(unused_imports)]
 pub use mini_card::MiniCard;
-pub use segmented::{PillItem, pill_group, seg, settings_seg, settings_seg_literal};
+#[allow(unused_imports)]
+pub use panel_card::{
+    CARD_BORDER, active_bar, branch_bar, panel_card, panel_scroll, section_header, section_header_row,
+};
+#[allow(unused_imports)]
+pub use picker_modal::{PICKER_FOOTER_H, PICKER_SCROLL_FADE, PICKER_TOP_FRAC, PickerModal};
+#[allow(unused_imports)]
+pub use search_field::{SearchField, SearchFieldVariant};
+#[allow(unused_imports)]
+pub use segmented::{Seg, SegAction, SegmentedSize, seg, segmented, segmented_sm, settings_seg, settings_seg_literal};
+#[allow(unused_imports)]
+pub use selection::{drop_zone, fold_pill, selection_bar, selection_overlay, task_hover_bar};
+#[allow(unused_imports)]
+pub use status_toggle::status_toggle;
+#[allow(unused_imports)]
+pub use stepper::stepper;
+#[allow(unused_imports)]
 pub use switch::switch;
+#[allow(unused_imports)]
+pub use toast::toast_bar;
+#[allow(unused_imports)]
 pub use tooltip::tooltip_look;
 
 /// Consistent focus-within ring for single-line text inputs (`SB-95`, `KBDA11Y`).

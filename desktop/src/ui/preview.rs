@@ -794,39 +794,32 @@ impl Cx<'_> {
         let font = crate::map_app::chip_font(look.b, look.mono);
         let hit = 24.0f32.max(2.0 * crate::map_geom::FOLD_DOT_R);
         let h = (font.size + 6.0).max(hit);
-        let fade = || rune::Curve::linear(0.12);
         let tip = self.v.s.keymap.tip(&format!("Unfold, {hidden} hidden"), "reader.toggle-fold");
-        let mark = el()
-            .h(h)
-            .min_w(h)
-            .px(crate::map_app::PILL_PAD)
-            .center()
-            .radius(h / 2.0)
-            .border(1.5, c.faint)
-            .fill(c.bg)
-            .hover(mix(c.bg, c.accent, 0.18))
-            .hover_motion(fade(), fade())
-            .label(format!("Unfold, {hidden} hidden"))
-            .help(tip)
-            .child(text(format!("+{hidden}")).font(font).color(c.readable_dim()).inert());
         let y = ((line(size, lead) - h) / 2.0).max(0.0);
         let room = r(look.b * 4.0).max(hit);
         let fold_key = format!("page-fold:{n}");
-        row().key("fold")
+        row()
+            .key("fold")
             .pin(Some(gutter_l - right - room), Some(y), None, None)
             .size(room, h)
             .justify_end()
             .center_y()
             .child(
-                super::components::Highlight::chrome(self.v.p, super::tokens::Zone::Page)
-                    .key(fold_key.clone())
-                    .fill(mix(c.bg, c.accent, 0.18))
-                    .apply(
-                        mark.key(fold_key)
-                            .role("button")
-                            .cursor(rune::Cursor::Pointer)
-                            .on_press_tx(move |s: &mut App, _| s.toggle_page_fold(n)),
-                    ),
+                super::components::fold_pill(
+                    self.v.p,
+                    fold_key,
+                    hidden,
+                    format!("Unfold, {hidden} hidden"),
+                    h,
+                    crate::map_app::PILL_PAD,
+                    1.5,
+                    c.faint,
+                    c.bg,
+                    c.readable_dim(),
+                    font,
+                    move |s: &mut App, _| s.toggle_page_fold(n),
+                )
+                .help(tip),
             )
     }
 
@@ -1325,68 +1318,18 @@ fn is_tag_line(runs: &[Run]) -> bool {
     runs.iter().any(|r| matches!(r.link, Some(Link::Tag(_)))) && runs.iter().all(|r| matches!(r.link, Some(Link::Tag(_))) || (r.link.is_none() && r.t.trim().is_empty()))
 }
 
-/// Standard note `#tag` chip (`BLK-101`, `PAGE-76`): mono at `round(b * 0.86)`, `1.5×` tall,
-/// `code_bg` fill, `1 pt` `chip_edge` border, and `ink` (`c.accent` for tags, `c.readable_dim()`
-/// for neutral labels). Used by Preview tag lines.
-pub(super) fn tag_chip(look: &Look, label: String, ink: Color, selectable: Option<&Cx>) -> El {
-    let size = r(look.b * 0.86);
-    let chip_h = r(size * 1.5);
-    let t = text(label).font(look.mono_at(size, 1.3)).color(ink);
-    let inner = match selectable {
-        Some(cx) => cx.selectable_text(t),
-        None => t,
-    };
-    row()
-        .h(chip_h)
-        .center_y()
-        .px(r(size * 0.25))
-        .radius(3f32.max(r(chip_h * 0.22)))
-        .fill(look.c.code_bg)
-        .border(1.0, look.c.chip_edge)
-        .child(inner)
-}
-
-/// Board swimlane `#tag` chip in Inter Variable (`styles::ui`), leaving Preview's `tag_chip`
-/// untouched.
-pub(super) fn ui_tag_chip(look: &Look, label: String, ink: Color, selectable: Option<&Cx>) -> El {
-    let size = r(look.b * 0.86);
-    let chip_h = r(size * 1.5);
-    let t = text(label)
-        .font(super::styles::ui(size, super::styles::weight::MEDIUM, line(size, 1.3)))
-        .color(ink);
-    let inner = match selectable {
-        Some(cx) => cx.selectable_text(t),
-        None => t,
-    };
-    row()
-        .h(chip_h)
-        .center_y()
-        .px(r(size * 0.25))
-        .radius(3f32.max(r(chip_h * 0.22)))
-        .fill(look.c.code_bg)
-        .border(1.0, look.c.chip_edge)
-        .child(inner)
-}
-
-/// Tags drawn as chips (BLK-101, PAGE-76), on the paragraph's baseline.
+/// Tags drawn as canonical [`super::components::TagBadge`] chips (BLK-101, PAGE-76).
 fn tag_line(cx: &Cx, runs: &[Run], tone: Tone) -> El {
-    let look = cx.look;
-    let size = r(look.b * 0.86);
     let lh = line(tone.size, tone.lead);
-    let chip_h = r(size * 1.5);
-    let top = (look.baseline(tone.size, lh) - look.mono_asc * size - (chip_h - (look.mono_asc + look.mono_desc) * size) / 2.0).max(0.0);
-    let mut out = row().w_full().min_h(lh).flex_wrap().gap(r(tone.size * 0.35)).items_start();
+    let mut out = row().w_full().min_h(lh).flex_wrap().gap(r(tone.size * 0.35)).center_y();
     for (i, run) in runs.iter().enumerate() {
         let Some(Link::Tag(tag)) = &run.link else { continue };
         let tag = tag.clone();
         out = out.child(
-            tag_chip(look, run.t.clone(), look.c.accent, Some(cx))
+            super::components::TagBadge::new(cx.v.p, run.t.clone())
                 .key(format!("tag-{i}"))
-                .mt(top)
-                .cursor(rune::Cursor::Pointer)
-                .role("link")
-                .label(run.t.clone())
-                .on_press_tx(move |s: &mut App, tx| s.search_tag(&tag, tx)),
+                .aria_label(run.t.clone())
+                .on_press("link", move |s: &mut App, tx| s.search_tag(&tag, tx)),
         );
     }
     out

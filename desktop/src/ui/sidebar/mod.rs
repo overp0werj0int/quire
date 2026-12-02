@@ -12,13 +12,14 @@ mod tree;
 
 pub use tree::drag_ghost;
 
-use rune::{El, ScrollSpec, col, el, icon, row, text, text_input};
+use rune::{El, col, el, icon, row, text, text_input};
 
 use super::V;
 use super::panel;
 use super::styles::{medium, nav};
-use super::icons::{CHEVRON_DOWN, CLOSE, GEAR, PLUS, SEARCH, TAG, TRASH};
-use super::components::Control;
+use super::icons::{CHEVRON_DOWN, GEAR, PLUS, TAG, TRASH};
+use super::components::{Button, ButtonVariant, IconButton, IconButtonSize, InputSize, SearchField, ToggleKind, panel_scroll, status_dot};
+use super::tokens::Zone;
 use crate::app::App;
 use crate::roles::Roles;
 
@@ -129,33 +130,29 @@ fn header(v: V) -> El {
     }
     let vault_name = s.vault.as_ref().map_or_else(|| "Folder".to_string(), |x| x.name.clone());
     let menu_open = matches!(s.layer(), Some(crate::layer::Layer::Menu(m)) if matches!(m.of, crate::layer::MenuOf::Folder));
-    let switcher = super::components::Highlight::chrome(p, super::tokens::Zone::Panel)
-        .key("vault-switcher")
-        .apply(
-            super::focus::stop(row())
-                .key("vault-switcher")
-                .h(super::tokens::size::CONTROL_BAR)
-                .px(6.0)
-                .gap(4.0)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .center_y()
-                .radius(parts::RADIUS)
-                .role("button")
-                .expanded(menu_open)
-                .label(format!("{vault_name} folder menu"))
-                .help("Switch folder or create new folder")
-                .keeps_text_selection()
-                .control(|s: &mut App, tx| {
-                    s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, super::titlebar::BAR_H), tx);
-                })
-                .child(text(vault_name).font(medium(parts::ROW_TEXT)).color(c.text).truncate().shrink().min_w(0.0))
-                .child(icon(&CHEVRON_DOWN, 10.0).color(c.faint)),
-        );
-    let new_note = super::components::IconButton::new(p, "new-note", &PLUS, s.keymap.tip("New note", "app.new-note"))
-        .size(super::components::IconButtonSize::Bar)
-        .zone(super::tokens::Zone::Panel)
+    let switcher = Button::ghost(p, "vault-switcher", vault_name.clone())
+        .sm()
+        .zone(Zone::Panel)
+        .truncate()
+        .expanded(menu_open)
+        .aria_label(format!("{vault_name} folder menu"))
+        .help("Switch folder or create new folder")
+        .focus_stop()
+        .keeps_text_selection()
+        .trailing(icon(&CHEVRON_DOWN, 10.0).color(c.faint))
+        .on_press(|s: &mut App, tx| {
+            s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, super::titlebar::BAR_H), tx);
+        })
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .justify_start()
+        .px(6.0)
+        .gap(4.0)
+        .radius(parts::RADIUS);
+    let new_note = IconButton::new(p, "new-note", &PLUS, s.keymap.tip("New note", "app.new-note"))
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
         .aria_label("New note")
         .focus_stop()
         .keeps_text_selection()
@@ -164,25 +161,11 @@ fn header(v: V) -> El {
     head
 }
 
-/// Subtle scroll-edge fade shared by sidebar lists (`side-scroll`, `results-scroll`,
-/// `shelf-scroll`) so short drawers soften cropped rows instead of hard-clipping (`SCROLLFADE`).
-pub(super) fn scroll_fade() -> rune::ScrollFade {
-    rune::ScrollFade::strength(super::tokens::space::SCROLL_FADE_PANEL).full_at(1.0).linear()
-}
-
 /// A list that scrolls in the room left to it. A focused row's ring reaches RING_ROOM past the
 /// row: a row that takes focus scrolls in far enough to show it, and the list leaves that room
 /// at its ends (RING).
 pub(super) fn scroll(key: &str, body: El) -> El {
-    col()
-        .key(key)
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(scroll_fade())
-        .scroll_margin(panel::RING_ROOM)
-        .child(col().w_full().pt(panel::RING_ROOM).pb(12.0).child(body))
+    panel_scroll(key, col().w_full().pt(panel::RING_ROOM).pb(12.0).child(body)).grow(1.0)
 }
 
 /// The floating search bar anchored directly above the footer (SB-01, SB-09): spans full
@@ -254,36 +237,21 @@ fn search_field(v: V) -> El {
             }
             true
         });
-    let end = if !s.query.text.is_empty() {
-        Some(
-            super::components::IconButton::new(p, "search-clear", &CLOSE, "Clear search")
-                .size(super::components::IconButtonSize::Mini)
-                .zone(super::tokens::Zone::Panel)
-                .tint(c.faint, c.text)
-                .ring(super::tokens::FocusRing::Inset)
-                .focus_stop()
-                .on_press(|s: &mut App, tx| {
-                    s.query = rune::TextEdit::new("");
-                    s.query.focused = true;
-                    tx.focus("search", false);
-                }),
-        )
-    } else if !s.query.focused {
-        let hint = s.keymap.label("app.search-notes");
-        (!hint.is_empty()).then(|| kbd(v, hint))
-    } else {
-        None
-    };
-    super::components::input_frame(p, "search-box", super::components::InputSize::Panel, false, s.query.focused)
-        .grow(1.0)
-        .min_w(0.0)
-        .pl(super::tokens::space::PX_8)
-        .pr(super::tokens::space::PAD_TRACK)
-        .gap(super::tokens::space::GAP_FIELD)
+    let mut sf = SearchField::framed(p, "search-box", InputSize::Panel, s.query.focused)
+        .zone(Zone::Panel)
         .fill(c.shelf)
-        .child(icon(&SEARCH, ICON).color(c.faint))
-        .child(field)
-        .children(end)
+        .clearable(!s.query.text.is_empty(), "search-clear", "Clear search", |s: &mut App, tx| {
+            s.query = rune::TextEdit::new("");
+            s.query.focused = true;
+            tx.focus("search", false);
+        });
+    if s.query.text.is_empty() && !s.query.focused {
+        let hint = s.keymap.label("app.search-notes");
+        if !hint.is_empty() {
+            sf = sf.trailing(kbd(v, hint));
+        }
+    }
+    sf.build(field).grow(1.0).min_w(0.0)
 }
 
 /// A key's name in a chip, as the field's hint (SB-10) and the filled result's (SB-65).
@@ -300,10 +268,10 @@ fn foot(v: V) -> El {
     // The tags show as the search for "#" (SB-74, SB-75).
     let tags = (!s.note_mode()).then(|| {
         let on = s.query.text.trim_start().starts_with('#');
-        super::components::IconButton::new(p, "foot-tags", &TAG, "Tags")
-            .size(super::components::IconButtonSize::Bar)
-            .zone(super::tokens::Zone::Panel)
-            .toggle(super::components::ToggleKind::Switch(on))
+        IconButton::new(p, "foot-tags", &TAG, "Tags")
+            .size(IconButtonSize::Sm)
+            .zone(Zone::Panel)
+            .toggle(ToggleKind::Switch(on))
             .focus_stop()
             .keeps_text_selection()
             .on_press(|s: &mut App, tx| s.toggle_tags(tx))
@@ -312,10 +280,10 @@ fn foot(v: V) -> El {
         let count = s.trash_entries.len();
         let on = s.layer_is(crate::layer::Kind::Trash);
         let tip = if count > 0 { format!("Trash ({count})") } else { "Trash".to_string() };
-        super::components::IconButton::new(p, "foot-trash", &TRASH, tip)
-            .size(super::components::IconButtonSize::Bar)
-            .zone(super::tokens::Zone::Panel)
-            .toggle(super::components::ToggleKind::PanelActive(on))
+        IconButton::new(p, "foot-trash", &TRASH, tip)
+            .size(IconButtonSize::Sm)
+            .zone(Zone::Panel)
+            .toggle(ToggleKind::PanelActive(on))
             .aria_label("Trash")
             .focus_stop()
             .keeps_text_selection()
@@ -333,20 +301,17 @@ fn foot(v: V) -> El {
                 "Open sync settings".to_string()
             };
             let sync_text = if failed { "Retry sync".to_string() } else { lbl.clone() };
-            let mut sync = super::focus::stop(row())
-                .key("side-sync")
-                .h(super::tokens::size::CONTROL_BAR)
-                .px(8.0)
-                .gap(6.0)
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .radius(if failed { super::tokens::radius::PILL } else { 6.0 })
-                .role("button")
-                .label(sync_text.clone())
+            let sync = Button::new(p, "side-sync", sync_text.clone())
+                .variant(if failed { ButtonVariant::PillError } else { ButtonVariant::Ghost })
+                .sm()
+                .zone(Zone::Panel)
+                .truncate()
+                .leading(status_dot(dot))
+                .aria_label(sync_text)
                 .help(tip)
+                .focus_stop()
                 .keeps_text_selection()
-                .control(move |s: &mut App, tx| {
+                .on_press(move |s: &mut App, tx| {
                     if failed {
                         s.sync_now();
                     } else {
@@ -354,23 +319,16 @@ fn foot(v: V) -> El {
                         s.set_sec = crate::app::Sec::Sync;
                     }
                 })
-                .child(super::components::status_dot(dot))
-                .child(text(sync_text).font(nav(panel::BODY_SMALL, failed)).color(if failed { super::styles::error_ink(p) } else { c.faint }).truncate().shrink().min_w(0.0));
-            if failed {
-                sync = sync.fill(p.err.alpha(if p.dark { 0.14 } else { 0.10 })).border(1.0, p.err.alpha(0.32)).border_layout();
-            }
-            let sync = super::components::Highlight::chrome(p, super::tokens::Zone::Panel)
-                .key("side-sync")
-                .fill(if failed { p.err.alpha(if p.dark { 0.22 } else { 0.16 }) } else { c.hover })
-                .apply(sync);
+                .shrink()
+                .min_w(0.0);
             row().grow(1.0).shrink().min_w(0.0).justify_center().center_y().child(sync)
         }
         None => el().grow(1.0),
     };
     let settings_tip = s.keymap.tip("Settings", "app.settings");
-    let settings = super::components::IconButton::new(p, "foot-settings", &GEAR, settings_tip)
-        .size(super::components::IconButtonSize::Bar)
-        .zone(super::tokens::Zone::Panel)
+    let settings = IconButton::new(p, "foot-settings", &GEAR, settings_tip)
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
         .aria_label("Settings")
         .focus_stop()
         .keeps_text_selection()

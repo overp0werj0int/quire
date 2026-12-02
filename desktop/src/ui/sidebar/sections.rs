@@ -3,14 +3,14 @@
 //! sidebar's flat background and lifts via border + elevation shadow, auto-capping at 4 tabs
 //! with smooth scrolling for additional tabs.
 
-use rune::{El, Phase, ScrollSpec, col, el, icon, row, text};
+use rune::{El, Phase, col, el, icon, row, text};
 
 use super::super::V;
 use super::super::panel;
 use super::super::styles::{INTER_FEATURES_COUNT, medium, nav};
-use super::super::tokens::{Elevation, radius, space};
+use super::super::tokens::{Elevation, space};
 use super::super::icons::CHEVRON_DOWN;
-use super::super::components::Control;
+use super::super::components::{CARD_BORDER, Control, panel_card, panel_scroll};
 use super::parts::{COUNT_TEXT, GAP, LABEL_H, ROW_H, ROW_TEXT, label_row};
 use super::{BAR_PAD, BUTTON, shelf, tree};
 use crate::app::App;
@@ -19,8 +19,6 @@ use crate::sidebar::{Section, split};
 
 /// Outer top margin above the elevated Open card directly beneath the 40 pt header.
 const CARD_MT: f32 = 4.0;
-/// Outer border thickness of the elevated Open card (top + bottom = 2 pt).
-const CARD_BORDER: f32 = 1.0;
 /// Header height inside the elevated Open card ("Open  4 open" + fold chevron).
 const CARD_HEAD_H: f32 = 34.0;
 /// Maximum tabs shown before the elevated Open card scrolls automatically.
@@ -79,106 +77,47 @@ pub(super) fn lists(v: V) -> El {
 /// `max_h` (up to one-third of the window height) with smooth scrolling for additional tabs.
 pub(super) fn zen_shelf_card(v: V, max_h: f32) -> El {
     let p = v.p;
-    let c = Roles::panel(p);
     let n = shelf::count(v);
     let head = card_header(v, n, None);
-    let inner_r = (radius::DIALOG - CARD_BORDER).max(0.0);
     let rows_h = shelf::fit_capped(v, n.max(1));
     let natural_h = shelf_h(rows_h);
     let h = natural_h.min(max_h).max(shelf_h(shelf::first_row_h(v)).min(max_h));
-    let rows = col()
-        .key("zen-shelf-scroll")
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(super::scroll_fade())
-        .scroll_margin(panel::RING_ROOM)
-        .child(shelf::rows(v, false));
     let body = col()
-        .w_full()
         .grow(1.0)
-        .min_h(0.0)
-        .clip_rounded(inner_r)
         .child(head)
-        .child(rows);
-    Elevation::Popup.apply(
-        col()
-            .key("zen-tabs-card")
-            .w(super::W - 2.0 * space::PX_8)
-            .h(h)
-            .min_h(0.0)
-            .fill(p.side)
-            .radius(radius::DIALOG)
-            .border(CARD_BORDER, c.hairline)
-            .border_layout()
-            .child(body),
-        p,
-        1.0,
-    )
+        .child(panel_scroll("zen-shelf-scroll", shelf::rows(v, false)).grow(1.0));
+    panel_card(p, "zen-tabs-card", Elevation::Popup, body)
+        .w(super::W - 2.0 * space::PX_8)
+        .h(h)
 }
 
 /// The elevated Open card: shares the flat sidebar background (`p.side`), inset `8 pt` on each
 /// side with a `12 pt` radius, `1 pt` rim border, and `Elevation::Card` shadow.
 fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool) -> El {
     let p = v.p;
-    let c = Roles::panel(p);
     let folded = folds && v.s.persist.sidebar.folded == Some(Section::Shelf);
     let head = card_header(v, n, folds.then_some(folded));
-    let out = Elevation::Card.apply(
-        col()
-            .key("shelf")
-            .mx(space::PX_8)
-            .mt(CARD_MT)
-            .min_h(0.0)
-            .fill(p.side)
-            .radius(radius::DIALOG)
-            .border(CARD_BORDER, c.hairline)
-            .border_layout(),
-        p,
-        1.0,
-    );
-    let inner_r = (radius::DIALOG - CARD_BORDER).max(0.0);
     if folded {
         let cap_h = (room(v) * 0.5).min(room(v) - vault_min());
         let max_rows = (cap_h - CARD_HEAD_H - 2.0 * CARD_BORDER - space::PX_8)
             .max(shelf::first_row_h(v));
-        let folded_rows = col()
-            .key("shelf-scroll")
-            .w_full()
-            .max_h(max_rows)
-            .min_h(0.0)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .scroll_fade(super::scroll_fade())
-            .scroll_margin(panel::RING_ROOM)
-            .child(shelf::rows(v, true));
-        let body = col()
-            .w_full()
-            .min_h(0.0)
-            .clip_rounded(inner_r)
-            .child(head)
-            .child(folded_rows);
-        return out.child(body);
+        let folded_rows = panel_scroll("shelf-scroll", shelf::rows(v, true))
+            .max_h(max_rows);
+        let body = col().child(head).child(folded_rows);
+        return panel_card(p, "shelf", Elevation::Card, body)
+            .mx(space::PX_8)
+            .mt(CARD_MT);
     }
-    let rows = col()
-        .key("shelf-scroll")
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(super::scroll_fade())
-        .scroll_margin(panel::RING_ROOM)
-        .child(shelf::rows(v, false));
     let body = col()
-        .w_full()
         .grow(1.0)
-        .min_h(0.0)
-        .clip_rounded(inner_r)
         .child(head)
-        .child(rows);
+        .child(panel_scroll("shelf-scroll", shelf::rows(v, false)).grow(1.0));
+    let out = panel_card(p, "shelf", Elevation::Card, body)
+        .mx(space::PX_8)
+        .mt(CARD_MT);
     match h {
-        Some(h) => out.h(h).child(body),
-        None => out.child(body),
+        Some(h) => out.h(h),
+        None => out,
     }
 }
 
@@ -239,7 +178,7 @@ fn vault_el(v: V, folds: bool, folded: bool) -> El {
     let n = s.files().len();
     let count = if folded { format!("{n} {}", if n == 1 { "note" } else { "notes" }) } else { n.to_string() };
     // A right-click, the Menu key or Shift+F10 on the label opens the vault's menu (SB-110).
-    let mut head = label(v, Section::Vault, &name, count, folds.then_some(folded)).on_secondary_press(|s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Folder, (at.x, at.y), tx));
+    let mut head = vault_label(v, &name, count, folds.then_some(folded)).on_secondary_press(|s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Folder, (at.x, at.y), tx));
     // A note dragged onto the label, or the tree's empty space, goes to the root, which the
     // label stands for: it wears the drop target's mark, as a folder's row does (SB-116).
     if s.dragging.as_ref().is_some_and(|d| d.active && d.target.as_deref() == Some("")) {
@@ -252,15 +191,12 @@ fn vault_el(v: V, folds: bool, folded: bool) -> El {
     out.grow(1.0).min_h(0.0).child(super::scroll("side-scroll", tree::tree(v)))
 }
 
-/// A section's label: a chevron, the name in small capitals and a count (SB-05). `folded` is
-/// None for a label that does not fold: no chevron and no Tab stop.
-fn label(v: V, of: Section, name: &str, count: String, folded: Option<bool>) -> El {
+/// The vault section's label: a chevron, the name in small capitals and a count (SB-05). `folded`
+/// is None when the label does not fold: no chevron and no Tab stop.
+fn vault_label(v: V, name: &str, count: String, folded: Option<bool>) -> El {
     let p = v.p;
     let c = Roles::panel(p);
-    let key = match of {
-        Section::Shelf => "label-shelf",
-        Section::Vault => "label-vault",
-    };
+    let key = "label-vault";
     let Some(folded) = folded else {
         return label_row(p, key, None, name, count);
     };
@@ -274,8 +210,8 @@ fn label(v: V, of: Section, name: &str, count: String, folded: Option<bool>) -> 
                 .expanded(!folded)
                 .label(name.to_string())
                 .keeps_text_selection()
-                .control(move |s: &mut App, _| {
-                    s.persist.sidebar.toggle(of);
+                .control(|s: &mut App, _| {
+                    s.persist.sidebar.toggle(Section::Vault);
                     s.persist_later();
                 }),
         );

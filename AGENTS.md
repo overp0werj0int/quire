@@ -34,20 +34,35 @@ the desktop app and how a keystroke becomes a saved and synced file.
   [`desktop/src/ui/styles.rs`](desktop/src/ui/styles.rs), and
   [`desktop/src/ui/components/mod.rs`](desktop/src/ui/components/mod.rs) before adding or
   changing desktop UI.
-  - Always reuse existing components from `desktop/src/ui/components/` (`Button`, `IconButton`,
-    `input_frame` / `password_field` / `literal_field`, `choice_card` / `choice_pill` /
-    `checkbox_box`, `switch`, `segmented` / `pill_group`, `kbd` / `key_hint`, `count_pill` /
-    `tag_badge` / `status_dot` / `error_line`, `mini_bar` / `mini_button`, `dialog_frame` /
-    `popup_frame` / `bar_edge` / `faded`, `Control` / `label` / `bar_sep`). Never hand-roll
-    buttons, icon buttons, inputs, choice cards/pills, checkboxes, badges, error lines, popups,
-    or modal dialogs inside a layout file.
-  - Create a new component type only when a screen genuinely needs a distinct pattern that
-    existing components cannot express cleanly. Place it in its own module under
-    `desktop/src/ui/components/`, compose it from `ui/tokens.rs` (`space`, `radius`, `size`,
-    `state`, `motion`, `Elevation`, `FocusRing`, `Zone`), `ui/styles.rs` type constructors, and
-    more basic components, and export it from `desktop/src/ui/components/mod.rs`.
-  - Keep the structural guardrails in `ui/tokens.rs` and `ui/styles.rs` passing, and when a
-    change alters shared tokens or components, update `design/system/` and run
-    `python3 design/system/build.py`.
+  - **HARD RULE — Never hand-roll UI components.** Always reuse the existing canonical component
+    in `desktop/src/ui/components/` for the same function (`Button`, `IconButton`, `SearchField`,
+    `input_frame` / `password_field` / `literal_field` / `mono_box`, `choice_card` / `choice_pill`
+    / `checkbox_box` / `checkbox_box_sized`, `status_toggle`, `action_card`, `switch`, `segmented`
+    / `segmented_sm`, `stepper`, `kbd` / `key_hint`, `TagBadge` / `tag_badge` / `count_pill` /
+    `status_dot` / `error_line` / `drag_stack_badge` / `note_status_icons`, `menu_list` /
+    `confirm_popover`, `PickerModal`, `MiniCard`, `mini_bar` / `mini_button`, `EmptyState`,
+    `DiffView`, `selection_bar` / `selection_overlay` / `drop_zone` / `fold_pill` /
+    `task_hover_bar`, `toast_bar`, `panel_card` / `panel_scroll` / `section_header` / `active_bar`
+    / `branch_bar`, `dialog_frame` / `popup_frame` / `bar_edge` / `faded`, `Highlight`, `Control` /
+    `label` / `bar_sep`). Never hand-roll buttons, icon buttons, search inputs, choice cards/pills,
+    checkboxes, switches, segmented controls, menus, pickers, badges, keycaps, empty states, diff
+    views, toasts, popups, or modal dialogs inside a screen/layout file.
+  - **Do NOT create a new component unless explicitly instructed by the user.** If explicitly
+    instructed to create one:
+    1. Place it in its own module under `desktop/src/ui/components/`, composed from
+       `ui/tokens.rs`, `ui/styles.rs`, and existing primitives, and export it from
+       `desktop/src/ui/components/mod.rs`.
+    2. Lock it to **at most 2 sizes** (`Sm` / `Md` or `Panel` / `Dialog`), enforced by
+       `components_lock_to_at_most_two_sizes`.
+    3. Declare its module (`components/<name>.rs`), tokens, states, and live specimen in BOTH
+       `design/system/DESIGN.md` and `design/system/build.py`, and run
+       `python3 design/system/build.py`.
+    4. Add external finite-state-machine verification in `desktop/tests/component_fsm.py` and run
+       it against a built Quire binary.
+  - Keep ALL structural guardrails in `desktop/src/ui/tokens.rs` (`components_lock_to_at_most_two_sizes`,
+    `no_hand_rolled_components_outside_components_dir`,
+    `every_component_registered_in_design_system_docs_and_fsm`, `no_raw_drop_shadows_outside_tokens`,
+    `dialogs_use_shared_dialog_frame`, `chrome_highlights_use_unified_highlight_codepath`,
+    `directional_transitions_use_motion_helpers`) and `desktop/src/ui/styles.rs` passing.
 - The "Rules for changes" section at the end of `ARCHITECTURE.md` applies to every change.
 - When a change makes `ARCHITECTURE.md` wrong, update it in the same change.

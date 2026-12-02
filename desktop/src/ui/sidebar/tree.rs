@@ -7,8 +7,12 @@ use super::super::V;
 use super::super::lists::{self, Branch};
 use super::super::panel;
 use super::super::styles::{medium, nav};
-use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, LOCK, PLUS, WARNING};
-use super::super::components::{Button, input_focus_ring, label, name_tip, popup_frame};
+use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, PLUS};
+use super::super::components::{
+    Button, EmptyState, IconButton, IconButtonSize, active_bar, input_focus_ring, label, name_tip, note_status_icons,
+    popup_frame,
+};
+use super::super::tokens::Zone;
 use super::parts::{COUNT_TEXT, GAP, INNER_RADIUS, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TEXT_X};
 use super::{BUTTON_END, ICON};
 use crate::app::App;
@@ -59,7 +63,6 @@ pub(super) fn tree(v: V) -> El {
 
 fn build_tree(v: V, keyed: bool) -> El {
     let p = v.p;
-    let c_roles = Roles::panel(p);
     let s = v.s;
     let Some(root) = s.vault_tree() else { return col() };
     let mut rows = Vec::new();
@@ -72,21 +75,15 @@ fn build_tree(v: V, keyed: bool) -> El {
     if root.count == 0 && root.folders.is_empty() && s.new_folder.is_none() {
         let new_btn = Button::outline(p, "empty-new-note", "New note")
             .sm()
+            .zone(Zone::Panel)
             .focus_stop()
-            .on_press(|s: &mut App, tx| s.new_note(None, tx))
-            .border(1.0, c_roles.hairline)
-            .border_layout();
-        let empty = col()
-            .key("side-empty-vault")
-            .w_full()
-            .px(16.0)
-            .py(28.0)
-            .gap(8.0)
-            .center()
-            .child(row().size(32.0, 32.0).center().radius(8.0).fill(c_roles.hover).child(icon(&FILE_TEXT, 16.0).color(c_roles.faint)))
-            .child(text("No notes yet").font(medium(ROW_TEXT)).color(c_roles.text))
-            .child(text("Create a note to start writing.").font(nav(panel::BODY_SMALL, false)).color(c_roles.faint))
-            .child(el().pt(4.0).child(new_btn));
+            .on_press(|s: &mut App, tx| s.new_note(None, tx));
+        let empty = EmptyState::new(p, "side-empty-vault", "No notes yet")
+            .zone(Zone::Panel)
+            .icon(&FILE_TEXT)
+            .subtitle("Create a note to start writing.")
+            .action(new_btn)
+            .el();
         c = c.child(empty);
     }
     c.children(rows)
@@ -224,15 +221,7 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
         r = r.fill(p.soft).border(1.0, p.acc.alpha(0.45));
     }
     if holds_active {
-        r = r.child(
-            el()
-                .key("folder-active-tick")
-                .pin(Some(0.0), Some(8.0), None, Some(8.0))
-                .w(2.0)
-                .radius(1.0)
-                .fill(c.accent_text)
-                .inert(),
-        );
+        r = r.child(active_bar("folder-active-tick", c.accent_text, 8.0));
     }
     let (glyph, icon_key) = if open { (&FOLDER_OPEN, "folder-open") } else { (&FOLDER, "folder-shut") };
     let head = row()
@@ -255,20 +244,16 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
 fn count_or_add(v: V, f: &Folder) -> El {
     let c = Roles::panel(v.p);
     let path = f.path.clone();
-    let add = row()
-        .key("add")
-        // Phosphor's PLUS glyph ends 1.75 pt inside its 14 pt box (224/256), so nudging the
-        // 24 pt target 1.5 pt right aligns the drawn '+' right edge with the count it replaces.
-        .pin(None, Some(0.0), Some(-1.5), None)
-        .size(TARGET, TARGET)
-        .center()
-        .radius(INNER_RADIUS)
-        .hover(c.hover)
-        .label("New note in this folder")
-        .help("New note in this folder")
+    // Phosphor's PLUS glyph ends 1.75 pt inside its 14 pt box (224/256), so nudging the
+    // 24 pt target 1.5 pt right aligns the drawn '+' right edge with the count it replaces.
+    let add = IconButton::new(v.p, "add", &PLUS, "New note in this folder")
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
+        .inner_radius()
+        .tint(c.dim, c.text)
         .group_opacity(0.0, 1.0)
-        .on_press_tx(move |s: &mut App, tx| s.new_note_in(Some(&path), None, tx))
-        .child(icon(&PLUS, ICON).color(c.dim));
+        .on_press_pointer(move |s: &mut App, tx| s.new_note_in(Some(&path), None, tx))
+        .pin(None, Some(0.0), Some(-1.5), None);
     let count_lbl = if f.count > 0 { f.count.to_string() } else { String::new() };
     let count = text(count_lbl).key("count").font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_COUNT)).color(c.faint).group_opacity(1.0, 0.0);
     row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count).child(add)
@@ -282,15 +267,7 @@ fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
     let key = row_key("file", path);
     let mut r = shade(v, &key).role("treeitem").label(md::base(path).to_string());
     if on {
-        r = r.child(
-            el()
-                .key("active-tree-bar")
-                .pin(Some(0.0), Some(6.0), None, Some(6.0))
-                .w(2.0)
-                .radius(1.0)
-                .fill(v.p.acc)
-                .inert(),
-        );
+        r = r.child(active_bar("active-tree-bar", v.p.acc, 6.0));
     }
     if v.s.dragging.as_ref().is_some_and(|d| d.active && d.path == path) {
         r = r.opacity(0.5);
@@ -308,27 +285,7 @@ fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
         .child(el().w(lead(depth) - INSET))
         .child(name(md::base(path), path, nav(ROW_TEXT, on), if on { c.text } else { c.dim }));
     if locked || conflict {
-        let mut r = r.gap(6.0).child(head);
-        if conflict {
-            r = r.child(
-                icon(&WARNING, 12.0)
-                    .key(format!("conflict-tree:{path}"))
-                    .color(v.p.err)
-                    .label("Sync conflict copy")
-                    .help("Sync conflict copy"),
-            );
-        }
-        if locked {
-            let tip = if unlocked { "Unlocked in this session" } else { "Locked note" };
-            r = r.child(
-                icon(&LOCK, 12.0)
-                    .key(format!("lock-tree:{path}"))
-                    .color(if unlocked { v.p.acc } else { c.faint })
-                    .label(tip)
-                    .help(tip),
-            );
-        }
-        r
+        r.gap(6.0).child(head).children(note_status_icons(v.p, "tree", path, conflict, locked.then_some(unlocked)))
     } else {
         r.child(head)
     }
@@ -343,40 +300,51 @@ fn name(name: &str, whole: &str, font: rune::TextStyle, color: rune::Color) -> E
 /// The room inside the new folder's field before its text.
 const FIELD_PAD: f32 = 4.0;
 
-/// The row where a new folder gets its name.
-fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
+/// Shared inline folder-name input row used by both new-folder creation and folder renaming.
+#[allow(clippy::too_many_arguments)]
+fn inline_folder_row(
+    v: V,
+    depth: usize,
+    glyph: &'static rune::Icon,
+    row_key: &'static str,
+    box_key: &'static str,
+    input_key: &'static str,
+    aria_label: &'static str,
+    edit: &rune::TextEdit,
+    on_edit: fn(&mut App) -> &mut rune::TextEdit,
+    on_end: fn(&mut App, bool, &mut rune::Tx),
+) -> El {
     let p = v.p;
     let c = Roles::panel(p);
-    // The field's text starts where a folder's name starts, after a closed folder's icon.
-    shade(v, "new-folder-row")
+    shade(v, row_key)
         .pl(lead(depth) - INSET)
         .gap(ICON_GAP - FIELD_PAD)
-        .child(icon(&FOLDER, ICON).color(c.dim))
+        .child(icon(glyph, ICON).color(c.dim))
         .child(
             input_focus_ring(
-                el().key("new-folder-box").grow(1.0).min_w(0.0).px(FIELD_PAD).py(1.0).radius(INNER_RADIUS).fill(c.hover),
+                el().key(box_key).grow(1.0).min_w(0.0).px(FIELD_PAD).py(1.0).radius(INNER_RADIUS).fill(c.hover),
                 p,
             )
             .child(
                 super::super::focus::stop(text_input(edit, medium(ROW_TEXT)))
-                    .key("new-folder")
+                    .key(input_key)
                     .single_line()
                     .w_full()
                     .color(p.ink)
                     .placeholder("Folder name", c.faint)
                     .caret(p.ink, p.sel)
-                    .label("New folder name")
-                    .on_edit(|s: &mut App| &mut s.new_folder.get_or_insert_with(|| crate::folders::NewFolder { parent: String::new(), edit: rune::TextEdit::new("") }).edit)
-                    .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
+                    .label(aria_label)
+                    .on_edit(on_edit)
+                    .on_input_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
                         for a in s.keymap.lookup(crate::keymap::Ctx::Field, ev) {
                             match a.id {
                                 "field.submit" => {
-                                    s.end_new_folder(true, tx);
+                                    on_end(s, true, tx);
                                     return true;
                                 }
                                 "field.cancel" => {
                                     if !s.esc_takes_notice() {
-                                        s.end_new_folder(false, tx);
+                                        on_end(s, false, tx);
                                     }
                                     return true;
                                 }
@@ -385,7 +353,7 @@ fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
                         }
                         if ev.key == rune::Key::Escape && !ev.mods.logo && s.keymap.chords("field.cancel").contains(&"Esc") {
                             if !s.esc_takes_notice() {
-                                s.end_new_folder(false, tx);
+                                on_end(s, false, tx);
                             }
                             return true;
                         }
@@ -395,56 +363,36 @@ fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
         )
 }
 
+/// The row where a new folder gets its name.
+fn new_folder_row(v: V, depth: usize, edit: &rune::TextEdit) -> El {
+    inline_folder_row(
+        v,
+        depth,
+        &FOLDER,
+        "new-folder-row",
+        "new-folder-box",
+        "new-folder",
+        "New folder name",
+        edit,
+        |s| &mut s.new_folder.get_or_insert_with(|| crate::folders::NewFolder { parent: String::new(), edit: rune::TextEdit::new("") }).edit,
+        App::end_new_folder,
+    )
+}
+
 /// The inline input row for renaming an existing folder in the tree (`F2` or folder menu).
 fn rename_folder_row(v: V, depth: usize, open: bool, edit: &rune::TextEdit) -> El {
-    let p = v.p;
-    let c = Roles::panel(p);
-    let glyph = if open { &FOLDER_OPEN } else { &FOLDER };
-    shade(v, "rename-folder-row")
-        .pl(lead(depth) - INSET)
-        .gap(ICON_GAP - FIELD_PAD)
-        .child(icon(glyph, ICON).color(c.dim))
-        .child(
-            input_focus_ring(
-                el().key("rename-folder-box").grow(1.0).min_w(0.0).px(FIELD_PAD).py(1.0).radius(INNER_RADIUS).fill(c.hover),
-                p,
-            )
-            .child(
-                super::super::focus::stop(text_input(edit, medium(ROW_TEXT)))
-                    .key("rename-folder")
-                    .single_line()
-                    .w_full()
-                    .color(p.ink)
-                    .placeholder("Folder name", c.faint)
-                    .caret(p.ink, p.sel)
-                    .label("Rename folder")
-                    .on_edit(|s: &mut App| &mut s.renaming_folder.get_or_insert_with(|| crate::folders::RenameFolder { path: String::new(), edit: rune::TextEdit::new("") }).edit)
-                    .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
-                        for a in s.keymap.lookup(crate::keymap::Ctx::Field, ev) {
-                            match a.id {
-                                "field.submit" => {
-                                    s.end_rename_folder(true, tx);
-                                    return true;
-                                }
-                                "field.cancel" => {
-                                    if !s.esc_takes_notice() {
-                                        s.end_rename_folder(false, tx);
-                                    }
-                                    return true;
-                                }
-                                _ => {}
-                            }
-                        }
-                        if ev.key == rune::Key::Escape && !ev.mods.logo && s.keymap.chords("field.cancel").contains(&"Esc") {
-                            if !s.esc_takes_notice() {
-                                s.end_rename_folder(false, tx);
-                            }
-                            return true;
-                        }
-                        false
-                    }),
-            ),
-        )
+    inline_folder_row(
+        v,
+        depth,
+        if open { &FOLDER_OPEN } else { &FOLDER },
+        "rename-folder-row",
+        "rename-folder-box",
+        "rename-folder",
+        "Rename folder",
+        edit,
+        |s| &mut s.renaming_folder.get_or_insert_with(|| crate::folders::RenameFolder { path: String::new(), edit: rune::TextEdit::new("") }).edit,
+        App::end_rename_folder,
+    )
 }
 
 /// The note under the pointer while it is dragged to a folder.

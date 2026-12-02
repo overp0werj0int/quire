@@ -1,20 +1,19 @@
 //! The quick switcher and command palette.
 
 use crate::roles::Roles;
-use rune::{Color, Key, KeyEvent, ScrollSpec, Span, Transition, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Key, KeyEvent, Span, Transition, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::components::{dialog_frame, faded_h, kbd, key_hint, label, popup_frame, tag_badge};
-use super::icons::{self, CHECK, CHEVRON_DOWN, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
+use super::components::{kbd, key_hint, label, tag_badge};
+use super::icons::{self, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
 use super::layer::Card;
-use super::tokens::{Zone, motion, radius, size, space};
+use super::tokens::{Zone, radius, size, space};
 use crate::app::{App, PalMode, Palette};
 use crate::commands::{self, CmdIcon, pal_data};
 use crate::keymap::Ctx;
 use super::styles::{self, nav};
 
 const HEAD_H: f32 = 46.0;
-const FOOT_H: f32 = 34.0;
 const LAYER_BOTTOM: f32 = 20.0;
 /// Match regular in-app menus (`ui/menu.rs`): 30 pt row height, 4 pt list padding, 2 pt row gap,
 /// 14 pt leading Phosphor icon, and `styles::nav(scale::CONTROL, false)` labels.
@@ -22,9 +21,6 @@ const ROW_H: f32 = size::MENU_ROW;
 const ROW_GAP: f32 = space::GAP_MICRO;
 const LIST_PAD: f32 = space::PX_4;
 const MENU_ICON: f32 = 14.0;
-/// Slim edge fade that stays below the 12.5 pt text (16 pt line box, 7 pt bottom room) inside
-/// a 30 pt menu-matched palette row, so the last whole visible row keeps full contrast.
-const PAL_FADE: f32 = 6.0;
 /// The widest a row's folder or key runs: about two fifths of the row, so the name keeps the rest.
 const SUB_W: f32 = 220.0;
 
@@ -122,48 +118,32 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let badge_el = if moving {
         tag_badge(p, badge_lbl)
     } else {
-        let chev = icon(&CHEVRON_DOWN, 10.0)
-            .color(p.acc)
-            .rotate(if pal.mode_picker_open { std::f32::consts::PI } else { 0.0 })
-            .rotate_motion(if reduced { rune::Spring::NONE } else { motion::layout_glide_spring() });
-        let mut badge = row()
+        let mut badge = super::components::TagBadge::new(p, badge_lbl)
             .key("pal-mode-badge")
-            .h(size::CONTROL_BAR)
-            .px(space::PX_8)
-            .gap(space::PX_4)
-            .center_y()
-            .radius(radius::INNER)
-            .fill(p.soft)
-            .hover(p.hover)
-            .cursor(rune::Cursor::Pointer)
-            .role("button")
-            .expanded(pal.mode_picker_open)
-            .label(format!("Mode: {badge_lbl}"))
-            .on_press_tx(|s: &mut App, tx| {
-                if let Some(pal) = s.pal_mut() {
-                    pal.mode_picker_open = !pal.mode_picker_open;
-                }
-                tx.focus("pal-input", false);
-            })
-            .child(text(badge_lbl).font(styles::sans(styles::scale::SMALL, styles::weight::MEDIUM)).color(p.acc))
-            .child(chev);
+            .dropdown(pal.mode_picker_open)
+            .aria_label(format!("Mode: {badge_lbl}"));
         if !pal.mode_picker_open {
             badge = badge.help("Switch palette mode");
         }
-        badge
+        badge.on_press("button", |s: &mut App, tx| {
+            if let Some(pal) = s.pal_mut() {
+                pal.mode_picker_open = !pal.mode_picker_open;
+            }
+            tx.focus("pal-input", false);
+        })
     };
 
-    let head = row()
-        .key("pal-head")
-        .h(HEAD_H)
-        .w_full()
-        .gap(space::GAP_CONTROL)
-        .px(space::PX_12)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
-        .border_layout()
-        .child(badge_el)
-        .child(
+    let head = super::components::SearchField::header(p, "pal-head")
+        .min_h(HEAD_H)
+        .leading(badge_el)
+        .clearable(!q.text.is_empty(), "pal-clear", "Clear palette query", |s: &mut App, tx| {
+            if let Some(pal) = s.pal_mut() {
+                pal.q = rune::TextEdit::new("");
+                pal.idx = 0;
+            }
+            tx.focus("pal-input", false);
+        })
+        .build(
             text_input(q, nav(styles::scale::CONTROL, false))
                 .key("pal-input")
                 .single_line()
@@ -277,8 +257,8 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     }
     // The list is at most 392 tall, and less in a short window, snapped to whole rows so no
     // command row is sliced in half across the bottom scrollport edge on open.
-    let top = (v.vh * 0.11).round();
-    let avail = (v.vh - top - LAYER_BOTTOM - HEAD_H - FOOT_H).clamp(0.0, 392.0);
+    let top = (v.vh * super::components::PICKER_TOP_FRAC).round();
+    let avail = (v.vh - top - LAYER_BOTTOM - HEAD_H - super::components::PICKER_FOOTER_H).clamp(0.0, 392.0);
     let stride = ROW_H + ROW_GAP;
     let visible_rows = ((avail - LIST_PAD + ROW_GAP) / stride).floor().max(0.0);
     let rows_h = if visible_rows > 0.0 { visible_rows * ROW_H + (visible_rows - 1.0) * ROW_GAP } else { 0.0 };
@@ -294,27 +274,12 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     } else {
         super::tab_transition(pal.slide_dir)
     };
-    let scroller = el()
+    let body = el()
         .key("pal-pane-clip")
         .w_full()
         .clip_soft(0.0)
         .child_exit(exit_t)
-        .child(
-            el()
-                .key(format!("pal-pane-{}", pal.mode_gen))
-                .w_full()
-                .transition(enter_t)
-                .child(
-                    col()
-                        .key("pal-scroll")
-                        .w_full()
-                        .max_h(scroll_max_h)
-                        .min_h(0.0)
-                        .scroll(ScrollSpec { stick_bottom: false })
-                        .scroll_margin(PAL_FADE)
-                        .child(faded_h("pal", p.bg, PAL_FADE, list)),
-                ),
-        );
+        .child(el().key(format!("pal-pane-{}", pal.mode_gen)).w_full().transition(enter_t).child(list));
 
     // A key cap in the shared `<kbd>` style, then what it does (C14, SCROLLFADE).
     let hint = |k: String, what: &str| key_hint(p, k, what, p.mute);
@@ -330,105 +295,92 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     };
     let run_k = km.label("palette.run");
     let close_k = km.label("palette.close");
-    let foot = row()
-        .key("pal-foot")
-        .h(FOOT_H)
-        .w_full()
-        .gap(16.0)
-        .px(18.0)
-        .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-        .border_layout()
-        .clip_rounded(0.0)
-        .children((!nav_k.is_empty()).then(|| hint(nav_k, "select")))
-        .children((!moving).then(|| hint("\u{2190} \u{2192}".into(), "mode")))
-        .children((!run_k.is_empty()).then(|| hint(run_k, if moving { "move" } else if cmds { "run" } else { "open" })))
-        .children((!close_k.is_empty()).then(|| hint(close_k, "close")))
-        .child(el().grow(1.0))
-        .child(if moving {
-            el()
-        } else if !cmds && !searching && d.total > 50 {
-            label(format!("Showing 50 of {}", d.total), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute)
-        } else if searching && d.total > 0 {
-            label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute)
-        } else {
-            el()
-        });
+    let mut foot_hints = Vec::new();
+    if !nav_k.is_empty() {
+        foot_hints.push(hint(nav_k, "select"));
+    }
+    if !moving {
+        foot_hints.push(hint("\u{2190} \u{2192}".into(), "mode"));
+    }
+    if !run_k.is_empty() {
+        foot_hints.push(hint(run_k, if moving { "move" } else if cmds { "run" } else { "open" }));
+    }
+    if !close_k.is_empty() {
+        foot_hints.push(hint(close_k, "close"));
+    }
+    let foot_right = if moving {
+        None
+    } else if !cmds && !searching && d.total > 50 {
+        Some(label(format!("Showing 50 of {}", d.total), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute))
+    } else if searching && d.total > 0 {
+        Some(label(format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }), styles::small().features(styles::INTER_FEATURES_TNUM), p.mute))
+    } else {
+        None
+    };
 
     let mode_picker = (!moving && pal.mode_picker_open).then(|| {
-        let ic_ink = Zone::Chrome.icon_rest(p);
-        let modes: [(PalMode, &str, &str, &rune::Icon); 3] = [
+        let modes: [(PalMode, &'static str, &'static str, &'static rune::Icon); 3] = [
             (PalMode::Commands, "pal-mode-commands", "Commands", &KEY_CMD),
             (PalMode::Search, "pal-mode-search", "Search", &SEARCH),
             (PalMode::Files, "pal-mode-notes", "Notes", &FILE_TEXT),
         ];
-        let mut menu = popup_frame(col(), p)
-            .key("pal-mode-picker")
-            .pin(Some(18.0), Some(HEAD_H - 4.0), None, None)
-            .w(180.0)
-            .padding(space::PX_4)
-            .gap(space::GAP_MICRO)
-            .radius(radius::FIELD)
-            .paint_order(30)
-            .role("menu");
-        for (m, key, title, ic) in modes {
-            let active = d.mode == m;
-            let row_el = row()
-                .key(key)
-                .w_full()
-                .h(size::MENU_ROW)
-                .px(space::PX_8)
-                .gap(space::GAP_CONTROL)
-                .center_y()
-                .radius(radius::CONTROL)
-                .fill(if active { p.act } else { Color::TRANSPARENT })
-                .hover(if active { p.act } else { p.hover })
-                .cursor(rune::Cursor::Pointer)
-                .role("menuitemradio")
-                .checked(active)
-                .label(title)
-                .on_press_tx(move |s: &mut App, tx| {
-                    if let Some(pal) = s.pal_mut() {
-                        if pal.mode != m {
-                            let old_i = pal.mode.cycle_index().unwrap_or(0);
-                            let new_i = m.cycle_index().unwrap_or(0);
-                            pal.slide_dir = if new_i >= old_i { 1 } else { -1 };
-                            pal.mode = m;
-                            pal.mode_gen = pal.mode_gen.wrapping_add(1);
-                            pal.idx = 0;
+        let entries: Vec<super::components::MenuEntry> = modes
+            .into_iter()
+            .map(|(m, key, title, ic)| {
+                let mut it = super::components::menu_item(
+                    ic,
+                    title,
+                    Box::new(move |s: &mut App, tx| {
+                        if let Some(pal) = s.pal_mut() {
+                            if pal.mode != m {
+                                let old_i = pal.mode.cycle_index().unwrap_or(0);
+                                let new_i = m.cycle_index().unwrap_or(0);
+                                pal.slide_dir = if new_i >= old_i { 1 } else { -1 };
+                                pal.mode = m;
+                                pal.mode_gen = pal.mode_gen.wrapping_add(1);
+                                pal.idx = 0;
+                            }
+                            pal.mode_picker_open = false;
                         }
-                        pal.mode_picker_open = false;
-                    }
-                    tx.focus("pal-input", false);
-                })
-                .child(icon(ic, 14.0).color(if active { p.acc } else { ic_ink }))
-                .child(label(title, nav(styles::scale::CONTROL, false), p.ink).grow(1.0))
-                .children(active.then(|| icon(&CHECK, 12.0).color(p.acc)));
-            menu = menu.child(row_el);
-        }
-        menu
+                        tx.focus("pal-input", false);
+                    }),
+                );
+                it.key = Some(key);
+                it.checked = Some(d.mode == m);
+                it.direct = true;
+                super::components::menu_row(it)
+            })
+            .collect();
+        super::components::menu_list(v, "pal-mode-picker", None, 180.0, None, 0.0, entries)
+            .pin(Some(18.0), Some(HEAD_H - 4.0), None, None)
+            .paint_order(30)
     });
 
-    let panel = dialog_frame(p, "palette-frame", Some(size::DIALOG_W_PALETTE))
-        .child(
-            col()
-                .key("palette")
-                .w_full()
-                .radius(radius::DIALOG)
-                .clip_rounded(radius::DIALOG)
-                .role("dialog")
-                .label(match d.mode {
-                    PalMode::MoveFolder => "Move to folder",
-                    PalMode::Commands => "Commands",
-                    PalMode::Search => "Search",
-                    PalMode::Files => "Quick switcher",
-                })
-                .child(head)
-                .child(scroller)
-                .child(foot),
-        )
-        .children(mode_picker);
-    Card { el: panel, plane: Some(col().items_center().pt(top).px(space::DIALOG_MARGIN).pb(LAYER_BOTTOM)) }
+    let dialog_lbl = match d.mode {
+        PalMode::MoveFolder => "Move to folder",
+        PalMode::Commands => "Commands",
+        PalMode::Search => "Search",
+        PalMode::Files => "Quick switcher",
+    };
+    let mut modal = super::components::PickerModal::new(
+        p,
+        "palette-frame",
+        "palette",
+        "pal-scroll",
+        "pal-foot",
+        dialog_lbl,
+        head,
+        body,
+    )
+    .max_list_h(scroll_max_h)
+    .footer_hints(foot_hints);
+    if let Some(r) = foot_right {
+        modal = modal.footer_right(r);
+    }
+    if let Some(ov) = mode_picker {
+        modal = modal.overlay(ov);
+    }
+    modal.build(v.vh)
 }
 
 /// The palette's field, for its edit hook, which can still run in the frame the palette

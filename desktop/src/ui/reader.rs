@@ -4,18 +4,18 @@
 use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
-use super::components::{Button, Control, Highlight, MiniCard, SCROLL_FADE, bar_edge, faded, input_focus_ring_when, key_hint, mini_button, popup_frame, status_dot};
+use super::components::{
+    Button, Control, EmptyState, Highlight, IconButton, IconButtonSize, MiniCard, SCROLL_FADE, SearchField, ToggleKind,
+    bar_edge, faded, input_focus_ring_when, kbd, key_hint, mini_button, popup_frame, seg, segmented_sm, status_dot,
+    toast_bar,
+};
 use super::layer::Card;
 use super::styles::{self, caption, keys, sans};
-use super::tokens::{Zone, radius, size, space};
+use super::tokens::{radius, size, space};
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CHEVRON_UP, CLOSE, GEAR, SEARCH};
 use crate::app::App;
 use crate::keymap::{self, Ctx};
 use crate::roles::Roles;
-
-pub(super) fn popup(p: &crate::theme::Pal) -> El {
-    popup_frame(el(), p).radius(radius::CONTROL)
-}
 
 /// The find bar's size, and its room from the note area's right edge.
 pub const FIND_H: f32 = crate::page::FIND_H;
@@ -71,8 +71,8 @@ pub fn find_bar(v: V) -> El {
     };
     let tip = |name: &str, id: &str| s.keymap.tip(name, id);
     let button = |key: &'static str, glyph: &'static rune::Icon, help: String, enabled: bool, run: fn(&mut App, &mut Tx)| {
-        super::components::IconButton::new(v.p, key, glyph, help)
-            .size(super::components::IconButtonSize::Mini)
+        IconButton::new(v.p, key, glyph, help)
+            .size(IconButtonSize::Sm)
             .tint(quiet.faint, c.text)
             .ring(super::tokens::FocusRing::Tight)
             .disabled(!enabled)
@@ -99,7 +99,7 @@ pub fn find_bar(v: V) -> El {
     let is_source = s.mode == crate::app::Mode::Source && !s.active_locked();
     let show_replace = s.show_replace_row();
     let has_matches = matches!(state, crate::reader::FindState::Matches(_));
-    let mut bar = input_focus_ring_when(bar_edge(popup(v.p), &c), v.p, f.q.focused || (show_replace && f.replace.focused))
+    let mut bar = input_focus_ring_when(bar_edge(popup_frame(el(), v.p).radius(radius::CONTROL), &c), v.p, f.q.focused || (show_replace && f.replace.focused))
         .key("find-bar")
         .paint_order(40)
         .on_key(|s: &mut App, ev: &KeyEvent, tx| {
@@ -128,28 +128,14 @@ pub fn find_bar(v: V) -> El {
         top_row = top_row.child(button("find-replace-toggle", glyph, tip("Find and replace", "writer.replace"), true, |s, tx| s.toggle_replace(tx)));
     }
     let opt_toggle = |key: &'static str, lbl: &'static str, help: &'static str, on: bool, run: fn(&mut App, &mut Tx)| {
-        let fill = if on { v.p.act } else { Color::TRANSPARENT };
-        let ink = if on { Roles::readable_on(v.p.acc, c.bg, 4.5) } else { quiet.faint };
-        Highlight::chrome(v.p, Zone::Chrome)
-            .key(key)
-            .fill(if on { v.p.act } else { v.p.hover })
-            .apply(
-                super::focus::stop(row())
-                    .key(key)
-                    .size(size::CONTROL_BAR, size::CONTROL_BAR)
-                    .center()
-                    .radius(radius::INNER)
-                    .fill(fill)
-                    .border(1.0, if on { v.p.acc.alpha(0.5) } else { Color::TRANSPARENT })
-                    .border_layout()
-                    .role("switch")
-                    .checked(on)
-                    .label(help)
-                    .help(help)
-                    .keeps_text_selection()
-                    .control(run)
-                    .child(text(lbl).font(sans(styles::scale::SMALL, if on { styles::weight::SEMIBOLD } else { styles::weight::MEDIUM })).color(ink)),
-            )
+        IconButton::text(v.p, key, lbl, help)
+            .size(IconButtonSize::Sm)
+            .inner_radius()
+            .toggle(ToggleKind::AccentSwitch(on))
+            .tint(quiet.faint, c.text)
+            .focus_stop()
+            .keeps_text_selection()
+            .on_press(run)
     };
     top_row = top_row
         .child(icon(&SEARCH, 14.0).color(quiet.faint))
@@ -179,7 +165,7 @@ pub fn find_bar(v: V) -> El {
     if show_replace {
         let rep_btn = |key: &'static str, lbl: &'static str, run: fn(&mut App, &mut Tx)| {
             Button::outline(v.p, key, lbl)
-                .bar()
+                .sm()
                 .disabled(!has_matches)
                 .focus_stop()
                 .keeps_text_selection()
@@ -255,11 +241,6 @@ fn on_find_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// A key cap (RD-91): delegates to the shared `<kbd>` helper (`components::kbd`, `SCROLLFADE`).
-pub(super) fn cap(t: String, p: &crate::theme::Pal) -> El {
-    super::components::kbd(p, t, false)
-}
-
 /// The help sheet (RD-86 to RD-91, RD-105; in the writer WR-158 to WR-166).
 /// The keyboard help, a card in the middle of the window (`super::layer`).
 pub(super) fn help_sheet(v: V) -> Card {
@@ -286,24 +267,22 @@ pub(super) fn help_sheet(v: V) -> Card {
     let search_h = 40.0;
     let footer_h = space::PX_24;
     let help_muted = Roles::readable_on(v.p.mute, c.bg, 5.2);
-    let mode_item = |m: crate::app::Mode, key: &'static str, lbl: &'static str| super::components::PillItem {
-        key,
-        label: lbl,
-        aria_label: format!("{lbl} shortcuts"),
-        on: help_mode == m,
-        run: Box::new(move |s: &mut App, tx: &mut Tx| {
+    let mode_item = |m: crate::app::Mode, key: &'static str, lbl: &'static str| {
+        seg(lbl, help_mode == m, move |s: &mut App, tx: &mut Tx| {
             if let Some(h) = s.help_search_mut() {
                 h.set_mode(m);
             }
             if !tx.by_keys() {
                 tx.focus(crate::reader::HELP_SEARCH, false);
             }
-        }),
-        on_enter: Some(Box::new(|_, tx: &mut Tx| {
+        })
+        .key(key)
+        .aria_label(format!("{lbl} shortcuts"))
+        .on_enter(|_, tx: &mut Tx| {
             tx.focus(crate::reader::HELP_SEARCH, false);
-        })),
+        })
     };
-    let mode_pills = super::components::pill_group(
+    let mode_pills = segmented_sm(
         v.p,
         "help-modes",
         "Shortcut mode",
@@ -360,17 +339,16 @@ pub(super) fn help_sheet(v: V) -> Card {
     // The search (RD-105): it filters the rows as it is typed, Up and Down pick one, and Enter
     // runs what the row's keys run.
     let hint = |k: &str, what: &str| key_hint(v.p, k, what, help_muted);
-    let search_row = row()
-        .key("help-search-row")
-        .w(w)
-        .h(search_h)
-        .px(24.0)
-        .gap(10.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
-        .border_layout()
-        .child(icon(&SEARCH, 14.0).color(help_muted))
-        .child(
+    let search_row = SearchField::header(v.p, "help-search-row")
+        .min_h(search_h)
+        .clearable(!search.q.text.is_empty(), "help-search-clear", "Clear shortcut filter", |s, _| {
+            if let Some(h) = s.help_search_mut() {
+                h.q = rune::TextEdit::new("");
+                h.idx = None;
+            }
+        })
+        .trailing(hint(if cols == 2 { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "select"))
+        .build(
             text_input(&search.q, menu_label)
                 .key(crate::reader::HELP_SEARCH)
                 .single_line()
@@ -389,7 +367,8 @@ pub(super) fn help_sheet(v: V) -> Card {
                 // The field takes its editing keys before the window's: the sheet's go first.
                 .on_input_key(|s: &mut App, ev: &KeyEvent, tx| s.help_key(ev, tx)),
         )
-        .child(hint(if cols == 2 { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "select"));
+        .w(w)
+        .px(24.0);
     let card = col().key("help-body").w(w).px(24.0).py(18.0).gap(18.0);
     let mut columns: Vec<El> = (0..cols).map(|i| col().key(format!("help-col-{i}")).w(COL_W.min(w - 48.0)).gap(18.0)).collect();
     let mut n = 0;
@@ -405,14 +384,14 @@ pub(super) fn help_sheet(v: V) -> Card {
                 }
                 if matches!(*id, "map.node-menu" | "reader.block-menu") {
                     keys = keys
-                        .child(cap(keymap::label_of("Shift+F10"), v.p))
+                        .child(kbd(v.p, keymap::label_of("Shift+F10"), false))
                         .child(text("or right-click").font(styles::small()).color(help_muted));
                     continue;
                 }
                 // Two actions on one key (Esc) show it once.
                 for k in crate::help::chords(km, id) {
                     if !shown.contains(&k) {
-                        keys = keys.child(cap(k.clone(), v.p));
+                        keys = keys.child(kbd(v.p, k.clone(), false));
                         shown.push(k);
                     }
                 }
@@ -420,7 +399,7 @@ pub(super) fn help_sheet(v: V) -> Card {
             for k in r.keys {
                 let lbl = keymap::label_of(k);
                 if !shown.contains(&lbl) {
-                    keys = keys.child(cap(lbl.clone(), v.p));
+                    keys = keys.child(kbd(v.p, lbl.clone(), false));
                     shown.push(lbl);
                 }
             }
@@ -441,13 +420,12 @@ pub(super) fn help_sheet(v: V) -> Card {
                 n += 1;
                 let on = pick.is_some_and(|p| std::ptr::eq(p, *r));
                 let row_ref: &'static crate::help::Row = r;
-                line = line
-                    .key(crate::help::row_key(at))
-                    .fill(if on { v.p.act } else { Color::TRANSPARENT })
-                    .hover(if on { v.p.act } else { v.p.hover })
-                    .role("option")
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press_tx(move |s: &mut App, tx| s.help_run(row_ref, tx));
+                line = Highlight::controlled(v.p, on).apply(
+                    line.key(crate::help::row_key(at))
+                        .role("option")
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press_tx(move |s: &mut App, tx| s.help_run(row_ref, tx)),
+                );
             }
             g = g.child(line);
         }
@@ -457,7 +435,7 @@ pub(super) fn help_sheet(v: V) -> Card {
     }
     let mut body = row().key("help-cols").gap(COL_GAP).items_start();
     if found.is_empty() {
-        body = body.child(text("No shortcut matches.").key("help-none").font(menu_label).color(help_muted));
+        body = body.child(EmptyState::compact(v.p, "help-none", "No shortcut matches.").el());
     } else {
         for column in columns {
             body = body.child(column);
@@ -543,31 +521,26 @@ fn width(t: &str, style: rune::TextStyle) -> f32 {
 /// edge, over `toast_band` in scrolling modes. Shares the floating toolbar surface.
 pub fn toast(v: V, msg: &str) -> El {
     let c = Roles::new(v.p);
-    foot_row(
-        v,
+    let left = if v.left_over() { super::sidebar::W } else { 0.0 };
+    let right = if v.right_over() { super::outline::PANEL_W } else { 0.0 };
+    toast_bar(
+        v.p,
         "toast-row",
+        "toast",
+        left,
+        right,
         TOAST_LIFT,
-        super::components::toolbar_surface(el(), v.p, 1.0)
-            .key("toast")
-            .radius(999.0)
-            .px(14.0)
-            .py(7.0)
-            .child(text(msg.to_string()).font(styles::popup()).color(c.text).truncate().shrink().min_w(0.0)),
+        radius::PILL,
+        14.0,
+        14.0,
+        7.0,
+        el().child(text(msg.to_string()).font(styles::popup()).color(c.text).truncate().shrink().min_w(0.0)),
     )
 }
 
 /// Where the notice sits: in the toast's place, or just above the toast while one shows.
 fn notice_lift(v: V) -> f32 {
     if v.is_vault() && v.s.toast_shows() { TOAST_LIFT + PILL_H + PILL_GAP } else { TOAST_LIFT }
-}
-
-/// The row that holds a pill at the note area's foot, `lift` above it: a toast, a toast with
-/// Undo, or the notice. The pill centres in the part of the note area no drawer covers, 16 px
-/// clear of the drawer's edge and of the window's (`foot_room`).
-fn foot_row(v: V, key: &'static str, lift: f32, pill: El) -> El {
-    let left = if v.left_over() { super::sidebar::W } else { 0.0 };
-    let right = if v.right_over() { super::outline::PANEL_W } else { 0.0 };
-    row().key(key).pin(Some(left), None, Some(right), Some(lift)).px(16.0).justify_center().raise().child(pill.shrink().min_w(0.0))
 }
 
 /// The room above the top pill that the band keeps solid.
@@ -633,13 +606,6 @@ pub fn toast_band(v: V) -> Option<El> {
     )
 }
 
-/// A pill's button: Undo on the toast, Dismiss on the notice. 24 px tall, so it takes a press
-/// over the pill's height less 3 px at each edge.
-fn pill_button(c: &Roles, key: &str) -> El {
-    // A press leaves the keyboard where it was: the pill is not part of what is being done.
-    row().key(key).h(24.0).px(10.0).gap(8.0).center_y().radius(999.0).hover(c.hover).role("button").keeps_text_selection()
-}
-
 /// What the toast with Undo shows of its sentence in `room`. When the room is short it gives
 /// up parts in this order, so the text never runs under the button: the key hint, then the
 /// end of the name, down to its first eight letters and "…", then the name ("Moved to the
@@ -697,13 +663,29 @@ pub fn undo_toast(v: V, d: &crate::folders::Deleted) -> El {
         };
         (hint, msg)
     };
-    let undo = pill_button(&c, "toast-undo")
-        .label(format!("Undo ({key})"))
-        .on_press_tx(|s: &mut App, tx| s.undo_delete(tx))
-        .child(text("Undo").font(body).color(c.accent))
-        .children(hint.then(|| text(key).font(keys(11.0)).color(c.faint)));
-    let pill = row().gap(6.0).center_y().shrink().min_w(0.0).child(msg).child(undo);
-    foot_row(v, "toast-row", TOAST_LIFT, super::components::toolbar_surface(el(), v.p, 1.0).key("toast").radius(999.0).pl(14.0).pr(4.0).py(3.0).child(pill))
+    let mut undo_btn = Button::ghost_accent(v.p, "toast-undo", "Undo")
+        .sm()
+        .aria_label(format!("Undo ({key})"))
+        .keeps_text_selection();
+    if hint {
+        undo_btn = undo_btn.trailing(kbd(v.p, key, true));
+    }
+    let undo = undo_btn.on_press(|s: &mut App, tx| s.undo_delete(tx));
+    let left = if v.left_over() { super::sidebar::W } else { 0.0 };
+    let right = if v.right_over() { super::outline::PANEL_W } else { 0.0 };
+    toast_bar(
+        v.p,
+        "toast-row",
+        "toast",
+        left,
+        right,
+        TOAST_LIFT,
+        radius::PILL,
+        14.0,
+        4.0,
+        3.0,
+        row().gap(6.0).center_y().shrink().min_w(0.0).child(msg).child(undo),
+    )
 }
 
 fn notice_open_target(v: V) -> Option<String> {
@@ -739,36 +721,41 @@ pub(super) fn notice(v: V, msg: &str) -> El {
     let body = styles::popup();
     let (w, h) = notice_fit(v, msg);
     let open_btn = notice_open_target(v).map(|path| {
-        pill_button(&c, "notice-open")
-            .label(format!("Open {}", crate::md::base(&path)))
-            .on_press_tx(move |s: &mut App, tx| {
+        Button::ghost_accent(v.p, "notice-open", "Open")
+            .sm()
+            .aria_label(format!("Open {}", crate::md::base(&path)))
+            .keeps_text_selection()
+            .on_press(move |s: &mut App, tx| {
                 s.notice = None;
                 s.notice_open = None;
                 s.open_file(&path, None, tx);
             })
-            .child(text("Open").font(body).color(c.accent))
     });
-    let dismiss = pill_button(&c, "notice-x")
-        .label("Dismiss")
-        .on_press(|s: &mut App| {
+    let dismiss = Button::ghost(v.p, "notice-x", "Dismiss")
+        .sm()
+        .aria_label("Dismiss")
+        .keeps_text_selection()
+        .on_press(|s: &mut App, _| {
             s.notice = None;
             s.notice_open = None;
-        })
-        .child(text("Dismiss").font(body).color(v.p.mute));
+        });
     // The text's first line centres on the button's 24 px.
     let words = row().py(4.0).child(text(msg.to_string()).font(body).color(c.readable_err()).wrap().w(w));
-    let pill = super::components::toolbar_surface(row(), v.p, 1.0)
-        .key("notice")
-        .radius(if h > PILL_H { PILL_H / 2.0 } else { 999.0 })
-        .pl(14.0)
-        .pr(4.0)
-        .py(3.0)
-        .gap(6.0)
-        .items_start()
-        .child(words)
-        .children(open_btn)
-        .child(dismiss);
-    foot_row(v, "notice-row", notice_lift(v), pill)
+    let left = if v.left_over() { super::sidebar::W } else { 0.0 };
+    let right = if v.right_over() { super::outline::PANEL_W } else { 0.0 };
+    toast_bar(
+        v.p,
+        "notice-row",
+        "notice",
+        left,
+        right,
+        notice_lift(v),
+        if h > PILL_H { PILL_H / 2.0 } else { radius::PILL },
+        14.0,
+        4.0,
+        3.0,
+        row().gap(6.0).items_start().child(words).children(open_btn).child(dismiss),
+    )
 }
 
 /// The progress line (RD-37, RD-38, WR-178): 2 px of accent along the top of the note area,

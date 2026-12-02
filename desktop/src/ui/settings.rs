@@ -1,11 +1,13 @@
 //! The settings sheet.
 
-use rune::{Color, El, Key, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, El, Key, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use super::V;
-use super::components::{Button, Control, SCROLL_FADE, dialog_frame, faded, label, seg, settings_seg, switch};
+use super::components::{
+    Button, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded, label, seg,
+    settings_seg, stepper, switch, tag_badge,
+};
 use super::layer::Card;
-use super::icons::{CLOSE, SEARCH};
 use super::tokens::{radius, size, space};
 use super::{settings_mcp, settings_sync};
 use crate::app::{App, SECS, Sec};
@@ -302,20 +304,8 @@ fn accent_block(v: V) -> El {
         let on = current == hex;
         if hex.is_empty() {
             swatches = swatches.child(
-                row()
-                    .key("accent-theme")
-                    .h(28.0)
-                    .pl(8.0)
-                    .pr(11.0)
-                    .gap(7.0)
-                    .center_y()
-                    .radius(14.0)
-                    .border(1.0, if on { p.acc } else { p.line })
-                    .border_layout()
-                    .hover(p.hover)
-                    .label(name)
+                choice_pill(p, "accent-theme", name, on, true, move |s: &mut App, _: &mut Tx| set_accent(s, ""))
                     .help(name)
-                    .choice(on, move |s: &mut App, _: &mut Tx| set_accent(s, ""))
                     .child(el().size(14.0, 14.0).radius(7.0).fill(own))
                     .child(label("Theme", if on { styles::control_medium() } else { styles::control() }, if on { p.ink } else { p.ink2 })),
             );
@@ -389,31 +379,26 @@ fn editor(v: V) -> El {
         })
     };
     let size = set.size;
-    let step = |key: &str, t: &str, d: i32| {
-        row()
-            .key(key)
-            .size(28.0, 26.0)
-            .center()
-            .radius(6.0)
-            .hover(p.bg)
-            .role("button")
-            .label(if d < 0 { "Smaller" } else { "Larger" })
-            .control(move |s: &mut App, tx: &mut Tx| {
-                let n = (s.settings().size as i32 + d).clamp(crate::store::SIZE_MIN as i32, crate::store::SIZE_MAX as i32) as u32;
-                s.set_text_size(n, tx);
-            })
-            .child(label(t, sans(15.0, 400.0), p.ink2))
-    };
-    let size_ctl = row()
-        .key("size-ctl")
-        .gap(2.0)
-        .padding(2.0)
-        .radius(8.0)
-        .fill(p.side)
-        .center_y()
-        .child(step("size-down", "−", -1))
-        .child(row().key("size-label").min_w(48.0).justify_center().child(label(format!("{size} px"), styles::control().features(styles::INTER_FEATURES_TNUM), p.ink)))
-        .child(step("size-up", "+", 1));
+    let size_ctl = stepper(
+        p,
+        "size-ctl",
+        "size-down",
+        "size-up",
+        "size-label",
+        format!("{size} px"),
+        "Smaller",
+        "Larger",
+        size > crate::store::SIZE_MIN,
+        size < crate::store::SIZE_MAX,
+        |s: &mut App, tx: &mut Tx| {
+            let n = (s.settings().size as i32 - 1).clamp(crate::store::SIZE_MIN as i32, crate::store::SIZE_MAX as i32) as u32;
+            s.set_text_size(n, tx);
+        },
+        |s: &mut App, tx: &mut Tx| {
+            let n = (s.settings().size as i32 + 1).clamp(crate::store::SIZE_MIN as i32, crate::store::SIZE_MAX as i32) as u32;
+            s.set_text_size(n, tx);
+        },
+    );
     let width = |id: &'static str, l: &str| seg(l, set.width == id, move |s, _| s.settings_mut().width = id.into());
     let mut c = col()
         .key("editor-set")
@@ -489,49 +474,38 @@ fn keys(v: V) -> El {
     };
     let mut c = col().key("keys").w_full().child(row_(v, "keybindings-head", "Keybindings", Some(&path_note), reset_all));
     let query_empty = v.s.keys_query.text.is_empty();
-    let clear_btn = (!query_empty).then(|| {
-        super::components::IconButton::new(p, "keys-search-clear", &CLOSE, "Clear filter")
-            .size(super::components::IconButtonSize::Mini)
-            .aria_label("Clear shortcut filter")
-            .ring(super::tokens::FocusRing::Inset)
-            .on_press(|s: &mut App, tx: &mut Tx| {
-                s.keys_query = rune::TextEdit::new("");
-                s.keys_query.focused = true;
-                tx.focus("keys-search", false);
-            })
-    });
-    let search_bar = super::components::input_frame(p, "keys-search-box", super::components::InputSize::Dialog, false, v.s.keys_query.focused)
-        .pl(super::tokens::space::PAD_INPUT_X)
-        .pr(super::tokens::space::PX_4)
-        .gap(super::tokens::space::GAP_CONTROL)
-        .child(icon(&SEARCH, 14.0).color(p.mute))
-        .child(
+    let search_bar = SearchField::framed(p, "keys-search-box", InputSize::Dialog, v.s.keys_query.focused)
+        .clearable(!query_empty, "keys-search-clear", "Clear shortcut filter", |s: &mut App, tx: &mut Tx| {
+            s.keys_query = rune::TextEdit::new("");
+            s.keys_query.focused = true;
+            tx.focus("keys-search", false);
+        })
+        .build(
             text_input(&v.s.keys_query, super::styles::field())
-            .key("keys-search")
-            .single_line()
-            .grow(1.0)
-            .min_w(0.0)
-            .color(p.ink)
-            .placeholder("Filter shortcuts by name, group, or key…", super::styles::placeholder_ink(p))
-            .caret(p.ink, p.sel)
-            .label("Filter shortcuts")
-            .on_edit(|s: &mut App| &mut s.keys_query)
-            .on_input_change(|s: &mut App, _| {
-                s.key_edit = None;
-            })
-            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                if crate::keys::esc_again(ev, tx) {
-                    return true;
-                }
-                if ev.key == Key::Escape && !s.keys_query.text.is_empty() {
-                    s.keys_query = rune::TextEdit::new("");
-                    s.keys_query.focused = true;
-                    return true;
-                }
-                false
-            }),
-    )
-    .children(clear_btn);
+                .key("keys-search")
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .color(p.ink)
+                .placeholder("Filter shortcuts by name, group, or key…", super::styles::placeholder_ink(p))
+                .caret(p.ink, p.sel)
+                .label("Filter shortcuts")
+                .on_edit(|s: &mut App| &mut s.keys_query)
+                .on_input_change(|s: &mut App, _| {
+                    s.key_edit = None;
+                })
+                .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    if crate::keys::esc_again(ev, tx) {
+                        return true;
+                    }
+                    if ev.key == Key::Escape && !s.keys_query.text.is_empty() {
+                        s.keys_query = rune::TextEdit::new("");
+                        s.keys_query.focused = true;
+                        return true;
+                    }
+                    false
+                }),
+        );
     c = c.child(el().w_full().pb(6.0).child(search_bar));
 
     let q = v.s.keys_query.text.trim().to_lowercase();
@@ -577,7 +551,7 @@ fn keys(v: V) -> El {
             let mut left = col().grow(1.0).shrink().min_w(0.0).gap(2.0);
             let mut title_row = row().gap(space::PX_6).center_y().child(label(a.name, styles::control(), p.ink).wrap().shrink().min_w(0.0));
             if custom {
-                title_row = title_row.child(label("custom", sans(styles::scale::SMALL, styles::weight::MEDIUM), p.acc));
+                title_row = title_row.child(tag_badge(p, "custom"));
             }
             left = left.child(title_row);
             if let Some(msg) = err {
@@ -708,7 +682,7 @@ fn keys(v: V) -> El {
         }
     }
     if total_shown == 0 {
-        c = c.child(text("No matching shortcuts.").key("keys-empty").font(sans(13.0, 400.0)).color(p.mute).py(18.0));
+        c = c.child(EmptyState::compact(p, "keys-empty", "No matching shortcuts.").el());
     }
     c
 }

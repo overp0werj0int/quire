@@ -526,8 +526,8 @@ mod tests {
         }
     }
 
-    /// Guardrail: no screen outside `tokens.rs` and the map canvas constructs raw outset drop
-    /// shadows or calls the retired `theme::*_shadows` helpers.
+    /// Guardrail: no screen outside `tokens.rs` constructs raw outset drop shadows, calls
+    /// `.shadow(`, or calls the retired `theme::*_shadows` helpers.
     #[test]
     fn no_raw_drop_shadows_outside_tokens() {
         let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
@@ -536,20 +536,23 @@ mod tests {
         let mut hits = Vec::new();
         for path in files {
             let rel = path.strip_prefix(&ui_dir).unwrap().to_string_lossy().replace('\\', "/");
-            if rel == "tokens.rs" || rel == "map.rs" {
+            if rel == "tokens.rs" {
                 continue;
             }
             let src = std::fs::read_to_string(&path).unwrap();
             for (i, line) in src.lines().enumerate() {
-                let t = line.trim();
-                if t.starts_with("//") {
+                let code = line.split("//").next().unwrap_or("").trim();
+                if code.is_empty() {
                     continue;
                 }
-                if t.contains("_shadows(") {
-                    hits.push(format!("{rel}:{}: retired shadow helper: {t}", i + 1));
+                if code.contains("_shadows(") {
+                    hits.push(format!("{rel}:{}: retired shadow helper: {code}", i + 1));
                 }
-                if t.contains("Shadow {") && !t.contains("blur: 0.0") && !t.contains("inset: true") {
-                    hits.push(format!("{rel}:{}: raw drop shadow outside tokens.rs: {t}", i + 1));
+                if code.contains(".shadow(") {
+                    hits.push(format!("{rel}:{}: raw .shadow() outside tokens.rs: {code}", i + 1));
+                }
+                if code.contains("Shadow {") && !code.contains("blur: 0.0") && !code.contains("inset: true") {
+                    hits.push(format!("{rel}:{}: raw drop shadow outside tokens.rs: {code}", i + 1));
                 }
             }
         }
@@ -586,16 +589,16 @@ mod tests {
         assert!(hits.is_empty(), "legacy widgets/chip references found:\n{}", hits.join("\n"));
     }
 
-    /// Guardrail: every modal dialog builder uses the unified `dialog_frame` (or `MiniCard`, which
-    /// wraps `dialog_frame`).
+    /// Guardrail: every modal dialog builder uses the unified `dialog_frame`, `MiniCard`, or
+    /// `PickerModal` (which both wrap `dialog_frame`).
     #[test]
     fn dialogs_use_shared_dialog_frame() {
         let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
-        for rel in ["lock.rs", "trash.rs", "settings.rs", "palette.rs", "reader.rs", "sheet.rs", "map/lightbox.rs"] {
+        for rel in ["lock.rs", "trash.rs", "settings.rs", "palette.rs", "tag_picker.rs", "reader.rs", "sheet.rs", "map/lightbox.rs"] {
             let src = std::fs::read_to_string(ui_dir.join(rel)).unwrap();
             assert!(
-                src.contains("dialog_frame(") || src.contains("MiniCard::new("),
-                "{rel} must build its modal frame via components::dialog_frame or components::MiniCard"
+                src.contains("dialog_frame(") || src.contains("MiniCard::new(") || src.contains("PickerModal::new("),
+                "{rel} must build its modal frame via components::dialog_frame, components::MiniCard, or components::PickerModal"
             );
         }
     }
@@ -737,5 +740,207 @@ mod tests {
         }
         assert_eq!(motion::slide_reversible(motion::Travel::Down, Spring::NONE, true), Transition::none());
         assert_eq!(motion::slide_pair(motion::Travel::Left, Spring::NONE), (Transition::none(), Transition::none()));
+    }
+
+    /// Hard gate: every component size enum in `src/ui/components/` is locked to at most 2 sizes.
+    #[test]
+    fn components_lock_to_at_most_two_sizes() {
+        let comp_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/components");
+        let mut files = Vec::new();
+        walk_rs(&comp_dir, &mut files);
+        let mut size_enums = Vec::new();
+        let mut violations = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&comp_dir).unwrap().to_string_lossy().replace('\\', "/");
+            let src = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = src.lines().collect();
+            let mut idx = 0;
+            while idx < lines.len() {
+                let line = lines[idx].trim();
+                if line == "#[cfg(test)]" {
+                    break;
+                }
+                if let Some(rest) = line.strip_prefix("pub enum ") {
+                    let name = rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+                    if name.ends_with("Size") {
+                        let mut variants = Vec::new();
+                        let mut j = idx + 1;
+                        while j < lines.len() {
+                            let vline = lines[j].trim();
+                            if vline.starts_with('}') {
+                                break;
+                            }
+                            let code = vline.split("//").next().unwrap_or("").trim();
+                            if !code.is_empty() && !code.starts_with('#') {
+                                let vname = code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+                                if !vname.is_empty() {
+                                    variants.push(vname.to_string());
+                                }
+                            }
+                            j += 1;
+                        }
+                        size_enums.push(format!("{rel}:{name}({:?})", variants));
+                        if variants.len() > 2 {
+                            violations.push(format!("{rel}: `pub enum {name}` has {} sizes ({variants:?}); maximum is 2", variants.len()));
+                        }
+                        idx = j;
+                    }
+                }
+                idx += 1;
+            }
+        }
+        assert!(size_enums.len() >= 7, "expected at least 7 component *Size enums, found: {size_enums:?}");
+        assert!(violations.is_empty(), "Every component is locked to at most 2 sizes:\n{}", violations.join("\n"));
+    }
+
+    /// Hard gate: screens outside `src/ui/components/` must never hand-roll canonical components
+    /// (buttons, icon buttons, switches, menus, radio controls, keycaps, badges, checkboxes, or
+    /// retired duplicate helpers). Always reuse an existing component from `ui/components/`.
+    #[test]
+    fn no_hand_rolled_components_outside_components_dir() {
+        let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut files = Vec::new();
+        walk_rs(&ui_dir, &mut files);
+
+        let retired = [
+            "reader::cap",
+            "reader::popup",
+            "pill_group(",
+            "PillItem",
+            "ui_tag_chip(",
+            "fn tag_chip(",
+            "front::pill",
+            "fn token_box(",
+            "fn pill_button(",
+            "IconButtonSize::Mini",
+            "IconButtonSize::Bar",
+            "IconButtonSize::Panel",
+            "IconButtonSize::Toolbar",
+        ];
+        let forbidden_roles = [
+            ".role(\"kbd\")",
+            ".role(\"switch\")",
+            ".role(\"menuitem\")",
+            ".role(\"menuitemradio\")",
+            ".role(\"radio\")",
+        ];
+        // Structural non-button interactive containers (rows, breadcrumbs, canvas figures, folded
+        // columns, collapsible section headers, key-recorder boxes). Adding ANY new raw
+        // `.role("button")` or `.role("checkbox")` outside `components/` fails this hard gate.
+        let button_ceiling = |rel: &str| -> usize {
+            match rel {
+                "board/column.rs" => 2,
+                "editor.rs" => 3,
+                "map.rs" => 2,
+                "outline.rs" => 2,
+                "preview.rs" => 3,
+                "settings.rs" => 2,
+                "sidebar/results.rs" => 2,
+                "sidebar/sections.rs" => 2,
+                "welcome.rs" => 1,
+                _ => 0,
+            }
+        };
+        let checkbox_ceiling = |rel: &str| -> usize {
+            match rel {
+                "board/tags.rs" => 2,
+                "map.rs" => 1,
+                "preview/list.rs" => 1,
+                "settings_mcp.rs" => 1,
+                _ => 0,
+            }
+        };
+
+        let mut hits = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&ui_dir).unwrap().to_string_lossy().replace('\\', "/");
+            if rel.starts_with("components/") || rel == "tokens.rs" {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let mut btn_count = 0usize;
+            let mut chk_count = 0usize;
+            for (i, line) in src.lines().enumerate() {
+                if line.trim() == "#[cfg(test)]" {
+                    break;
+                }
+                let code = line.split("//").next().unwrap_or("").trim();
+                if code.is_empty() {
+                    continue;
+                }
+                for tok in retired {
+                    if code.contains(tok) {
+                        hits.push(format!("{rel}:{}: retired duplicate helper `{tok}`: {code}", i + 1));
+                    }
+                }
+                for role in forbidden_roles {
+                    if code.contains(role) {
+                        hits.push(format!("{rel}:{}: hand-rolled widget `{role}` — reuse ui::components instead: {code}", i + 1));
+                    }
+                }
+                if code.contains(".role(\"button\")") {
+                    btn_count += 1;
+                }
+                if code.contains(".role(\"checkbox\")") {
+                    chk_count += 1;
+                }
+            }
+            let max_btn = button_ceiling(&rel);
+            if btn_count > max_btn {
+                hits.push(format!(
+                    "{rel}: found {btn_count} raw `.role(\"button\")` calls (ceiling {max_btn}) — reuse components::Button / IconButton / ActionCard / TagBadge instead"
+                ));
+            }
+            let max_chk = checkbox_ceiling(&rel);
+            if chk_count > max_chk {
+                hits.push(format!(
+                    "{rel}: found {chk_count} raw `.role(\"checkbox\")` calls (ceiling {max_chk}) — reuse components::checkbox_box / checkbox_control / status_toggle instead"
+                ));
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "Hand-rolled components outside `src/ui/components/` are forbidden:\n{}",
+            hits.join("\n")
+        );
+    }
+
+    /// Hard gate: every component module under `src/ui/components/` must be declared in both
+    /// `design/system/DESIGN.md` and `design/system/build.py` (and have a state-machine check in
+    /// `desktop/tests/component_fsm.py`).
+    #[test]
+    fn every_component_registered_in_design_system_docs_and_fsm() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let comp_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/components");
+        let design_md = std::fs::read_to_string(root.join("design/system/DESIGN.md")).unwrap();
+        let build_py = std::fs::read_to_string(root.join("design/system/build.py")).unwrap();
+        let fsm_py = std::fs::read_to_string(root.join("desktop/tests/component_fsm.py")).unwrap_or_default();
+
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&comp_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            if stem == "mod" {
+                continue;
+            }
+            let module_ref = format!("components/{stem}.rs");
+            if !design_md.contains(&module_ref) {
+                missing.push(format!("design/system/DESIGN.md does not declare `{module_ref}`"));
+            }
+            if !build_py.contains(&module_ref) {
+                missing.push(format!("design/system/build.py does not declare `{module_ref}`"));
+            }
+            if !fsm_py.contains(&module_ref) {
+                missing.push(format!("desktop/tests/component_fsm.py does not verify `{module_ref}`"));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Every component in src/ui/components/ must be declared in DESIGN.md, build.py, and verified in desktop/tests/component_fsm.py:\n{}",
+            missing.join("\n")
+        );
     }
 }

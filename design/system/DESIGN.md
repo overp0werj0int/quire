@@ -129,23 +129,36 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 
 ## Components
 
-- One module per component in `desktop/src/ui/components/`: `button.rs` (`Primary`, `Outline`,
-  `AccentOutline`, `Destructive`, `ArmedDestructive`; sizes `Dialog` 32, `Sm` 28, `Bar` 24),
-  `icon_button.rs` (`Mini`, `Bar`, `Panel`, `Toolbar` with `ToggleKind`), `input.rs` (`Dialog` 32 /
-  r=8, `Panel` 28 / r=6, password, literal, secret and area helpers), `choice.rs` (`choice_card`,
-  `choice_pill`, `checkbox_box`), `switch.rs`, `segmented.rs` (`segmented` 28 / r=6 inside 32 track,
-  `pill_group` 24 / r=6 inside hairline track), `highlight.rs` (`Highlight`, `OutlineConfig`,
-  `LineType`, `GlassConfig`, `GlassBackdrop`, `GLASS_R` — the single unified highlight codepath
-  shared across all UI chrome and spatial views: flat highlight moving seamlessly with keyboard
-  focus and pointer hover across chrome/menus/settings/palette/lists/toolbars, plus optional
-  configurable colored outline [color, width, distance, solid/dashed/dotted, transparency] and
-  optional opt-in glass for Map, Board, and Map Layout Picker), `kbd.rs` (`kbd`, `key_hint`), `badge.rs`
-  (`count_pill`, `tag_badge`, `status_dot`, `progress_dot`, `subtask_progress`, `error_line`), `mini_bar.rs`, `mini_card.rs`
-  (`MiniCard` — modal mini-cards with whole-header & whole-footer hover zones, top-right hover-revealed
-  icon-only `mini_bar`, and `×` always rightmost), `dialog.rs`
-  (`dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`), `tooltip.rs`
-  (`tooltip_look`), and `chrome.rs`
-  (`Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`).
+**Two-size cap & reuse rule** (enforced by `components_lock_to_at_most_two_sizes`, `no_hand_rolled_components_outside_components_dir`, and `every_component_registered_in_design_system_docs_and_fsm` in `desktop/src/ui/tokens.rs`): every component in `desktop/src/ui/components/` is locked to **at most 2 sizes** (`Sm`/`Md` or `Panel`/`Dialog`), screens never hand-roll duplicate widgets, and every component module below is declared here, built into `quire-design-system.html`, and state-machine verified in `desktop/tests/component_fsm.py`.
+
+| Module | Exports & 2-size cap | Purpose & callers |
+|---|---|---|
+| `components/button.rs` | `Button`, `ButtonSize::{Sm(24), Md(32)}`, `ButtonVariant::{Primary, Outline, AccentOutline, Ghost, GhostAccent, Pill, PillError, Destructive, ArmedDestructive}` | All text buttons, inline ghost actions ("Show all", Undo/Dismiss, vault switcher), and status pills ("Single file", sync status). |
+| `components/icon_button.rs` | `IconButton`, `IconButtonSize::{Sm(24), Md(28)}`, `ToggleKind::{Switch, PanelActive, AccentSwitch, Radio}` | All icon buttons, text micro-toggles (`Aa`/`W`/`−`/`+`/zoom), hover-only inline row buttons (`on_press_pointer`), and rotating disclosure chevrons (`IconButton::disclosure`). |
+| `components/mini_bar.rs` | `mini_bar`, `mini_bar_at`, `mini_button`, `mini_button_at`, `toolbar_surface` | Floating pill action bars delegating buttons to `IconButton` (zoom-scalable on Map). |
+| `components/mini_card.rs` | `MiniCard` | Modal mini-cards with shared header/footer hover zone and top-right `mini_bar` (`×` always rightmost): Edit sheet, Card mini-window, Help sheet, Lightbox. |
+| `components/input.rs` | `InputSize::{Panel(28), Dialog(32)}`, `input_frame`, `password_field`, `literal_field`, `secret_display`, `area_frame`, `mono_box` | All bordered inputs, password fields with reveal toggle, read-only monospace URL/endpoint boxes, and multiline areas. |
+| `components/search_field.rs` | `SearchField`, `SearchFieldVariant::{Framed(InputSize), Header}` | Unified search/filter input with leading icon/chips, inline clear `IconButton(Sm)`, and optional trailing `<kbd>` hint (Sidebar, Settings, Palette, Tag Picker, Help). |
+| `components/choice.rs` | `CheckboxSize::{Sm(14), Md(16)}`, `checkbox_box`, `checkbox_box_sized`, `checkbox_control`, `choice_card`, `choice_pill` | All square checkboxes (UI lists, Preview prose tasks, Map task boxes), radio choice cards (Settings, Map Layout Picker), and selectable pills (Settings accent/sync/MCP). |
+| `components/status_toggle.rs` | `status_toggle` | Dedicated task status toggle pill (`progress_dot` + `"Open"`/`"Done"`/`"New task"`, distinct from square checkboxes) in Card Mini-Window. |
+| `components/action_card.rs` | `action_card` | Clickable bordered push-button action card (`role="button"`, `Highlight::chrome`) for Welcome entry actions. |
+| `components/switch.rs` | `switch` | 50 × 28 pill toggle switch with 24 pt `Elevation::Knob` thumb in Settings. |
+| `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `settings_seg`, `settings_seg_literal`, `Seg` | Unified raised segmented control (`p.side` track + `Elevation::Segment` active pill) everywhere (Help mode tabs at `Sm`, Settings at `Md`). |
+| `components/stepper.rs` | `stepper` | Numeric `− / value / +` stepper composed from `IconButton::text(Sm)` on a `p.side` track (Settings font size). |
+| `components/kbd.rs` | `KbdSize::{Sm(10), Md(12)}`, `kbd`, `kbd_sized`, `kbd_spacer`, `key_hint` | All `<kbd>` badges and `key + caption` footer hints across menus, pickers, Help, Settings, Sheets, Lightbox, Toasts, and Autocomplete. |
+| `components/badge.rs` | `TagBadge`, `TagTone::{Accent, Neutral, Tinted}`, `tag_badge`, `count_pill`, `count_pill_on`, `status_dot`, `progress_dot`, `subtask_progress`, `drag_stack_badge`, `note_status_icons`, `error_line` | Unified borderless tag chips (`radius::INNER`) across Preview frontmatter, Board cards/swimlanes/tags, Tag Picker, Palette mode dropdown, and Settings; tabular counts, status dots, drag stack pill, lock/conflict icons, and WCAG error lines. |
+| `components/menu.rs` | `menu_list`, `menu_row`, `menu_item`, `menu_sep`, `picker_head`, `confirm_popover`, `MenuEntry`, `MenuItem` | All popup menus (`menuitem` and radio-checked `menuitemradio`), quick-move pickers, Palette mode dropdown, and anchored confirmation popovers. |
+| `components/picker_modal.rs` | `PickerModal`, `PICKER_TOP_FRAC`, `PICKER_FOOTER_H`, `PICKER_SCROLL_FADE` | Top-anchored (11% offset) modal picker frame with `SearchField::header`, native scroll fade, and 36 pt `key_hint` footer (Command Palette and Tag Picker). |
+| `components/empty_state.rs` | `EmptyState`, `EmptyStateSize::{Sm, Md}` | Unified empty states (`Sm` compact caption for Help/Settings/Trash/Tag Picker; `Md` 32 × 32 icon tile + title + subtitle + CTA for Sidebar & Main empty vault). |
+| `components/diff_view.rs` | `DiffView`, `DiffRow`, `DiffLineKind`, `diff_line_colors` | Unified code/conflict diff block (Preview diff fences and Editor sync-conflict comparison). |
+| `components/selection.rs` | `selection_bar`, `selection_overlay`, `drop_zone`, `fold_pill`, `task_hover_bar` | Shared spatial Board & Map chrome: floating multi-select bar, accent selection overlay, dashed drop-zone slot, branch fold pill, and card/node hover action bar. |
+| `components/toast.rs` | `toast_bar` | Bottom-pinned floating toast / undo / error-notice pill (`toolbar_surface`, `Button::ghost` / `ghost_accent`). |
+| `components/panel_card.rs` | `panel_card`, `panel_scroll`, `section_header`, `section_header_row`, `active_bar`, `branch_bar`, `CARD_BORDER` | Elevated side-panel card (`shelf` & Zen tabs card), panel scroll with fade, uppercase section headers, 2 pt active edge bar, and 3 pt branch-colour bar. |
+| `components/dialog.rs` | `dialog_frame`, `dialog_plane`, `popup_frame`, `bar_edge`, `faded`, `faded_h`, `SCROLL_FADE` | Modal dialog frame (`Elevation::Dialog`), popup frame (`Elevation::Popup`), bar edge chrome, and scroll-fade overlays. |
+| `components/highlight.rs` | `Highlight`, `OutlineConfig`, `LineType`, `GlassConfig`, `GlassBackdrop`, `GLASS_R` | Single unified keyboard+pointer highlight codepath across all chrome (`Highlight::chrome`, `menu`, `controlled`, `input`) and spatial views (`Highlight::spatial`). |
+| `components/tooltip.rs` | `tooltip_look` | Floating pill tooltip surface (`94%` `p.bg`, `1 pt` `p.line`, `Elevation::Toolbar`). |
+| `components/chrome.rs` | `Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`, `MARK`, `MARK_ON_INK` | Shared button/choice keyboard activation (`Control`), text label helper, vertical bar separator, window dots, and brand mark. |
+
 - **Tonal regions vs. hairlines**: read-only tonal containers (`c.panel` Board columns — both open
   and folded — Preview/Map code and diff blocks, Map gallery blocks, Preview front-matter panels)
   separate from the page by surface tone without an outer box border or resting drop shadow;
@@ -153,7 +166,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 - **Board folded columns**: folded columns share the exact container grammar of open columns —
   same `c.panel` tonal background with no resting outline or shadow, identical `col_w`,
   `radius::COLUMN`, `8 pt` vertical / `4 pt` horizontal padding, identical `32 pt` header
-  (count + `3 × 14` branch bar + truncated title) with the same top-right 3-button `mini_bar`
+  (count + `3 × 14` `branch_bar` + truncated title) with the same top-right 3-button `mini_bar`
   (`[Edit column]`, `[Fold/Unfold column]`, `[+ New task]`) revealed strictly on hovering the
   header row itself (never on keyboard selection or body/card hover), and plain centered summary
   text (`"N cards"`) directly over the column background with no nested card/pill highlight. Folded
@@ -167,18 +180,18 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   keep identical pixel coordinates across Source, Preview, Map, and Board, and fold cleanly into
   the hover-revealed `zen-actions` pill in Zen mode.
 - **Board top-bar controls, Tags dropdown & horizontal swimlanes**: Board's mode-specific top-bar
-  toggles (`IconButtonSize::Bar`, `24 × 24`, `14 pt` glyphs) are `Hide done` (`icons::CIRCLE_DASHED`,
+  toggles (`IconButtonSize::Sm`, `24 × 24`, `14 pt` glyphs) are `Hide done` (`icons::CIRCLE_DASHED`,
   Linear-style open-tasks icon), `Swimlanes` (`icons::ROWS`), and `Tags` (`icons::TAG`), leaving
   the board header clean with only the H1 title and right-aligned task progress counter. Clicking
   `Tags` opens a 1-column `popup_frame` dropdown (`board-tags-menu`, `size::MENU_ROW` rows, flat
-  `p.hover`, drag-to-reorder with an animated sliding dashed dropzone `board-tag-slot` + up/down
-  chevrons) anchored below the top bar whose tag order locks
+  `p.hover`, drag-to-reorder with an animated sliding dashed `drop_zone` `board-tag-slot` + up/down
+  `IconButton(Sm)` chevrons) anchored below the top bar whose tag order locks
   on first show so card moves never reshuffle swimlanes; toggling tags controls visible cards and
   swimlanes. In swimlane mode, sticky column headers (`board-lane-headers`) sit above a
   height-capped vertically scrollable stack (`board-lanes-scroll`, native `El::scroll_fade`) of
   cross-board tag swimlanes whose headers pin a collapsible disclosure pill (`board-lane-label:*`
-  holding a `24 × 24` rotating chevron `board-lane-fold:*` mirroring `board-title-fold`, the
-  `#tag` chip `ui::preview::ui_tag_chip`, `·`, and tabular Inter Variable count) at the left edge
+  holding a `24 × 24` rotating chevron `IconButton::disclosure`, the
+  `#tag` chip `components::TagBadge`, `·`, and tabular Inter Variable count) at the left edge
   of a full-width horizontal hairline and stick to the left viewport edge (`sticky_left`) during
   horizontal scrolling, splitting every open column into equal-height borderless tonal `c.panel`
   cells. Clicking a swimlane's chevron or label (or pressing `Left`/`Right`/`Enter` on focused
@@ -188,8 +201,8 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 - **Subtask progress**: `subtask_progress` shows up to 5 individual `progress_dot` circles and
   collapses past 5 to one dot plus `done/total` across both Board cards and the Card Mini Window.
 - **Quick-move pickers & branch bars**: lightweight `popup_frame` pickers (`Move to column`,
-  `Move to heading`, `Move to folder`) reuse `ui/menu.rs` with an uppercase caption header,
-  `1`..`9` single-key digit shortcuts, and `3 × 12` branch-colour bars matching Board column headers
+  `Move to heading`, `Move to folder`) reuse `components/menu.rs` with an uppercase caption header,
+  `1`..`9` single-key digit shortcuts, and `3 × 12` `branch_bar`s matching Board column headers
   and Map/Board Outline headings.
 
 ## Mini-card
@@ -270,7 +283,7 @@ by `chrome_highlights_use_unified_highlight_codepath` and
   (`GlassBackdrop::{OpaqueBase, RimOnly}`).
 - **Uniform bar icon buttons**: topbar actions, sidebar header `+` (`new-note`), and sidebar footer
   buttons (`foot-tags`, `foot-trash`, `foot-settings`) all use `IconButton` with
-  `IconButtonSize::Bar` (`24 × 24`, `14 pt` icon, `radius::CONTROL`); `foot-trash` renders a plain
+  `IconButtonSize::Sm` (`24 × 24`, `14 pt` icon, `radius::CONTROL`); `foot-trash` renders a plain
   icon with no inline count badge (its tooltip reports `"Trash (N)"` when non-empty).
 - **Shared sizing, spacing, and typography**:
   - **Row geometry**: `radius::CONTROL` (`6 pt`) corner radius and `space::GAP_CONTROL` (`8 pt`)

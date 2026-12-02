@@ -19,13 +19,10 @@ use header::board_header_el;
 use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
 use tags::{board_controls_el, tags_dropdown_els};
 
-use super::components::{
-    Control, Highlight, MINI_DISABLED_ALPHA, checkbox_box, mini_bar, mini_button, padded, popup_frame,
-    subtask_progress, tag_badge,
-};
+use super::components::{Highlight, checkbox_box, mini_bar, mini_button, popup_frame, subtask_progress, tag_badge};
 use super::icons;
 use super::map as ui_map;
-use super::preview::{Cx, Look, look_ui_at, ui_tag_chip};
+use super::preview::{Cx, Look, look_ui_at};
 use super::tokens::{Elevation, motion, radius, size, space};
 use super::{V, styles};
 use crate::app::App;
@@ -535,56 +532,34 @@ fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     } else {
         format!("{count} columns selected")
     };
-    let mut pill = row()
-        .key("board-multi-bar")
-        .h(size::CONTROL_DIALOG)
-        .pl(space::PX_12)
-        .pr(space::PX_4)
-        .gap(space::PX_6)
-        .center_y()
-        .radius(radius::FIELD)
-        .child(text(summary).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.strong))
-        .child(super::components::bar_sep(p, "board-multi-sep", 14.0));
-    if is_cards {
-        pill = pill
-            .child(
-                mini_button(p, "board-multi-tags", &icons::TAG, "Edit tags", None)
-                    .on_press_tx(|s: &mut App, tx| s.board_open_tag_picker(tx)),
-            )
-            .child(
-                mini_button(p, "board-multi-done", &icons::CHECK, "Toggle done", None)
-                    .on_press_tx(|s: &mut App, tx| s.board_toggle_selected_task(tx)),
-            )
-            .child(
-                mini_button(p, "board-multi-del", &icons::TRASH, "Delete cards", None)
-                    .on_press_tx(|s: &mut App, tx| s.board_delete(tx)),
-            );
+    let actions: Vec<El> = if is_cards {
+        vec![
+            mini_button(p, "board-multi-tags", &icons::TAG, "Edit tags", None)
+                .on_press_tx(|s: &mut App, tx| s.board_open_tag_picker(tx)),
+            mini_button(p, "board-multi-done", &icons::CHECK, "Toggle done", None)
+                .on_press_tx(|s: &mut App, tx| s.board_toggle_selected_task(tx)),
+            mini_button(p, "board-multi-del", &icons::TRASH, "Delete cards", None)
+                .on_press_tx(|s: &mut App, tx| s.board_delete(tx)),
+        ]
     } else {
-        pill = pill
-            .child(
-                mini_button(p, "board-multi-fold", &icons::CHEVRON_DOWN, "Fold columns", None)
-                    .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(true, tx)),
-            )
-            .child(
-                mini_button(p, "board-multi-unfold", &icons::CHEVRON_UP, "Unfold columns", None)
-                    .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(false, tx)),
-            );
-    }
-    pill = pill.child(
-        mini_button(p, "board-multi-clear", &icons::CLOSE, "Clear selection", None)
-            .on_press_tx(|s: &mut App, _| {
-                s.board_clear_multi();
-            }),
-    );
-    let surface = super::components::toolbar_surface(pill, p, 1.0);
-    Some(
-        row()
-            .key("board-multi-bar-wrap")
-            .pin(Some(0.0), None, Some(0.0), Some(space::PX_16))
-            .justify_center()
-            .paint_order(30)
-            .child(surface),
-    )
+        vec![
+            mini_button(p, "board-multi-fold", &icons::CHEVRON_DOWN, "Fold columns", None)
+                .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(true, tx)),
+            mini_button(p, "board-multi-unfold", &icons::CHEVRON_UP, "Unfold columns", None)
+                .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(false, tx)),
+        ]
+    };
+    let _ = c;
+    Some(super::components::selection_bar(
+        p,
+        "board-multi-bar",
+        summary,
+        actions,
+        "board-multi-clear",
+        |s: &mut App, _| {
+            s.board_clear_multi();
+        },
+    ))
 }
 
 /// Opacity of a card's selection glass relative to its column's scroll viewport so it fades out

@@ -11,18 +11,16 @@ use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerBut
 use super::super::V;
 use super::super::lists;
 use super::super::styles::nav;
-use super::super::icons::{CHEVRON_DOWN, CLOSE, LOCK, WARNING};
-use super::super::components::name_tip;
-use super::ICON;
-use super::parts::{GAP, INNER_RADIUS, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
+use super::super::icons::{CHEVRON_DOWN, CLOSE};
+use super::super::components::{IconButton, IconButtonSize, active_bar, name_tip, note_status_icons};
+use super::super::tokens::{Elevation, Zone};
+use super::parts::{GAP, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
 use super::tree::last_part;
 use crate::app::{App, Shelved};
 use crate::md;
 use crate::roles::Roles;
 use crate::sidebar::Reorder;
 
-/// The size of a tab's close button: the smallest pointer target. The drawn icon stays 14 pt.
-const TARGET: f32 = 24.0;
 /// Single-line tab row height (inactive root tab with unique name, or active root tab with no sections).
 pub(super) const SINGLE_TAB_H: f32 = 34.0;
 /// Two-line tab row height (active tab with sections, or subfolder/duplicate-name tab).
@@ -210,17 +208,13 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
     };
     let small = caption_style();
     let close_t = t.clone();
-    let close = row()
-        .key("x")
-        .size(TARGET, TARGET)
-        .center()
-        .radius(INNER_RADIUS)
-        .hover(c.hover)
-        .label("Close tab")
-        .help("Close tab")
+    let close = IconButton::new(v.p, "x", &CLOSE, "Close tab")
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
+        .inner_radius()
+        .tint(if on { c.dim } else { c.faint }, c.text)
         .group_opacity(0.0, 1.0)
-        .on_press_tx(move |s: &mut App, tx| close_tab(s, &close_t, tx))
-        .child(icon(&CLOSE, ICON).color(if on { c.dim } else { c.faint }));
+        .on_press_pointer(move |s: &mut App, tx| close_tab(s, &close_t, tx));
     let lock_state = match t {
         Shelved::Tab(p) if s.is_locked(p) => Some((p.clone(), s.note_unlocked(p))),
         Shelved::File(_) if on => s.active.as_deref().filter(|a| s.is_locked(a)).map(|a| (a.to_string(), s.note_unlocked(a))),
@@ -232,28 +226,14 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         _ => None,
     };
     let title_text = text(title.clone()).font(nav(ROW_TEXT, on).lh(TAB_TITLE_LH)).color(if on { c.text } else { c.dim }).truncate().help_when_truncated(name_tip(&tip));
-    let title_el = if lock_state.is_some() || conflict_path.is_some() {
-        let mut r = row().w_full().gap(4.0).center_y().child(title_text.shrink().min_w(0.0));
-        if let Some(cp) = conflict_path {
-            r = r.child(
-                icon(&WARNING, 12.0)
-                    .key(format!("conflict-tab:{cp}"))
-                    .color(v.p.err)
-                    .label("Sync conflict copy")
-                    .help("Sync conflict copy"),
-            );
-        }
-        if let Some((lp, unlocked)) = lock_state {
-            let tip = if unlocked { "Unlocked in this session" } else { "Locked note" };
-            r = r.child(
-                icon(&LOCK, 12.0)
-                    .key(format!("lock-tab:{lp}"))
-                    .color(if unlocked { v.p.acc } else { c.faint })
-                    .label(tip)
-                    .help(tip),
-            );
-        }
-        r
+    let status_path = conflict_path.as_deref().or_else(|| lock_state.as_ref().map(|(p, _)| p.as_str()));
+    let title_el = if let Some(sp) = status_path {
+        row()
+            .w_full()
+            .gap(4.0)
+            .center_y()
+            .child(title_text.shrink().min_w(0.0))
+            .children(note_status_icons(v.p, "tab", sp, conflict_path.is_some(), lock_state.as_ref().map(|(_, u)| *u)))
     } else {
         title_text.w_full()
     };
@@ -315,15 +295,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         el = el.expanded(out);
     }
     el = if on {
-        el.fill(c.selected).child(
-            rune::el()
-                .key("active-tab-bar")
-                .pin(Some(0.0), Some(8.0), None, Some(8.0))
-                .w(2.0)
-                .radius(1.0)
-                .fill(v.p.acc)
-                .inert(),
-        )
+        el.fill(c.selected).child(active_bar("active-tab-bar", v.p.acc, 8.0))
     } else {
         el
     };
@@ -423,13 +395,8 @@ fn outline(v: V, t: &Shelved, heads: &[md::Heading], has_divider: bool) -> El {
         let ink = |on: bool| if on { c.accent_text } else { c.faint };
         let tick_col = |on: bool| if on { v.p.acc } else { Color::TRANSPARENT };
         let mut name = text(h.text.clone()).key(format!("shelf-h:{n}")).font(nav(OUT_TEXT, on)).color(ink(on)).truncate().shrink().min_w(0.0).help_when_truncated(h.text.clone());
-        let mut tick = rune::el()
-            .key(format!("toc-tick:{n}"))
-            .pin(Some(-ENTRY_IN - 1.5), Some(5.0), None, Some(5.0))
-            .w(2.0)
-            .radius(1.0)
-            .fill(tick_col(on))
-            .inert();
+        let mut tick = active_bar(format!("toc-tick:{n}"), tick_col(on), 5.0)
+            .pin(Some(-ENTRY_IN - 1.5), Some(5.0), None, Some(5.0));
         if live {
             // Both text ink and the 2 pt left tick follow Preview/Writer scroll live with zero view runs.
             let mark = crate::reader::Mark {
@@ -531,12 +498,16 @@ fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32,
         Some(r) if r.lifted() == Some(i) => {
             // Opaque over `v.p.side` (matching the elevated card's surface).
             let fill = if v.s.shelved().is_some_and(|t| v.s.shelf().get(i) == Some(&t)) { c.selected } else { c.hover };
-            el.raise()
-                .offset(0.0, r.shift(i))
-                .offset_motion(Anim::INSTANT)
-                .fill(crate::roles::mix(v.p.side, Color { a: 1.0, ..fill }, fill.a))
-                .shadow(2.0, 8.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.25 })
-                .cursor(Cursor::Grabbing)
+            Elevation::Popup
+                .apply(
+                    el.raise()
+                        .offset(0.0, r.shift(i))
+                        .offset_motion(Anim::INSTANT)
+                        .fill(crate::roles::mix(v.p.side, Color { a: 1.0, ..fill }, fill.a))
+                        .cursor(Cursor::Grabbing),
+                    v.p,
+                    1.0,
+                )
         }
         Some(r) => el.offset(0.0, r.shift(i)).offset_motion(STEP),
         None => el,

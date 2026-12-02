@@ -3,7 +3,7 @@
 use rune::{ScrollSpec, col, el, icon, row, text};
 
 use super::V;
-use super::components::{Button, ButtonVariant, dialog_frame, dialog_plane, label};
+use super::components::{Button, ButtonVariant, EmptyState, dialog_frame, dialog_plane, label};
 use super::icons::{FILE_TEXT, FOLDER, TRASH};
 use super::layer::Card;
 use super::styles::{self, nav, sans, scale, weight};
@@ -39,12 +39,7 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
     let c = Roles::panel(p);
     let entries = &v.s.trash_entries;
     let body = if entries.is_empty() {
-        row()
-            .key("trash-list")
-            .w_full()
-            .py(24.0)
-            .center()
-            .child(label("Trash is empty.", sans(13.0, 400.0), p.mute))
+        EmptyState::compact(p, "trash-list", "Trash is empty.").el()
     } else {
             let mut list = col().w_full().gap(space::PX_4).role("list").label("Trashed items").focus_group();
             for (idx, entry) in entries.iter().enumerate() {

@@ -1,12 +1,11 @@
 //! Code blocks (BLK-43 to BLK-50) and diff blocks (BLK-53 to BLK-58).
 
-use rune::{El, Span, TextStyle, col, el, row, text};
+use rune::{El, Span, TextStyle, el, row, text};
 
 use super::Cx;
 use crate::ui::icons;
 use crate::blocks::{DiffKind, DiffLine};
 use crate::page::{line, r};
-use crate::roles::mix;
 
 /// Tabs to spaces at stops of 4 characters (BLK-49).
 pub(in crate::ui) fn expand_tabs(s: &str) -> String {
@@ -176,6 +175,7 @@ pub(super) struct DiffBlock<'a> {
 }
 
 pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
+    use crate::ui::components::{DiffLineKind, DiffRow, DiffView, diff_line_colors};
     let DiffBlock { lang, src, lines, added, removed, pid, at } = d;
     let look = cx.look;
     let c = &look.c;
@@ -187,47 +187,49 @@ pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
     let copy_key = format!("copy-diff:{at}");
     let copied = copied(cx, at);
     let head_h = r(b * 2.1).max(crate::ui::components::MINI_BAR_H + 8.0);
-    let head = row()
-        .key("head")
-        .w_full()
-        .h(head_h)
-        .px(pad_x)
-        .gap(r(b * 0.6))
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline_soft)
-        .child(text(format!("+{added}")).key("added").font(count).color(c.readable_green()))
-        .child(text(format!("\u{2212}{removed}")).key("removed").font(count).color(c.readable_red()))
-        .child(el().key("space").grow(1.0))
-        .children((!lang.is_empty()).then(|| badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0)));
-    // Bands run the full width of the panel, or of the longest line when it scrolls.
-    let mut body = col().key("lines").min_w(look.width - 2.0).py(r(b * 0.7));
     let mut k = 0;
-    for (i, l) in lines.iter().enumerate() {
-        let (band, ink) = match l.kind {
-            DiffKind::Add => (Some(c.green.alpha(0.14)), mix(c.text, c.green, 0.3)),
-            DiffKind::Del => (Some(c.red.alpha(0.14)), mix(c.text, c.red, 0.3)),
-            DiffKind::Hunk => (Some(c.blue.alpha(0.07)), c.blue),
-            DiffKind::Meta => (None, c.faint),
-            DiffKind::Ctx => (None, c.text),
-        };
-        let t = expand_tabs(&l.text);
-        let (marks, n) = cx.marks(pid, &t, k);
-        k += n;
-        let mut rw = row()
-            .key(format!("l-{i}"))
-            .px(pad_x)
-            .child(text(l.sign).key("sign").font(style).color(ink).w(r(size * 1.6)))
-            .child(cx.selectable_text(text(if t.is_empty() { " ".to_string() } else { t }).key("text").font(style).color(ink).text_highlights(marks)));
-        if let Some(f) = band {
-            rw = rw.fill(f);
-        }
-        body = body.child(rw);
+    let rows: Vec<DiffRow> = lines
+        .iter()
+        .map(|l| {
+            let kind = match l.kind {
+                DiffKind::Add => DiffLineKind::Add,
+                DiffKind::Del => DiffLineKind::Del,
+                DiffKind::Hunk => DiffLineKind::Hunk,
+                DiffKind::Meta => DiffLineKind::Meta,
+                DiffKind::Ctx => DiffLineKind::Ctx,
+            };
+            let (_, ink) = diff_line_colors(c, kind);
+            let t = expand_tabs(&l.text);
+            let (marks, n) = cx.marks(pid, &t, k);
+            k += n;
+            let content = cx.selectable_text(
+                text(if t.is_empty() { " ".to_string() } else { t })
+                    .key("text")
+                    .font(style)
+                    .color(ink)
+                    .text_highlights(marks),
+            );
+            DiffRow { kind, sign: l.sign, content }
+        })
+        .collect();
+    let mut dv = DiffView::new(cx.v.p, added, removed, rows)
+        .head_h(head_h)
+        .pad_x(pad_x)
+        .sign_w(r(size * 1.6))
+        .min_body_w(look.width - 2.0)
+        .body_py(r(b * 0.7))
+        .styles(count, style);
+    if !lang.is_empty() {
+        dv = dv.head_trailing(badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0));
     }
     let bar_top = ((head_h - crate::ui::components::MINI_BAR_H) / 2.0).max(2.0);
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
     let bar = action_bar(cx, "diff-actions", &copy_key, expand_tabs(src), at).pin(None, Some(bar_top), Some(pad_r - 6.0), None);
-    let inner = col().w_full().radius(4.0).clip_rounded(4.0).fill(c.panel).child(head).child(el().key("scroll").w_full().scroll_x().child(body));
-    el().w_full().hover_group().hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12)).child(inner).child(bar)
+    el().w_full()
+        .hover_group()
+        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .child(dv.el())
+        .child(bar)
 }
 
 #[cfg(test)]

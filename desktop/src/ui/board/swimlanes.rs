@@ -139,18 +139,17 @@ pub(super) fn swimlanes_board_row(
             })
             .sum();
 
-        let lane_badge = ui_tag_chip(
-            rc.cx.look,
-            lane_title.clone(),
-            if lane.tag.is_some() { c.accent } else { c.readable_dim() },
-            None,
-        )
-        .key(format!("board-lane-title:{lane_key}"));
+        let lane_badge = if lane.tag.is_some() {
+            super::super::components::TagBadge::new(rc.v.p, lane_title.clone())
+                .key(format!("board-lane-title:{lane_key}"))
+                .el()
+        } else {
+            super::super::components::TagBadge::new(rc.v.p, lane_title.clone())
+                .tone(super::super::components::TagTone::Neutral)
+                .key(format!("board-lane-title:{lane_key}"))
+                .el()
+        };
 
-        let chev = icon(&icons::CHEVRON_RIGHT, 12.0)
-            .color(c.readable_dim())
-            .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-            .rotate_motion(rc.glide_spring());
         let fold_key = format!("board-lane-fold:{lane_key}");
         let fold_lbl = if is_expanded {
             format!("Fold {lane_title} swimlane")
@@ -160,58 +159,47 @@ pub(super) fn swimlanes_board_row(
         let lk_ctrl = lane_key.clone();
         let lk_key = lane_key.clone();
         let lk_row = lane_key.clone();
-        let fold_btn = Highlight::chrome(rc.v.p, crate::ui::tokens::Zone::Page)
-            .key(&fold_key)
-            .apply(
-                super::super::focus::stop(row())
-                    .key(fold_key)
-                    .size(size::CONTROL_BAR, size::CONTROL_BAR)
-                    .radius(radius::INNER)
-                    .center()
-                    .cursor(rune::Cursor::Pointer)
-                    .hover_motion(hover_anim, hover_anim)
-                    .role("button")
-                    .expanded(is_expanded)
-                    .label(fold_lbl.clone())
-                    .help(fold_lbl)
-                    .control(move |s: &mut App, tx| s.board_toggle_lane_fold(&lk_ctrl, tx))
-                    .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                        let plain = ev.mods == rune::Mods::default();
-                        let shift_only = ev.mods == (rune::Mods { shift: true, ..Default::default() });
-                        if plain || shift_only {
-                            match &ev.key {
-                                rune::Key::Text(t) if t == "}" => {
-                                    s.board_set_lane_folded(&lk_key, false, tx);
-                                    return true;
-                                }
-                                rune::Key::Text(t) if t == "{" => {
-                                    s.board_set_lane_folded(&lk_key, true, tx);
-                                    return true;
-                                }
-                                _ => {}
-                            }
+        let fold_btn = super::super::components::IconButton::disclosure(rc.v.p, fold_key, is_expanded, fold_lbl)
+            .zone(crate::ui::tokens::Zone::Page)
+            .tint(c.readable_dim(), c.text)
+            .cursor_pointer(true)
+            .focus_stop()
+            .on_press(move |s: &mut App, tx| s.board_toggle_lane_fold(&lk_ctrl, tx))
+            .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                let plain = ev.mods == rune::Mods::default();
+                let shift_only = ev.mods == (rune::Mods { shift: true, ..Default::default() });
+                if plain || shift_only {
+                    match &ev.key {
+                        rune::Key::Text(t) if t == "}" => {
+                            s.board_set_lane_folded(&lk_key, false, tx);
+                            return true;
                         }
-                        if !plain {
-                            return false;
+                        rune::Key::Text(t) if t == "{" => {
+                            s.board_set_lane_folded(&lk_key, true, tx);
+                            return true;
                         }
-                        match &ev.key {
-                            rune::Key::Right => {
-                                s.board_set_lane_folded(&lk_key, false, tx);
-                                true
-                            }
-                            rune::Key::Left => {
-                                s.board_set_lane_folded(&lk_key, true, tx);
-                                true
-                            }
-                            rune::Key::Up | rune::Key::Down | rune::Key::Enter => {
-                                s.board_toggle_lane_fold(&lk_key, tx);
-                                true
-                            }
-                            _ => false,
-                        }
-                    })
-                    .child(chev),
-            );
+                        _ => {}
+                    }
+                }
+                if !plain {
+                    return false;
+                }
+                match &ev.key {
+                    rune::Key::Right => {
+                        s.board_set_lane_folded(&lk_key, false, tx);
+                        true
+                    }
+                    rune::Key::Left => {
+                        s.board_set_lane_folded(&lk_key, true, tx);
+                        true
+                    }
+                    rune::Key::Up | rune::Key::Down | rune::Key::Enter => {
+                        s.board_toggle_lane_fold(&lk_key, tx);
+                        true
+                    }
+                    _ => false,
+                }
+            });
 
         // Full-width horizontal hairline with the foldable chevron + standard tag chip + `·` +
         // count pinned on the left edge and held in view with `sticky_left(0.0)` during horizontal
@@ -311,12 +299,14 @@ pub(super) fn swimlanes_board_row(
 
                 if is_drop {
                     cell = cell.child(
-                        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                            .radius(radius::COLUMN)
-                            .fill(c.accent.alpha(0.06))
-                            .border(1.5, c.accent.alpha(0.75))
-                            .border_dash(6.0, 4.0)
-                            .inert(),
+                        super::super::components::drop_zone(
+                            rc.v.p,
+                            format!("board-lane-drop:{hid}:{lane_key}"),
+                            radius::COLUMN,
+                            0.06,
+                            0.75,
+                        )
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
                     );
                 }
 

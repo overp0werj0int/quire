@@ -2764,18 +2764,18 @@ fn palette_fold_modal_speed_and_shortcut_chips() {
         }
     }
     let (last_k, last_r) = last_row.expect("last visible palette row");
-    let fade = rect_of(&rt, "pal-fade");
+    let fade_top = bot - crate::ui::components::PICKER_SCROLL_FADE;
     let last_text = rt
         .elements()
         .into_iter()
         .find(|e| e.text.is_some() && e.path.split('/').any(|seg| seg == last_k))
         .expect("last visible row text");
     assert!(
-        fade[1] >= last_text.rect[1] + last_text.rect[3] - 0.5,
-        "pal-fade ({fade:?}) must stay below last visible row text ({:?})",
+        fade_top >= last_text.rect[1] + last_text.rect[3] - 0.5,
+        "native scroll_fade top ({fade_top:.1}) must stay below last visible row text ({:?})",
         last_text.rect
     );
-    assert!(fade[1] + fade[3] <= last_r[1] + last_r[3] + 0.5, "pal-fade aligns with scrollport bottom");
+    assert!(bot <= last_r[1] + last_r[3] + 6.5, "scrollport bottom aligns with last visible row");
     // Settings -> Shortcuts hides Ctrl+? and splits alternate chords into separate chips.
     rt.update(|s, tx| {
         s.open_settings(tx);

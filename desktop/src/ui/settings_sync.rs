@@ -5,7 +5,7 @@ use rune::{Color, El, TextEdit, Tx, col, row, text, text_input};
 
 use super::V;
 use super::settings::{block, body_width, desc_text, row_};
-use super::components::{Button, label, seg, settings_seg, switch};
+use super::components::{Button, error_line, label, mono_box, seg, settings_seg, switch};
 use crate::app::{App, SyncStatus};
 pub use crate::sync::{PROVIDERS, Provider};
 use super::styles::{self, literal, sans, scale, weight};
@@ -264,7 +264,7 @@ pub fn sync(v: V) -> El {
     if !pending.is_empty() {
         form = form.child(row().w_full().gap(12.0).children(pending.drain(..)));
     }
-    c = c.child(col().key("provider-form").w_full().pt(16.0).pb(18.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout().child(label(pv.full, styles::row_title(), p.ink)).child(form));
+    c = c.child(block(v, "provider-form", pv.full, None).pb(18.0).child(form));
     let when = |id: &'static str, l: &str| seg(l, sy.when == id, move |s, _| s.settings_mut().sync.when = id.into());
     c = c.child(row_(v, "when", "When to sync", Some("On save uploads a note a moment after you stop typing."), settings_seg(v, "when-seg", vec![when("save", "On save"), when("interval", "Every 5 min"), when("manual", "Manually")])));
     let enc = sy.encrypt;
@@ -295,20 +295,25 @@ pub fn sync(v: V) -> El {
                 .child(label("If you lose this passphrase, the remote copy can't be recovered.", styles::control(), p.mute)),
         );
     }
-    let err_ink = super::styles::error_ink(p);
-    let (msg, color) = match &s.sync_status {
-        SyncStatus::Idle if sy.connected && s.sync.error.is_some() => (format!("The last sync failed. {}", s.sync.error.clone().unwrap_or_default()), err_ink),
+    let (msg, is_err, color) = match &s.sync_status {
+        SyncStatus::Idle if sy.connected && s.sync.error.is_some() => (format!("The last sync failed. {}", s.sync.error.clone().unwrap_or_default()), true, p.err),
         SyncStatus::Idle if sy.connected => (
             match sy.last_sync {
                 Some(t) => format!("Connected. Last synced {}.", crate::sync::app::ago(t)),
                 None => "Connected. Not synced yet.".to_string(),
             },
+            false,
             p.mute,
         ),
-        SyncStatus::Idle => ("Not connected yet.".to_string(), p.mute),
-        SyncStatus::Testing { msg } => (msg.clone(), p.mute),
-        SyncStatus::Error { msg, .. } => (msg.clone(), err_ink),
-        SyncStatus::Ok { msg } => (msg.clone(), p.ink2),
+        SyncStatus::Idle => ("Not connected yet.".to_string(), false, p.mute),
+        SyncStatus::Testing { msg } => (msg.clone(), false, p.mute),
+        SyncStatus::Error { msg, .. } => (msg.clone(), true, p.err),
+        SyncStatus::Ok { msg } => (msg.clone(), false, p.ink2),
+    };
+    let status_el = if is_err {
+        error_line(p, msg).grow(1.0).min_w(180.0)
+    } else {
+        text(msg).font(styles::desc()).color(color).wrap().grow(1.0).min_w(180.0)
     };
     let working = s.sync.testing() || s.sync.busy();
     c = c.child(
@@ -337,7 +342,7 @@ pub fn sync(v: V) -> El {
             } else {
                 Vec::new()
             })
-            .child(text(msg).font(styles::desc()).color(color).wrap().grow(1.0).min_w(180.0)),
+            .child(status_el),
     );
     c.child(text("Keys and passphrases are stored as plain text in Quire's local settings file (0600 permissions), never inside the notes folder.").font(styles::control().lh(17.0)).color(p.mute).pt(14.0).wrap().w_full())
 }
@@ -399,7 +404,7 @@ fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
             );
         }
         Kind::Read => {
-            c = c.child(text(value).font(literal(scale::MONO_SM)).color(p.ink2).wrap().wrap_anywhere().w_full().py(7.0).px(10.0).radius(super::tokens::radius::FIELD).fill(p.code));
+            c = c.child(mono_box(p, format!("read-{}", fd.key), value, true));
         }
     }
     let _ = (desc_text, Color::TRANSPARENT);

@@ -1,52 +1,46 @@
 //! Unified icon and toggle buttons (`SZ-02`, `SZ-03`, `LK-10`, `LK-13`, `IX-12`).
 //!
-//! Button target size, icon glyph size and corner radius are coupled through `IconButtonSize`,
-//! rest ink is contrast-lifted per `Zone` (`>= 3.2:1`), and accessible `role` is always set.
+//! Strictly two sizes (`IconButtonSize::Sm` 24 × 24, `IconButtonSize::Md` 28 × 28), optional
+//! zoom scaling for canvas bars (`scale`), optional short text glyphs (such as Find bar `Aa`/`W`
+//! or stepper `−`/`+`), optional hover-group opacity reveal, and rotating disclosure chevron
+//! support.
 
-use rune::{Color, El, Icon, Tx, icon, row, text};
+use rune::{Color, Cursor, El, Icon, Spring, Tx, icon, row, text};
 
-use super::{Control, Highlight};
+use super::{Control, Highlight, label};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::focus;
-use crate::ui::styles::nav;
-use crate::ui::tokens::{FocusRing, Zone, radius, size, space, state};
+use crate::ui::styles::{self, nav};
+use crate::ui::tokens::{FocusRing, Zone, motion, radius, size, space, state};
 
-/// Coupled target size, glyph size and corner radius for icon buttons (`SZ-02`, `SZ-03`).
+/// Coupled target size, glyph size and corner radius — locked to 2 sizes maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconButtonSize {
-    /// Inside floating mini-bars, find bar, or bordered inputs: 24 × 24, 12 pt icon, radius 4.
-    Mini,
-    /// Inside the title bar and crumb: 24 × 24, 14 pt icon, radius 6.
-    Bar,
-    /// Standalone in a panel or dialog header: 28 × 28, 14 pt icon, radius 6.
-    Panel,
-    /// Formatting toolbar: 28 × 28, 16 pt icon, radius 6.
-    Toolbar,
+    /// Compact bar, titlebar, mini-bar, find-bar, and row-action icon button: 24 × 24, 14 pt icon.
+    Sm,
+    /// Formatting toolbar and modal dialog header icon button: 28 × 28, 16 pt icon.
+    Md,
 }
 
 impl IconButtonSize {
     pub const fn target(self) -> f32 {
         match self {
-            IconButtonSize::Mini | IconButtonSize::Bar => size::CONTROL_BAR,
-            IconButtonSize::Panel | IconButtonSize::Toolbar => size::CONTROL_PANEL,
+            IconButtonSize::Sm => size::CONTROL_BAR,
+            IconButtonSize::Md => size::CONTROL_PANEL,
         }
     }
 
     pub const fn icon(self) -> f32 {
         match self {
-            IconButtonSize::Mini => 12.0,
-            IconButtonSize::Bar | IconButtonSize::Panel => 14.0,
-            IconButtonSize::Toolbar => 16.0,
+            IconButtonSize::Sm => 14.0,
+            IconButtonSize::Md => 16.0,
         }
     }
 
     pub const fn radius(self) -> f32 {
-        match self {
-            IconButtonSize::Mini => radius::INNER,
-            IconButtonSize::Bar | IconButtonSize::Panel | IconButtonSize::Toolbar => radius::CONTROL,
-        }
+        radius::CONTROL
     }
 }
 
@@ -59,15 +53,22 @@ pub enum ToggleKind {
     Switch(bool),
     /// Panel push button with open-layer highlight (`role="button"`): panel `selected` fill when active.
     PanelActive(bool),
-    /// Formatting toolbar toggle (`role="switch"`): active wash + accent hairline + accent icon.
+    /// Accent switch (`role="switch"`): active wash + accent hairline + accent ink (toolbar, find toggles).
     AccentSwitch(bool),
+    /// Radio toggle inside a toolbar group (`role="radio"`): active wash + accent ink.
+    Radio(bool),
 }
 
-/// Builder for Quire's unified icon button and icon toggle.
+enum GlyphContent {
+    Icon(&'static Icon),
+    Text(String),
+}
+
+/// Builder for Quire's unified icon button, icon toggle, and compact text-glyph button.
 pub struct IconButton<'a> {
     p: &'a Pal,
     key: String,
-    glyph: &'static Icon,
+    glyph: GlyphContent,
     help: String,
     aria_label: Option<String>,
     size: IconButtonSize,
@@ -76,7 +77,13 @@ pub struct IconButton<'a> {
     disabled: bool,
     tint: Option<(Color, Color)>,
     outlined: bool,
+    inner_radius: bool,
     count: Option<usize>,
+    scale: f32,
+    rotate: Option<(f32, Option<Spring>)>,
+    expanded: Option<bool>,
+    group_opacity: Option<(f32, f32)>,
+    cursor_pointer: bool,
     ring: FocusRing,
     focus_stop: bool,
     keeps_selection: bool,
@@ -88,16 +95,22 @@ impl<'a> IconButton<'a> {
         Self {
             p,
             key: key.into(),
-            glyph,
+            glyph: GlyphContent::Icon(glyph),
             help: help.into(),
             aria_label: None,
-            size: IconButtonSize::Panel,
+            size: IconButtonSize::Md,
             zone: Zone::Chrome,
             toggle: ToggleKind::Button,
             disabled: false,
             tint: None,
             outlined: false,
+            inner_radius: false,
             count: None,
+            scale: 1.0,
+            rotate: None,
+            expanded: None,
+            group_opacity: None,
+            cursor_pointer: false,
             ring: FocusRing::Standard,
             focus_stop: false,
             keeps_selection: false,
@@ -105,11 +118,51 @@ impl<'a> IconButton<'a> {
         }
     }
 
-    /// Standard modal dialog close button (`SZ-02`, `SZ-08`): 28 × 28, 14 pt close glyph.
+    /// Compact button showing a short text glyph (`"Aa"`, `"W"`, `"−"`, `"+"`) inside the unified
+    /// `IconButton` geometry and interaction model.
+    pub fn text(p: &'a Pal, key: impl Into<String>, glyph: impl Into<String>, help: impl Into<String>) -> Self {
+        Self {
+            p,
+            key: key.into(),
+            glyph: GlyphContent::Text(glyph.into()),
+            help: help.into(),
+            aria_label: None,
+            size: IconButtonSize::Sm,
+            zone: Zone::Chrome,
+            toggle: ToggleKind::Button,
+            disabled: false,
+            tint: None,
+            outlined: false,
+            inner_radius: false,
+            count: None,
+            scale: 1.0,
+            rotate: None,
+            expanded: None,
+            group_opacity: None,
+            cursor_pointer: false,
+            ring: FocusRing::Standard,
+            focus_stop: false,
+            keeps_selection: false,
+            no_window_drag: false,
+        }
+    }
+
+    /// Standard modal dialog close button (`SZ-02`, `SZ-08`): 28 × 28 (`IconButtonSize::Md`).
     pub fn close(p: &'a Pal, key: impl Into<String>, help: impl Into<String>) -> Self {
         Self::new(p, key, &crate::ui::icons::CLOSE, help)
-            .size(IconButtonSize::Panel)
+            .size(IconButtonSize::Md)
             .aria_label("Close")
+    }
+
+    /// Standard disclosure chevron button (`24 × 24`, rotating `CHEVRON_RIGHT`, `expanded` state).
+    pub fn disclosure(p: &'a Pal, key: impl Into<String>, open: bool, help: impl Into<String>) -> Self {
+        let angle = if open { std::f32::consts::FRAC_PI_2 } else { 0.0 };
+        let spring = if crate::motion::reduced() { None } else { Some(motion::drawer_spring()) };
+        Self::new(p, key, &crate::ui::icons::CHEVRON_RIGHT, help)
+            .size(IconButtonSize::Sm)
+            .inner_radius()
+            .expanded(open)
+            .rotate(angle, spring)
     }
 
     pub fn size(mut self, size: IconButtonSize) -> Self {
@@ -145,6 +198,42 @@ impl<'a> IconButton<'a> {
         self
     }
 
+    /// Uses concentric `radius::INNER` (4 pt) when seated inside a 2 pt-padded `radius::CONTROL`
+    /// track (mini-bar, search input, find bar).
+    pub fn inner_radius(mut self) -> Self {
+        self.inner_radius = true;
+        self
+    }
+
+    /// Zoom scale multiplier for world-space canvas bars (defaults to `1.0`).
+    pub fn scale(mut self, k: f32) -> Self {
+        self.scale = k;
+        self
+    }
+
+    /// Rotates the inner glyph by `radians` with an optional spring.
+    pub fn rotate(mut self, radians: f32, spring: Option<Spring>) -> Self {
+        self.rotate = Some((radians, spring));
+        self
+    }
+
+    /// Marks `aria-expanded` on disclosure / dropdown icon buttons.
+    pub fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
+    /// Hover-group opacity reveal (`(rest, hover)`) for inline row action buttons.
+    pub fn group_opacity(mut self, rest: f32, hot: f32) -> Self {
+        self.group_opacity = Some((rest, hot));
+        self
+    }
+
+    pub fn cursor_pointer(mut self, on: bool) -> Self {
+        self.cursor_pointer = on;
+        self
+    }
+
     /// Optional numeric count shown beside the icon (11 pt panel font, `SZ-09`).
     #[allow(dead_code)]
     pub fn count(mut self, count: Option<usize>) -> Self {
@@ -177,14 +266,42 @@ impl<'a> IconButton<'a> {
         self
     }
 
+    fn render_glyph(&self, color: Color, hot: Option<Color>) -> El {
+        let k = self.scale;
+        let glyph_sz = if self.inner_radius && self.size == IconButtonSize::Sm {
+            size::MINI_ICON * k
+        } else {
+            self.size.icon() * k
+        };
+        let mut g = match &self.glyph {
+            GlyphContent::Icon(ic) => {
+                let el = icon(ic, glyph_sz).color(color);
+                if let Some(h) = hot { el.group_color(h) } else { el }
+            }
+            GlyphContent::Text(s) => {
+                let st = styles::sans(styles::scale::SMALL * k, styles::weight::MEDIUM);
+                let el = label(s.clone(), st, color);
+                if let Some(h) = hot { el.group_color(h) } else { el }
+            }
+        };
+        if let Some((angle, spring)) = self.rotate {
+            g = if let Some(sp) = spring {
+                g.rotate(angle).rotate_motion(sp)
+            } else {
+                g.rotate(angle)
+            };
+        }
+        g
+    }
+
     fn build_shell(self) -> (El, bool) {
         let p = self.p;
         let c = Roles::panel(p);
+        let k = self.scale;
         let interactive = !self.disabled;
-        let target = self.size.target();
-        let glyph_sz = self.size.icon();
-        let rad = self.size.radius();
-        let a11y = self.aria_label.unwrap_or_else(|| self.help.clone());
+        let target = self.size.target() * k;
+        let rad = (if self.inner_radius { radius::INNER } else { self.size.radius() }) * k;
+        let a11y = self.aria_label.clone().unwrap_or_else(|| self.help.clone());
         let hover_bg = self.zone.hover(p);
         let (rest_ink, hot_ink) = self.tint.unwrap_or_else(|| {
             let hot = match self.zone {
@@ -194,26 +311,33 @@ impl<'a> IconButton<'a> {
             (self.zone.icon_rest(p), hot)
         });
 
-        let key = self.key;
+        let key = self.key.clone();
         let base = if self.focus_stop && interactive { focus::stop(row()) } else { row() };
-        let mut e = base.key(key.clone()).center().radius(rad).label(a11y).help(self.help);
-
+        let mut e = base.key(key.clone()).center().radius(rad).label(a11y);
+        if !self.help.is_empty() {
+            e = e.help(self.help.clone());
+        }
+        if let Some(open) = self.expanded {
+            e = e.expanded(open);
+        }
         if self.count.is_some() {
-            e = e.min_w(target).h(target).px(space::PX_6).gap(space::GAP_TIGHT);
+            e = e.min_w(target).h(target).px(space::PX_6 * k).gap(space::GAP_TIGHT * k);
         } else {
             e = e.size(target, target);
         }
-
         if self.no_window_drag {
             e = e.no_window_drag();
         }
+        if self.cursor_pointer && interactive {
+            e = e.cursor(Cursor::Pointer);
+        }
+        if let Some((rest_op, hot_op)) = self.group_opacity {
+            e = e.group_opacity(rest_op, hot_op);
+        }
 
         if self.disabled {
-            return (
-                e.disabled(true)
-                    .child(icon(self.glyph, glyph_sz).color(rest_ink.alpha(state::DISABLED_CONTENT))),
-                false,
-            );
+            let g = self.render_glyph(rest_ink.alpha(state::DISABLED_CONTENT), None);
+            return (e.disabled(true).child(g), false);
         }
 
         let edge = if matches!(self.zone, Zone::Panel) { c.hairline } else { p.line };
@@ -222,21 +346,21 @@ impl<'a> IconButton<'a> {
             ToggleKind::Button => {
                 e = e.role("button");
                 if self.outlined {
-                    e = e.fill(hover_bg).border(1.0, edge).border_layout();
-                    (icon(self.glyph, glyph_sz).color(hot_ink), c.faint, sel_bg)
+                    e = e.fill(hover_bg).border(1.0 * k, edge).border_layout();
+                    (self.render_glyph(hot_ink, None), c.faint, sel_bg)
                 } else {
                     e = e.hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
+                    (self.render_glyph(rest_ink, Some(hot_ink)), c.faint, hover_bg)
                 }
             }
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
                 if on {
-                    e = e.fill(hover_bg).border(1.0, edge);
-                    (icon(self.glyph, glyph_sz).color(hot_ink), hot_ink, sel_bg)
+                    e = e.fill(hover_bg).border(1.0 * k, edge);
+                    (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
                 } else {
                     e = e.hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
+                    (self.render_glyph(rest_ink, Some(hot_ink)), c.faint, hover_bg)
                 }
             }
             ToggleKind::PanelActive(on) => {
@@ -245,9 +369,9 @@ impl<'a> IconButton<'a> {
                     .fill(if on { c.selected } else { Color::TRANSPARENT })
                     .hover_group();
                 let ic = if on {
-                    icon(self.glyph, glyph_sz).color(c.text)
+                    self.render_glyph(c.text, None)
                 } else {
-                    icon(self.glyph, glyph_sz).color(rest_ink).group_color(c.text)
+                    self.render_glyph(rest_ink, Some(c.text))
                 };
                 (ic, if on { c.text } else { c.faint }, if on { c.selected } else { c.hover })
             }
@@ -256,11 +380,21 @@ impl<'a> IconButton<'a> {
                 if on {
                     e = e
                         .fill(p.act)
-                        .border(1.0, p.acc.alpha(if p.dark { 0.45 } else { 0.35 }));
-                    (icon(self.glyph, glyph_sz).color(p.acc), p.acc, p.act)
+                        .border(1.0 * k, p.acc.alpha(if p.dark { 0.45 } else { 0.35 }));
+                    (self.render_glyph(p.acc, None), p.acc, p.act)
                 } else {
                     e = e.hover_group();
-                    (icon(self.glyph, glyph_sz).color(rest_ink).group_color(hot_ink), c.faint, hover_bg)
+                    (self.render_glyph(rest_ink, Some(hot_ink)), c.faint, hover_bg)
+                }
+            }
+            ToggleKind::Radio(on) => {
+                e = e.role("radio").checked(on);
+                if on {
+                    e = e.fill(p.act);
+                    (self.render_glyph(p.acc, None), p.acc, p.act)
+                } else {
+                    e = e.hover_group();
+                    (self.render_glyph(rest_ink, Some(hot_ink)), c.faint, hover_bg)
                 }
             }
         };
@@ -272,7 +406,11 @@ impl<'a> IconButton<'a> {
         }
         e = e.child(icon_el);
         if let Some(n) = self.count {
-            e = e.child(text(n.to_string()).font(nav(crate::ui::styles::scale::SMALL, false).features(crate::ui::styles::INTER_FEATURES_TNUM)).color(count_ink));
+            e = e.child(
+                text(n.to_string())
+                    .font(nav(styles::scale::SMALL, false).features(styles::INTER_FEATURES_TNUM))
+                    .color(count_ink),
+            );
         }
         (e, true)
     }
@@ -280,6 +418,14 @@ impl<'a> IconButton<'a> {
     pub fn on_press(self, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
         let (e, interactive) = self.build_shell();
         if interactive { e.control(run) } else { e }
+    }
+
+    /// Pointer-only activation (no Tab stop / `focusable(true)`), for hover-revealed inline row
+    /// buttons whose parent list item already handles keyboard shortcuts (e.g. sidebar close `×`
+    /// and folder `+`).
+    pub fn on_press_pointer(self, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+        let (e, interactive) = self.build_shell();
+        if interactive { e.on_press_tx(run) } else { e }
     }
 
     pub fn el(self) -> El {

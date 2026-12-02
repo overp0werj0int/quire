@@ -10,14 +10,13 @@
 use rune::{El, Key, KeyEvent, ScrollFade, ScrollSpec, TextHighlight, Tx, col, el, row, text, text_input};
 
 use super::V;
-use super::components::{Control, MiniCard, dots, error_line, mini_button, progress_dot, subtask_progress};
+use super::components::{Control, MiniCard, branch_bar, dots, error_line, key_hint, mini_button, status_toggle, subtask_progress};
 use super::icons;
 use super::layer::Card;
 use super::map as ui_map;
 use super::preview::{Cx, look_ui_at};
-use super::reader::cap;
 use super::styles::{self, sans};
-use super::tokens::{motion, radius, size, space};
+use super::tokens::{size, space};
 use crate::app::App;
 use crate::blocks::Task;
 use crate::board;
@@ -111,13 +110,15 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
                 .w_full()
                 .gap(space::PX_8)
                 .center_y()
-                .child(cap(key_of("sheet.cancel"), v.p))
-                .child(text(cancel).key("sheet-cancel").font(styles::small()).color(tone).truncate().shrink().min_w(0.0));
+                .child(
+                    row()
+                        .gap(space::PX_4)
+                        .center_y()
+                        .child(super::components::kbd(v.p, key_of("sheet.cancel"), true).key("kbd"))
+                        .child(text(cancel).key("sheet-cancel").font(styles::small()).color(tone).truncate().shrink().min_w(0.0)),
+                );
             if !armed {
-                hints = hints
-                    .child(el().w(space::PX_2))
-                    .child(cap(key_of("sheet.save"), v.p))
-                    .child(text("saves").font(styles::small()).color(c.faint));
+                hints = hints.child(super::components::key_hint(v.p, key_of("sheet.save"), "saves", c.faint));
             }
             if dirty {
                 hints = hints
@@ -256,8 +257,6 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
 
     let dirty = sh.edit.text != sh.orig;
     let armed = sh.armed.as_ref().is_some_and(|(_, txt)| *txt == sh.edit.text);
-    let reduced = crate::motion::reduced();
-    let hover_anim = if reduced { rune::Anim::INSTANT } else { motion::hover_fade() };
 
     let look = look_ui_at(v, inner);
     let cx = Cx::map(v, &look, None);
@@ -324,38 +323,22 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     } else {
         c.readable_dim()
     };
-    let status_lbl = if is_new { "New task" } else if done { "Done" } else { "Open" };
-    let mut status_pill = row()
-        .key("card-sheet-task")
-        .h(size::CONTROL_BAR)
-        .px(space::PX_6)
-        .gap(space::PX_6)
-        .center_y()
-        .radius(radius::CONTROL)
-        .role("checkbox")
-        .checked(done)
-        .label(if done { "Done, toggle task" } else { "Open, toggle task" })
-        .child(progress_dot(status_col, done))
-        .child(text(status_lbl).font(styles::small()).color(status_col));
-    if !card.editing {
-        status_pill = super::components::Highlight::chrome(v.p, super::tokens::Zone::Page)
-            .key("card-sheet-task")
-            .apply(
-                status_pill
-                    .cursor(rune::Cursor::Pointer)
-                    .hover_motion(hover_anim, hover_anim)
-                    .help("Toggle task")
-                    .control(move |s: &mut App, tx| {
-                        if is_map {
-                            s.map_toggle_task_id(nid, tx);
-                        } else {
-                            s.board_toggle_task(nid, tx);
-                        }
-                    }),
-            );
-    } else {
-        status_pill = status_pill.disabled(true).opacity(super::tokens::state::DISABLED_CONTENT);
-    }
+    let status_pill = status_toggle(
+        v.p,
+        "card-sheet-task",
+        done,
+        is_new.then_some("New task"),
+        card.editing,
+        status_col,
+        status_col,
+        move |s: &mut App, tx| {
+            if is_map {
+                s.map_toggle_task_id(nid, tx);
+            } else {
+                s.board_toggle_task(nid, tx);
+            }
+        },
+    );
 
     // Hover-revealed top-right icon mini-bar (never text buttons or always-visible close `×`).
     let (leading_btn, close_btn) = if !card.editing {
@@ -392,7 +375,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
                 .center_y()
                 .shrink()
                 .min_w(0.0)
-                .child(el().size(3.0, 12.0).radius(1.5).fill(dot_col))
+                .child(branch_bar(dot_col, 12.0))
                 .child(text(col_name).font(styles::small()).color(c.readable_dim()).truncate()),
         );
         if !subtask_dots.is_empty() {
@@ -536,19 +519,13 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             .key("card-sheet-keys")
             .min_h(KEY_ROW)
             .w_full()
-            .gap(space::PX_8)
+            .gap(space::PX_12)
             .center_y()
-            .child(cap("e".into(), v.p))
-            .child(text("edits").font(styles::small()).color(c.faint));
+            .child(key_hint(v.p, "e", "edits", c.faint));
         if show_status_pill {
-            r = r
-                .child(el().w(space::PX_2))
-                .child(cap("x".into(), v.p))
-                .child(text("toggles task").font(styles::small()).color(c.faint));
+            r = r.child(key_hint(v.p, "x", "toggles task", c.faint));
         }
-        r.child(el().w(space::PX_2))
-            .child(cap(s.keymap.label("sheet.cancel"), v.p))
-            .child(text("closes").font(styles::small()).color(c.faint))
+        r.child(key_hint(v.p, s.keymap.label("sheet.cancel"), "closes", c.faint))
     } else {
         edit_footer(v, sh, dirty, armed, card.return_to_preview)
     };
@@ -587,13 +564,17 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         });
     }
 
-    let drag = row()
+    Card { el: frame, plane: Some(col().center().child(sheet_drag(v.p))) }
+}
+
+/// Shared window-drag strip for both `card_sheet` and `edit_sheet` (`SHEET-015`).
+fn sheet_drag(p: &theme::Pal) -> El {
+    row()
         .key("sheet-drag")
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
         .h(super::titlebar::BAR_H)
         .window_drag()
-        .child(dots(v.p).ml(14.0).mt(super::titlebar::BAR_H / 2.0 - 6.0));
-    Card { el: frame, plane: Some(col().center().child(drag)) }
+        .child(dots(p).ml(14.0).mt(super::titlebar::BAR_H / 2.0 - 6.0))
 }
 
 /// Standard Edit Sheet over the reader, map, or board column heading (`SHEET-015` to `SHEET-031`).
@@ -692,13 +673,7 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
         .accepts_extensions(&crate::md::IMAGE_EXT);
 
     // SHEET-015: the scrim takes every click and wheel, and only moving the window stays live.
-    let drag = row()
-        .key("sheet-drag")
-        .pin(Some(0.0), Some(0.0), Some(0.0), None)
-        .h(super::titlebar::BAR_H)
-        .window_drag()
-        .child(dots(v.p).ml(14.0).mt(super::titlebar::BAR_H / 2.0 - 6.0));
-    Card { el: card, plane: Some(col().center().child(drag)) }
+    Card { el: card, plane: Some(col().center().child(sheet_drag(v.p))) }
 }
 
 /// Keys in the sheet's editor (SHEET-033 to SHEET-037): the sheet's own, then the writer's

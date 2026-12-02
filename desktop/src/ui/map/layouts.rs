@@ -3,7 +3,7 @@
 //! small sample tree, so it cannot drift from what picking it does. The title bar's 16 pt
 //! glyphs (`icons::LAYOUT_*`) are drawn by hand and can.
 
-use rune::{Color, El, LineCap, Shape, col, el, icon, row, text};
+use rune::{El, LineCap, Shape, col, el, icon, row, text};
 
 use super::{brace, branch_color, tapered_on};
 use crate::app::App;
@@ -19,7 +19,7 @@ use crate::ui::icons::CHECK;
 use crate::ui::layer::Card;
 use crate::ui::styles::{sans, scale, weight};
 use crate::ui::titlebar::BAR_H;
-use crate::ui::components::{Control, Highlight, OutlineConfig, kbd, popup_frame};
+use crate::ui::components::{kbd, popup_frame};
 use crate::ui::tokens::{motion, radius};
 
 const PAD: f32 = 12.0;
@@ -44,22 +44,14 @@ pub(in crate::ui) fn layouts(v: V) -> Card {
     let now = v.s.map_tree().opts.layout;
     let across = ((v.vw - 2.0 * EDGE - 2.0 * PAD + GAP) / (TILE_W + GAP)).floor().clamp(1.0, 5.0) as usize;
     let per = if across >= 5 { 5 } else { across.min(3) };
-    let mut grid = col().key("layout-tiles").gap(GAP).role("group").label("Layout").focus_group();
-    let mut sel_idx = None;
+    let mut grid = col().key("layout-tiles").gap(GAP).role("radiogroup").label("Layout").focus_group();
     for (row_idx, chunk) in Layout::ALL.chunks(per).enumerate() {
         let mut line = row().gap(GAP);
         for (col_idx, &l) in chunk.iter().enumerate() {
             let idx = row_idx * per + col_idx;
-            if l == now {
-                sel_idx = Some(idx);
-            }
             line = line.child(tile(v, &c, l, idx, l == now));
         }
         grid = grid.child(line);
-    }
-    if let Some(idx) = sel_idx {
-        let rect = Highlight::expanded_rect(Highlight::grid_item_rect(idx, per, TILE_W, TILE_H, GAP, GAP));
-        grid = Highlight::spatial("layout-tiles", v.p, &c, rect).mount(grid);
     }
     let w = per as f32 * TILE_W + (per - 1) as f32 * GAP + 2.0 * PAD;
     let x = (v.s.map.layout_button_right - w).max(EDGE);
@@ -71,7 +63,7 @@ pub(in crate::ui) fn layouts(v: V) -> Card {
         .center_y()
         .child(text("Layout").font(sans(scale::CONTROL, weight::SEMIBOLD)).color(c.text))
         .child(el().grow(1.0))
-        .child(kbd(v.p, esc, false));
+        .child(kbd(v.p, esc, true));
     let foot = text("Saved in this note, under markmap").font(sans(scale::SMALL, weight::REGULAR)).color(v.p.mute);
     let card = popup_frame(col(), v.p)
         .key("layouts")
@@ -109,64 +101,38 @@ fn fade(card: El) -> El {
 }
 
 fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
-    let plate = el().w(THUMB[0]).h(THUMB[1]).radius(radius::CONTROL).clip_rounded(radius::CONTROL).fill(c.sunken).child(schematic(v.p, l));
+    let plate = el()
+        .w(THUMB[0])
+        .h(THUMB[1])
+        .radius(radius::CONTROL)
+        .clip_rounded(radius::CONTROL)
+        .fill(c.sunken)
+        .child(schematic(v.p, l));
     let digit = idx + 1;
-    let key_badge = row()
-        .key(format!("layout-key-{digit}"))
-        .min_w(15.0)
-        .h(15.0)
-        .px(3.0)
-        .center()
-        .radius(radius::INNER)
-        .fill(c.raised)
-        .border(1.0, c.hairline)
-        .border_layout()
-        .child(text(digit.to_string()).font(crate::ui::styles::keys(10.0).lh(10.0)).color(Roles::panel(v.p).dim));
+    let key_badge = kbd(v.p, digit.to_string(), true).key(format!("layout-key-{digit}"));
     let mut name = row()
         .gap(5.0)
         .center_y()
         .child(key_badge)
-        .child(text(l.name()).font(sans(scale::CONTROL, if current { weight::SEMIBOLD } else { weight::REGULAR })).color(if current { c.text } else { v.p.mute }));
+        .child(
+            text(l.name())
+                .font(sans(scale::CONTROL, if current { weight::SEMIBOLD } else { weight::REGULAR }))
+                .color(if current { c.text } else { v.p.mute }),
+        );
     if current {
         name = name.child(icon(&CHECK, 10.0).color(c.accent_text));
     }
-    let reduced = crate::motion::reduced();
-    let grow = Highlight::scale_for(TILE_W, TILE_H, !current || reduced);
-    let inner = col()
-        .w_full()
-        .gap(6.0)
-        .items_center()
-        .scale(grow)
-        .child(plate)
-        .child(name);
     let tk = tile_key(l);
-    let mut card = col()
-        .key(tk.clone())
+    crate::ui::components::choice_card(v.p, tk, l.name(), current, None, move |s: &mut App, tx| s.map_set_layout(l, tx))
         .size(TILE_W, TILE_H)
         .padding(TILE_PAD)
+        .gap(6.0)
         .items_center()
         .justify_center()
-        .radius(radius::FIELD)
-        .border(1.5, Color::TRANSPARENT)
-        .border_layout()
         .cursor(rune::Cursor::Pointer)
-        .role("button")
-        .checked(current)
-        .label(l.name())
         .help(l.name())
-        .control(move |s: &mut App, tx| s.map_set_layout(l, tx))
-        .focus_selected(current)
-        .child(inner);
-    let mut hl = Highlight::chrome(v.p, crate::ui::tokens::Zone::Chrome)
-        .key(tk)
-        .outline(OutlineConfig::flush(v.p.ink, 1.5));
-    if !current {
-        card = card.hover_group();
-    } else {
-        hl = hl.no_fill();
-        card = Highlight::lift(card.fill(v.p.bg).paint_order(10), v.p, true);
-    }
-    hl.apply(card)
+        .child(plate)
+        .child(name)
 }
 
 /// The sample under layout `l`, laid out by the map's own pass with sizes of a label's bar, and

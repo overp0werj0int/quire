@@ -69,18 +69,10 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         .child(el().grow(1.0));
     if rc.filters.has_tag_filtering() {
         head_row = head_row.child(
-            row()
-                .key("board-tags-reset")
-                .px(space::PX_6)
-                .py(space::PX_2)
-                .radius(radius::INNER)
-                .hover(p.hover)
-                .hover_motion(hover_anim, hover_anim)
-                .cursor(rune::Cursor::Pointer)
-                .role("button")
-                .label("Show all tags")
-                .on_press_tx(|s: &mut App, tx| s.board_reset_tag_filters(tx))
-                .child(text("Show all").font(styles::small()).color(p.acc)),
+            super::super::components::Button::ghost_accent(p, "board-tags-reset", "Show all")
+                .sm()
+                .aria_label("Show all tags")
+                .on_press(|s: &mut App, tx| s.board_reset_tag_filters(tx)),
         );
     }
 
@@ -180,18 +172,18 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .child(el().grow(1.0))
             .child(text(card_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint));
 
-        let mut up_btn = mini_button(p, &format!("board-tag-up:{tag}"), &icons::CHEVRON_UP, "Move tag up", None)
+        let up_btn = super::super::components::IconButton::new(p, format!("board-tag-up:{tag}"), &icons::CHEVRON_UP, "Move tag up")
+            .size(super::super::components::IconButtonSize::Sm)
+            .zone(crate::ui::tokens::Zone::Page)
+            .inner_radius()
             .disabled(idx == 0)
-            .on_press_tx(move |s: &mut App, tx| s.board_move_tag_order(&tg_up, -1, tx));
-        if idx == 0 {
-            up_btn = up_btn.opacity(MINI_DISABLED_ALPHA);
-        }
-        let mut dn_btn = mini_button(p, &format!("board-tag-down:{tag}"), &icons::CHEVRON_DOWN, "Move tag down", None)
+            .on_press(move |s: &mut App, tx| s.board_move_tag_order(&tg_up, -1, tx));
+        let dn_btn = super::super::components::IconButton::new(p, format!("board-tag-down:{tag}"), &icons::CHEVRON_DOWN, "Move tag down")
+            .size(super::super::components::IconButtonSize::Sm)
+            .zone(crate::ui::tokens::Zone::Page)
+            .inner_radius()
             .disabled(idx + 1 >= n_tags)
-            .on_press_tx(move |s: &mut App, tx| s.board_move_tag_order(&tg_dn, 1, tx));
-        if idx + 1 >= n_tags {
-            dn_btn = dn_btn.opacity(MINI_DISABLED_ALPHA);
-        }
+            .on_press(move |s: &mut App, tx| s.board_move_tag_order(&tg_dn, 1, tx));
 
         let drag_area = row()
             .grow(1.0)
@@ -237,17 +229,12 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         }
         if let Some(sr) = s.board.layout.borrow().tag_slot_rel {
             order_list = order_list.child(
-                el().key("board-tag-slot")
+                super::super::components::drop_zone(p, "board-tag-slot", radius::CONTROL, 0.10, 0.55)
                     .pin(Some(sr[0]), Some(sr[1]), None, None)
                     .size(sr[2], sr[3].max(size::MENU_ROW))
                     .live_rect(s.board.tag_slot_live.smooth(rc.glide_spring()))
-                    .radius(radius::CONTROL)
-                    .fill(c.accent.alpha(0.10))
-                    .border(1.5, c.accent.alpha(0.55))
-                    .border_dash(6.0, 4.0)
                     .transition(rc.slot_transition())
-                    .paint_order(6)
-                    .inert(),
+                    .paint_order(6),
             );
         }
         if let Some(held) = held_overlay {
@@ -264,10 +251,9 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
     if model.has_untagged(rc.t) {
         let untagged_checked = s.board_untagged_is_visible();
         let untagged_n = model.tag_card_count(rc.t, None, rc.filters.hide_done);
-        let lane_font = styles::sans(styles::scale::SMALL, styles::weight::MEDIUM);
-        let untagged_badge = padded("Untagged", lane_font, c.readable_dim(), space::PX_6, space::PX_2, 0.0)
-            .radius(radius::INNER)
-            .fill(c.hover);
+        let untagged_badge = super::super::components::TagBadge::new(p, "Untagged")
+            .tone(super::super::components::TagTone::Neutral)
+            .el();
         list = list
             .child(el().w_full().h(1.0).my(space::PX_4).fill(c.hairline))
             .child(

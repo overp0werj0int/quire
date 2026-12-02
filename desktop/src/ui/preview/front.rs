@@ -1,11 +1,10 @@
 //! The front-matter card (BLK-85 to BLK-98) and pills (BLK-99).
 
-use rune::{Color, El, Icon, TextCase, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, TextCase, TextStyle, col, el, row, text};
 
 use super::{Cx, Rich};
 use crate::blocks::{Field, FieldKind, Link, Run};
 use crate::page::{line, r, step};
-use crate::roles::mix;
 use crate::ui::icons;
 
 /// The tone of a `status` or `state` value (BLK-94).
@@ -35,21 +34,16 @@ fn is_date(v: &str) -> bool {
         && (b.len() == 10 || matches!(b[10], b' ' | b'T'))
 }
 
-/// A pill: mono, twice its size tall, fully rounded, neutral or toned (BLK-99).
-pub(super) fn pill(cx: &Cx, label: &str, tone: Option<Color>, glyph: Option<&'static Icon>) -> El {
-    let look = cx.look;
-    let c = &look.c;
-    let size = r(look.b * 0.76);
-    let h = 2.0 * size;
-    let (fill, edge, ink, icon_ink) = match tone {
-        None => (c.raised, c.hairline, c.dim, c.faint),
-        Some(t) => (t.alpha(look.ld(0.12, 0.14)), t.alpha(look.ld(0.4, 0.35)), mix(t, c.text, look.ld(0.25, 0.1)), t),
-    };
-    let mut p = row().h(h).px(r(size * 1.3) / 2.0).gap(r(size * 0.4)).center_y().radius(h / 2.0).clip_rounded(h / 2.0).fill(fill).border(1.0, c.on_page(edge));
+/// Canonical tag/metadata chip in front matter, delegating to [`crate::ui::components::TagBadge`].
+fn front_badge(cx: &Cx, label: &str, tone: Option<Color>, glyph: Option<&'static Icon>) -> El {
+    let mut b = crate::ui::components::TagBadge::new(cx.v.p, label.to_string()).tone(match tone {
+        None => crate::ui::components::TagTone::Neutral,
+        Some(col) => crate::ui::components::TagTone::Tinted(col),
+    });
     if let Some(g) = glyph {
-        p = p.child(icon(g, size).key("icon").color(icon_ink));
+        b = b.leading_icon(g);
     }
-    p.child(cx.selectable_text(text(label.to_string()).key("label").font(look.mono_at(size, 1.3)).color(ink)))
+    b.el()
 }
 
 pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
@@ -77,6 +71,19 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
     for (i, f) in fields.iter().enumerate() {
         let is_tags = matches!(f.key.to_ascii_lowercase().as_str(), "tags" | "tag") && cx.doc.is_some();
         let clickable_tags = is_tags && !cx.v.s.note_mode();
+        let make_tag = |raw: String| {
+            let clean = raw.trim().trim_start_matches('#').to_string();
+            let badge = crate::ui::components::TagBadge::new(cx.v.p, clean.clone())
+                .key(format!("fm-tag:{clean}"))
+                .aria_label(format!("Search #{clean}"))
+                .help(format!("Search #{clean}"));
+            if clickable_tags {
+                let click_tag = clean;
+                badge.on_press("button", move |s: &mut crate::app::App, tx| s.search_tag(&click_tag, tx))
+            } else {
+                badge.el()
+            }
+        };
         let value: El = match f.kind {
             FieldKind::Pill if is_tags => {
                 let parts: Vec<String> = f
@@ -85,22 +92,8 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
                     .map(|p| p.trim().trim_matches('"').trim_matches('\'').trim().trim_start_matches('#').to_string())
                     .filter(|p| !p.is_empty())
                     .collect();
-                let make_tag = |raw: String| {
-                    let mut tag_pill = pill(cx, &raw, Some(c.accent), None).key(format!("fm-tag:{raw}"));
-                    if clickable_tags {
-                        let click_tag = raw.clone();
-                        tag_pill = tag_pill
-                            .hover(c.hover)
-                            .cursor(rune::Cursor::Pointer)
-                            .role("button")
-                            .label(format!("Search #{raw}"))
-                            .help(format!("Search #{raw}"))
-                            .on_press_tx(move |s: &mut crate::app::App, tx| s.search_tag(&click_tag, tx));
-                    }
-                    tag_pill
-                };
                 if parts.len() > 1 {
-                    let mut r_ = row().w_full().flex_wrap().gap(r(b * 0.35)).pt(((b * 1.55 - b * 0.76 * 2.0) / 2.0).round());
+                    let mut r_ = row().w_full().flex_wrap().gap(r(b * 0.35)).pt(((b * 1.55 - 20.0) / 2.0).round().max(0.0));
                     for raw in parts {
                         r_ = r_.child(make_tag(raw));
                     }
@@ -112,27 +105,15 @@ pub(super) fn card(cx: &Cx, title: &str, fields: &[Field]) -> El {
             }
             FieldKind::Pill => {
                 let glyph = is_date(&f.value).then_some(&icons::CALENDAR);
-                one_line(pill(cx, &f.value, status_tone(cx, &f.key, &f.value), glyph))
+                one_line(front_badge(cx, &f.value, status_tone(cx, &f.key, &f.value), glyph))
             }
             FieldKind::List => {
-                let mut r_ = row().w_full().flex_wrap().gap(r(b * 0.35)).pt(((b * 1.55 - b * 0.76 * 2.0) / 2.0).round());
+                let mut r_ = row().w_full().flex_wrap().gap(r(b * 0.35)).pt(((b * 1.55 - 20.0) / 2.0).round().max(0.0));
                 for (j, it) in f.items.iter().enumerate() {
                     if is_tags {
-                        let raw = it.trim().trim_start_matches('#').to_string();
-                        let mut p_el = pill(cx, it, Some(c.accent), None).key(format!("fm-tag:{raw}"));
-                        if clickable_tags {
-                            let click_tag = raw.clone();
-                            p_el = p_el
-                                .hover(c.hover)
-                                .cursor(rune::Cursor::Pointer)
-                                .role("button")
-                                .label(format!("Search #{raw}"))
-                                .help(format!("Search #{raw}"))
-                                .on_press_tx(move |s: &mut crate::app::App, tx| s.search_tag(&click_tag, tx));
-                        }
-                        r_ = r_.child(p_el);
+                        r_ = r_.child(make_tag(it.clone()));
                     } else {
-                        r_ = r_.child(pill(cx, it, None, None).key(format!("v-{j}")));
+                        r_ = r_.child(front_badge(cx, it, None, None).key(format!("v-{j}")));
                     }
                 }
                 r_

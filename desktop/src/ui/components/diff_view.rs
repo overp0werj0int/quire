@@ -1,0 +1,200 @@
+//! Unified monospace diff viewer (`DiffView`) using `preview::code::diff` tokens.
+//!
+//! Shared by both Preview fenced `diff` blocks (`ui/preview/code.rs`) and Sync conflict diff
+//! panels (`ui/editor.rs`), enforcing identical `+N` / `−M` counters, `c.panel` tonal surface,
+//! hairline header, and `green.alpha(0.14)` / `red.alpha(0.14)` line tints.
+
+use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text};
+
+use crate::roles::{Roles, mix};
+use crate::theme::Pal;
+use crate::ui::styles;
+use crate::ui::tokens::{radius, space};
+
+/// Semantic kind of one line inside [`DiffView`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffLineKind {
+    Add,
+    Del,
+    Hunk,
+    Meta,
+    Ctx,
+}
+
+/// One rendered line in [`DiffView`].
+pub struct DiffRow {
+    pub kind: DiffLineKind,
+    pub sign: &'static str,
+    pub content: El,
+}
+
+/// Returns `(optional_row_fill, text_ink)` matching `preview::code::diff` tokens.
+pub fn diff_line_colors(c: &Roles, kind: DiffLineKind) -> (Option<Color>, Color) {
+    match kind {
+        DiffLineKind::Add => (Some(c.green.alpha(0.14)), mix(c.text, c.green, 0.3)),
+        DiffLineKind::Del => (Some(c.red.alpha(0.14)), mix(c.text, c.red, 0.3)),
+        DiffLineKind::Hunk => (Some(c.blue.alpha(0.07)), c.blue),
+        DiffLineKind::Meta => (None, c.faint),
+        DiffLineKind::Ctx => (None, c.text),
+    }
+}
+
+/// Unified diff panel (`radius::INNER`, `c.panel` tonal fill, `+N` / `−M` header, scrollable rows).
+pub struct DiffView<'a> {
+    p: &'a Pal,
+    key: Option<String>,
+    added: usize,
+    removed: usize,
+    head_h: f32,
+    pad_x: f32,
+    sign_w: f32,
+    min_body_w: Option<f32>,
+    max_body_h: Option<f32>,
+    body_py: f32,
+    count_style: TextStyle,
+    sign_style: TextStyle,
+    head_leading: Option<El>,
+    head_trailing: Option<El>,
+    rows: Vec<DiffRow>,
+}
+
+impl<'a> DiffView<'a> {
+    pub fn new(p: &'a Pal, added: usize, removed: usize, rows: Vec<DiffRow>) -> Self {
+        let sign_style = styles::mono_code(styles::scale::MONO_SM, styles::mono_line(styles::scale::MONO_SM));
+        let count_style = styles::mono(styles::scale::SMALL, 14.0);
+        Self {
+            p,
+            key: None,
+            added,
+            removed,
+            head_h: 32.0,
+            pad_x: space::PX_12,
+            sign_w: 19.0,
+            min_body_w: None,
+            max_body_h: None,
+            body_py: space::PX_6,
+            count_style,
+            sign_style,
+            head_leading: None,
+            head_trailing: None,
+            rows,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn head_h(mut self, h: f32) -> Self {
+        self.head_h = h;
+        self
+    }
+
+    pub fn pad_x(mut self, px: f32) -> Self {
+        self.pad_x = px;
+        self
+    }
+
+    pub fn sign_w(mut self, w: f32) -> Self {
+        self.sign_w = w;
+        self
+    }
+
+    pub fn min_body_w(mut self, w: f32) -> Self {
+        self.min_body_w = Some(w);
+        self
+    }
+
+    pub fn max_body_h(mut self, h: f32) -> Self {
+        self.max_body_h = Some(h);
+        self
+    }
+
+    pub fn body_py(mut self, py: f32) -> Self {
+        self.body_py = py;
+        self
+    }
+
+    pub fn styles(mut self, count_style: TextStyle, sign_style: TextStyle) -> Self {
+        self.count_style = count_style;
+        self.sign_style = sign_style;
+        self
+    }
+
+    pub fn head_leading(mut self, el: El) -> Self {
+        self.head_leading = Some(el);
+        self
+    }
+
+    pub fn head_trailing(mut self, el: El) -> Self {
+        self.head_trailing = Some(el);
+        self
+    }
+
+    pub fn el(self) -> El {
+        let c = Roles::new(self.p);
+        let mut head = row()
+            .key("head")
+            .w_full()
+            .h(self.head_h)
+            .px(self.pad_x)
+            .gap(space::PX_8)
+            .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline_soft);
+        if let Some(lead) = self.head_leading {
+            head = head.child(lead);
+        }
+        head = head
+            .child(text(format!("+{}", self.added)).key("added").font(self.count_style).color(c.readable_green()))
+            .child(text(format!("\u{2212}{}", self.removed)).key("removed").font(self.count_style).color(c.readable_red()))
+            .child(el().key("space").grow(1.0));
+        if let Some(tail) = self.head_trailing {
+            head = head.child(tail);
+        }
+
+        let mut body = col().key("lines").py(self.body_py);
+        if let Some(mw) = self.min_body_w {
+            body = body.min_w(mw);
+        } else {
+            body = body.w_full();
+        }
+        for (i, r) in self.rows.into_iter().enumerate() {
+            let (band, ink) = diff_line_colors(&c, r.kind);
+            let mut rw = row()
+                .key(format!("l-{i}"))
+                .w_full()
+                .px(self.pad_x)
+                .child(text(r.sign).key("sign").font(self.sign_style).color(ink).w(self.sign_w))
+                .child(r.content);
+            if let Some(f) = band {
+                rw = rw.fill(f);
+            }
+            body = body.child(rw);
+        }
+
+        let scroller = if let Some(mh) = self.max_body_h {
+            col()
+                .key("scroll")
+                .w_full()
+                .max_h(mh)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(body)
+        } else {
+            el().key("scroll").w_full().scroll_x().child(body)
+        };
+
+        let mut panel = col()
+            .w_full()
+            .radius(radius::INNER)
+            .clip_rounded(radius::INNER)
+            .fill(c.panel)
+            .child(head)
+            .child(scroller);
+        if let Some(k) = self.key {
+            panel = panel.key(k);
+        }
+        panel
+    }
+}

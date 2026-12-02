@@ -2,11 +2,11 @@
 //! with removable selected-tag pills, live search/create input, Tab tag completion, Space/click
 //! multi-toggling in one pass, and results split into `Board` and `All notes` sections.
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
-use super::components::{Button, Highlight, checkbox_box, dialog_frame, key_hint, tag_badge};
-use super::icons::{CLOSE, PLUS};
+use super::components::{Button, Highlight, checkbox_box, key_hint, tag_badge};
+use super::icons::PLUS;
 use super::layer::Card;
 use super::styles::{self, nav};
 use super::tokens::{radius, size, space};
@@ -18,7 +18,6 @@ use crate::roles::Roles;
 const ROW_H: f32 = size::MENU_ROW;
 const ROW_GAP: f32 = space::GAP_MICRO;
 const LIST_PAD: f32 = space::PX_4;
-const FOOT_H: f32 = 36.0;
 const LAYER_BOTTOM: f32 = 20.0;
 
 pub(super) fn tag_picker(v: V, tp: &TagPicker) -> Card {
@@ -27,72 +26,52 @@ pub(super) fn tag_picker(v: V, tp: &TagPicker) -> Card {
     let rows = tag_picker_rows(tp);
     let idx = tp.idx.min(rows.len().saturating_sub(1));
 
-    // Header: [tags] badge + selected pills (wrap cleanly) + search input.
-    let mut input_row = row()
-        .key("tag-picker-head")
-        .w_full()
-        .px(space::PX_12)
-        .py(space::PX_10)
-        .gap(space::PX_6)
-        .flex_wrap()
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line)
-        .border_layout()
-        .child(tag_badge(p, if tp.targets.len() > 1 { format!("tags · {}", tp.targets.len()) } else { "tags".into() }));
-
+    let mut leading_chips = row().gap(space::PX_6).flex_wrap().center_y().child(tag_badge(
+        p,
+        if tp.targets.len() > 1 { format!("tags · {}", tp.targets.len()) } else { "tags".into() },
+    ));
     for (pi, tg) in tp.selected.iter().enumerate() {
         let tg_rm = tg.clone();
-        let pill = row()
+        let pill = super::components::TagBadge::new(p, tg.clone())
+            .hash()
             .key(format!("tag-picker-pill:{pi}"))
-            .h(size::CONTROL_BAR)
-            .pl(space::PX_6)
-            .pr(space::PX_4)
-            .gap(space::PX_2)
-            .center_y()
-            .radius(radius::INNER)
-            .fill(p.soft)
-            .border(1.0, p.acc.alpha(0.35))
-            .border_layout()
-            .child(text(format!("#{tg}")).font(styles::sans(styles::scale::SMALL, styles::weight::MEDIUM)).color(p.acc))
-            .child(
-                row()
-                    .key(format!("tag-picker-pill-rm:{pi}"))
-                    .size(16.0, 16.0)
-                    .center()
-                    .radius(radius::INNER)
-                    .hover(p.hover)
-                    .cursor(rune::Cursor::Pointer)
-                    .role("button")
-                    .label(format!("Remove #{tg}"))
-                    .on_press_tx(move |s: &mut App, tx| {
-                        s.tag_picker_toggle(&tg_rm, false);
-                        tx.focus("tag-picker-input", false);
-                    })
-                    .child(icon(&CLOSE, 10.0).color(p.acc)),
-            );
-        input_row = input_row.child(pill);
+            .removable(format!("tag-picker-pill-rm:{pi}"), format!("Remove #{tg}"), move |s: &mut App, tx| {
+                s.tag_picker_toggle(&tg_rm, false);
+                tx.focus("tag-picker-input", false);
+            });
+        leading_chips = leading_chips.child(pill);
     }
 
-    input_row = input_row.child(
-        text_input(&tp.q, nav(styles::scale::CONTROL, false))
-            .key("tag-picker-input")
-            .single_line()
-            .px(2.0)
-            .py(1.0)
-            .grow(1.0)
-            .min_w(140.0)
-            .color(p.ink)
-            .label("Filter or add tags")
-            .placeholder("Filter or add tags…", super::styles::placeholder_ink(p))
-            .caret(p.ink, p.sel)
-            .on_edit(tag_field)
-            .on_input_change(|s: &mut App, _| {
-                if let Some(tp) = s.tag_picker_mut() {
-                    tp.idx = 0;
-                }
-            })
-            .on_input_key(on_tag_key),
-    );
+    let input_row = super::components::SearchField::header(p, "tag-picker-head")
+        .wrap_leading(true)
+        .leading(leading_chips)
+        .clearable(!tp.q.text.is_empty(), "tag-picker-clear", "Clear tag filter", |s: &mut App, tx| {
+            if let Some(tp) = s.tag_picker_mut() {
+                tp.q = rune::TextEdit::new("");
+                tp.idx = 0;
+            }
+            tx.focus("tag-picker-input", false);
+        })
+        .build(
+            text_input(&tp.q, nav(styles::scale::CONTROL, false))
+                .key("tag-picker-input")
+                .single_line()
+                .px(2.0)
+                .py(1.0)
+                .grow(1.0)
+                .min_w(140.0)
+                .color(p.ink)
+                .label("Filter or add tags")
+                .placeholder("Filter or add tags…", super::styles::placeholder_ink(p))
+                .caret(p.ink, p.sel)
+                .on_edit(tag_field)
+                .on_input_change(|s: &mut App, _| {
+                    if let Some(tp) = s.tag_picker_mut() {
+                        tp.idx = 0;
+                    }
+                })
+                .on_input_key(on_tag_key),
+        );
 
     // Split results list: BOARD section, ALL NOTES section, and optional Create row.
     let mut list = col()
@@ -119,62 +98,37 @@ pub(super) fn tag_picker(v: V, tp: &TagPicker) -> Card {
     }
 
     if rows.is_empty() {
-        list = list.child(
-            row()
-                .w_full()
-                .h(48.0)
-                .center()
-                .child(text("Type a tag name and press Enter to add").font(styles::small()).color(p.mute)),
-        );
+        list = list.child(super::components::EmptyState::compact(
+            p,
+            "tag-picker-empty",
+            "Type a tag name and press Enter to add",
+        ).el());
     }
 
-    let list_max_h = (v.vh - (v.vh * 0.14).round() - 90.0 - FOOT_H - LAYER_BOTTOM).clamp(160.0, 360.0);
-    let scroll = col()
-        .key("tag-picker-scroll")
-        .w_full()
-        .max_h(list_max_h)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(rune::ScrollFade::strength(6.0).full_at(0.5).linear())
-        .child(list);
-
-    let foot = row()
-        .key("tag-picker-foot")
-        .w_full()
-        .h(FOOT_H)
-        .px(space::PX_12)
-        .gap(space::GAP_CONTROL)
-        .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-        .border_layout()
-        .child(key_hint(p, "Tab", "complete", p.mute))
-        .child(key_hint(p, "Space", "toggle", p.mute))
-        .child(key_hint(p, "Enter", "add / apply", p.mute))
-        .child(key_hint(p, "Esc", "cancel", p.mute))
-        .child(el().grow(1.0))
-        .child(
-            Button::primary(p, "tag-picker-apply", "Apply")
-                .sm()
-                .on_press(|s: &mut App, tx| s.tag_picker_apply(tx)),
-        );
-
-    let top = (v.vh * 0.14).round();
-    let card = dialog_frame(p, "tag-picker-card", Some(size::DIALOG_W_PALETTE)).child(
-        col()
-            .key("tag-picker")
-            .w_full()
-            .radius(radius::DIALOG)
-            .clip_rounded(radius::DIALOG)
-            .role("dialog")
-            .label("Edit card tags")
-            .child(input_row)
-            .child(scroll)
-            .child(foot),
-    );
-
-    let plane = col().items_center().pt(top).px(space::DIALOG_MARGIN).pb(LAYER_BOTTOM);
-
-    Card { el: card, plane: Some(plane) }
+    let list_max_h = (v.vh - (v.vh * super::components::PICKER_TOP_FRAC).round() - 90.0 - super::components::PICKER_FOOTER_H - LAYER_BOTTOM).clamp(160.0, 360.0);
+    super::components::PickerModal::new(
+        p,
+        "tag-picker-card",
+        "tag-picker",
+        "tag-picker-scroll",
+        "tag-picker-foot",
+        "Edit card tags",
+        input_row,
+        list,
+    )
+    .max_list_h(list_max_h)
+    .footer_hints(vec![
+        key_hint(p, "Tab", "complete", p.mute),
+        key_hint(p, "Space", "toggle", p.mute),
+        key_hint(p, "Enter", "add / apply", p.mute),
+        key_hint(p, "Esc", "cancel", p.mute),
+    ])
+    .footer_right(
+        Button::primary(p, "tag-picker-apply", "Apply")
+            .sm()
+            .on_press(|s: &mut App, tx| s.tag_picker_apply(tx)),
+    )
+    .build(v.vh)
 }
 
 fn section_hdr(p: &crate::theme::Pal, key: &'static str, title: &'static str) -> El {

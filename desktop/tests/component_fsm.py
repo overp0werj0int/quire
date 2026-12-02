@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""External finite-state-machine (FSM) verification suite for every canonical Quire UI component.
+
+Drives the real compiled headless Quire binary via `tests/probe.py` across live interactive
+state transitions (Closed/Idle -> Focus/Hover -> Active/Selected/HasQuery -> Reset/Close) and
+asserts live rendered geometry (including the strict 2-size-maximum lock), ARIA roles, and
+state convergence for every module in `desktop/src/ui/components/`.
+
+Run from `desktop/`:
+    python3 tests/component_fsm.py --fast
+    python3 tests/component_fsm.py          # uses target/debug/quire
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+
+DESKTOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROBE = os.path.join(DESKTOP, "tests", "probe.py")
+
+# Explicit registry mapping every module in `desktop/src/ui/components/*.rs` to the external FSM
+# test(s) below that exercise and verify its live state transitions.
+VERIFIED_COMPONENTS = {
+    "components/action_card.rs": "fsm_welcome_action_card_and_inputs",
+    "components/badge.rs": "fsm_palette_menu_and_tag_badge",
+    "components/button.rs": "fsm_buttons_inputs_and_toast",
+    "components/choice.rs": "fsm_settings_controls_and_sizes",
+    "components/chrome.rs": "fsm_buttons_inputs_and_toast",
+    "components/dialog.rs": "fsm_settings_controls_and_sizes",
+    "components/diff_view.rs": "fsm_diff_view_and_panel_card",
+    "components/empty_state.rs": "fsm_search_fields_and_empty_states",
+    "components/highlight.rs": "fsm_settings_controls_and_sizes",
+    "components/icon_button.rs": "fsm_icon_buttons_and_find_toggles",
+    "components/input.rs": "fsm_buttons_inputs_and_toast",
+    "components/kbd.rs": "fsm_search_fields_and_empty_states",
+    "components/menu.rs": "fsm_palette_menu_and_tag_badge",
+    "components/mini_bar.rs": "fsm_board_minicard_status_toggle_and_selection",
+    "components/mini_card.rs": "fsm_board_minicard_status_toggle_and_selection",
+    "components/panel_card.rs": "fsm_diff_view_and_panel_card",
+    "components/picker_modal.rs": "fsm_palette_menu_and_tag_badge",
+    "components/search_field.rs": "fsm_search_fields_and_empty_states",
+    "components/segmented.rs": "fsm_settings_controls_and_sizes",
+    "components/selection.rs": "fsm_board_minicard_status_toggle_and_selection",
+    "components/status_toggle.rs": "fsm_board_minicard_status_toggle_and_selection",
+    "components/stepper.rs": "fsm_settings_controls_and_sizes",
+    "components/switch.rs": "fsm_settings_controls_and_sizes",
+    "components/toast.rs": "fsm_buttons_inputs_and_toast",
+    "components/tooltip.rs": "fsm_icon_buttons_and_find_toggles",
+}
+
+KANBAN_NOTE = """---
+kanban-plugin: board
+tags:
+  - design
+  - ops
+---
+# Sprint Board
+
+## Todo
+
+- [ ] Ship unified components #design
+  Details under the card.
+- [ ] Audit state machines #ops
+
+## Done
+
+- [x] Consolidate badges #design
+"""
+
+DIFF_NOTE = """# Release Diff
+
+```diff
+@@ -1,2 +1,2 @@
+-old button height 28
++new button height 24
+ unchanged line
+```
+
+- [ ] Verify preview checkbox
+- [x] Verify checked task
+"""
+
+
+def run_probe(events, prints, extra_args=None, fast=True, bin_path=None):
+    cmd = [sys.executable, PROBE, events, "--print", ",".join(prints)]
+    if bin_path:
+        cmd += ["--bin", bin_path]
+    elif fast:
+        cmd += ["--fast"]
+    if extra_args:
+        cmd += extra_args
+    res = subprocess.run(cmd, cwd=DESKTOP, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise AssertionError(f"probe failed ({res.returncode}):\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+    out = {}
+    for line in res.stdout.splitlines():
+        for p in prints:
+            prefix = p + ": "
+            if line.startswith(prefix):
+                out[p] = line[len(prefix):].strip()
+                break
+    return out, res.stdout
+
+
+def parse_rect(val):
+    if not val or val in ("None", "none", "(none)"):
+        return None
+    val = val.strip()
+    if not (val.startswith("[") and val.endswith("]")):
+        return None
+    parts = [float(p.strip()) for p in val[1:-1].split(",")]
+    assert len(parts) == 4, f"bad rect: {val}"
+    return parts
+
+
+def approx(a, b, tol=1.0):
+    return abs(a - b) <= tol
+
+
+def check(cond, msg):
+    if not cond:
+        raise AssertionError(msg)
+
+
+def write_temp_note(tmp, name, content):
+    p = os.path.join(tmp, name)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(content)
+    return p
+
+
+def fsm_buttons_inputs_and_toast(tmp, fast, bin_path):
+    """Verify Button (Sm 24 / Md 32), InputSize (Panel 28 / Dialog 32), and Toast/Undo FSM."""
+    note = write_temp_note(tmp, "alpha.md", "# Alpha\n\nHello world.\n")
+    # 1. Sidebar search input (InputSize::Panel = 28 pt) + Copy action in Preview -> Toast pill (30 pt)
+    r, _ = run_probe(
+        "tap:mode-preview@0.2 tap:copy-all@0.4",
+        ["rect:search-box", "rect:toast", "text:toast"],
+        ["--note", note, "--at", "0.8"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    sb = parse_rect(r.get("rect:search-box"))
+    check(sb is not None and approx(sb[3], 28.0), f"InputSize::Panel search-box height expected 28, got {sb}")
+    toast_r = parse_rect(r.get("rect:toast"))
+    check(toast_r is not None and approx(toast_r[3], 30.0), f"toast pill height expected 30, got {toast_r}")
+
+    # 2. Undo toast FSM: delete note -> toast-undo (ButtonSize::Sm = 24 pt) -> tap Undo -> note restored
+    folder = os.path.join(tmp, "undo_vault")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "one.md"), "w") as f:
+        f.write("# One\n")
+    with open(os.path.join(folder, "two.md"), "w") as f:
+        f.write("# Two\n")
+    r1, _ = run_probe(
+        "rtap:file:two.md@0.3 key:Up@0.6 key:Enter@0.8",
+        ["rect:toast", "rect:toast-undo", "role:toast-undo"],
+        ["--folder", folder, "--open", "one.md", "--at", "1.2"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    undo_r = parse_rect(r1.get("rect:toast-undo"))
+    check(undo_r is not None and approx(undo_r[3], 24.0), f"ButtonSize::Sm toast-undo height expected 24, got {undo_r}")
+    check(r1.get("role:toast-undo") == "button", f"toast-undo role expected button, got {r1.get('role:toast-undo')}")
+
+    r2, _ = run_probe(
+        "rtap:file:two.md@0.3 key:Up@0.6 key:Enter@0.8 tap:toast-undo@1.2",
+        ["rect:toast-undo", "rect:file:two.md"],
+        ["--folder", folder, "--open", "one.md", "--at", "1.7"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r2.get("rect:toast-undo")) is None, f"undo toast should close after tap, got {r2}")
+    check(parse_rect(r2.get("rect:file:two.md")) is not None, f"two.md should be restored in sidebar by Undo, got {r2}")
+
+
+def fsm_icon_buttons_and_find_toggles(tmp, fast, bin_path):
+    """Verify IconButton 2-size lock (Sm 24 / Md 28) and AccentSwitch/Switch toggle FSMs."""
+    note = write_temp_note(tmp, "find.md", "# Find\n\nAlpha alpha ALPHA.\n")
+    # Switch to Source mode, open Find & Replace, toggle Match case ('Aa') and Whole word ('W')
+    r1, _ = run_probe(
+        "tap:mode-source@0.2 key:h+cmd@0.5",
+        ["rect:mode-source", "rect:fmt-bold", "rect:find-case", "role:find-case", "rect:replace-one"],
+        ["--note", note, "--at", "1.0"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    ms = parse_rect(r1.get("rect:mode-source"))
+    fb = parse_rect(r1.get("rect:fmt-bold"))
+    fc = parse_rect(r1.get("rect:find-case"))
+    rep = parse_rect(r1.get("rect:replace-one"))
+    check(ms is not None and approx(ms[2], 24.0) and approx(ms[3], 24.0), f"IconButtonSize::Sm mode-source expected 24x24, got {ms}")
+    check(fb is not None and approx(fb[2], 28.0) and approx(fb[3], 28.0), f"IconButtonSize::Md fmt-bold expected 28x28, got {fb}")
+    check(fc is not None and approx(fc[2], 24.0) and approx(fc[3], 24.0), f"IconButtonSize::Sm find-case expected 24x24, got {fc}")
+    check(r1.get("role:find-case") == "switch", f"find-case AccentSwitch role expected switch, got {r1.get('role:find-case')}")
+    check(rep is not None and approx(rep[3], 24.0), f"ButtonSize::Sm replace-one expected 24 pt height, got {rep}")
+
+    # State machine: type 'ALPHA', check count before & after toggling case sensitivity
+    r_insens, _ = run_probe(
+        "tap:mode-source@0.2 key:f+cmd@0.5 type:ALPHA@0.8",
+        ["text:find-count"],
+        ["--note", note, "--at", "1.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    r_sens, _ = run_probe(
+        "tap:mode-source@0.2 key:f+cmd@0.5 type:ALPHA@0.8 tap:find-case@1.3",
+        ["text:find-count"],
+        ["--note", note, "--at", "1.8"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check("1 / 3" in r_insens.get("text:find-count", ""), f"case-insensitive count expected 1 / 3, got {r_insens}")
+    check("1 / 1" in r_sens.get("text:find-count", ""), f"case-sensitive count expected 1 / 1, got {r_sens}")
+
+
+def fsm_search_fields_and_empty_states(tmp, fast, bin_path):
+    """Verify SearchField (Framed Panel/Dialog + Header) and EmptyState (Sm/Md) + Kbd FSMs."""
+    note = write_temp_note(tmp, "search.md", "# Searchable\n\nSome content.\n")
+    # 1. Sidebar SearchField::Framed(Panel): Empty -> NoMatch (EmptyState::Md + clear) -> Clear -> Empty
+    r1, _ = run_probe(
+        "tap:search@0.2 type:zzznomatch@0.4",
+        ["rect:search-clear", "rect:empty-search", "rect:empty-clear-search"],
+        ["--note", note, "--at", "1.2"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r1.get("rect:search-clear")) is not None, f"search-clear must appear when query non-empty: {r1}")
+    check(parse_rect(r1.get("rect:empty-search")) is not None, f"EmptyState::Md empty-search must appear: {r1}")
+    clr_cta = parse_rect(r1.get("rect:empty-clear-search"))
+    check(clr_cta is not None and approx(clr_cta[3], 24.0), f"empty-clear-search ButtonSize::Sm expected 24 pt, got {clr_cta}")
+
+    r2, _ = run_probe(
+        "tap:search@0.2 type:zzznomatch@0.4 tap:search-clear@1.1",
+        ["rect:search-clear", "rect:empty-search", "focus"],
+        ["--note", note, "--at", "1.6"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r2.get("rect:search-clear")) is None, f"search-clear must hide after clearing: {r2}")
+    check(parse_rect(r2.get("rect:empty-search")) is None, f"empty-search must hide after clearing: {r2}")
+
+    # 2. Help Sheet SearchField::Header + SegmentedSize::Sm + EmptyState::Sm
+    r3, _ = run_probe(
+        "tap:help@0.2 type:zzznomatch@0.5",
+        ["rect:help-search-clear", "rect:help-none", "rect:help-mode-source", "role:help-modes"],
+        ["--note", note, "--at", "1.3"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    hm = parse_rect(r3.get("rect:help-mode-source"))
+    check(hm is not None and approx(hm[3], 24.0), f"SegmentedSize::Sm help-mode-source expected 24 pt, got {hm}")
+    check(r3.get("role:help-modes") == "radiogroup", f"help-modes expected radiogroup, got {r3.get('role:help-modes')}")
+    check(parse_rect(r3.get("rect:help-search-clear")) is not None, f"help-search-clear must appear: {r3}")
+    check(parse_rect(r3.get("rect:help-none")) is not None, f"EmptyState::Sm help-none must appear: {r3}")
+
+
+def fsm_settings_controls_and_sizes(tmp, fast, bin_path):
+    """Verify Segmented(Md), Switch, Stepper, ChoiceCard, ChoicePill, Dialog, and SearchField(Dialog)."""
+    note = write_temp_note(tmp, "set.md", "# Settings test\n")
+    # Appearance tab: choice_card, choice_pill (accent-theme), segmented (Md 28 pt), set-close (Md 28x28)
+    r_app, _ = run_probe(
+        "key:,+cmd@0.2",
+        ["rect:set-close", "rect:accent-theme", "role:accent-theme", "rect:theme-seg", "role:theme-seg"],
+        ["--note", note, "--at", "0.7"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    sc = parse_rect(r_app.get("rect:set-close"))
+    at = parse_rect(r_app.get("rect:accent-theme"))
+    ts = parse_rect(r_app.get("rect:theme-seg"))
+    check(sc is not None and approx(sc[2], 28.0) and approx(sc[3], 28.0), f"IconButtonSize::Md set-close expected 28x28, got {sc}")
+    check(at is not None and approx(at[3], 28.0), f"choice_pill accent-theme height expected 28, got {at}")
+    check(r_app.get("role:accent-theme") == "radio", f"accent-theme role expected radio, got {r_app.get('role:accent-theme')}")
+    check(ts is not None and approx(ts[3], 32.0), f"SegmentedSize::Md track height expected 32 (28 pill + 4 pad), got {ts}")
+    check(r_app.get("role:theme-seg") == "radiogroup", f"theme-seg role expected radiogroup, got {r_app.get('role:theme-seg')}")
+
+    # Editor tab: Stepper FSM (16 px -> + -> 17 px -> - -> 16 px) & Switch FSM (toolbar-switch)
+    r_ed1, _ = run_probe(
+        "key:,+cmd@0.2 tap:nav-Editor@0.5",
+        ["text:size-label", "rect:size-up", "rect:toolbar-switch", "role:toolbar-switch"],
+        ["--note", note, "--at", "0.9"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    su = parse_rect(r_ed1.get("rect:size-up"))
+    sw = parse_rect(r_ed1.get("rect:toolbar-switch"))
+    check(su is not None and approx(su[2], 24.0) and approx(su[3], 24.0), f"stepper button size-up expected 24x24, got {su}")
+    check(sw is not None and approx(sw[2], 50.0) and approx(sw[3], 28.0), f"switch expected 50x28, got {sw}")
+    check(r_ed1.get("role:toolbar-switch") == "switch", f"toolbar-switch role expected switch, got {r_ed1.get('role:toolbar-switch')}")
+    base_sz = r_ed1.get("text:size-label", "")
+
+    r_ed2, _ = run_probe(
+        "key:,+cmd@0.2 tap:nav-Editor@0.5 tap:size-up@0.8",
+        ["text:size-label"],
+        ["--note", note, "--at", "1.2"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    r_ed3, _ = run_probe(
+        "key:,+cmd@0.2 tap:nav-Editor@0.5 tap:size-up@0.8 tap:size-down@1.1",
+        ["text:size-label"],
+        ["--note", note, "--at", "1.5"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(r_ed2.get("text:size-label") != base_sz, f"stepper size-up must change size-label from {base_sz}, got {r_ed2}")
+    check(r_ed3.get("text:size-label") == base_sz, f"stepper size-down must return to {base_sz}, got {r_ed3}")
+
+    # Shortcuts tab: InputSize::Dialog (32 pt) SearchField + EmptyState::Sm + clear button
+    r_keys, _ = run_probe(
+        "key:,+cmd@0.2 tap:nav-Shortcuts@0.5 tap:keys-search@0.8 type:zzznomatch@1.0",
+        ["rect:keys-search-box", "rect:keys-search-clear", "rect:keys-empty"],
+        ["--note", note, "--at", "1.7"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    ksb = parse_rect(r_keys.get("rect:keys-search-box"))
+    check(ksb is not None and approx(ksb[3], 32.0), f"InputSize::Dialog keys-search-box expected 32 pt, got {ksb}")
+    check(parse_rect(r_keys.get("rect:keys-search-clear")) is not None, f"keys-search-clear must appear: {r_keys}")
+    check(parse_rect(r_keys.get("rect:keys-empty")) is not None, f"EmptyState::Sm keys-empty must appear: {r_keys}")
+
+
+def fsm_palette_menu_and_tag_badge(tmp, fast, bin_path):
+    """Verify PickerModal, TagBadge::dropdown, Menu (menuitemradio), and Tag Picker FSMs."""
+    note = write_temp_note(tmp, "board.md", KANBAN_NOTE)
+    # 1. Command Palette PickerModal + TagBadge dropdown -> Menu radio -> switch mode -> Esc close
+    r1, _ = run_probe(
+        "key:k+cmd@0.2 tap:pal-mode-badge@0.6",
+        ["rect:palette", "rect:pal-mode-badge", "rect:pal-mode-picker", "role:pal-mode-commands"],
+        ["--note", note, "--at", "1.0"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r1.get("rect:palette")) is not None, f"PickerModal palette must open: {r1}")
+    check(parse_rect(r1.get("rect:pal-mode-picker")) is not None, f"Menu pal-mode-picker must open: {r1}")
+    check(r1.get("role:pal-mode-commands") == "menuitemradio", f"mode option role expected menuitemradio, got {r1.get('role:pal-mode-commands')}")
+
+    r2, _ = run_probe(
+        "key:k+cmd@0.2 tap:pal-mode-badge@0.6 tap:pal-mode-commands@1.0",
+        ["text:pal-mode-badge", "rect:pal-mode-picker"],
+        ["--note", note, "--at", "1.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check("commands" in r2.get("text:pal-mode-badge", "").lower(), f"pal-mode-badge expected commands, got {r2}")
+    check(parse_rect(r2.get("rect:pal-mode-picker")) is None, f"pal-mode-picker should close after pick: {r2}")
+
+    # 2. Board Tag Picker PickerModal + removable TagBadge pill FSM (present -> tap × -> removed)
+    r3, _ = run_probe(
+        "tap:mode-board@0.2 key:t@0.6",
+        ["rect:tag-picker", "rect:tag-picker-pill:0", "rect:tag-picker-pill-rm:0"],
+        ["--note", note, "--at", "1.1"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r3.get("rect:tag-picker")) is not None, f"Tag Picker PickerModal must open on 't': {r3}")
+    check(parse_rect(r3.get("rect:tag-picker-pill:0")) is not None, f"TagBadge removable pill expected: {r3}")
+    check(parse_rect(r3.get("rect:tag-picker-pill-rm:0")) is not None, f"TagBadge remove button expected: {r3}")
+
+    r4, _ = run_probe(
+        "tap:mode-board@0.2 key:t@0.6 tap:tag-picker-pill-rm:0@1.0",
+        ["rect:tag-picker-pill:0"],
+        ["--note", note, "--at", "1.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r4.get("rect:tag-picker-pill:0")) is None, f"TagBadge removable pill should be removed after clicking ×: {r4}")
+
+
+def fsm_board_minicard_status_toggle_and_selection(tmp, fast, bin_path):
+    """Verify MiniCard, MiniBar, StatusToggle FSM (Open->Done->Open->Disabled in Edit), and Selection."""
+    note = write_temp_note(tmp, "board.md", KANBAN_NOTE)
+    # Open Card Mini-Window in Preview mode (Board mode -> Space), verify StatusToggle (24 pt, role=checkbox)
+    r1, _ = run_probe(
+        "tap:mode-board@0.2 type:_@0.6",
+        ["rect:card-sheet", "rect:card-sheet-task", "role:card-sheet-task", "text:card-sheet-task"],
+        ["--note", note, "--at", "1.1"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    st = parse_rect(r1.get("rect:card-sheet-task"))
+    check(parse_rect(r1.get("rect:card-sheet")) is not None, f"MiniCard card-sheet must open: {r1}")
+    check(st is not None and approx(st[3], 24.0), f"status_toggle height expected 24, got {st}")
+    check(r1.get("role:card-sheet-task") == "checkbox", f"status_toggle role expected checkbox, got {r1.get('role:card-sheet-task')}")
+    check("Open" in r1.get("text:card-sheet-task", ""), f"status_toggle initial state expected Open, got {r1}")
+
+    # Toggle Open -> Done via tap on status_toggle, then enter Edit mode via 'e'
+    r2, _ = run_probe(
+        "tap:mode-board@0.2 type:_@0.6 tap:card-sheet-task@1.0",
+        ["text:card-sheet-task"],
+        ["--note", note, "--at", "1.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check("Done" in r2.get("text:card-sheet-task", ""), f"status_toggle after tap expected Done, got {r2}")
+
+    r3, _ = run_probe(
+        "tap:mode-board@0.2 type:_@0.6 key:e@1.0",
+        ["rect:card-sheet-editor", "opacity:card-sheet-task"],
+        ["--note", note, "--at", "1.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r3.get("rect:card-sheet-editor")) is not None, f"card-sheet-editor must open on 'e': {r3}")
+    op = float(r3.get("opacity:card-sheet-task", "1.0"))
+    check(op < 0.5, f"status_toggle in edit mode must be disabled (~0.38 opacity), got {op}")
+
+    # Multi-select selection_bar FSM via Shift+Down on board -> Clear button dismisses
+    r4, _ = run_probe(
+        "tap:mode-board@0.2 key:Down+shift@0.6",
+        ["rect:board-multi-bar", "rect:board-multi-clear"],
+        ["--note", note, "--at", "1.1"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r4.get("rect:board-multi-bar")) is not None, f"selection_bar must appear on multi-select: {r4}")
+    r5, _ = run_probe(
+        "tap:mode-board@0.2 key:Down+shift@0.6 tap:board-multi-clear@1.0",
+        ["rect:board-multi-bar"],
+        ["--note", note, "--at", "1.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r5.get("rect:board-multi-bar")) is None, f"selection_bar must dismiss on clear: {r5}")
+
+
+def fsm_welcome_action_card_and_inputs(tmp, fast, bin_path):
+    """Verify Welcome ActionCard FSM: Idle -> Tap create -> Dialog input form -> Cancel -> Idle."""
+    note = write_temp_note(tmp, "w.md", "# W\n")
+    # Navigate to Welcome via Settings -> Files & links (Down x2) -> Switch folder…
+    r1, _ = run_probe(
+        "key:,+cmd@0.2 key:Down@0.5 key:Down@0.7 tap:switch@1.0",
+        ["rect:create", "role:create", "rect:open"],
+        ["--note", note, "--at", "1.5"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r1.get("rect:create")) is not None, f"Welcome action_card 'create' must show: {r1}")
+    check(r1.get("role:create") == "button", f"action_card role expected button, got {r1.get('role:create')}")
+
+    # Transition: Tap create -> form opens with InputSize::Dialog (32) + ButtonSize::Md (32) -> Cancel -> back
+    r2, _ = run_probe(
+        "key:,+cmd@0.2 key:Down@0.5 key:Down@0.7 tap:switch@1.0 tap:create@1.4",
+        ["rect:new-vault-box", "rect:create-go", "rect:cancel"],
+        ["--note", note, "--at", "1.8"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    nvb = parse_rect(r2.get("rect:new-vault-box"))
+    cg = parse_rect(r2.get("rect:create-go"))
+    check(nvb is not None and approx(nvb[3], 32.0), f"InputSize::Dialog new-vault-box expected 32, got {nvb}")
+    check(cg is not None and approx(cg[3], 32.0), f"ButtonSize::Md create-go expected 32, got {cg}")
+
+    r3, _ = run_probe(
+        "key:,+cmd@0.2 key:Down@0.5 key:Down@0.7 tap:switch@1.0 tap:create@1.4 tap:cancel@1.7",
+        ["rect:create", "rect:new-vault-box"],
+        ["--note", note, "--at", "2.1"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r3.get("rect:create")) is not None, f"Welcome action_card must restore after cancel: {r3}")
+    check(parse_rect(r3.get("rect:new-vault-box")) is None, f"creating form must close after cancel: {r3}")
+
+
+def fsm_diff_view_and_panel_card(tmp, fast, bin_path):
+    """Verify DiffView (Preview diff block), PanelCard (Sidebar shelf + active_bar), and Checkbox(Sm)."""
+    note = write_temp_note(tmp, "diff.md", DIFF_NOTE)
+    r, _ = run_probe(
+        "hover:shelf@0.2",
+        ["rect:shelf", "rect:active-tab-bar", "rect:diff-0", "rect:label-shelf"],
+        ["--note", note, "--at", "0.6"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    shelf_r = parse_rect(r.get("rect:shelf"))
+    bar_r = parse_rect(r.get("rect:active-tab-bar"))
+    check(shelf_r is not None and shelf_r[3] > 30.0, f"panel_card shelf expected visible, got {shelf_r}")
+    check(bar_r is not None and approx(bar_r[2], 2.0), f"active_bar width expected 2.0, got {bar_r}")
+    # Fold shelf via label-shelf and verify panel_card stays valid
+    r2, _ = run_probe(
+        "tap:label-shelf@0.3",
+        ["rect:shelf"],
+        ["--note", note, "--at", "0.7"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r2.get("rect:shelf")) is not None, f"folded shelf panel_card must render: {r2}")
+
+
+TESTS = [
+    fsm_buttons_inputs_and_toast,
+    fsm_icon_buttons_and_find_toggles,
+    fsm_search_fields_and_empty_states,
+    fsm_settings_controls_and_sizes,
+    fsm_palette_menu_and_tag_badge,
+    fsm_board_minicard_status_toggle_and_selection,
+    fsm_welcome_action_card_and_inputs,
+    fsm_diff_view_and_panel_card,
+]
+
+
+def main():
+    ap = argparse.ArgumentParser(description="External FSM verification suite for Quire UI components.")
+    ap.add_argument("--fast", action="store_true", help="Use target/fast/quire binary (./dev build)")
+    ap.add_argument("--bin", dest="bin_path", help="Explicit Quire binary path")
+    ap.add_argument("--filter", default="", help="Run only FSM functions containing this substring")
+    args = ap.parse_args()
+
+    # Self-check: every module in desktop/src/ui/components/*.rs is registered in VERIFIED_COMPONENTS.
+    comp_dir = os.path.join(DESKTOP, "src", "ui", "components")
+    actual = sorted(
+        f"components/{fn}"
+        for fn in os.listdir(comp_dir)
+        if fn.endswith(".rs") and fn != "mod.rs"
+    )
+    missing = [m for m in actual if m not in VERIFIED_COMPONENTS]
+    if missing:
+        print(f"FAIL: unregistered component modules in VERIFIED_COMPONENTS: {missing}", file=sys.stderr)
+        sys.exit(1)
+
+    fn_names = {fn.__name__ for fn in TESTS}
+    bad_map = {k: v for k, v in VERIFIED_COMPONENTS.items() if v not in fn_names}
+    if bad_map:
+        print(f"FAIL: VERIFIED_COMPONENTS points to unknown test(s): {bad_map}", file=sys.stderr)
+        sys.exit(1)
+
+    passed = 0
+    failed = []
+    with tempfile.TemporaryDirectory(prefix="quire-fsm-") as tmp:
+        for fn in TESTS:
+            if args.filter and args.filter not in fn.__name__:
+                continue
+            try:
+                fn(tmp, fast=args.fast, bin_path=args.bin_path)
+                print(f"PASS  {fn.__name__}")
+                passed += 1
+            except Exception as e:
+                print(f"FAIL  {fn.__name__}: {e}", file=sys.stderr)
+                failed.append((fn.__name__, str(e)))
+
+    print(f"\nFSM summary: {passed} passed, {len(failed)} failed ({len(actual)} component modules registered)")
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

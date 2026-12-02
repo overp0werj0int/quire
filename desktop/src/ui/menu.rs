@@ -15,15 +15,14 @@
 
 use std::borrow::Cow;
 
-use rune::{El, Icon, col, el, icon, row, text};
+use rune::{El, Icon, col, el, text};
 
 use super::V;
-use super::components::{kbd, label, popup_frame};
 use super::icons;
 use super::layer::Card;
 use super::panel;
-use super::styles::{self, CAPTION, keys, literal, nav};
-use super::tokens::{Zone, radius, size, space, state};
+use super::styles::literal;
+use super::tokens::space;
 use crate::app::App;
 use crate::folders::MenuOn;
 use crate::keymap;
@@ -32,10 +31,6 @@ use crate::md;
 
 type Run = Box<dyn Fn(&mut App, &mut rune::Tx)>;
 
-/// Outer menu panel padding (4 pt grid).
-const MENU_PAD: f32 = space::PX_4;
-/// Leading icon size inside menu rows.
-const MENU_ICON: f32 = 14.0;
 /// Total height of a horizontal group divider (`PX_4` top + `PX_1` rule + `PX_4` bottom).
 const MENU_SEP_H: f32 = space::PX_4 + space::PX_1 + space::PX_4;
 
@@ -104,154 +99,28 @@ pub(super) fn menu(v: V, m: &Menu) -> Card {
     Card { el, plane: None }
 }
 
-/// Clamps a menu's top-left corner inside the window with an 8 pt edge margin.
-pub(crate) fn menu_pos(vw: f32, vh: f32, at: (f32, f32), w: f32, h: f32) -> (f32, f32) {
-    let x = at.0.min(vw - w - space::PX_8).max(space::PX_8);
-    let y = at.1.min(vh - h - space::PX_8).max(space::PX_8);
-    (x, y)
-}
-
-/// Strips any trailing separator left behind by an empty optional group.
-fn trim_entries(mut entries: Vec<Entry>) -> Vec<Entry> {
-    while matches!(entries.last(), Some(Entry::Sep)) {
-        entries.pop();
-    }
-    entries
-}
-
-/// A menu's panel at `at`, at least `min_w` wide, with `head` (of height `head_h`) over its entries.
+/// Delegates to canonical [`super::components::menu_list`].
 fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f32, entries: Vec<Entry>) -> El {
-    let p = v.p;
-    let entries = trim_entries(entries);
-    let lbl_style = nav(styles::scale::CONTROL, false);
-    let cap_style = keys(CAPTION).lh(14.0);
-    let icon_rest = Zone::Chrome.icon_rest(p);
-    let err_ink = styles::error_ink(p);
-
-    // Measure each row accurately: panel pad (2*4) + row pad (2*8) + icon (14) + icon gap (8)
-    // + measured label + optional (gap 16 + compact kbd badge width).
-    let row_need = |it: &Item| -> f32 {
-        let lbl_w = rune::text::measure(it.label.as_ref(), &[], lbl_style, None).0;
-        let kbd_w = it
-            .keys
-            .as_deref()
-            .map_or(0.0, |k| space::GAP_SECTION + rune::text::measure(k, &[], cap_style, None).0 + 2.0 * space::PX_4 + 2.0);
-        2.0 * MENU_PAD + 2.0 * space::PX_8 + MENU_ICON + space::GAP_CONTROL + lbl_w + kbd_w + 4.0
-    };
-    let w = entries
-        .iter()
-        .filter_map(|e| match e {
-            Entry::Row(it) => Some(row_need(it)),
-            Entry::Sep => None,
+    let entries = entries
+        .into_iter()
+        .map(|e| match e {
+            Entry::Sep => super::components::MenuEntry::Sep,
+            Entry::Row(it) => super::components::MenuEntry::Row(super::components::MenuItem {
+                key: it.key,
+                dyn_key: it.dyn_key,
+                icon: it.icon,
+                dot: it.dot,
+                label: it.label,
+                keys: it.keys,
+                checked: None,
+                enabled: it.enabled,
+                destructive: it.destructive,
+                direct: false,
+                run: it.run,
+            }),
         })
-        .fold(min_w, f32::max)
-        .ceil();
-
-    let n_rows = entries.iter().filter(|e| matches!(e, Entry::Row(_))).count();
-    let n_seps = entries.len() - n_rows;
-    let gaps = entries.len().saturating_sub(1) as f32 * space::GAP_MICRO;
-    let h = (2.0 * MENU_PAD + head_h + size::MENU_ROW * n_rows as f32 + MENU_SEP_H * n_seps as f32 + gaps).ceil();
-    let (x, y) = menu_pos(v.vw, v.vh, at, w, h);
-
-    let mut panel_el = popup_frame(col(), p)
-        .key(key)
-        .absolute(x, y)
-        .w(w)
-        .padding(MENU_PAD)
-        .gap(space::GAP_MICRO)
-        .radius(radius::FIELD)
-        .role("menu")
-        .focus_group()
-        .children(head);
-
-    type DigitRun = (char, std::rc::Rc<dyn Fn(&mut App, &mut rune::Tx)>);
-    let mut item_idx = 0usize;
-    let mut digit_runs: Vec<DigitRun> = Vec::new();
-    for entry in entries {
-        match entry {
-            Entry::Sep => {
-                panel_el = panel_el.child(
-                    el().w_full()
-                        .px(space::PX_6)
-                        .py(space::PX_4)
-                        .inert()
-                        .child(el().w_full().h(space::PX_1).fill(p.line)),
-                );
-            }
-            Entry::Row(it) => {
-                let idx = item_idx;
-                item_idx += 1;
-                let text_ink = if it.destructive { err_ink } else { p.ink };
-                let ic_ink = if it.destructive { err_ink } else { icon_rest };
-                let row_key = it.dyn_key.or_else(|| it.key.map(str::to_string)).unwrap_or_else(|| format!("tm-{idx}"));
-                let lead = if let Some(col) = it.dot {
-                    row()
-                        .size(MENU_ICON, MENU_ICON)
-                        .center()
-                        .child(el().size(3.0, 12.0).radius(1.5).fill(col))
-                } else {
-                    icon(it.icon, MENU_ICON).color(ic_ink)
-                };
-                let mut r = row()
-                    .key(row_key)
-                    .w_full()
-                    .h(size::MENU_ROW)
-                    .px(space::PX_8)
-                    .gap(space::GAP_CONTROL)
-                    .center_y()
-                    .radius(radius::CONTROL)
-                    .role("menuitem")
-                    .label(it.label.as_ref())
-                    .child(lead)
-                    .child(label(it.label.as_ref(), lbl_style, text_ink).grow(1.0));
-                let digit_key = it
-                    .keys
-                    .as_deref()
-                    .and_then(|k| (k.len() == 1).then(|| k.chars().next()).flatten())
-                    .filter(|ch| ch.is_ascii_digit() && *ch != '0');
-                if let Some(k) = it.keys {
-                    r = r.child(el().ml(space::GAP_CONTROL).child(kbd(p, k, true)));
-                }
-                if it.enabled {
-                    let run = std::rc::Rc::new(it.run);
-                    if let Some(ch) = digit_key {
-                        digit_runs.push((ch, run.clone()));
-                    }
-                    let on_enter = run.clone();
-                    r = super::components::Highlight::menu(p).apply(
-                        r.cursor(rune::Cursor::Pointer)
-                            .focusable(true)
-                            .on_press_tx(move |s: &mut App, tx| s.pick(&*run, tx))
-                            .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
-                                if ev.key == rune::Key::Enter && ev.mods == rune::Mods::default() && tx.focus_visible() {
-                                    s.pick(&*on_enter, tx);
-                                    return true;
-                                }
-                                false
-                            }),
-                    );
-                } else {
-                    r = r.opacity(state::DISABLED_CONTENT).disabled(true);
-                }
-                panel_el = panel_el.child(r);
-            }
-        }
-    }
-    if !digit_runs.is_empty() {
-        panel_el = panel_el.on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
-            if ev.mods == rune::Mods::default()
-                && let rune::Key::Text(ch) = &ev.key
-                && let Some(c) = ch.chars().next()
-                && ch.len() == 1
-                && let Some((_, run)) = digit_runs.iter().find(|(d, _)| *d == c)
-            {
-                s.pick(&**run, tx);
-                return true;
-            }
-            false
-        });
-    }
-    panel_el
+        .collect();
+    super::components::menu_list(v, key, Some(at), min_w, head, head_h, entries)
 }
 
 /// The vault label's menu, where it was opened: the folder's path, then Switch folder and New
@@ -747,14 +616,7 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
 
 /// Shared uppercase caption header + hairline divider for lightweight quick-picker popups.
 fn picker_head(title: &str, p: &crate::theme::Pal) -> (Option<El>, f32) {
-    let head_h = (14.0 + space::PX_6 + space::PX_4 + MENU_SEP_H).ceil();
-    let head = Some(
-        col()
-            .w_full()
-            .child(styles::caption(title, true, p).pt(space::PX_6).px(space::PX_8).pb(space::PX_4))
-            .child(el().w_full().px(space::PX_6).py(space::PX_4).inert().child(el().w_full().h(space::PX_1).fill(p.line))),
-    );
-    (head, head_h)
+    super::components::picker_head(title, p)
 }
 
 /// Quick-move column picker popup (`M` in Board mode): lists destination columns with each
@@ -917,33 +779,13 @@ fn move_note_menu(v: V, note_path: &str, at: (f32, f32)) -> El {
 /// The tree menu's second step for a folder with notes: what moves to the trash, and two
 /// buttons. Tab moves between them, Enter or Space presses the focused one, Esc cancels.
 fn confirm_delete_folder(v: V, folder: &str, at: (f32, f32)) -> El {
-    let p = v.p;
     let n = v.s.notes_in(folder).len();
     let name = folder.rsplit('/').next().unwrap_or(folder);
     let msg = format!("Move {name} and its {n} {} to the trash?", if n == 1 { "note" } else { "notes" });
-    let w = 260.0;
-    let h = 104.0;
-    let (x, y) = menu_pos(v.vw, v.vh, at, w, h);
     let f = folder.to_string();
-    popup_frame(col(), p)
-        .key("tree-menu")
-        .absolute(x, y)
-        .w(w)
-        .padding(space::PX_12)
-        .gap(space::PX_10)
-        .radius(radius::FIELD)
-        .role("alertdialog")
-        .label(msg.clone())
-        .child(label(msg, nav(panel::BODY, false).lh(18.0), p.ink).wrap())
-        .child(
-            row()
-                .gap(space::GAP_CONTROL)
-                .child(el().grow(1.0))
-                .child(super::components::Button::outline(p, "tm-cancel", "Cancel").sm().on_press(|s: &mut App, tx| s.close_layer(tx)))
-                .child(super::components::Button::destructive(p, "tm-delete", "Delete").sm().on_press(move |s: &mut App, tx| {
-                    s.close_layer(tx);
-                    s.delete_folder(&f);
-                    s.row_deleted(tx);
-                })),
-        )
+    super::components::confirm_popover(v, "tree-menu", at, msg, "tm-cancel", "tm-delete", "Delete", move |s: &mut App, tx| {
+        s.close_layer(tx);
+        s.delete_folder(&f);
+        s.row_deleted(tx);
+    })
 }

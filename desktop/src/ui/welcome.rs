@@ -1,9 +1,9 @@
 //! The welcome screen: create or open a folder, or pick a recent one.
 
-use rune::{Color, El, ScrollSpec, col, el, row, text, text_input};
+use rune::{El, ScrollSpec, col, el, row, text, text_input};
 
-use super::components::Button;
-use super::components::{Control, MARK, MARK_ON_INK, dots, label};
+use super::components::{Button, Control, Highlight, MARK, MARK_ON_INK, action_card, dots, label};
+use super::tokens::Zone;
 use super::{V, baseline_shift};
 use crate::app::App;
 use crate::store::tilde;
@@ -41,13 +41,13 @@ pub fn welcome(v: V) -> El {
         None => col()
             .key("actions")
             .gap(8.0)
-            .child(card(v, "create", "Create a new folder", "Start an empty notebook anywhere on your disk.", |s, tx| {
+            .child(action_card(p, "create", None, "Create a new folder", "Start an empty notebook anywhere on your disk.", |s, tx| {
                 let mut e = rune::TextEdit::new("");
                 e.focused = true;
                 s.creating = Some(e);
                 tx.focus("new-vault", false);
             }))
-            .child(card(v, "open", "Open a folder…", "Use any folder of .md files you already have.", |s, tx| s.open_folder_dialog(tx))),
+            .child(action_card(p, "open", None, "Open a folder…", "Use any folder of .md files you already have.", |s, tx| s.open_folder_dialog(tx))),
         Some(edit) => {
             let path = tilde(&s.new_vault_path());
             col()
@@ -112,24 +112,26 @@ pub fn welcome(v: V) -> El {
         let n = s.counts.get(&r.path).copied().unwrap_or(0);
         let path = r.path.clone();
         let forget = r.path.clone();
+        let row_key = format!("recent-{i}");
         recent = recent.child(
-            row()
-                .key(format!("recent-{i}"))
-                .gap(12.0)
-                .py(9.0)
-                .px(10.0)
-                .mx(-10.0)
-                .radius(8.0)
-                .hover(p.hover)
-                .role("button")
-                .label(r.name.clone())
-                .control(move |s: &mut App, tx| s.open_vault(path.clone(), tx))
-                .on_secondary_press(move |s: &mut App, at, tx| {
-                    s.open_menu(crate::layer::MenuOf::RecentVault(forget.clone()), (at.x, at.y), tx);
-                })
-                .child(label(r.name.clone(), name_style, p.ink))
-                .child(text(tilde(&r.path)).font(small).color(p.mute).truncate().grow(1.0).shrink().mt(shift))
-                .child(label(format!("{n} {}", if n == 1 { "note" } else { "notes" }), sans(12.0, 400.0), p.mute).mt(baseline_shift(name_style, sans(12.0, 400.0)))),
+            Highlight::chrome(p, Zone::Chrome).key(row_key.clone()).apply(
+                row()
+                    .key(row_key)
+                    .gap(12.0)
+                    .py(9.0)
+                    .px(10.0)
+                    .mx(-10.0)
+                    .radius(8.0)
+                    .role("button")
+                    .label(r.name.clone())
+                    .control(move |s: &mut App, tx| s.open_vault(path.clone(), tx))
+                    .on_secondary_press(move |s: &mut App, at, tx| {
+                        s.open_menu(crate::layer::MenuOf::RecentVault(forget.clone()), (at.x, at.y), tx);
+                    })
+                    .child(label(r.name.clone(), name_style, p.ink))
+                    .child(text(tilde(&r.path)).font(small).color(p.mute).truncate().grow(1.0).shrink().mt(shift))
+                    .child(label(format!("{n} {}", if n == 1 { "note" } else { "notes" }), sans(12.0, 400.0), p.mute).mt(baseline_shift(name_style, sans(12.0, 400.0)))),
+            ),
         );
     }
 
@@ -143,32 +145,4 @@ pub fn welcome(v: V) -> El {
         .fill(p.bg)
         .child(bar)
         .child(col().key("welcome-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(content))
-}
-
-fn card(v: V, key: &str, title: &str, desc: &str, run: fn(&mut App, &mut rune::Tx)) -> El {
-    let p = v.p;
-    row()
-        .key(key)
-        .gap(16.0)
-        .py(14.0)
-        .px(16.0)
-        .center_y()
-        .border(1.0, p.line)
-        .border_layout()
-        .radius(super::tokens::radius::FIELD)
-        .fill(p.bg)
-        .hover_group()
-        .role("button")
-        .label(title)
-        .control(move |s: &mut App, tx| run(s, tx))
-        .child(
-            col()
-                .grow(1.0)
-                .gap(3.0)
-                .child(label(title, sans(scale::ROW_TITLE, weight::MEDIUM), p.ink))
-                .child(label(desc, sans(scale::CONTROL, weight::REGULAR), p.mute)),
-        )
-        .child(label("→", sans(scale::PALETTE_INPUT, weight::REGULAR), p.mute))
-        // The hover border: CSS changes the border colour; this ring fades in over it.
-        .child(el().key("ring").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(super::tokens::radius::FIELD).border(1.0, p.mark).fill(Color::TRANSPARENT).group_opacity(0.0, 1.0))
 }

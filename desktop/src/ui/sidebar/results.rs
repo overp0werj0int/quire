@@ -5,14 +5,14 @@
 //! keyboard, else the first. The rows come from `App::results`, worked out when the query or
 //! the notes change, not here.
 
-use rune::{El, Span, col, el, icon, rich, row, text};
+use rune::{El, Span, col, icon, rich, row, text};
 
 use super::super::V;
 use super::super::lists;
-use super::super::panel;
-use super::super::styles::{medium, nav};
+use super::super::styles::nav;
 use super::super::icons::{SEARCH, TAG};
-use super::super::components::{Button, name_tip};
+use super::super::components::{Button, EmptyState, kbd_spacer, name_tip};
+use super::super::tokens::Zone;
 use super::parts::{COUNT_TEXT, GAP, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TAB_TITLE_LH, caption_style, section_label, two_rows};
 use super::tree::last_part;
 use super::kbd;
@@ -52,26 +52,20 @@ fn list(v: V, r: &Results) -> El {
         };
         let clear = Button::outline(v.p, "empty-clear-search", "Clear search")
             .sm()
+            .zone(Zone::Panel)
             .focus_stop()
             .on_press(|s: &mut App, tx| {
                 s.query = rune::TextEdit::new("");
                 s.res_focus = None;
                 tx.focus("search", false);
-            })
-            .border(1.0, c.hairline)
-            .border_layout();
+            });
         return out.child(
-            col()
-                .key("empty-search")
-                .w_full()
-                .px(16.0)
-                .py(28.0)
-                .gap(8.0)
-                .center()
-                .child(row().size(32.0, 32.0).center().radius(8.0).fill(c.hover).child(icon(if is_tag_only { &TAG } else { &SEARCH }, 15.0).color(c.faint)))
-                .child(text(title).font(medium(ROW_TEXT)).color(c.text))
-                .child(text(sub).font(nav(panel::BODY_SMALL, false)).color(c.faint))
-                .child(el().pt(4.0).child(clear)),
+            EmptyState::new(v.p, "empty-search", title)
+                .zone(Zone::Panel)
+                .icon(if is_tag_only { &TAG } else { &SEARCH })
+                .subtitle(sub)
+                .action(clear)
+                .el(),
         );
     };
     let first_key = first.key();
@@ -122,9 +116,7 @@ fn list(v: V, r: &Results) -> El {
                 } else {
                     // Reserve the Enter keycap slot so truncated titles and match-count pills never
                     // jump horizontally when selection moves across rows (N5-04).
-                    let cap_style = super::super::styles::keys(super::super::styles::CAPTION).lh(14.0);
-                    let enter_w = (rune::text::measure(&enter_lbl, &[], cap_style, None).0 + 2.0 * super::super::tokens::space::PX_4 + 2.0).ceil();
-                    el.child(rune::el().w(enter_w).h(1.0).inert())
+                    el.child(kbd_spacer(v.p, &enter_lbl, true))
                 }
             } else {
                 el

@@ -177,25 +177,27 @@ def components():
     c.append(comp("button.primary", "Primary button", "ui/components/button.rs Button::primary",
         '<span class="q-btn q-btn-primary">Unlock</span><span class="q-btn q-btn-primary is-hover">Hover</span>'
         '<span class="q-btn q-btn-primary is-focus">Focus</span><span class="q-btn q-btn-primary" style="opacity:.65">Working…</span>',
-        [("Height", "32 (CONTROL_DIALOG); 28 (CONTROL_PANEL) with .sm()"), ("Padding", "12 (PAD_BUTTON_X)"), ("Radius", "8 (FIELD)"),
+        [("Sizes (max 2)", "Md 32 (CONTROL_DIALOG); Sm 24 (CONTROL_BAR) with .sm()"), ("Padding", "12 (PAD_BUTTON_X) at Md; 10 / 8 at Sm"), ("Radius", "8 (FIELD) at Md; 6 (CONTROL) at Sm; 999 (PILL) for Ghost/Pill"),
          ("Fill", "button; button-hover under the pointer"), ("Text", "Inter Variable 13 / 510, on-acc"), ("Keys", "Tab stop; Space and Enter press"),
          ("Busy", "fill at 65% (state::BUSY), busy label (ui/components/button.rs)")]))
-    c.append(comp("button.outline", "Outline and destructive button", "ui/components/button.rs Button::outline / destructive",
+    c.append(comp("button.outline", "Outline, ghost, pill and destructive button", "ui/components/button.rs Button::outline / ghost / pill / destructive",
         '<span class="q-btn q-btn-outline">Cancel</span><span class="q-btn q-btn-outline is-hover">Hover</span>'
-        '<span class="q-btn q-btn-outline is-focus">Focus</span><span class="q-btn q-btn-outline" style="height:28px">Reset</span>',
-        [("Height", "32 (CONTROL_DIALOG) or 28 (CONTROL_PANEL) with .sm()"), ("Padding", "12 (PAD_BUTTON_X)"), ("Radius", "8 (FIELD)"), ("Border", "1, line"),
-         ("Fill", "none; hover under the pointer"), ("Text", "Inter Variable 12 / 400, ink"), ("Disabled", "45% opacity (state::DISABLED_BORDERED)"),
+        '<span class="q-btn q-btn-outline is-focus">Focus</span><span class="q-btn q-btn-outline" style="height:24px;border-radius:6px">Reset</span>'
+        '<span class="q-pillbtn">Single file</span>',
+        [("Sizes (max 2)", "Md 32 (CONTROL_DIALOG) or Sm 24 (CONTROL_BAR) with .sm()"), ("Variants", "Outline, AccentOutline, Ghost, GhostAccent, Pill, PillError, Destructive, ArmedDestructive"),
+         ("Zone", "Zone::Chrome or Zone::Panel hover/border tokens"), ("Text", "Inter Variable 12 / 400-510"), ("Disabled", "45% opacity (state::DISABLED_BORDERED)"),
          ("Destructive", "red outline + readable_err(); ArmedDestructive solid err fill + bg text, 2 s auto-lapse")]))
-    c.append(comp("button.icon", "Icon button and toggle", "ui/components/icon_button.rs IconButton",
+    c.append(comp("button.icon", "Icon button, micro-toggle and disclosure", "ui/components/icon_button.rs IconButton",
         f'<span class="q-ibtn">{G14}</span><span class="q-ibtn is-hover">{G14}</span><span class="q-ibtn is-on">{G14}</span>'
         f'<span class="q-ibtn is-focus">{G14}</span><span class="q-ibtn" style="width:24px;height:24px">{G14}</span><span class="q-ibtn" style="width:24px;height:24px;opacity:.38">{G14}</span>',
-        [("Size", "Panel 28 × 28 (icon 14), Bar 24 × 24 (icon 14), Mini 24 × 24 (icon 12), Toolbar 28 × 28 (icon 16)"), ("Radius", "6 (CONTROL); Mini 4 (INNER)"),
+        [("Sizes (max 2)", "Sm 24 × 24 (titlebar, sidebar, find, mini-bars, hover actions); Md 28 × 28 (formatting toolbar, dialog close)"), ("Radius", "6 (CONTROL); 4 (INNER) with .inner_radius()"),
+         ("Content", "IconButton::new (Phosphor SVG), IconButton::text ('Aa', 'W', '−', '+', zoom%), IconButton::disclosure (rotating chevron)"),
          ("Icon ink", "Zone::icon_rest (>= 3.2:1 contrast), ink under the pointer"),
-         ("Hover", "zone hover fill"), ("On (toggle)", "hover fill, 1 line border, ink icon; role switch or radio"), ("Disabled", "icon at 38% (state::DISABLED_CONTENT), no hover, no button role"),
-         ("Tooltip", "Plain action name on the pill surface (no keycaps)"), ("Keys", "role button by default; Tab stop with .focus_stop()")]))
+         ("ToggleKind", "Switch, PanelActive, AccentSwitch, Radio"), ("Disabled", "icon at 38% (state::DISABLED_CONTENT), no hover, no button role"),
+         ("Pointer-only", "on_press_pointer() for hover-revealed inline row actions (sidebar × and +) without stealing Tab stops")]))
     c.append(comp("bar.mini", "Mini-bar and mini button", "ui/components/mini_bar.rs",
         f'<span class="q-minibar"><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini is-hover">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>',
-        [("Bar", "28 tall, padding 2 (PAD_TRACK), gap 1 (GAP_MICRO), radius 6 (CONTROL)"), ("Button", "24 × 24, radius 4 (INNER), icon 12"), ("Surface", "page colour at 94%, 1 line border, Elevation::Toolbar"),
+        [("Bar", "28 tall, padding 2 (PAD_TRACK), gap 1 (GAP_MICRO), radius 6 (CONTROL)"), ("Button", "delegates to IconButton(Sm) with inner_radius (24 × 24, radius 4)"), ("Surface", "page colour at 94%, 1 line border, Elevation::Toolbar"),
          ("Icon ink", "Zone::Page.icon_rest (>= 3.2:1); ink under the pointer"), ("Scale", "every number times k on the map, so the bar follows zoom"),
          ("Used by", "block actions in the reader, map cards, mini-cards (edit sheet, kanban card preview/edit, lightbox), map zoom HUD, map add-toolbar")]))
     c.append(comp("card.mini", "Mini-card", "ui/components/mini_card.rs MiniCard",
@@ -207,36 +209,70 @@ def components():
          ("Actions", "Single top-right mini_bar revealed on motion::zen_spring() (pinned visible while discard is armed or on error/conflict)"),
          ("Buttons", "All actions are icon-only mini_buttons (24 × 24, 12 pt icon, plain action tooltip); no text Buttons, no standalone close ×"),
          ("Order", "× (Close / Cancel / Discard) is always the rightmost icon (e.g. [✓] [×], [✎] [×], [←] [→] [↗] [✎] [×])"),
-         ("Used by", "Edit sheet, Kanban card preview/edit mini-window, Map image lightbox")]))
+         ("Used by", "Edit sheet, Kanban card preview/edit mini-window, Help sheet, Map image lightbox")]))
     c.append(comp("switch", "Switch", "ui/components/switch.rs switch",
         '<span class="q-switch"><i></i></span><span class="q-switch is-on"><i></i></span><span class="q-switch is-on is-focus"><i></i></span>',
         [("Track", "50 × 28, fully round"), ("Knob", "24, white, 2 from the edge, Elevation::Knob"), ("Off", "mark; 20% toward ink under the pointer"),
          ("On", "button; button-hover under the pointer"), ("Motion", "hover lands at once and fades over spring 0.1"), ("Keys", "Tab stop; Space and Enter toggle; role switch")]))
-    c.append(comp("segmented", "Segmented control", "ui/components/segmented.rs",
-        '<span class="q-seg"><span class="is-on">System</span><span>Light</span><span>Dark</span></span>',
-        [("Track", "side colour, padding 2 (PAD_TRACK), gap 2, radius 8 (FIELD)"), ("Segment", "28 tall (CONTROL_PANEL) inside 32 track, padding 12 (8 when Settings stacks), radius 6 (CONTROL); pill_group uses 24 (CONTROL_BAR)"),
-         ("Chosen", "page colour, ink, Elevation::Segment"), ("Others", "no fill, mute"), ("Text", "Inter Variable 12; UI monospace 12 for literal names"),
+    c.append(comp("segmented", "Segmented control", "ui/components/segmented.rs SegmentedSize",
+        '<span class="q-seg"><span class="is-on">System</span><span>Light</span><span>Dark</span></span>'
+        '<span class="q-seg" style="margin-left:8px"><span class="is-on" style="height:24px;padding:0 8px;font-size:11px">Source</span><span style="height:24px;padding:0 8px;font-size:11px">Preview</span></span>',
+        [("Sizes (max 2)", "Sm 24 tall (Help mode tabs via segmented_sm); Md 28 tall (Settings via settings_seg / settings_seg_literal)"),
+         ("Track", "side colour, padding 2 (PAD_TRACK), gap 2, radius 8 (FIELD)"),
+         ("Chosen", "page colour, ink, Elevation::Segment"), ("Others", "no fill, mute"), ("Text", "Inter Variable 11 (Sm) / 12 (Md); UI monospace 12 for literal names"),
          ("Keys", "one Tab stop on the chosen one; arrows move and choose; role radiogroup")]))
-    c.append(comp("kbd", "Key cap", "ui/components/kbd.rs kbd; ui/icons.rs keycap_icon; keymap.rs label_of",
+    c.append(comp("stepper", "Numeric stepper", "ui/components/stepper.rs stepper",
+        '<span class="q-seg"><span style="width:24px;height:24px;padding:0;justify-content:center">−</span><span style="height:24px;padding:0 10px;color:var(--q-ink);font-weight:500">16 px</span><span style="width:24px;height:24px;padding:0;justify-content:center">+</span></span>',
+        [("Composition", "Two IconButton::text(Sm) buttons flanking a tabular readout inside a p.side track (radius FIELD)"),
+         ("Disabled", "min/max bounds disable decrement/increment cleanly"), ("Used in", "Settings → Editor font size")]))
+    c.append(comp("choice", "Choice card, choice pill and checkbox", "ui/components/choice.rs CheckboxSize / choice_card / choice_pill",
+        '<span class="q-btn q-btn-outline" style="height:28px;border-color:var(--q-acc);background:var(--q-soft);color:var(--q-acc)">Selected pill</span>'
+        '<span class="q-btn q-btn-outline" style="height:28px">Idle pill</span>'
+        '<span class="q-task"><i></i>Open</span><span class="q-task is-done"><i></i>Done</span>',
+        [("CheckboxSize (max 2)", "Sm 14 × 14 (inline prose & zoomed map tasks); Md 16 × 16 (UI lists, Board cards, MCP tools, Tag Picker)"),
+         ("choice_card", "Bordered radio card (radius FIELD, Highlight::chrome, p.soft + 1.5 pt p.acc selected): Settings themes, fonts, sync providers, Map Layout Picker"),
+         ("choice_pill", "28 pt selectable pill (radius CONTROL, radio or multi-select): Settings accent theme, sync regions, MCP folders")]))
+    c.append(comp("status.toggle", "Task status toggle pill", "ui/components/status_toggle.rs status_toggle",
+        '<span class="q-pillbtn" style="background:transparent;border:1px solid var(--q-line);gap:6px"><i style="display:inline-block;width:6px;height:6px;border-radius:999px;border:1.5px solid var(--q-mute)"></i>Open</span>'
+        '<span class="q-pillbtn" style="background:transparent;border:1px solid var(--q-line);gap:6px;color:var(--q-acc)"><i style="display:inline-block;width:6px;height:6px;border-radius:999px;background:var(--q-acc)"></i>Done</span>',
+        [("Purpose", "Dedicated status indicator pill (distinct from square checkboxes) in the Card Mini-Window header"),
+         ("Height", "24 (CONTROL_BAR), radius CONTROL, Highlight::chrome, role checkbox"), ("Disabled", "38% opacity while card is in edit mode")]))
+    c.append(comp("action.card", "Action card", "ui/components/action_card.rs action_card",
+        '<span class="q-dialog" style="width:240px;padding:12px 14px;gap:2px;box-shadow:none;flex-direction:row;align-items:center">'
+        '<span style="flex:1"><b style="display:block;font-size:13px">Create a new folder</b><small style="font-size:11.5px;color:var(--q-mute)">Start an empty notebook.</small></span>'
+        '<span style="color:var(--q-mute)">→</span></span>',
+        [("Purpose", "Clickable bordered push-button card (role button, distinct from radio choice_card)"),
+         ("Highlight", "Highlight::chrome with flush ink outline on focus"), ("Used in", "Welcome screen primary entry cards")]))
+    c.append(comp("badge", "Tag badge, counts, dots and status icons", "ui/components/badge.rs TagBadge / tag_badge / count_pill / error_line",
+        '<span class="q-tag">#design</span><span class="q-tag" style="background:var(--q-hover);color:var(--q-ink2)">untagged</span>'
+        '<span class="q-tag">custom</span><span class="q-tag" style="color:var(--q-err);background:color-mix(in srgb,var(--q-err) 12%,transparent)">Error line</span>',
+        [("TagBadge", "Borderless radius::INNER pill (11 pt Inter Variable 510) with TagTone::{Accent, Neutral, Tinted}, optional # prefix, leading icon, dropdown chevron, clickable on_press(), and removable ×"),
+         ("Unified across", "Preview YAML frontmatter, Board cards/swimlanes/tags, Tag Picker header pills, Palette mode dropdown, Settings ('custom', 'writes')"),
+         ("Extras", "count_pill (tabular), status_dot, progress_dot, subtask_progress (<= 5 dots), drag_stack_badge, note_status_icons (lock/conflict), error_line (>= 5.0:1)")]))
+    c.append(comp("kbd", "Key cap", "ui/components/kbd.rs KbdSize / kbd / key_hint; ui/icons.rs keycap_icon",
         '<span class="q-kbd">⌃ ⇧ K</span><span class="q-kbd">⌥ ↑</span><span class="q-kbd">⌃ ⏎</span><span class="q-kbd q-kbd-c">⎋</span><span class="q-kbd q-kbd-c">⌦</span>',
-        [("Full", "Berkeley Mono / JetBrains Mono 12 (MONO_SM), weight 400, line 17 (1.42×), -0.013em, 'cv01' 1, 'ss03' 1, 12 pt Phosphor icons, 4 pt inner gap, padding 6 by 2"),
-         ("Compact", "Berkeley Mono / JetBrains Mono 10, weight 400, line 14 (1.40×), -0.013em, 'cv01' 1, 'ss03' 1, 11 pt Phosphor icons, 3 pt inner gap, padding 4 by 2"), ("Radius", "4 (INNER)"),
-         ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
-         ("Phosphor icons", "Modifiers and special keys render as Phosphor Regular SVG icons sized to match the badge font cap-height (no '+'): ⌃ control (⌘ command on macOS), ⌥ option, ⇧ arrow-fat-up, ⏎ arrow-elbow-down-left, ⇥ arrow-line-right, ⎋ esc, ␣ space, ⌫ backspace, ⌦ delete, ↑↓←→ arrows, ↖↘ home/end, ⇞⇟ PgUp/PgDn"),
-         ("Used in", "Menus (compact), Help, Settings → Shortcuts, command palette, sidebar search results, edit/card footers")]))
+        [("Sizes (max 2)", "Sm (compact 10 pt / 14 lh, 11 pt icons, 4 × 2 pad) for menus, pickers, footers, sidebar, toasts; Md (full 12 pt / 17 lh, 12 pt icons, 6 × 2 pad) for Help & Settings → Shortcuts"),
+         ("Radius", "4 (INNER)"), ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
+         ("Helpers", "kbd(), kbd_sized(), kbd_spacer() for layout reservation, key_hint() for footer <kbd>+caption pairs")]))
     c.append(comp("tooltip", "Tooltip", "ui/components/tooltip.rs tooltip_look",
         '<span class="q-tooltip">Find in note</span><span class="q-tooltip">Show preview</span><span class="q-tooltip">Reveal folder in sidebar</span>',
         [("Surface", "floating pill surface: page colour at 94%, 1 pt p.line border, Elevation::Toolbar"),
          ("Shape and padding", "radius 6 (CONTROL), padding 8 by 4, max width 360 (TIP_WRAP)"),
          ("Text", "panel family 11 (styles::tooltip), p.ink"),
          ("Content", "plain action name or full truncated label text with no keycaps; shortcuts live in menus, Help, Settings → Shortcuts, and Palette")]))
-    c.append(comp("input", "Text input", "ui/components/input.rs",
+    c.append(comp("input", "Text input and mono box", "ui/components/input.rs InputSize / input_frame / password_field / mono_box",
         '<span class="q-input" style="width:160px">Password</span><span class="q-input is-focus" style="width:160px">Focused</span>'
-        '<span class="q-input q-search" style="width:140px">Search notes</span>',
-        [("Dialog field", "32 tall (CONTROL_DIALOG), radius 8 (FIELD), text 13 (styles::field)"), ("Sidebar search", "28 tall (CONTROL_PANEL), radius 6 (CONTROL), on the shelf colour"),
-         ("Focus", "FocusRing::Input (1.5 wide, 1 inside, readable faint)"), ("Placeholder", "panel faint, at least 4.5:1"), ("Selection", "sel"),
-         ("Keys", "Enter submits; Esc clears a non-empty field before closing the layer (IX-03)")]))
-    c.append(comp("menu", "Menu", "ui/menu.rs list",
+        '<span class="q-input" style="width:160px;background:var(--q-code);border-color:transparent;font:12px var(--q-font-mono)">http://127.0.0.1</span>',
+        [("Sizes (max 2)", "Panel 28 tall (radius CONTROL); Dialog 32 tall (radius FIELD)"),
+         ("Helpers", "input_frame, password_field (with Highlight::chrome secret toggle), literal_field, secret_display, area_frame, mono_box (read-only URL/endpoint)"),
+         ("Focus", "FocusRing::Input (1.5 wide, 1 inside, readable faint)"), ("Placeholder", "panel faint, at least 4.5:1"), ("Selection", "sel")]))
+    c.append(comp("search.field", "Search field", "ui/components/search_field.rs SearchField",
+        '<span class="q-input q-search" style="width:180px">Search notes<span class="q-kbd q-kbd-c" style="margin-left:auto">⌃ /</span></span>'
+        '<span class="q-input" style="width:200px;border:0;border-bottom:1px solid var(--q-line);border-radius:0">Filter shortcuts…</span>',
+        [("Variants (max 2)", "Framed(InputSize::Panel | Dialog) for Sidebar & Settings Shortcuts; Header (bottom-hairline modal row) for Palette, Tag Picker & Help"),
+         ("Clear button", "Unified inline IconButton(Sm) with FocusRing::Inset when query is non-empty"),
+         ("Slots", "Optional custom leading slot (Palette mode badge / Tag Picker removable chips) and trailing slot (key hint)")]))
+    c.append(comp("menu", "Menu and confirm popover", "ui/components/menu.rs menu_list / confirm_popover; ui/menu.rs",
         f'<span class="q-menu"><span class="q-mrow"><i class="q-mic">{G14}</i>Rename<span class="q-kbd q-kbd-c q-mkbd">F2</span></span>'
         f'<span class="q-mrow is-hover"><i class="q-mic">{G14}</i>Move to folder…</span>'
         f'<span class="q-msep"></span>'
@@ -245,57 +281,82 @@ def components():
         f'<span class="q-mrow is-err"><i class="q-mic">{G14}</i>Delete<span class="q-kbd q-kbd-c q-mkbd">⌦</span></span></span>',
         [("Panel", "padding 4 (PX_4), gap 1 (GAP_MICRO), radius 8 (FIELD), popup_frame (Elevation::Popup)"), ("Width", "at least 196 to 228 by menu, measured to fit icon + label + keycap badge"),
          ("Row", "30 tall (MENU_ROW), padding 8 (PX_8), gap 8 (GAP_CONTROL), radius 6 (CONTROL)"),
-         ("Icon", "14 pt Phosphor Regular, Zone::Chrome.icon_rest (error_ink on destructive)"),
-         ("Text & keycap", "panel family 12 (nav(scale::CONTROL)), ink (error_ink on destructive); shortcuts use compact <kbd> badges (16 pt min gap)"),
-         ("Highlight", "regular flat p.hover highlight shared by pointer and keyboard focus_highlight (never SelectionGlass)"),
-         ("Grouping", "1 pt hairline dividers (4 pt vertical padding, 6 pt horizontal inset) group create, edit, convert, lock, clipboard, move, and destructive actions"),
-         ("Disabled", "38% opacity (state::DISABLED_CONTENT), non-focusable"),
-         ("Keys", "↑/↓ move and wrap (skipping dividers); letter jumps; ⏎ or ␣ picks; ⎋ closes and returns focus"), ("Place", "at the pointer, kept 8 inside the window")]))
+         ("Radio mode", "checked: Option<bool> switches to role menuitemradio with trailing CHECK and accent icon (Palette mode picker)"),
+         ("Highlight", "Highlight::menu flat p.hover highlight shared by pointer and keyboard (never SelectionGlass)"),
+         ("Grouping", "1 pt hairline dividers group actions; leading/trailing/duplicate dividers suppressed automatically"),
+         ("Confirm popover", "confirm_popover builds anchored destructive confirmations (folder delete)")]))
+    c.append(comp("picker.modal", "Top-anchored picker modal", "ui/components/picker_modal.rs PickerModal",
+        '<span class="q-dialog q-palette"><span class="q-pin">Search notes…</span><span class="q-prow is-current">Field notes<em>Journal</em></span>'
+        '<span class="q-prow">Reading list</span><span class="q-pfoot"><span class="q-kbd q-kbd-c">↑ ↓</span> move <span class="q-kbd q-kbd-c">⏎</span> open <span class="q-kbd q-kbd-c">⎋</span> close</span></span>',
+        [("Frame", "dialog_frame (radius DIALOG, Elevation::Dialog), top-anchored at 11% viewport height (PICKER_TOP_FRAC)"),
+         ("Structure", "SearchField::header + native scroll_fade(6 pt) list + 36 pt key_hint footer + optional anchored overlay"),
+         ("Used by", "Command Palette / Quick Switcher (ui/palette.rs) and Kanban Tag Picker (ui/tag_picker.rs)")]))
+    c.append(comp("empty.state", "Empty state", "ui/components/empty_state.rs EmptyState / EmptyStateSize",
+        '<span class="q-dialog" style="width:240px;padding:18px;gap:6px;align-items:center;text-align:center;box-shadow:none">'
+        f'<span class="q-ibtn" style="width:32px;height:32px;background:var(--q-hover)">{G15}</span>'
+        '<b style="font-size:13px">No notes yet</b><small style="font-size:12px;color:var(--q-mute)">Create a note to start writing.</small>'
+        '<span class="q-btn q-btn-outline" style="height:24px;border-radius:6px;margin-top:4px">New note</span></span>',
+        [("Sizes (max 2)", "Sm (compact centered caption for Help, Settings Shortcuts, Trash, Tag Picker); Md (32 × 32 icon tile + title + subtitle + optional CTA Button)"),
+         ("Zone", "Zone::Panel or Zone::Chrome inks")]))
+    c.append(comp("diff.view", "Diff view", "ui/components/diff_view.rs DiffView",
+        '<span class="q-pre" style="width:100%;display:flex;flex-direction:column;gap:2px">'
+        '<span style="color:var(--q-err)">- old heading</span>'
+        '<span style="color:var(--q-acc)">+ new heading</span>'
+        '<span>  unchanged context</span></span>',
+        [("Kinds", "DiffLineKind::{Add, Del, Hunk, Context} with theme-derived diff_line_colors()"),
+         ("Used by", "Preview fenced diff blocks (ui/preview/code.rs) and Editor sync-conflict comparison (ui/editor.rs)")]))
+    c.append(comp("selection.chrome", "Spatial selection, drop zone and fold pill", "ui/components/selection.rs selection_bar / selection_overlay / drop_zone / fold_pill / task_hover_bar",
+        f'<span class="q-minibar"><span style="font-size:12px;font-weight:500;padding:0 6px">3 selected</span><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>'
+        '<span style="display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1.5px dashed var(--q-acc);border-radius:6px;font-size:11px;color:var(--q-acc)">Drop zone</span>',
+        [("Primitives", "selection_bar (floating multi-select bar), selection_overlay (accent multi-select highlight), drop_zone (animated dashed target), fold_pill (branch collapse counter), task_hover_bar (hover mini-bar)"),
+         ("Used by", "Kanban Board (ui/board/*) and Mind Map (ui/map.rs)")]))
+    c.append(comp("panel.card", "Panel card, headers and indicator bars", "ui/components/panel_card.rs panel_card / panel_scroll / section_header / active_bar / branch_bar",
+        '<span class="q-panel" style="width:220px;border:1px solid var(--q-line);border-radius:12px;padding:8px 0"><span class="q-slabel">Open<b>2</b></span>'
+        '<span class="q-row q-tab is-current" style="border-left:2px solid var(--q-acc)"><span>Field notes<small>Journal</small></span></span></span>',
+        [("panel_card", "p.side fill, radius::DIALOG, 1 pt panel hairline, rounded inner clip: docked Open-notes shelf (Elevation::Card) & Zen floating card (Elevation::Popup)"),
+         ("panel_scroll", "Unified vertical scroll container with SCROLL_FADE_PANEL and RING_ROOM margin"),
+         ("Micro-primitives", "section_header (10 pt uppercase 590), active_bar (2 pt accent edge tick), branch_bar (3 pt vertical branch-colour pill)")]))
+    c.append(comp("highlight", "Unified highlight and chrome primitives", "ui/components/highlight.rs Highlight; ui/components/chrome.rs Control / bar_sep / dots",
+        '<span class="q-row is-hover" style="width:140px">Hover / Focus</span><span class="q-row is-current" style="width:140px">Selected</span>',
+        [("Highlight", "Single keyboard+pointer highlight codepath: Highlight::chrome, Highlight::menu, Highlight::controlled, Highlight::input, Highlight::spatial (with optional OutlineConfig and GlassConfig)"),
+         ("Chrome primitives", "Control trait (keyboard/pointer activation), label(), padded(), bar_sep(), window dots(), name_tip(), Quire MARK")]))
     c.append(comp("side.rows", "Sidebar rows", "ui/sidebar/parts.rs; ui/sidebar/tree.rs",
         '<span class="q-panel" style="width:220px"><span class="q-slabel">Open<b>2</b></span>'
         '<span class="q-row q-tab is-current"><span>Field notes<small>Journal</small></span></span>'
         '<span class="q-slabel">Notes<b>14</b></span><span class="q-row q-folder">▸ Projects<b class="q-count">6</b></span>'
         '<span class="q-row is-hover">Reading list</span><span class="q-row">Ideas</span></span>',
-        [("Row", "28 tall (CONTROL_PANEL), 8 from the panel edge, padding 8, radius 6 (CONTROL), 1 apart"), ("Two-line row", "35 tall: title 12 over caption 10"),
-         ("Text", "panel family 12; folder names 510"), ("Section label", "24 tall; Inter Variable 10 / 590 capitals, 1 px tracking, faint; count 10 / 510 tabular"),
-         ("Count", "11 (components::badge::count_pill)"), ("Hover", "panel hover"), ("Current", "one filled row: panel selected (SB-03)"), ("Indent", "21 a level, with a guide line"),
-         ("Keys", "one Tab stop per list; Up, Down, Home, End; Right and Left open and close a folder; Enter or Space as a click; F2 renames; Delete deletes"),
-         ("Pointer", "drag a note or folder onto a folder: soft fill and an accent border at 45% on the target; right click opens the menu")]))
+        [("Row", "28 tall (CONTROL_PANEL), 8 from the panel edge, padding 8, radius 6 (CONTROL), 1 apart"), ("Two-line row", "38 tall: title 12 over caption 10"),
+         ("Text", "panel family 12; folder names 510"), ("Section label", "24 tall via components::section_header"),
+         ("Hover buttons", "Tab close × and folder + use IconButton(Sm).on_press_pointer() with group_opacity"), ("Current", "one filled row: panel selected + components::active_bar")]))
     c.append(comp("outline.rows", "Outline rows", "ui/panel.rs; ui/outline.rs",
         '<span class="q-panel" style="width:220px"><span class="q-olabel">Outline</span><span class="q-orow q-o0 is-current">Introduction</span>'
         '<span class="q-orow q-o1">Background</span><span class="q-orow q-o1 is-hover">Method</span><span class="q-orow q-o0">Results</span></span>',
         [("Panel", "236 wide (OUTLINE_W), left divider p.line, footer FOOTER_H (41)"), ("Row", "28 tall at top level, 8 from the panel edge, text start 16, radius 6 (CONTROL)"),
          ("Text", "panel family: 12 bold at the top level, 11 below; indent 14 a level"), ("Ink", "dim at the top level, between dim and faint below, text colour when current"),
-         ("Current", "accent at 10% and the text colour (RD-47); shelf inline outline stays ink-only (SB-30)"), ("Caption", "10 capitals, 18 from the top, 10 above the first row")]))
+         ("Current", "accent at 10% and the text colour (RD-47); top-level branches wear components::branch_bar"), ("Caption", "components::section_header")]))
     c.append(comp("bar.find", "Find bar and floating bars", "ui/reader.rs; ui/components/dialog.rs bar_edge",
         f'<span class="q-findbar"><span class="q-input q-bare" style="width:120px">Find in note</span><span class="q-fcount">2 / 7</span>'
         f'<span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>',
         [("Bar", "radius 6 (CONTROL), 1 hairline, page colour, Elevation::Popup"), ("Field", "Inter Variable 13, placeholder 'Find in note'"), ("Count", "'i / n' at 12 tabular; 'No matches' in readable_err()"),
-         ("Buttons", "24 × 24, icons 12, FocusRing::Tight"), ("Keys", "Enter next, Shift+Enter previous, Esc closes and returns focus"),
-         ("Shares a row with", "the formatting toolbar: 28 buttons, icons 16, radius 6")]))
-    c.append(comp("toast", "Toast, Undo and notice", "ui/reader.rs",
+         ("Buttons", "IconButton(Sm) 24 × 24 (including Aa/W IconButton::text switches), FocusRing::Tight"), ("Keys", "Enter next, Shift+Enter previous, Esc closes and returns focus"),
+         ("Shares a row with", "the formatting toolbar: IconButton(Md) 28 × 28 buttons, radius 6")]))
+    c.append(comp("toast", "Toast, Undo and notice", "ui/components/toast.rs toast_bar; ui/reader.rs",
         '<span class="q-toast">Copied the block</span><span class="q-toast q-undo">Deleted “Ideas”<span class="q-pillbtn">Undo</span></span>',
-        [("Pill", "fully round (PILL), toolbar_surface"), ("Toast", "padding 14 by 7, Inter Variable 13, stays 1.6 s"), ("Undo, notice", "padding 14 left, 4 right, 3 above and below; a 24 pill button; Undo stays 6 s"),
+        [("Pill", "toast_bar with fully round (PILL), toolbar_surface"), ("Toast", "padding 14 by 7, Inter Variable 13, stays 1.6 s"), ("Undo, notice", "padding 14 left, 4 right, 3 above and below; Button::ghost_accent / ghost at Sm (24 pt) + compact kbd; Undo stays 6 s"),
          ("Wrapped notice", "corners 15"), ("Place", "bottom centre of the note area; the caret and find matches are lifted clear of it"), ("Keys", "Esc dismisses a notice first; Ctrl+Shift+R undoes the delete")]))
     c.append(comp("dialog", "Dialog", "ui/components/dialog.rs dialog_frame",
         '<span class="q-dialog"><span class="q-dtitle">Lock this note</span><span class="q-dtext">Choose a password. Quire cannot recover it.</span>'
         '<span class="q-input" style="width:100%">Password</span><span class="q-dfoot"><span class="q-btn q-btn-outline">Cancel</span><span class="q-btn q-btn-primary">Lock</span></span></span>',
         [("Frame", "radius 12 (DIALOG), page colour, contrast-lifted border on dark, Elevation::Dialog"), ("Width", "lock 400, trash 460, palette 600, Settings 780, margin 24 (DIALOG_MARGIN) per side"),
-         ("Used by", "Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox"),
+         ("Used by", "Settings, Lock, Trash, PickerModal (Palette, Tag Picker), MiniCard (Help, Edit sheet, Card mini-window, Lightbox)"),
          ("Scrim", "the page colour darkened 85%, at 40% over a light page and 60% over a dark one"), ("Title", "Inter Variable 17 / 590"),
          ("Open and close", "fades with spring 0.08; Esc closes; a click on the scrim closes; every dialog sets initial focus and returns it on close"),
          ("Keys", "Tab stays inside; the window's shortcuts work only over Settings and the lock dialog")]))
-    c.append(comp("palette", "Command palette and quick switcher", "ui/palette.rs",
-        '<span class="q-dialog q-palette"><span class="q-pin">Search notes…</span><span class="q-prow is-current">Field notes<em>Journal</em></span>'
-        '<span class="q-prow">Reading list</span><span class="q-pfoot"><span class="q-kbd q-kbd-c">↑ ↓</span> move <span class="q-kbd q-kbd-c">⏎</span> open <span class="q-kbd q-kbd-c">⎋</span> close</span></span>',
-        [("Frame", "600 wide at most, radius 12 (DIALOG), dialog_frame (Elevation::Dialog)"), ("Field", "Inter Variable 15 (-0.011em), padding 18"), ("Row", "36 tall (PALETTE_ROW), Inter Variable 14 (ROW_TITLE), list padding 6 (PX_6), row padding 12 (PX_12), radius 6 (CONTROL), flat p.act highlight (never SelectionGlass)"),
-         ("Footer", "compact key caps with their words"), ("Keys", "Up and Down move; Enter opens or runs; Backspace on an empty command search goes back to notes; Esc clears non-empty query then closes"),
-         ("Key column", "the command's first chord")]))
     c.append(comp("titlebar", "Title bar", "ui/titlebar.rs",
         f'<span class="q-titlebar"><span class="q-ibtn" style="width:24px;height:24px">{G14}</span><span class="q-crumb">Journal / <b>Field notes</b>.md</span>'
         f'<span class="q-seg q-modes"><span class="is-on">Preview</span><span>Source</span><span>Map</span></span><span class="q-ibtn" style="width:24px;height:24px">{G14}</span></span>',
-        [("Height", "40 (TITLEBAR_H); everything centred 20 down"), ("Buttons", "24 × 24 (CONTROL_BAR), radius 6 (CONTROL), icons 14"), ("Corner", "padding 8 (14 where the window dots show)"),
-         ("Crumb", "folder in faint, name in ink2, '.md' in faint; click to rename"), ("Mode buttons", "role radio"),
+        [("Height", "40 (TITLEBAR_H); everything centred 20 down"), ("Buttons", "IconButtonSize::Sm 24 × 24 (CONTROL_BAR), radius 6 (CONTROL), icons 14"), ("Corner", "padding 8 (14 where the window dots show)"),
+         ("Crumb", "folder in faint, name in ink2, '.md' in faint; click to rename; Single file uses Button::pill(Sm)"), ("Mode buttons", "IconButton ToggleKind::Switch"),
          ("Pointer", "a press keeps the note's focus and selection"), ("Zen", "hidden; a pill 32 tall, radius 8 (FIELD), shows when the pointer nears the top (spring 0.25)")]))
     c.append(comp("page.type", "The note page", "page.rs; ui/preview.rs; docs/reader-writer/behavior/page-and-typography.md",
         '<span class="q-page"><span class="q-h1">Heading one</span><span class="q-h2">Heading two</span><span class="q-h3">Heading three</span>'
@@ -304,17 +365,17 @@ def components():
         '<span class="q-task"><i></i>A task</span><span class="q-task is-done"><i></i>A done task</span></span>',
         [("Body size B", "a setting; every size on the page is a multiple of it"), ("Scale", "size(step) = round(B × 1.25^step) (PAGE-13)"),
          ("Headings", "H1 step 3, H2 step 2, H3 step 1, H4 step 0.5, H5 and H6 step 0; line 1.25 for H1 and H2, 1.35 below"),
-         ("Body", "line 1.6"), ("Quote", "0.94 B, line 1.6"), ("Code and diff", "0.84 B, line 1.5"), ("Table", "head 0.72 B capitals, line 1.35; cells 0.94 B, line 1.45"),
-         ("Footnotes", "0.88 B"), ("Families", "prose: 3 choices; editor: 6; code: 4 (theme.rs:110-133)"),
+         ("Body", "line 1.6"), ("Quote", "0.94 B, line 1.6"), ("Code and diff", "0.84 B, line 1.5 (DiffView for diffs)"), ("Table", "head 0.72 B capitals, line 1.35; cells 0.94 B, line 1.45"),
+         ("Tasks & Tags", "checkbox_box_sized(Sm) and TagBadge"), ("Families", "prose: 3 choices; editor: 6; code: 4 (theme.rs:110-133)"),
          ("Block keys", "e edits the block, E the section; Ctrl+Shift+C copies its Markdown; right click or the Menu key opens its menu")]))
     c.append(comp("map", "Map", "ui/map.rs; ui/map/card.rs; docs/reader-writer/behavior/map.md",
         f'<span class="q-map"><span class="q-node is-sel">Root</span><span class="q-link"></span><span class="q-node">Branch</span>'
         f'<span class="q-card">A code card</span><span class="q-minibar" style="margin-left:auto"><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span></span>',
-        [("Node", "a label; hover fill radius 4, fades in 0.1 s"), ("Selection", "a glass card in the text colour, the same glass as the focus ring"),
-         ("Cards", "code, diff, table, image, gallery, alert: radius 4, border 1"), ("Fold pill and ring", "border 1.5 in the branch colour"),
-         ("Zoom HUD and add toolbar", "the mini-bar, padded 2 (MINI_BAR_PX)"), ("Layouts", "five, chosen from a picker of tiles (radius 8) in a card (radius 8, FIELD)"),
+        [("Node", "a label; hover fill radius 4, fades in 0.1 s"), ("Selection", "Highlight::spatial + selection_overlay / selection_bar"),
+         ("Cards", "code, diff, table, image, gallery, alert: radius 4, border 1"), ("Fold pill and ring", "components::fold_pill, border 1.5 in the branch colour"),
+         ("Zoom HUD and add toolbar", "mini_bar + IconButton(Sm) + bar_sep"), ("Layouts", "five, chosen via components::choice_card + kbd in popup_frame"),
          ("Keys", "arrows or h j k l select; Enter adds a sibling; Tab adds a child; Space folds; e edits the node, E the branch; Alt+arrows move it"),
-         ("Pointer", "drag the canvas to pan and throw; wheel zooms; drag a node to move it, with a ghost (radius 6) and a drop mark")]))
+         ("Pointer", "drag the canvas to pan and throw; wheel zooms; drag a node to move it, with a ghost (Elevation::Popup) and drop mark")]))
     return "".join(c)
 
 VIEWS = [

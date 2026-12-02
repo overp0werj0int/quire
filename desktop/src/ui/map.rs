@@ -261,13 +261,15 @@ pub(super) fn canvas(v: V) -> El {
                 let border_w = if i == sel { 1.0_f32.max(rim) } else { 1.5_f32.max(rim) };
                 let border_alpha = if i == sel { 0.45 } else { 0.75 };
                 world = world.child(
-                    el().key(format!("map-multi-sel:{}", t.nodes[i].id))
-                        .pin(Some(r[0] + W), Some(r[1] + W), None, None)
-                        .size(r[2], r[3])
-                        .radius(rad)
-                        .fill(c.accent.alpha(0.08))
-                        .border(border_w, c.accent.alpha(border_alpha))
-                        .inert(),
+                    super::components::selection_overlay(
+                        v.p,
+                        format!("map-multi-sel:{}", t.nodes[i].id),
+                        rad,
+                        border_w,
+                        border_alpha,
+                    )
+                    .pin(Some(r[0] + W), Some(r[1] + W), None, None)
+                    .size(r[2], r[3]),
                 );
             }
         }
@@ -342,30 +344,20 @@ pub(super) fn canvas(v: V) -> El {
         };
         let mut gh = ghost(&cx, &t, m, g.at, s.map_size(), child_bottom, g.refused);
         if g.nodes.len() > 1 {
-            let badge = rune::row()
-                .key("map-drag-stack-badge")
-                .pin(None, Some(-8.0), Some(-8.0), None)
-                .h(20.0)
-                .min_w(20.0)
-                .px(super::tokens::space::PX_6)
-                .center()
-                .radius(super::tokens::radius::PILL)
-                .fill(v.p.acc)
-                .child(text(g.nodes.len().to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(v.p.bg));
-            gh = gh.child(badge);
+            gh = gh.child(super::components::drag_stack_badge(
+                v.p,
+                "map-drag-stack-badge",
+                g.nodes.len(),
+            ));
         }
         Some(gh)
     });
     let marquee_el = s.map.marquee.as_ref().map(|mq| {
         let r = mq.rect();
-        el().key("map-marquee")
+        super::components::selection_overlay(v.p, "map-marquee", super::tokens::radius::INNER, 1.5, 0.75)
             .pin(Some(r[0]), Some(r[1]), None, None)
             .size(r[2], r[3])
-            .radius(super::tokens::radius::INNER)
-            .fill(c.accent.alpha(0.08))
-            .border(1.5, c.accent.alpha(0.75))
             .paint_order(25)
-            .inert()
     });
     let map_multi_bar = {
         let has_multi = s.map_view().is_some_and(|v| !v.multi_sel.is_empty());
@@ -376,36 +368,19 @@ pub(super) fn canvas(v: V) -> El {
             } else {
                 format!("{} nodes selected", group.len())
             };
-            let pill = rune::row()
-                .key("map-multi-bar")
-                .h(super::tokens::size::CONTROL_DIALOG)
-                .pl(super::tokens::space::PX_12)
-                .pr(super::tokens::space::PX_4)
-                .gap(super::tokens::space::PX_6)
-                .center_y()
-                .radius(super::tokens::radius::FIELD)
-                .child(
-                    text(summary)
-                        .font(styles::small().features(styles::INTER_FEATURES_TNUM))
-                        .color(c.strong),
-                )
-                .child(super::components::bar_sep(v.p, "map-multi-sep", 14.0))
-                .child(
+            super::components::selection_bar(
+                v.p,
+                "map-multi-bar",
+                summary,
+                vec![
                     super::components::mini_button(v.p, "map-multi-del", &super::icons::TRASH, "Delete nodes", None)
                         .on_press_tx(|s: &mut App, tx| s.map_delete(tx)),
-                )
-                .child(
-                    super::components::mini_button(v.p, "map-multi-clear", &super::icons::CLOSE, "Clear selection", None)
-                        .on_press_tx(|s: &mut App, _| {
-                            s.map_clear_multi();
-                        }),
-                );
-            rune::row()
-                .key("map-multi-bar-wrap")
-                .pin(Some(0.0), None, Some(0.0), Some(super::tokens::space::PX_16))
-                .justify_center()
-                .paint_order(30)
-                .child(super::components::toolbar_surface(pill, v.p, 1.0))
+                ],
+                "map-multi-clear",
+                |s: &mut App, _| {
+                    s.map_clear_multi();
+                },
+            )
         })
     };
     if nodes.contains(&ROOT)
@@ -711,19 +686,23 @@ fn field(v: V, p: Place, room: f32, st: rune::TextStyle, w: f32, m: &crate::map_
 const KIND_BAR_W: f32 = 134.0;
 
 fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
-    use super::components::{MINI_BAR_GAP, MINI_BAR_PX, MINI_BAR_RADIUS, MINI_BTN, MINI_BTN_RADIUS, MINI_DISABLED_ALPHA, MINI_ICON, toolbar_surface};
+    use super::components::{
+        IconButton, IconButtonSize, MINI_BAR_GAP, MINI_BAR_PX, MINI_BAR_RADIUS, ToggleKind, bar_sep, toolbar_surface,
+    };
     use super::icons::{BULLETS, HEADING, NUMBERS, PARAGRAPH, TASK};
     use crate::map::NewKind;
     let p = v.p;
     let tip = |name: &str, id: &str| v.s.keymap.tip(name, id);
     let btn = |key: &str, glyph: &'static rune::Icon, help: String, kind: NewKind, on: bool, run: fn(&mut App, &mut Tx)| {
-        let b = rune::row().key(key).size(MINI_BTN * k, MINI_BTN * k).center().radius(MINI_BTN_RADIUS * k).role("radio").checked(on).label(help.clone()).help(help);
-        let glyph = rune::icon(glyph, MINI_ICON * k);
-        if !new.kinds.has(kind) {
-            return b.disabled(true).child(glyph.color(p.mute.alpha(MINI_DISABLED_ALPHA)));
-        }
-        let b = if on { b.fill(p.hover).border(k, p.line).child(glyph.color(p.ink)) } else { b.hover(p.hover).hover_group().child(glyph.color(p.mute).group_color(p.ink)) };
-        b.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut App, tx: &mut Tx| run(s, tx))
+        IconButton::new(p, key, glyph, help)
+            .size(IconButtonSize::Sm)
+            .zone(super::tokens::Zone::Chrome)
+            .inner_radius()
+            .scale(k)
+            .cursor_pointer(true)
+            .toggle(ToggleKind::Radio(on))
+            .disabled(!new.kinds.has(kind))
+            .on_press(move |s: &mut App, tx: &mut Tx| run(s, tx))
     };
     let level = match new.kind {
         NewKind::Heading(l) => Some(l),
@@ -751,7 +730,7 @@ fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
     .on_press(|_: &mut App| {})
     .child(btn("map-kind-paragraph", &PARAGRAPH, tip("Paragraph", "mapedit.paragraph"), NewKind::Paragraph, is(NewKind::Paragraph), |s, tx| s.map_pick_kind(NewKind::Paragraph, tx)))
     .child(btn("map-kind-heading", &HEADING, heading_tip, heading, matches!(new.kind, NewKind::Heading(_)), |s, tx| s.map_pick_heading(tx)))
-    .child(el().key("map-kinds-sep").w(k).h(14.0 * k).mx(2.0 * k).fill(p.line))
+    .child(bar_sep(p, "map-kinds-sep", 14.0 * k).w(k).mx(2.0 * k))
     .child(btn("map-kind-bullets", &BULLETS, tip("Bulleted list", "mapedit.bulleted"), NewKind::Bullet, is(NewKind::Bullet), |s, tx| s.map_pick_kind(NewKind::Bullet, tx)))
     .child(btn("map-kind-numbers", &NUMBERS, tip("Numbered list", "mapedit.numbered"), NewKind::Number, is(NewKind::Number), |s, tx| s.map_pick_kind(NewKind::Number, tx)))
     .child(btn("map-kind-task", &TASK, tip("Task", "mapedit.task"), NewKind::Task, is(NewKind::Task), |s, tx| s.map_pick_kind(NewKind::Task, tx)))
@@ -847,7 +826,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             e = e.expanded(!folded);
         }
         return e
-            .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(n, i, b, box_x, target, room_at, c, true, true))))
+            .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(cx.v.p, n, i, b, box_x, target, room_at, c, true, true))))
             .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
             .on_double_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
             .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
@@ -903,7 +882,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .pin(Some(0.0), Some(top), None, None)
             .size(p.w, content_h)
             .scale(grow)
-            .children((room > 0.0).then(|| task_box(n, i, b, box_x, target, room_at, c, lite, plain_label)))
+            .children((room > 0.0).then(|| task_box(cx.v.p, n, i, b, box_x, target, room_at, c, lite, plain_label)))
             .children(label_el);
         el().key(body_key)
             .pin(Some(0.0), Some(0.0), None, None)
@@ -960,17 +939,19 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .min(((p.w - 8.0).max(24.0)) / super::components::mini_bar_w(2))
             .max(0.5);
         let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
-        let toggle_ic = if done { &super::icons::RESET } else { &super::icons::CHECK };
         let toggle_tip = if done { "Mark not done" } else { "Mark done" };
-        let bar = super::components::mini_bar_at(cx.v.p, &format!("map-task-actions:{tail}"), k)
-            .child(
-                super::components::mini_button_at(cx.v.p, &format!("map-task-toggle:{tail}"), toggle_ic, toggle_tip, None, k)
-                    .on_press_tx(move |s: &mut App, tx| s.map_task_click(i, tx)),
-            )
-            .child(
-                super::components::mini_button_at(cx.v.p, &format!("map-task-edit:{tail}"), &super::icons::PENCIL, "Edit node", None, k)
-                    .on_press_tx(move |s: &mut App, tx| s.map_click(i, true, tx)),
-            );
+        let bar = super::components::task_hover_bar(
+            cx.v.p,
+            &format!("map-task-actions:{tail}"),
+            &format!("map-task-toggle:{tail}"),
+            &format!("map-task-edit:{tail}"),
+            done,
+            k,
+            toggle_tip,
+            "Edit node",
+            move |s: &mut App, tx| s.map_task_click(i, tx),
+            move |s: &mut App, tx| s.map_click(i, true, tx),
+        );
         let left_side = box_x > p.w * 0.5;
         let pinned_bar = if left_side {
             bar.pin(Some(2.0), Some(top.max(0.0)), None, None)
@@ -986,7 +967,18 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
 /// target `target` map points clamped to `cell`: its node's hit cell from the node's corner,
 /// clear of its label text (MAP-053, MAP-073).
 #[allow(clippy::too_many_arguments)]
-fn task_box(n: &crate::map::Node, i: usize, b: f32, bx_x: f32, target: f32, cell: [f32; 4], c: &Roles, lite: bool, plain_label: bool) -> El {
+fn task_box(
+    p: &crate::theme::Pal,
+    n: &crate::map::Node,
+    i: usize,
+    b: f32,
+    bx_x: f32,
+    target: f32,
+    cell: [f32; 4],
+    c: &Roles,
+    lite: bool,
+    plain_label: bool,
+) -> El {
     let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
     let bx = crate::page::r(b * 0.9);
     let lh = crate::page::line(b, 1.45);
@@ -997,58 +989,35 @@ fn task_box(n: &crate::map::Node, i: usize, b: f32, bx_x: f32, target: f32, cell
     let x1 = (vcx + hit / 2.0).min(cell[2]).max(bx_x + bx);
     let y0 = (vcy - hit / 2.0).max(cell[1]).min(bx_y);
     let y1 = (vcy + hit / 2.0).min(cell[3]).max(bx_y + bx);
-    let (rad, edge) = (2f32.max(crate::page::r(bx * 0.24)), 1f32.max(crate::page::r(b / 12.0)));
-    let mut bx_el = el().size(bx, bx).pin(Some(bx_x - x0), Some(bx_y - y0), None, None);
-    if !plain_label {
-        bx_el = bx_el.radius(rad);
-    }
-    if lite {
-        bx_el = if done {
-            bx_el
-                .center()
-                .fill(c.accent)
-                .children((!plain_label).then(|| rune::icon(&super::icons::CHECK, (bx * 0.78).round()).color(c.bg)))
-        } else {
-            bx_el.border(edge, c.faint)
-        };
-        return el()
-            .key(format!("map-task:{}", n.own.start + 1))
-            .size(x1 - x0, y1 - y0)
-            .role("checkbox")
-            .checked(done)
-            .label(if done { "Done" } else { "To do" })
-            .cursor(rune::Cursor::Pointer)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_task_click(i, tx))
-            .pin(Some(x0), Some(y0), None, None)
-            .child(bx_el);
-    }
-    let accent = Roles::readable_on(c.accent, c.bg, GRAPHIC);
-    let halo = el()
-        .size(bx + 6.0, bx + 6.0)
-        .radius(rad + 2.0)
-        .fill(accent.alpha(0.18))
-        .group_opacity(0.0, 1.0)
-        .pin(Some(bx_x - 3.0 - x0), Some(bx_y - 3.0 - y0), None, None)
-        .inert();
-    bx_el = if done {
-        bx_el.center().fill(c.accent).child(rune::icon(&super::icons::CHECK, (bx * 0.78).round()).color(c.bg))
-    } else {
-        bx_el
-            .border(edge, c.faint)
-            .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(rad).border(edge, accent).group_opacity(0.0, 1.0).inert())
-    };
-    el().key(format!("map-task:{}", n.own.start + 1))
+    let scale = bx / super::components::CheckboxSize::Sm.box_px();
+    let _ = (c, plain_label);
+    let bx_el = super::components::checkbox_box_sized(p, done, super::components::CheckboxSize::Sm, scale)
+        .pin(Some(bx_x - x0), Some(bx_y - y0), None, None);
+    let mut hit_el = el()
+        .key(format!("map-task:{}", n.own.start + 1))
         .size(x1 - x0, y1 - y0)
         .role("checkbox")
         .checked(done)
         .label(if done { "Done" } else { "To do" })
         .cursor(rune::Cursor::Pointer)
-        .hover_group()
-        .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
         .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_task_click(i, tx))
-        .pin(Some(x0), Some(y0), None, None)
-        .child(halo)
-        .child(bx_el)
+        .pin(Some(x0), Some(y0), None, None);
+    if !lite {
+        let accent = Roles::readable_on(c.accent, c.bg, GRAPHIC);
+        let rad = 2f32.max(crate::page::r(bx * 0.24));
+        let halo = el()
+            .size(bx + 6.0, bx + 6.0)
+            .radius(rad + 2.0)
+            .fill(accent.alpha(0.18))
+            .group_opacity(0.0, 1.0)
+            .pin(Some(bx_x - 3.0 - x0), Some(bx_y - 3.0 - y0), None, None)
+            .inert();
+        hit_el = hit_el
+            .hover_group()
+            .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+            .child(halo);
+    }
+    hit_el.child(bx_el)
 }
 
 /// A node whose rings are drawn: how it is shown, and the size its targets aim for.
@@ -1086,30 +1055,26 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
     let key = |name: &str| if nth == 0 { format!("{name}:{tail}") } else { format!("{name}:{tail}:{}", nth + 1) };
     if folded {
         let hidden = ring.side.nodes.len();
-        let (count, size) = map_app::pill_size(hidden, font);
+        let (_count, size) = map_app::pill_size(hidden, font);
         let [x, y, w, h] = p.pill_box(d, size);
         let pk = key("map-pill");
         pill = Some(
-            super::components::Highlight::chrome(pal, super::tokens::Zone::Page)
-                .key(pk.clone())
-                .fill(crate::roles::mix(c.bg, branch, 0.18))
-                .apply(
-                    super::focus::stop(
-                        el().key(pk)
-                            .size(w, h)
-                            .center()
-                            .fill(c.bg)
-                            .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
-                            .border(1.5, branch)
-                            .radius(h / 2.0)
-                            .role("button")
-                            .label(format!("Unfold, {hidden} hidden"))
-                            .cursor(rune::Cursor::Pointer)
-                            .pin(Some(x + W), Some(y + W), None, None)
-                            .child(text(count).font(font).color(Roles::readable_on(c.dim, c.bg, 4.8)).inert())
-                            .control(fold_press(i, d)),
-                    ),
-                ),
+            super::components::fold_pill(
+                pal,
+                pk,
+                hidden,
+                format!("Unfold, {hidden} hidden"),
+                h,
+                0.0,
+                1.5,
+                branch,
+                c.bg,
+                Roles::readable_on(c.dim, c.bg, 4.8),
+                font,
+                fold_press(i, d),
+            )
+            .size(w, h)
+            .pin(Some(x + W), Some(y + W), None, None),
         );
     } else {
         // The ring the branches leave from, at rest too; hovering adds its `−` and a halo.
@@ -1203,24 +1168,14 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
     let base_surface = c.on_page(c.raised);
     let surface = if refused.is_some() { crate::roles::mix(base_surface, c.red, if cx.v.dark { 0.16 } else { 0.08 }) } else { base_surface };
     let border_col = if refused.is_some() { c.red } else { branch_color(c, n.branch) };
-    let shadow = rune::Shadow {
-        x: 0.0,
-        y: 4.0,
-        blur: 12.0,
-        spread: 0.0,
-        color: Color::BLACK.alpha(if cx.v.dark { 0.36 } else { 0.14 }),
-        inset: false,
-    };
     let bx = page::r(b * 0.9);
+    let task_scale = bx / super::components::CheckboxSize::Sm.box_px();
     let task_el = match n.kind {
         NodeKind::Item { task: crate::blocks::Task::Done, .. } if !n.card() => {
-            let rad = 2f32.max(page::r(bx * 0.24));
-            Some(el().size(bx, bx).radius(rad).center().fill(c.accent).child(rune::icon(&super::icons::CHECK, (bx * 0.78).round()).color(c.bg)))
+            Some(super::components::checkbox_box_sized(cx.v.p, true, super::components::CheckboxSize::Sm, task_scale))
         }
         NodeKind::Item { task: crate::blocks::Task::Todo, .. } if !n.card() => {
-            let rad = 2f32.max(page::r(bx * 0.24));
-            let edge = 1f32.max(page::r(b / 12.0));
-            Some(el().size(bx, bx).radius(rad).border(edge, c.faint))
+            Some(super::components::checkbox_box_sized(cx.v.p, false, super::components::CheckboxSize::Sm, task_scale))
         }
         _ => None,
     };
@@ -1279,23 +1234,26 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
             .child(rune::icon(&super::icons::WARNING, 12.0).color(ref_ink))
             .child(text(why).font(ref_font).color(ref_ink).truncate().min_w(0.0))
     });
-    rune::col()
-        .key("map-ghost")
-        .pin(Some(x), Some(y), None, None)
-        .w(ghost_w)
-        .max_w(GHOST_MAX_W)
-        .gap(3.0)
-        .px(pad_x)
-        .py(5.0)
-        .min_h(28.0)
-        .radius(6.0)
-        .fill(surface)
-        .border(1.5, border_col)
-        .box_shadow(shadow)
-        .opacity(0.94)
-        .child(main_row)
-        .children(ref_row)
-        .inert()
+    super::tokens::Elevation::Popup.apply(
+        rune::col()
+            .key("map-ghost")
+            .pin(Some(x), Some(y), None, None)
+            .w(ghost_w)
+            .max_w(GHOST_MAX_W)
+            .gap(3.0)
+            .px(pad_x)
+            .py(5.0)
+            .min_h(28.0)
+            .radius(6.0)
+            .fill(surface)
+            .border(1.5, border_col)
+            .opacity(0.94)
+            .child(main_row)
+            .children(ref_row)
+            .inert(),
+        cx.v.p,
+        1.0,
+    )
 }
 
 /// Where a drop would put the node: an accent bar above or below the target for Before and
@@ -1343,18 +1301,20 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
     let hud_ink = Roles::readable_on(c.dim, v.p.bg, 4.8);
     let sep_color = Roles::readable_on(v.p.line, v.p.bg, 3.2);
     let hud_hover = v.p.hover;
-    let icon_btn = |key: &'static str, glyph: &'static rune::Icon, label: &'static str, help: String, run: fn(&mut App, &mut Tx)| {
-        super::components::Highlight::chrome(v.p, super::tokens::Zone::Chrome)
-            .key(key)
-            .apply(
-                super::focus::stop(super::components::mini_button(v.p, key, glyph, &help, Some((hud_ink, c.text))))
-                    .hover_motion(super::tokens::motion::hover_fade(), super::tokens::motion::hover_fade())
-                    .label(label)
-                    .control(move |s: &mut App, tx: &mut Tx| {
-                        run(s, tx);
-                        s.keys_to_note(tx);
-                    }),
-            )
+    let icon_btn = |key: &'static str, glyph: &'static rune::Icon, aria: &'static str, help: String, disabled: bool, run: fn(&mut App, &mut Tx)| {
+        super::components::IconButton::new(v.p, key, glyph, help)
+            .size(super::components::IconButtonSize::Sm)
+            .zone(super::tokens::Zone::Chrome)
+            .inner_radius()
+            .tint(hud_ink, c.text)
+            .aria_label(aria)
+            .cursor_pointer(true)
+            .focus_stop()
+            .disabled(disabled)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                run(s, tx);
+                s.keys_to_note(tx);
+            })
     };
     let pct = format!("{pct_num}%");
     let pct_font = styles::mono(styles::scale::MONO_SM, styles::mono_line(styles::scale::MONO_SM));
@@ -1402,41 +1362,28 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
             ze.edit.focused,
         )
     } else {
-        super::components::Highlight::chrome(v.p, super::tokens::Zone::Chrome)
-            .key("zoom-pct")
-            .fill(hud_hover)
-            .apply(
-                super::focus::stop(
-                    rune::row()
-                        .key("zoom-pct")
-                        .h(super::components::MINI_BTN)
-                        .min_w(48.0)
-                        .px(5.0)
-                        .center()
-                        .radius(super::components::MINI_BTN_RADIUS)
-                        .hover_group()
-                        .hover_motion(super::tokens::motion::hover_fade(), super::tokens::motion::hover_fade())
-                        .cursor(rune::Cursor::Pointer)
-                        .role("button")
-                        .label(format!("Zoom {pct}, edit percentage"))
-                        .help("Edit zoom percentage")
-                        .control(|s: &mut App, tx: &mut Tx| s.map_zoom_edit_start(tx))
-                        .child(text(pct).font(pct_font).color(hud_ink).group_color(c.text)),
-                ),
-            )
+        super::components::IconButton::text(v.p, "zoom-pct", pct.clone(), "Edit zoom percentage")
+            .size(super::components::IconButtonSize::Sm)
+            .zone(super::tokens::Zone::Chrome)
+            .inner_radius()
+            .tint(hud_ink, c.text)
+            .aria_label(format!("Zoom {pct}, edit percentage"))
+            .cursor_pointer(true)
+            .focus_stop()
+            .on_press(|s: &mut App, tx: &mut Tx| s.map_zoom_edit_start(tx))
+            .w(48.0)
+            .px(5.0)
     };
-    let mut reset = icon_btn("zoom-reset", &super::icons::RESET, "Reset zoom to 100%", tip("Zoom 100%", "app.zoom-reset"), |s, tx| s.map_zoom_reset(tx));
-    if pct_num == 100 {
-        reset = reset.opacity(super::tokens::state::DISABLED_CONTENT);
-    }
-    let sep = el().size(1.0, 14.0).mx(2.0).fill(sep_color).inert();
+    let _ = (sep_color, hud_hover);
+    let reset = icon_btn("zoom-reset", &super::icons::RESET, "Reset zoom to 100%", tip("Zoom 100%", "app.zoom-reset"), pct_num == 100, |s, tx| s.map_zoom_reset(tx));
+    let sep = super::components::bar_sep(v.p, "zoom-sep", 14.0).mx(2.0);
     let hud = super::components::mini_bar(v.p, "map-zoom-hud")
-        .child(icon_btn("zoom-out", &super::icons::MINUS, "Zoom out", tip("Zoom out", "map.zoom-out"), |s, tx| s.map_zoom_step(0.8, tx)))
+        .child(icon_btn("zoom-out", &super::icons::MINUS, "Zoom out", tip("Zoom out", "map.zoom-out"), false, |s, tx| s.map_zoom_step(0.8, tx)))
         .child(pct_slot)
-        .child(icon_btn("zoom-in", &super::icons::PLUS, "Zoom in", tip("Zoom in", "map.zoom-in"), |s, tx| s.map_zoom_step(1.25, tx)))
+        .child(icon_btn("zoom-in", &super::icons::PLUS, "Zoom in", tip("Zoom in", "map.zoom-in"), false, |s, tx| s.map_zoom_step(1.25, tx)))
         .child(sep)
         .child(reset)
-        .child(icon_btn("zoom-fit", &super::icons::FIT, "Fit to view", tip("Fit to view", "map.fit"), |s, tx| s.map_fit(tx)));
+        .child(icon_btn("zoom-fit", &super::icons::FIT, "Fit to view", tip("Fit to view", "map.fit"), false, |s, tx| s.map_fit(tx)));
     if v.focus() {
         // In zen mode, bottom controls reveal on hover (and keyboard focus), matching the top
         // zen floating pill in `titlebar::focus_bar`.

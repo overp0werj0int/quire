@@ -315,7 +315,7 @@ fn conflict_diff_view(v: V) -> Option<El> {
     let p = v.p;
     let c = Roles::new(p);
     let edge = p.err.alpha(if p.dark { 0.35 } else { 0.28 });
-    let mut card = col()
+    let card = col()
         .key("conflict-diff-view")
         .w_full()
         .max_h(260.0)
@@ -334,57 +334,47 @@ fn conflict_diff_view(v: V) -> Option<El> {
     let diff = v.s.conflict_line_diff(orig_text, conf_text);
     let added = diff.iter().filter(|l| l.kind == md::DiffKind::Added).count();
     let removed = diff.iter().filter(|l| l.kind == md::DiffKind::Removed).count();
+    let diff_style = styles::mono_code(scale::MONO_SM, styles::mono_line(scale::MONO_SM));
 
-    let header = row()
-        .w_full()
-        .px(16.0)
-        .py(6.0)
+    let rows: Vec<super::components::DiffRow> = if added == 0 && removed == 0 {
+        vec![super::components::DiffRow {
+            kind: super::components::DiffLineKind::Meta,
+            sign: " ",
+            content: text("Both versions have identical content.")
+                .font(sans(12.0, 400.0))
+                .color(Roles::readable_on(c.dim, c.panel, 4.8)),
+        }]
+    } else {
+        diff.iter()
+            .map(|line| {
+                let (kind, sign) = match line.kind {
+                    md::DiffKind::Removed => (super::components::DiffLineKind::Del, "-"),
+                    md::DiffKind::Added => (super::components::DiffLineKind::Add, "+"),
+                    md::DiffKind::Context => (super::components::DiffLineKind::Ctx, " "),
+                };
+                let (_, fg_col) = super::components::diff_line_colors(&c, kind);
+                let body = if line.text.is_empty() { " ".to_string() } else { line.text.clone() };
+                super::components::DiffRow {
+                    kind,
+                    sign,
+                    content: text(body).font(diff_style).color(fg_col).wrap().grow(1.0).min_w(0.0),
+                }
+            })
+            .collect()
+    };
+    let lead = row()
         .gap(12.0)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline_soft)
-        .border_layout()
+        .shrink()
+        .min_w(0.0)
         .child(text(format!("- Local ({orig})")).font(literal(scale::SMALL)).color(c.readable_red()).truncate().shrink().min_w(0.0))
-        .child(text(format!("+ Conflict ({device})")).font(literal(scale::SMALL)).color(c.readable_green()).truncate().shrink().min_w(0.0))
-        .child(el().grow(1.0))
-        .child(label(format!("+{added}"), literal(scale::SMALL), c.readable_green()))
-        .child(label(format!("-{removed}"), literal(scale::SMALL), c.readable_red()));
-    card = card.child(header);
-
-    let rem_bg = crate::roles::mix(c.panel, c.red, if p.dark { 0.16 } else { 0.10 });
-    let add_bg = crate::roles::mix(c.panel, c.green, if p.dark { 0.16 } else { 0.10 });
-    let rem_ink = Roles::readable_on(c.red, rem_bg, 4.8);
-    let add_ink = Roles::readable_on(c.green, add_bg, 4.8);
-    let ctx_ink = Roles::readable_on(c.dim, c.panel, 4.8);
-
-    let mut list = col().w_full().py(4.0);
-    if added == 0 && removed == 0 {
-        list = list.child(el().px(16.0).py(6.0).child(text("Both versions have identical content.").font(sans(12.0, 400.0)).color(ctx_ink)));
-    } else {
-        for (idx, line) in diff.iter().enumerate() {
-            let (mark, bg_col, fg_col) = match line.kind {
-                md::DiffKind::Removed => ("-", Some(rem_bg), rem_ink),
-                md::DiffKind::Added => ("+", Some(add_bg), add_ink),
-                md::DiffKind::Context => (" ", None, ctx_ink),
-            };
-            let mut r = row().key(format!("conflict-diff-line:{idx}")).w_full().px(16.0).py(2.0).gap(8.0);
-            if let Some(bg_c) = bg_col {
-                r = r.fill(bg_c);
-            }
-            let body = if line.text.is_empty() { " ".to_string() } else { line.text.clone() };
-            let diff_style = styles::mono_code(scale::MONO_SM, styles::mono_line(scale::MONO_SM));
-            r = r
-                .child(label(mark, diff_style, fg_col))
-                .child(text(body).font(diff_style).color(fg_col).wrap().grow(1.0).min_w(0.0));
-            list = list.child(r);
-        }
-    }
-    let scroll = col()
-        .key("conflict-diff-scroll")
-        .max_h(220.0)
-        .w_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(list);
-    Some(card.child(scroll))
+        .child(text(format!("+ Conflict ({device})")).font(literal(scale::SMALL)).color(c.readable_green()).truncate().shrink().min_w(0.0));
+    let dv = super::components::DiffView::new(p, added, removed, rows)
+        .pad_x(16.0)
+        .max_body_h(220.0)
+        .head_leading(lead)
+        .el();
+    Some(card.child(dv))
 }
 
 /// The progress bar: in both modes the share of the note's lines above the view, full at its
@@ -688,7 +678,7 @@ fn lock_button(v: V) -> El {
     let p = v.p;
     let open = v.s.active.as_deref().is_some_and(|a| v.s.note_unlocked(a));
     let help = crate::commands::lock_name(open);
-    let mut b = IconButton::new(p, "fmt-lock", &LOCK, help).size(IconButtonSize::Toolbar);
+    let mut b = IconButton::new(p, "fmt-lock", &LOCK, help).size(IconButtonSize::Md);
     if open {
         b = b.tint(p.acc, p.acc);
     }
@@ -710,12 +700,12 @@ fn toolbar(v: V) -> El {
     let active = crate::writer::active_formats(doc, caret);
     let btn = |key: &str, glyph: &'static rune::Icon, help: String, f: Fmt| {
         IconButton::new(p, key, glyph, help)
-            .size(IconButtonSize::Toolbar)
+            .size(IconButtonSize::Md)
             .on_press(move |s: &mut App, tx| s.format(f, tx))
     };
     let toggle = |key: &str, glyph: &'static rune::Icon, help: String, f: Fmt, on: bool| {
         IconButton::new(p, key, glyph, help)
-            .size(IconButtonSize::Toolbar)
+            .size(IconButtonSize::Md)
             .toggle(ToggleKind::AccentSwitch(on))
             .on_press(move |s: &mut App, tx| s.format(f, tx))
     };
@@ -793,7 +783,7 @@ fn toolbar(v: V) -> El {
         .child(toggle("fmt-quote", &QUOTE, tip("Quote", "writer.blockquote"), Fmt::Quote, active.quote))
         .child(toggle("fmt-code", &CODE, tip("Inline code", "writer.inline-code"), Fmt::Code, active.code))
         .child(sep("sep-3"))
-        .child(IconButton::new(p, "fmt-image", &IMAGE, tip(crate::commands::INSERT_IMAGE, "app.insert-image")).size(IconButtonSize::Toolbar).on_press(|s: &mut App, tx| s.pick_image(tx)))
+        .child(IconButton::new(p, "fmt-image", &IMAGE, tip(crate::commands::INSERT_IMAGE, "app.insert-image")).size(IconButtonSize::Md).on_press(|s: &mut App, tx| s.pick_image(tx)))
         .child(sep("sep-4"))
         .child(lock_button(v))
 }
@@ -824,7 +814,7 @@ pub(super) fn crumb(v: V) -> El {
         crumb_fit(&dir, &name, (w - pad - mark - copy_w - lock_w - note_pill_w).max(0.0), style)
     });
     let copy_btn = super::components::IconButton::new(p, "copy-path", &super::icons::COPY, "Copy full path")
-        .size(super::components::IconButtonSize::Bar)
+        .size(super::components::IconButtonSize::Sm)
         .aria_label("Copy file path")
         .tint(quiet.faint, p.ink)
         .focus_stop()
@@ -993,32 +983,20 @@ pub(super) fn crumb(v: V) -> El {
     };
     if note_mode {
         r = r.child(
-            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
-                .key("note-mode-pill")
-                .apply(
-                    super::focus::stop(row())
-                        .key("note-mode-pill")
-                        .h(super::tokens::size::CONTROL_BAR)
-                        .px(super::tokens::space::PX_8)
-                        .center_y()
-                        .radius(super::tokens::radius::PILL)
-                        .fill(p.soft)
-                        .border(1.0, p.line)
-                        .border_layout()
-                        .no_window_drag()
-                        .role("button")
-                        .label("Single file · Open containing folder")
-                        .help("Open containing folder")
-                        .keeps_text_selection()
-                        .control(super::titlebar::act(|s, tx| s.open_note_folder(tx)))
-                        .child(label("Single file", sans(scale::SMALL, weight::MEDIUM), quiet.dim)),
-                ),
+            super::components::Button::pill(p, "note-mode-pill", "Single file")
+                .sm()
+                .aria_label("Single file · Open containing folder")
+                .help("Open containing folder")
+                .focus_stop()
+                .keeps_text_selection()
+                .on_press(super::titlebar::act(|s, tx| s.open_note_folder(tx)))
+                .no_window_drag(),
         );
     }
     if locked {
         let badge = if unlocked {
             IconButton::new(p, "crumb-lock", &super::icons::LOCK, "Unlocked · Click to lock now")
-                .size(IconButtonSize::Bar)
+                .size(IconButtonSize::Sm)
                 .tint(p.acc, p.acc)
                 .focus_stop()
                 .keeps_text_selection()
@@ -1297,8 +1275,14 @@ fn ac_popover(v: V) -> Option<El> {
                 .px(8.0)
                 .center_y()
                 .justify_between()
-                .child(text(heading.to_uppercase()).font(sans(scale::CAPTION, weight::SEMIBOLD).tracking(0.8)).color(quiet.faint))
-                .child(text("Tab / ↵ insert · Esc").font(keys(scale::CAPTION)).color(quiet.faint)),
+                .child(super::components::section_header(p, heading, false))
+                .child(
+                    row()
+                        .gap(super::tokens::space::PX_6)
+                        .center_y()
+                        .child(super::components::key_hint(p, "Tab / ↵", "insert", quiet.faint))
+                        .child(super::components::kbd(p, "Esc", true)),
+                ),
         );
     for (i, item) in items.iter().enumerate() {
         let on = i == active_idx;
@@ -1341,7 +1325,8 @@ fn ac_popover(v: V) -> Option<El> {
         );
     }
     Some(
-        super::reader::popup(v.p)
+        super::components::popup_frame(el(), v.p)
+            .radius(super::tokens::radius::CONTROL)
             .key("ac-pop")
             .pin(Some(x), Some(y), None, None)
             .w(POP_W)
@@ -1451,7 +1436,7 @@ fn no_tab(v: V) -> El {
                         .label(l)
                         .control(move |s: &mut App, tx| run(s, tx))
                         .child(label(l, styles::body(), p.ink2).group_color(p.acc))
-                        .child(label(v.s.keymap.label(id), keys(scale::MONO_SM), p.mute)),
+                        .child(super::components::kbd(p, v.s.keymap.label(id), true)),
                 ),
         );
     }
@@ -1461,19 +1446,16 @@ fn no_tab(v: V) -> El {
 fn empty_vault(v: V) -> El {
     let p = v.p;
     let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
-    col()
-        .key("empty-vault")
-        .max_w(380.0)
-        .gap(14.0)
-        .items_start()
-        .child(label("Nothing here yet.", sans(scale::HEADING_LG, weight::MEDIUM).lh(scale::HEADING_LG * 1.15), p.ink))
-        .child(text(md::pretty(&format!("Notes you write here are saved as plain .md files in {path}."))).font(sans(scale::ROW_TITLE, weight::REGULAR).lh(scale::ROW_TITLE * 1.6)).color(p.ink2).wrap())
-        .child(
+    super::components::EmptyState::new(p, "empty-vault", "Nothing here yet.")
+        .icon(&super::icons::FILE_TEXT)
+        .subtitle(md::pretty(&format!("Notes you write here are saved as plain .md files in {path}.")))
+        .action(
             super::components::Button::primary(p, "first-note", "Create your first note")
                 .aria_label("New note")
                 .focus_stop()
                 .trailing(label(v.s.keymap.label("app.new-note"), keys(11.0), p.on_acc.alpha(0.8)))
-                .on_press(|s: &mut App, tx| s.new_note(None, tx))
-                .mt(6.0),
+                .on_press(|s: &mut App, tx| s.new_note(None, tx)),
         )
+        .el()
+        .max_w(380.0)
 }

@@ -1,13 +1,12 @@
 //! Lists (BLK-18 to BLK-32): markers hang in the margin at the top level and step in when
 //! nested, each centred on the x-height of its item's first line.
 
-use rune::{El, TextStyle, col, el, icon, text};
+use rune::{El, TextStyle, col, el, text};
 
 use super::{Cx, Tone};
 use crate::app::App;
 use crate::blocks::{Block, Item, Kind, List, Task};
 use crate::page::{line, r};
-use crate::ui::icons;
 use crate::ui::components::Control;
 
 /// The indent left of each item's body and the vertical gap between items for list `l` in `tone`.
@@ -69,15 +68,13 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
                 let (hit_w, hit_h) = task_hit(t, lh, item_gap);
                 let pad_x = (hit_w - bx) / 2.0;
                 let pad_y = (hit_h - bx) / 2.0;
-                let (rad, edge) = (2f32.max(r(bx * 0.24)), 1f32.max(r(t / 12.0)));
-                let mut b = el().size(bx, bx).radius(rad);
-                b = if done {
-                    b.center().fill(c.accent).child(icon(&icons::CHECK, (bx * 0.78).round()).color(c.bg))
-                } else {
-                    // Accent under the pointer, at once as omarky's border colour has no fade.
-                    let hot = el().key("hot").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(rad).border(edge, c.accent).group_opacity(0.0, 1.0);
-                    b.border(edge, c.faint).child(hot)
-                };
+                let scale = bx / crate::ui::components::CheckboxSize::Sm.box_px();
+                let b = crate::ui::components::checkbox_box_sized(
+                    cx.v.p,
+                    done,
+                    crate::ui::components::CheckboxSize::Sm,
+                    scale,
+                );
                 let line_no = it.line;
                 let lbl = task_label(it);
                 let mut hit = el()

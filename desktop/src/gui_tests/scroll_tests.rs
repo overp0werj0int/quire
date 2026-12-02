@@ -104,8 +104,19 @@ fn every_scrolling_sheet_fades_alike() {
     rt.update(|s, tx| s.toggle_help(tx));
     check(&mut rt, "help");
     rt.update(|s, tx| s.close_layer(tx));
+    // Palette uses PickerModal's native `scroll_fade(PICKER_SCROLL_FADE)` and scrolls cleanly from
+    // first row to last row.
     rt.update(|s, tx| s.open_palette(crate::app::PalMode::Files, tx));
-    check(&mut rt, "pal");
+    settle(&mut rt);
+    let ps = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("pal-scroll")).expect("pal-scroll");
+    let first_before = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("pal-0")).expect("pal-0").rect[1];
+    assert!(first_before >= ps.rect[1] - 0.5, "pal starts scrolled at top");
+    let (x, y) = rt.find("pal-scroll").unwrap();
+    rt.pointer_move(x, y);
+    rt.wheel(x, y, -100_000.0);
+    settle(&mut rt);
+    let first_after = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("pal-0")).expect("pal-0").rect[1];
+    assert!(first_after < ps.rect[1] - 50.0, "pal scrolls down cleanly");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1612,7 +1623,12 @@ fn a_delete_can_be_undone() {
     rt.frame(DT);
     assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("editor")), "the editor has the keyboard");
     let label = crate::keymap::default_label("app.undo-delete");
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(label.as_str())), "the toast names {label}");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(label.as_str()) || e.label.as_deref() == Some(label.as_str())),
+        "the toast names {label}"
+    );
     rt.key(rune::KeyEvent { key: rune::Key::Command('r'), mods: rune::Mods { cmd: true, ctrl: true, shift: true, ..Default::default() } });
     settle(&mut rt);
     assert_eq!(look(&mut rt), (tabs.clone(), Some("Drafts/b.md".into()), true, true), "the key put Drafts back");

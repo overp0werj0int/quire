@@ -242,12 +242,8 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         );
 
     let drop_ring = is_drop.then(|| {
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .radius(radius::COLUMN)
-            .fill(c.accent.alpha(0.06))
-            .border(1.5, c.accent.alpha(0.75))
-            .border_dash(6.0, 4.0)
-            .inert()
+        super::super::components::drop_zone(rc.v.p, format!("board-folded-drop:{id}"), radius::COLUMN, 0.06, 0.75)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
     });
 
     let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
@@ -274,18 +270,14 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         tile = tile.hover(c.hover);
     }
     if multi_selected {
-        let mut mark = el()
-            .key(format!("board-multi-sel:{id}"))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .radius(radius::COLUMN)
-            .fill(c.accent.alpha(0.08))
-            .inert();
-        if !selected {
-            mark = mark.border(1.5, c.accent.alpha(0.75));
-        } else {
-            mark = mark.border(1.0, c.accent.alpha(0.45));
-        }
-        tile = tile.child(mark);
+        let (bw, ba) = if !selected { (1.5, 0.75) } else { (1.0, 0.45) };
+        tile = tile.child(super::super::components::selection_overlay(
+            rc.v.p,
+            format!("board-multi-sel:{id}"),
+            radius::COLUMN,
+            bw,
+            ba,
+        ));
     }
     if selected && !rc.holding {
         let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
@@ -479,18 +471,14 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         );
     }
     if multi_selected {
-        let mut mark = el()
-            .key(format!("board-multi-sel:{id}"))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .radius(radius::FIELD)
-            .fill(c.accent.alpha(0.08))
-            .inert();
-        if !selected {
-            mark = mark.border(1.5, c.accent.alpha(0.75));
-        } else {
-            mark = mark.border(1.0, c.accent.alpha(0.45));
-        }
-        head_row = head_row.child(mark);
+        let (bw, ba) = if !selected { (1.5, 0.75) } else { (1.0, 0.45) };
+        head_row = head_row.child(super::super::components::selection_overlay(
+            rc.v.p,
+            format!("board-multi-sel:{id}"),
+            radius::FIELD,
+            bw,
+            ba,
+        ));
     }
     el().key(format!("board-head-host:{id}"))
         .w_full()
@@ -546,18 +534,14 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
         .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx))
         .child(body);
     if multi_selected {
-        let mut mark = el()
-            .key(format!("board-multi-sel:{id}"))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .radius(radius::FIELD)
-            .fill(c.accent.alpha(0.08))
-            .inert();
-        if !glass_selected {
-            mark = mark.border(1.5, c.accent.alpha(0.75));
-        } else {
-            mark = mark.border(1.0, c.accent.alpha(0.45));
-        }
-        card = card.child(mark);
+        let (bw, ba) = if !glass_selected { (1.5, 0.75) } else { (1.0, 0.45) };
+        card = card.child(super::super::components::selection_overlay(
+            rc.v.p,
+            format!("board-multi-sel:{id}"),
+            radius::FIELD,
+            bw,
+            ba,
+        ));
     }
 
     if settling {
@@ -570,16 +554,18 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
             }
             if rc.v.s.board_editable() {
                 let toggle_tip = if checked { "Mark not done" } else { "Mark done" };
-                let toggle_ic = if checked { &icons::RESET } else { &icons::CHECK };
-                let actions = mini_bar(rc.v.p, &format!("board-card-actions:{id}"))
-                    .child(
-                        mini_button(rc.v.p, &format!("board-card-toggle:{id}"), toggle_ic, toggle_tip, None)
-                            .on_press_tx(move |s: &mut App, tx| s.board_toggle_task(id, tx)),
-                    )
-                    .child(
-                        mini_button(rc.v.p, &format!("board-card-edit:{id}"), &icons::PENCIL, "Edit card", None)
-                            .on_press_tx(move |s: &mut App, tx| s.board_open_card(id, true, tx)),
-                    );
+                let actions = super::super::components::task_hover_bar(
+                    rc.v.p,
+                    &format!("board-card-actions:{id}"),
+                    &format!("board-card-toggle:{id}"),
+                    &format!("board-card-edit:{id}"),
+                    checked,
+                    1.0,
+                    toggle_tip,
+                    "Edit card",
+                    move |s: &mut App, tx| s.board_toggle_task(id, tx),
+                    move |s: &mut App, tx| s.board_open_card(id, true, tx),
+                );
                 card = card.child(
                     actions
                         .pin(None, Some(space::PX_4), Some(space::PX_4), None)
@@ -631,7 +617,6 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     let i = card_data.node;
     let n = &t.nodes[i];
     let id = n.id;
-    let hover_anim = rc.hover_anim();
     let card_surf = c.on_page(c.card);
 
     let st = card_text_style(b, rc.cx.look.family);
@@ -730,29 +715,25 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
 
         if has_subs {
             let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
-            let chev = icon(&icons::CHEVRON_RIGHT, 10.0)
-                .color(dot_col)
-                .rotate(if is_expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .rotate_motion(rc.glide_spring());
-            let mut handle = row()
-                .key(format!("board-fold:{id}"))
-                .size(size::CONTROL_BAR, size::CONTROL_BAR)
-                .ml(-space::PX_6)
-                .radius(radius::INNER)
-                .center()
-                .role("button")
-                .label(if is_expanded { "Fold subtasks" } else { "Unfold subtasks" })
-                .help(fold_tip)
-                .child(chev);
-            if interactive {
-                handle = handle
+            let mut handle_b = super::super::components::IconButton::disclosure(
+                rc.v.p,
+                format!("board-fold:{id}"),
+                is_expanded,
+                fold_tip,
+            )
+            .zone(crate::ui::tokens::Zone::Page)
+            .tint(dot_col, dot_col)
+            .cursor_pointer(interactive);
+            let handle = if interactive {
+                handle_b
+                    .on_press(move |s: &mut App, tx| s.board_toggle_fold(id, tx))
+                    .ml(-space::PX_6)
                     .focusable(false)
                     .no_focus_ring()
-                    .cursor(rune::Cursor::Pointer)
-                    .hover(dot_col.alpha(0.16))
-                    .hover_motion(hover_anim, hover_anim)
-                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold(id, tx));
-            }
+            } else {
+                handle_b = handle_b.disabled(true);
+                handle_b.el().ml(-space::PX_6)
+            };
             meta_row = meta_row.child(handle);
 
             let dots_states = card_data.subtask_dots(t);
@@ -782,27 +763,26 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .center_y()
             .clip_fade_linear(0.0, 12.0, 0.0, 0.0);
         for (ti, tg) in footer_tags.into_iter().enumerate() {
-            let label = format!("#{tg}");
-            let matched = rc.find.is_some_and(|f| !crate::md::find_in(&label, f.q).is_empty());
-            let chip_ink = if matched {
-                c.find_current_text
-            } else if checked {
-                c.dim
+            let tag_lbl = format!("#{tg}");
+            let matched = rc.find.is_some_and(|f| !crate::md::find_in(&tag_lbl, f.q).is_empty());
+            let tone = if checked && !matched {
+                super::super::components::TagTone::Neutral
             } else {
-                c.accent
+                super::super::components::TagTone::Accent
             };
-            let mut chip = ui_tag_chip(rc.cx.look, label.clone(), chip_ink, None)
+            let badge = super::super::components::TagBadge::new(rc.v.p, tg.clone())
+                .hash()
+                .tone(tone)
                 .key(format!("board-card-tag:{id}:{ti}"))
-                .label(label);
+                .aria_label(tag_lbl);
+            let mut chip = if interactive {
+                let tag_click = tg;
+                badge.on_press("link", move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx))
+            } else {
+                badge.el()
+            };
             if matched {
                 chip = chip.fill(c.find).border(1.0, c.accent);
-            }
-            if interactive {
-                let tag_click = tg;
-                chip = chip
-                    .cursor(rune::Cursor::Pointer)
-                    .role("link")
-                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx));
             }
             tags_row = tags_row.child(chip);
         }

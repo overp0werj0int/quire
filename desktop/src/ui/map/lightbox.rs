@@ -16,7 +16,6 @@ use crate::ui::components::{Control, MiniCard, mini_button};
 use crate::ui::icons;
 use crate::ui::layer::Card;
 use crate::ui::preview::{Cx, LOADING, Pic};
-use crate::ui::reader::cap;
 use crate::ui::styles::{self, sans};
 use crate::ui::tokens::space;
 
@@ -92,17 +91,11 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .truncate()
         .grow(1.0)
         .min_w(0.0);
-    let mut hints = row().gap(space::PX_6).center_y();
+    let mut hints = row().gap(space::PX_8).center_y();
     if multi {
-        hints = hints
-            .child(cap("←".into(), v.p))
-            .child(cap("→".into(), v.p))
-            .child(text("navigate").font(styles::small()).color(c.faint))
-            .child(el().w(space::PX_2));
+        hints = hints.child(crate::ui::components::key_hint(v.p, "← →", "navigate", c.faint));
     }
-    hints = hints
-        .child(cap(esc_lbl.clone(), v.p))
-        .child(text("closes").font(styles::small()).color(c.faint));
+    hints = hints.child(crate::ui::components::key_hint(v.p, esc_lbl.clone(), "closes", c.faint));
     let footer = row()
         .key("lightbox-bar")
         .w_full()

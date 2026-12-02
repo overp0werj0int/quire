@@ -22,7 +22,7 @@ const BUTTON: f32 = super::tokens::size::CONTROL_BAR;
 /// editor/preview focus on pointer clicks via the bar's `preserve_focus_on_press(true)` (`KBDA11Y`).
 fn bar_button(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     IconButton::new(p, key, glyph, help)
-        .size(IconButtonSize::Bar)
+        .size(IconButtonSize::Sm)
         .focus_stop()
         .keeps_text_selection()
         .on_press(run)
@@ -30,7 +30,7 @@ fn bar_button(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help
 
 fn bar_toggle(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, on: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     IconButton::new(p, key, glyph, help)
-        .size(IconButtonSize::Bar)
+        .size(IconButtonSize::Sm)
         .toggle(ToggleKind::Switch(on))
         .focus_stop()
         .keeps_text_selection()
@@ -39,7 +39,7 @@ fn bar_toggle(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help
 
 fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str) -> El {
     IconButton::new(p, key, glyph, help)
-        .size(IconButtonSize::Bar)
+        .size(IconButtonSize::Sm)
         .disabled(true)
         .el()
 }
@@ -262,14 +262,7 @@ fn actions(v: V, mut r: El) -> El {
         }
         let on = s.mode == m;
         let help = if on { name.to_string() } else { tip(crate::commands::show_name(m), crate::commands::mode_action(m)) };
-        modes = modes.child(
-            IconButton::new(p, key, glyph, help)
-                .size(IconButtonSize::Bar)
-                .toggle(ToggleKind::Switch(on))
-                .focus_stop()
-                .keeps_text_selection()
-                .on_press(act(crate::commands::show(m))),
-        );
+        modes = modes.child(bar_toggle(p, key, glyph, &help, on, act(crate::commands::show(m))));
     }
     r = r.child(modes);
     r = r.child(super::components::bar_sep(p, "bar-sep-global", 16.0));

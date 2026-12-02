@@ -1,12 +1,12 @@
 //! The right panel: the outline and backlinks, the word count and reading time under them, and
 //! in the writer a footer with the caret's line and column.
 
-use rune::{El, Live, ScrollSpec, col, row, text};
+use rune::{El, Live, col, row, text};
 
 use super::{V, lists, panel, styles};
 use super::editor::group;
 use crate::writer::{CaretLink, link_at_caret};
-use super::components::{label, name_tip};
+use super::components::{branch_bar, label, name_tip, panel_scroll, section_header};
 use crate::app::{App, Mode};
 use crate::keys::mod_click;
 use crate::md;
@@ -15,11 +15,6 @@ use crate::roles::Roles;
 /// The panel's width, and the side padding of its counts and footer.
 pub(super) const PANEL_W: f32 = super::tokens::size::OUTLINE_W;
 const PANEL_X: f32 = 16.0;
-
-/// Section caption matching the left sidebar's OPEN / NOTES headings (10 pt Inter Variable 590).
-fn section_caption(title: &str, c: &Roles) -> El {
-    text(title.to_uppercase()).font(styles::sans(panel::CAPTION, styles::weight::SEMIBOLD).lh(panel::CAPTION).tracking(1.0)).color(c.faint)
-}
 
 pub fn outline(v: V) -> El {
     use std::hash::{Hash, Hasher};
@@ -137,17 +132,17 @@ pub fn outline(v: V) -> El {
                 let bar_col = Roles::readable_on(super::map::branch_color(&page_roles, branch), p.side, 3.1);
                 row_el = row_el
                     .gap(super::tokens::space::PX_8)
-                    .child(rune::el().size(3.0, 12.0).radius(1.5).fill(bar_col));
+                    .child(branch_bar(bar_col, 12.0));
             }
             contents = contents.child(row_el.child(name));
         }
         contents
     });
-    let mut list = col().key("outline-list").w_full().pb(12.0).child_exit(rune::Transition::none()).child(section_caption("Contents", &c).pl(panel::TEXT_X).pt(panel::CAPTION_Y).pb(panel::CAPTION_GAP)).child(contents);
+    let mut list = col().key("outline-list").w_full().pb(12.0).child_exit(rune::Transition::none()).child(section_header(p, "Contents", false).pl(panel::TEXT_X).pt(panel::CAPTION_Y).pb(panel::CAPTION_GAP)).child(contents);
     if shown.is_empty() {
         list = list.child(text("No headings in this note.").font(styles::nav(panel::BODY_SMALL, false)).color(c.faint).pl(panel::TEXT_X));
     }
-    list = list.child(section_caption("Linked from", &c).pl(panel::TEXT_X).pt(panel::CAPTION_Y + 6.0).pb(panel::CAPTION_GAP));
+    list = list.child(section_header(p, "Linked from", false).pl(panel::TEXT_X).pt(panel::CAPTION_Y + 6.0).pb(panel::CAPTION_GAP));
     let (back, back_ver) = s.backlinks_cached();
     let links_version = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -202,15 +197,7 @@ pub fn outline(v: V) -> El {
     if back.is_empty() {
         list = list.child(text("No notes link here yet.").font(styles::nav(panel::BODY_SMALL, false)).color(c.faint).pl(panel::TEXT_X));
     }
-    let scroll = col()
-        .key("outline-scroll")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(rune::ScrollFade::strength(super::tokens::space::SCROLL_FADE_PANEL).full_at(1.0).linear())
-        .scroll_margin(panel::RING_ROOM)
-        .child(list);
+    let scroll = panel_scroll("outline-scroll", list).grow(1.0);
     super::focus::pane(col(), crate::focus::Pane::Outline)
         .key("outline")
         .w(PANEL_W)

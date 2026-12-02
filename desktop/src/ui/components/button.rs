@@ -1,8 +1,8 @@
 //! Unified text button (`SZ-01`, `SP-04`, `LK-02`, `LK-10`).
 //!
-//! One radius (`radius::FIELD`), one horizontal padding (`space::PAD_BUTTON_X`), two heights
-//! (`ButtonSize::Sm` 28 pt for inline rows and bars, `ButtonSize::Dialog` 32 pt for dialogs and
-//! primary page actions), and typed variants including destructive and busy states.
+//! Strictly two sizes (`ButtonSize::Sm` 24 pt, `ButtonSize::Md` 32 pt), zone-aware hover and
+//! border tokens, and typed variants covering primary, outline, ghost, pill, destructive, and busy
+//! states.
 
 use rune::{Color, El, Tx, row};
 
@@ -19,47 +19,60 @@ use crate::ui::tokens::{Zone, radius, size, space, state};
 pub enum ButtonVariant {
     /// Solid accent fill (`p.button`) with high-contrast `p.on_acc` label.
     Primary,
-    /// Hairline border (`p.line`) with `p.ink` label.
+    /// Hairline border (`p.line` / panel hairline) with `p.ink` label.
     Outline,
     /// Accent border and readable accent label (for highlighted secondary actions).
     AccentOutline,
+    /// Borderless inline text action (`p.ink` label, zone hover fill).
+    Ghost,
+    /// Borderless inline accent action (`p.acc` label, zone hover fill; e.g. "Show all", "Undo").
+    GhostAccent,
+    /// Rounded-full pill action (`p.soft` fill + hairline border; e.g. "Single file", sync status).
+    Pill,
+    /// Rounded-full error pill (`p.err` wash + error border/ink; e.g. failed sync retry).
+    PillError,
     /// Red outline (`p.err`) with WCAG-readable error ink.
     Destructive,
     /// Armed two-step destructive confirmation: solid `p.err` fill with `p.bg` label.
     ArmedDestructive,
 }
 
-/// Height preset of a text button (Decision 7A).
+/// Height preset of a text button — locked to 2 sizes maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonSize {
-    /// Compact button inside a floating bar such as Find & Replace (24 pt, inner radius 4, tight ring).
-    Bar,
-    /// Inline row, banner or compact bar button (28 pt).
+    /// Compact inline, row, banner, toast, or bar button (24 pt, aligned with `IconButtonSize::Sm`).
     Sm,
     /// Dialog footer or standalone page action button (32 pt).
-    Dialog,
+    Md,
 }
 
 impl ButtonSize {
     pub const fn height(self) -> f32 {
         match self {
-            ButtonSize::Bar => size::CONTROL_BAR,
-            ButtonSize::Sm => size::CONTROL_PANEL,
-            ButtonSize::Dialog => size::CONTROL_DIALOG,
+            ButtonSize::Sm => size::CONTROL_BAR,
+            ButtonSize::Md => size::CONTROL_DIALOG,
         }
     }
 
-    const fn px(self) -> f32 {
-        match self {
-            ButtonSize::Bar => space::PX_8,
-            ButtonSize::Sm | ButtonSize::Dialog => space::PAD_BUTTON_X,
+    const fn px(self, variant: ButtonVariant) -> f32 {
+        match variant {
+            ButtonVariant::Ghost | ButtonVariant::GhostAccent => space::PX_8,
+            ButtonVariant::Pill | ButtonVariant::PillError => space::PX_8,
+            _ => match self {
+                ButtonSize::Sm => space::PX_10,
+                ButtonSize::Md => space::PAD_BUTTON_X,
+            },
         }
     }
 
-    const fn radius(self) -> f32 {
-        match self {
-            ButtonSize::Bar => radius::INNER,
-            ButtonSize::Sm | ButtonSize::Dialog => radius::FIELD,
+    const fn radius(self, variant: ButtonVariant) -> f32 {
+        match variant {
+            ButtonVariant::Pill | ButtonVariant::PillError => radius::PILL,
+            ButtonVariant::Ghost | ButtonVariant::GhostAccent => radius::PILL,
+            _ => match self {
+                ButtonSize::Sm => radius::CONTROL,
+                ButtonSize::Md => radius::FIELD,
+            },
         }
     }
 }
@@ -71,6 +84,7 @@ pub struct Button<'a> {
     text: String,
     variant: ButtonVariant,
     size: ButtonSize,
+    zone: Zone,
     disabled: bool,
     busy: bool,
     busy_label_key: Option<&'static str>,
@@ -82,6 +96,8 @@ pub struct Button<'a> {
     focus_stop: bool,
     keeps_selection: bool,
     autofocus: bool,
+    expanded: Option<bool>,
+    truncate: bool,
 }
 
 impl<'a> Button<'a> {
@@ -91,7 +107,8 @@ impl<'a> Button<'a> {
             key: key.into(),
             text: text.into(),
             variant: ButtonVariant::Outline,
-            size: ButtonSize::Dialog,
+            size: ButtonSize::Md,
+            zone: Zone::Chrome,
             disabled: false,
             busy: false,
             busy_label_key: None,
@@ -103,6 +120,8 @@ impl<'a> Button<'a> {
             focus_stop: false,
             keeps_selection: false,
             autofocus: false,
+            expanded: None,
+            truncate: false,
         }
     }
 
@@ -114,6 +133,18 @@ impl<'a> Button<'a> {
         Self::new(p, key, text).variant(ButtonVariant::Outline)
     }
 
+    pub fn ghost(p: &'a Pal, key: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::new(p, key, text).variant(ButtonVariant::Ghost)
+    }
+
+    pub fn ghost_accent(p: &'a Pal, key: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::new(p, key, text).variant(ButtonVariant::GhostAccent)
+    }
+
+    pub fn pill(p: &'a Pal, key: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::new(p, key, text).variant(ButtonVariant::Pill)
+    }
+
     pub fn destructive(p: &'a Pal, key: impl Into<String>, text: impl Into<String>) -> Self {
         Self::new(p, key, text).variant(ButtonVariant::Destructive)
     }
@@ -123,13 +154,19 @@ impl<'a> Button<'a> {
         self
     }
 
-    pub fn bar(mut self) -> Self {
-        self.size = ButtonSize::Bar;
+    #[allow(dead_code)]
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
         self
     }
 
     pub fn sm(mut self) -> Self {
         self.size = ButtonSize::Sm;
+        self
+    }
+
+    pub fn zone(mut self, zone: Zone) -> Self {
+        self.zone = zone;
         self
     }
 
@@ -191,20 +228,44 @@ impl<'a> Button<'a> {
         self
     }
 
+    pub fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
+        self
+    }
+
+    pub fn truncate(mut self) -> Self {
+        self.truncate = true;
+        self
+    }
+
     fn build_shell(self) -> (El, bool) {
         let p = self.p;
+        let c = Roles::panel(p);
         let interactive = !self.disabled && !self.busy;
         let a11y = self.aria_label.unwrap_or_else(|| self.text.clone());
+        let zone_bg = self.zone.bg(p);
+        let zone_edge = if matches!(self.zone, Zone::Panel) { c.hairline } else { p.line };
+        let zone_ink = if matches!(self.zone, Zone::Panel) { c.text } else { p.ink };
 
         let (text_style, text_color) = match self.variant {
             ButtonVariant::Primary => (styles::sans(styles::scale::BODY, styles::weight::MEDIUM), p.on_acc),
-            ButtonVariant::Outline => (
-                if self.size == ButtonSize::Bar { styles::sans(styles::scale::SMALL, styles::weight::MEDIUM) } else { styles::control() },
-                if self.disabled { p.mute } else { p.ink },
-            ),
+            ButtonVariant::Outline => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
             ButtonVariant::AccentOutline => (
                 styles::control_medium(),
-                if self.disabled { p.mute } else { Roles::readable_on(p.acc, p.bg, 4.5) },
+                if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
+            ),
+            ButtonVariant::Ghost => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
+            ButtonVariant::GhostAccent => (
+                styles::control_medium(),
+                if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
+            ),
+            ButtonVariant::Pill => (
+                styles::sans(styles::scale::SMALL, styles::weight::MEDIUM),
+                if self.disabled { p.mute } else { zone_ink },
+            ),
+            ButtonVariant::PillError => (
+                styles::sans(styles::scale::SMALL, styles::weight::MEDIUM),
+                if self.disabled { p.mute } else { error_ink(p) },
             ),
             ButtonVariant::Destructive => (
                 styles::control_medium(),
@@ -214,6 +275,9 @@ impl<'a> Button<'a> {
         };
 
         let mut text_el = label(self.text, text_style, text_color);
+        if self.truncate {
+            text_el = text_el.truncate().shrink().min_w(0.0);
+        }
         if self.busy
             && let Some(k) = self.busy_label_key
         {
@@ -225,13 +289,16 @@ impl<'a> Button<'a> {
         let mut e = base
             .key(key.clone())
             .h(self.size.height())
-            .px(self.size.px())
+            .px(self.size.px(self.variant))
             .gap(space::GAP_CONTROL)
             .center()
-            .radius(self.size.radius())
+            .radius(self.size.radius(self.variant))
             .role("button")
             .label(a11y);
 
+        if let Some(open) = self.expanded {
+            e = e.expanded(open);
+        }
         if let Some(tip) = self.help {
             e = e.help(tip);
         }
@@ -241,7 +308,7 @@ impl<'a> Button<'a> {
                 let fill = if self.busy { p.button.alpha(state::BUSY) } else { p.button };
                 let e = e.fill(fill);
                 if interactive {
-                    Highlight::chrome(p, Zone::Chrome)
+                    Highlight::chrome(p, self.zone)
                         .key(key)
                         .fill(p.button_hover)
                         .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
@@ -251,36 +318,65 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::Outline => {
-                let mut e = e.border(1.0, p.line).border_layout();
+                let mut e = e.border(1.0, zone_edge).border_layout();
                 if let Some(bg) = self.fill_override {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, Zone::Chrome).key(key).apply(e)
+                    Highlight::chrome(p, self.zone).key(key).apply(e)
                 } else {
                     e
                 }
             }
             ButtonVariant::AccentOutline => {
-                let border = if self.disabled { p.line } else { p.acc.alpha(0.55) };
+                let border = if self.disabled { zone_edge } else { p.acc.alpha(0.55) };
                 let mut e = e.border(1.0, border).border_layout();
                 if let Some(bg) = self.fill_override {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, Zone::Chrome).key(key).apply(e)
+                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                } else {
+                    e
+                }
+            }
+            ButtonVariant::Ghost | ButtonVariant::GhostAccent => {
+                let mut e = e;
+                if let Some(bg) = self.fill_override {
+                    e = e.fill(bg);
+                }
+                if interactive {
+                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                } else {
+                    e
+                }
+            }
+            ButtonVariant::Pill => {
+                let bg = self.fill_override.unwrap_or(p.soft);
+                let e = e.fill(bg).border(1.0, zone_edge).border_layout();
+                if interactive {
+                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                } else {
+                    e
+                }
+            }
+            ButtonVariant::PillError => {
+                let bg = self.fill_override.unwrap_or_else(|| p.err.alpha(0.10));
+                let e = e.fill(bg).border(1.0, p.err.alpha(0.35)).border_layout();
+                if interactive {
+                    Highlight::chrome(p, self.zone).key(key).apply(e)
                 } else {
                     e
                 }
             }
             ButtonVariant::Destructive => {
-                let border = if self.disabled { p.line } else { p.err.alpha(0.65) };
+                let border = if self.disabled { zone_edge } else { p.err.alpha(0.65) };
                 let mut e = e.border(1.0, border).border_layout();
                 if let Some(bg) = self.fill_override {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, Zone::Chrome).key(key).apply(e)
+                    Highlight::chrome(p, self.zone).key(key).apply(e)
                 } else {
                     e
                 }
@@ -288,7 +384,7 @@ impl<'a> Button<'a> {
             ButtonVariant::ArmedDestructive => {
                 let e = e.fill(p.err);
                 if interactive {
-                    Highlight::chrome(p, Zone::Chrome)
+                    Highlight::chrome(p, self.zone)
                         .key(key)
                         .no_fill()
                         .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
@@ -301,8 +397,15 @@ impl<'a> Button<'a> {
 
         if self.disabled {
             let alpha = match self.variant {
-                ButtonVariant::Primary | ButtonVariant::ArmedDestructive => state::DISABLED_CONTENT,
-                ButtonVariant::Outline | ButtonVariant::AccentOutline | ButtonVariant::Destructive => state::DISABLED_BORDERED,
+                ButtonVariant::Primary
+                | ButtonVariant::ArmedDestructive
+                | ButtonVariant::Ghost
+                | ButtonVariant::GhostAccent => state::DISABLED_CONTENT,
+                ButtonVariant::Outline
+                | ButtonVariant::AccentOutline
+                | ButtonVariant::Pill
+                | ButtonVariant::PillError
+                | ButtonVariant::Destructive => state::DISABLED_BORDERED,
             };
             e = e.disabled(true).opacity(alpha);
         } else if self.busy {

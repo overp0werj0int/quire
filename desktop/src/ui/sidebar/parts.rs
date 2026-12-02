@@ -52,7 +52,7 @@ pub(super) fn two_rows(key: impl Into<String>, title: El, caption: El) -> El {
 /// 0.1 em tracking on the left, 510 tabular count on the right, both in faint (SB-05, SB-07).
 fn label_parts(p: &Pal, out: El, name: &str, count: String) -> El {
     let c = Roles::panel(p);
-    out.child(text(name.to_uppercase()).font(sans(scale::CAPTION, weight::SEMIBOLD).lh(scale::CAPTION).tracking(1.0)).color(c.faint).truncate().shrink().min_w(0.0))
+    out.child(super::super::components::section_header(p, name, false).truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
         .child(text(count).font(sans(scale::CAPTION, weight::MEDIUM).lh(scale::CAPTION).features(INTER_FEATURES_COUNT)).color(c.faint))
 }

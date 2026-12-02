@@ -28,35 +28,23 @@ pub(super) fn col_slot_space_el(w: f32, h: f32) -> El {
 /// The dashed accent drop slot pinned inside `board-row` with a smoothed `Live` rect so it
 /// glides smoothly across rows and columns on `layout_glide_spring` (BRD-016).
 pub(super) fn slot_el(rc: &RenderCtx, sr: [f32; 4]) -> El {
-    let c = &rc.cx.look.c;
-    el().key("board-slot")
+    super::super::components::drop_zone(rc.v.p, "board-slot", radius::FIELD, 0.10, 0.55)
         .pin(Some(sr[0]), Some(sr[1]), None, None)
         .size(sr[2], sr[3].max(size::CONTROL_BAR))
         .live_rect(rc.v.s.board.card_slot_live.smooth(rc.glide_spring()))
-        .radius(radius::FIELD)
-        .fill(c.accent.alpha(0.10))
-        .border(1.5, c.accent.alpha(0.55))
-        .border_dash(6.0, 4.0)
         .transition(rc.slot_transition())
         .paint_order(6)
-        .inert()
 }
 
 /// The dashed accent column-wide slot pinned inside `board-row` with a smoothed `Live` rect so it
 /// glides smoothly between column positions on `layout_glide_spring` (BRD-021).
 pub(super) fn col_slot_el(rc: &RenderCtx, sr: [f32; 4]) -> El {
-    let c = &rc.cx.look.c;
-    el().key("board-col-slot")
+    super::super::components::drop_zone(rc.v.p, "board-col-slot", radius::COLUMN, 0.10, 0.55)
         .pin(Some(sr[0]), Some(sr[1]), None, None)
         .size(sr[2], sr[3].max(80.0))
         .live_rect(rc.v.s.board.col_slot_live.smooth(rc.glide_spring()))
-        .radius(radius::COLUMN)
-        .fill(c.accent.alpha(0.10))
-        .border(1.5, c.accent.alpha(0.55))
-        .border_dash(6.0, 4.0)
         .transition(rc.slot_transition())
         .paint_order(6)
-        .inert()
 }
 
 /// Pins a held card or column at `pos`, applying the dim refusal wash and `"board-refusal"` cue
@@ -119,17 +107,11 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
                 .focus_selected(true)
                 .child(body);
             if stack_n > 1 {
-                let badge = row()
-                    .key("board-drag-stack-badge")
-                    .pin(None, Some(-8.0), Some(-8.0), None)
-                    .h(20.0)
-                    .min_w(20.0)
-                    .px(space::PX_6)
-                    .center()
-                    .radius(radius::PILL)
-                    .fill(v.p.acc)
-                    .child(text(stack_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(v.p.bg));
-                card = card.child(badge);
+                card = card.child(super::super::components::drag_stack_badge(
+                    v.p,
+                    "board-drag-stack-badge",
+                    stack_n,
+                ));
             }
             card = Elevation::Dialog.apply(card, v.p, 1.0);
             if stack_n > 1 {

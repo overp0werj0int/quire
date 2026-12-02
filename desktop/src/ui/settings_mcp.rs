@@ -4,9 +4,12 @@
 use rune::{El, Tx, col, el, row, text};
 
 use super::V;
-use super::components::{Button, Control, checkbox_box, choice_pill, label, literal_field, seg, settings_seg, settings_seg_literal, status_dot, switch, tag_badge};
+use super::components::{
+    Button, Control, Highlight, checkbox_box, choice_pill, label, literal_field, mono_box, secret_display, seg,
+    settings_seg, settings_seg_literal, status_dot, switch, tag_badge,
+};
 use super::settings::{block, row_};
-use super::tokens::{radius, space, state};
+use super::tokens::{Zone, radius, space, state};
 use crate::app::App;
 use crate::store::{MCP_TOOLS, new_token};
 use super::styles::{self, literal, scale};
@@ -78,7 +81,7 @@ pub fn mcp(v: V) -> El {
                     })))
                     .child(
                         col().key("addr").grow(1.0).min_w(0.0).gap(6.0).child(label("Address", styles::control_medium(), p.ink2)).child(
-                            row().key("addr-box").h(super::tokens::size::CONTROL_DIALOG).w_full().px(10.0).center_y().radius(super::tokens::radius::FIELD).fill(p.code).child(text(url(v)).font(literal(scale::MONO_SM)).color(p.ink2).truncate().shrink().min_w(0.0)),
+                            mono_box(p, "addr-box", url(v), false),
                         ),
                     ),
             )
@@ -101,7 +104,7 @@ pub fn mcp(v: V) -> El {
                             .key("token-row")
                             .w_full()
                             .gap(8.0)
-                            .child(token_box(v, &token))
+                            .child(secret_display(v, "token-box", "mcp-token", &token))
                             .child(Button::outline(p, "regen", "Regenerate").on_press(|s, _| {
                                 s.settings_mut().mcp.token = new_token();
                                 s.fields.remove("mcp-token");
@@ -131,11 +134,15 @@ pub fn mcp(v: V) -> El {
             n_on += 1;
         }
         let bx = checkbox_box(p, on);
+        let row_key = format!("tool-{id}");
         let mut r = row()
-            .key(format!("tool-{id}"))
+            .key(row_key.clone())
             .w_full()
             .gap(space::GAP_GROUP)
+            .px(space::PX_6)
+            .mx(-space::PX_6)
             .py(7.0)
+            .radius(radius::CONTROL)
             .center_y()
             .opacity(if avail { 1.0 } else { state::DISABLED_BORDERED })
             .role("checkbox")
@@ -152,6 +159,9 @@ pub fn mcp(v: V) -> El {
             .child(text(desc).font(super::styles::control()).color(p.ink2).grow(1.0).shrink().min_w(0.0).truncate());
         if write {
             r = r.child(tag_badge(p, "writes"));
+        }
+        if avail {
+            r = Highlight::chrome(p, Zone::Chrome).key(row_key).apply(r);
         }
         tools = tools.child(r);
     }
@@ -248,8 +258,4 @@ pub fn mcp(v: V) -> El {
                     .children(retry_btn),
             ),
     )
-}
-
-fn token_box(v: V, token: &str) -> El {
-    super::components::secret_display(v, "token-box", "mcp-token", token)
 }

@@ -6,12 +6,12 @@
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
-use super::{Control, label};
+use super::{Control, Highlight, label};
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::V;
 use crate::ui::styles::{self, literal, placeholder_ink};
-use crate::ui::tokens::{FocusRing, radius, size, space};
+use crate::ui::tokens::{FocusRing, Zone, radius, size, space};
 
 /// Standard single-line input heights and corner radii (Decisions 3A and 6A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,20 +92,20 @@ pub fn secret_toggle(
     on_toggle: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
     let tip = if revealed { format!("Hide {aria_noun}") } else { format!("Show {aria_noun}") };
-    row()
-        .key(key.into())
+    let key = key.into();
+    let btn = row()
+        .key(key.clone())
         .h_full()
         .px(space::PAD_INPUT_X)
         .center()
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line)
         .border_layout()
-        .hover(p.hover)
         .hover_group()
         .role("button")
         .label(tip.clone())
         .help(tip)
-        .control(on_toggle)
-        .child(label(if revealed { "hide" } else { "show" }, styles::small(), p.mute).group_color(p.ink))
+        .child(label(if revealed { "hide" } else { "show" }, styles::small(), p.mute).group_color(p.ink));
+    Highlight::chrome(p, Zone::Chrome).key(key).apply(btn).control(on_toggle)
 }
 
 /// Password field backed by `App::fields` with built-in `show` / `hide` toggle and submit handler.
@@ -235,4 +235,30 @@ pub fn secret_display(v: V, box_key: &'static str, reveal_key: &'static str, val
                 s.reveal.insert(reveal_key.into());
             }
         }))
+}
+
+/// Read-only monospace value box (`fill(p.code)`, `radius::FIELD`, `px(10)`), shared across
+/// Settings Sync (`Kind::Read`) and Settings MCP (`addr-box`).
+pub fn mono_box(p: &Pal, key: impl Into<String>, value: impl Into<String>, wrap: bool) -> El {
+    let t = text(value.into()).font(literal(styles::scale::MONO_SM)).color(p.ink).selectable(true);
+    if wrap {
+        col()
+            .key(key.into())
+            .w_full()
+            .py(7.0)
+            .px(space::PAD_INPUT_X)
+            .radius(radius::FIELD)
+            .fill(p.code)
+            .child(t.wrap())
+    } else {
+        row()
+            .key(key.into())
+            .w_full()
+            .h(size::CONTROL_DIALOG)
+            .px(space::PAD_INPUT_X)
+            .center_y()
+            .radius(radius::FIELD)
+            .fill(p.code)
+            .child(t.truncate().grow(1.0).shrink().min_w(0.0))
+    }
 }
