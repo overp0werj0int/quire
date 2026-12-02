@@ -195,6 +195,8 @@ impl Field {
 /// An open layer.
 pub struct Open {
     pub layer: Layer,
+    /// Whether the pointer or the keyboard opened this layer (`P-MOT-01`).
+    pub opened_by: crate::motion::InputSource,
     /// The element focus goes back to as it closes; `None` leaves it to Rune's modal, which
     /// gives it back to what had it.
     back: Option<String>,
@@ -243,6 +245,11 @@ impl App {
     /// Every open layer, bottom first.
     pub fn open_layers(&self) -> impl DoubleEndedIterator<Item = &Layer> {
         self.layers.iter().map(|o| &o.layer)
+    }
+
+    /// Every open layer entry (with input-source metadata), bottom first.
+    pub fn open_entries(&self) -> impl DoubleEndedIterator<Item = &Open> {
+        self.layers.iter()
     }
 
     pub fn layer_is(&self, kind: Kind) -> bool {
@@ -383,7 +390,8 @@ impl App {
                 tx.scroll_into_view_in("side-scroll", crate::folders::row_key("file", a));
             }
         }
-        self.layers.push(Open { layer, back, over: self.context(), size: self.window_size() });
+        let opened_by = crate::motion::InputSource::from_tx(tx);
+        self.layers.push(Open { layer, opened_by, back, over: self.context(), size: self.window_size() });
         if self.drawer().is_some() {
             self.map_drawer_opened(tx);
         }
@@ -423,7 +431,7 @@ impl App {
         }
         self.layers.clear();
         self.board_cancel_hold();
-        self.layers.push(Open { layer, back: None, over: self.context(), size: self.window_size() });
+        self.layers.push(Open { layer, opened_by: crate::motion::InputSource::Pointer, back: None, over: self.context(), size: self.window_size() });
     }
 
     /// Where focus is as a layer opens: what had it, and in the writer, the note. A press on a
@@ -457,6 +465,10 @@ impl App {
     /// Closes the top layer and gives focus back to where it was before it opened.
     pub fn close_layer(&mut self, tx: &mut Tx) {
         if let Some(open) = self.layers.pop() {
+            if crate::motion::InputSource::from_tx(tx).is_keyboard() {
+                self.layer_swap = true;
+                self.layer_swap_shown.set(false);
+            }
             if matches!(open.layer, Layer::Settings) {
                 self.key_edit = None;
                 self.keys_query = rune::TextEdit::new("");
@@ -502,6 +514,10 @@ impl App {
     /// Closes a drawer that is open, with no hand-back: the caller gives the keyboard on.
     pub(crate) fn close_drawer(&mut self, tx: &mut Tx) {
         let had_drawer = self.drawer().is_some();
+        if had_drawer && crate::motion::InputSource::from_tx(tx).is_keyboard() {
+            self.layer_swap = true;
+            self.layer_swap_shown.set(false);
+        }
         self.layers.retain(|o| !matches!(o.layer, Layer::Drawer(_)));
         if had_drawer {
             self.map_drawer_closed(tx);
@@ -511,6 +527,10 @@ impl App {
     /// Closes every open layer.
     pub fn close_layers(&mut self, tx: &mut Tx) {
         if !self.layers.is_empty() {
+            if crate::motion::InputSource::from_tx(tx).is_keyboard() {
+                self.layer_swap = true;
+                self.layer_swap_shown.set(false);
+            }
             self.key_edit = None;
             self.keys_query = rune::TextEdit::new("");
             if self.layers.iter().any(|o| matches!(o.layer, Layer::Lock(_))) {

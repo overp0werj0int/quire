@@ -274,8 +274,12 @@ Everything that opens over the page goes through one model, in `desktop/src/laye
 covers the palette and the quick switcher, Settings, the lock dialog, the Trash recovery modal (`Layer::Trash`), help, the edit sheet,
 the sidebar and outline drawers, the map's image lightbox, the map's layout picker, and every menu: the folder's, the
 tree's, the editor's, the block menu, the map's node menu and the board's card menu (`MenuOf::BoardCard`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
-`Layer` (which overlay, with its own state), the element focus goes back to, and what the page
-showed when it opened.
+`Layer` (which overlay, with its own state), its opening `motion::InputSource` (`Pointer` or
+`Keyboard`, `P-MOT-01`), the element focus goes back to, and what the page showed when it opened.
+Overlay transitions pass that `InputSource` to `ui::tokens::motion` helpers (`modal_fade`,
+`overlay_fade`, `overlay_slide`, `overlay_slide_pair`) so keyboard-triggered opens and `Esc` /
+keyboard dismissals resolve to `Transition::none()` while pointer-triggered overlays keep smooth
+spring motion.
 
 - `App::open_layer` opens one and closes whatever was open. The one it replaces, there or
   earlier in the same change, leaves at once instead of fading under the new one

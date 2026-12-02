@@ -136,6 +136,8 @@ pub mod state {
 pub mod motion {
     use super::*;
 
+    pub use crate::motion::InputSource;
+
     /// Hover colour fade duration in seconds (100 ms).
     pub const HOVER_FADE: f32 = 0.1;
     /// Modal dialog and scrim fade spring.
@@ -249,6 +251,42 @@ pub mod motion {
         enter.removal = Effect { offset_fraction: exit_edge.direction(), ..Effect::IDENTITY };
         let exit = Transition::move_edge(exit_edge).springs(springs);
         (enter, exit)
+    }
+
+    /// Overlay opacity transition gated by input source and reduced motion (`P-MOT-01`).
+    ///
+    /// Keyboard-triggered opens and dismissals (`Ctrl+K`, quick-move pickers, `Shift+F10`, `Esc`)
+    /// and reduced-motion frames resolve to `Transition::none()`. Pointer-triggered overlays fade
+    /// with `spring` (for example `modal_spring()` or `drawer_spring()`).
+    pub fn overlay_fade(spring: Spring, source: InputSource) -> Transition {
+        if source.is_keyboard() || crate::motion::reduced() || spring == Spring::NONE {
+            return Transition::none();
+        }
+        Transition::opacity().springs(SpringPair::new(spring, spring))
+    }
+
+    /// Modal dialog and popup fade gated by `source` (`modal_spring()` on pointer, instant on
+    /// keyboard or reduced motion).
+    pub fn modal_fade(source: InputSource) -> Transition {
+        overlay_fade(modal_spring(), source)
+    }
+
+    /// Reversible directional overlay slide gated by `source` (`slide_reversible` on pointer,
+    /// instant on keyboard or reduced motion), preserving directional continuity (`Travel`).
+    pub fn overlay_slide(enter_travel: Travel, spring: Spring, fade: bool, source: InputSource) -> Transition {
+        if source.is_keyboard() || crate::motion::reduced() {
+            return Transition::none();
+        }
+        slide_reversible(enter_travel, spring, fade)
+    }
+
+    /// Continuous directional overlay swap pair gated by `source` (`slide_pair` on pointer,
+    /// instant on keyboard or reduced motion), preserving directional continuity (`Travel`).
+    pub fn overlay_slide_pair(travel: Travel, spring: Spring, source: InputSource) -> (Transition, Transition) {
+        if source.is_keyboard() || crate::motion::reduced() {
+            return (Transition::none(), Transition::none());
+        }
+        slide_pair(travel, spring)
     }
 }
 
@@ -740,6 +778,48 @@ mod tests {
         }
         assert_eq!(motion::slide_reversible(motion::Travel::Down, Spring::NONE, true), Transition::none());
         assert_eq!(motion::slide_pair(motion::Travel::Left, Spring::NONE), (Transition::none(), Transition::none()));
+    }
+
+    /// P-MOT-01: keyboard-triggered overlay helpers resolve to `Transition::none()`, while
+    /// pointer-triggered helpers keep `modal_spring()` / `slide_reversible` / `slide_pair`
+    /// directional transitions (unless reduced motion is active).
+    #[test]
+    fn keyboard_instant_overlay_motion_helpers() {
+        let was_reduced = crate::motion::reduced();
+        crate::motion::set(false);
+
+        let modal_ptr = motion::modal_fade(motion::InputSource::Pointer);
+        let s = motion::modal_spring();
+        assert_eq!(modal_ptr, Transition::opacity().springs(SpringPair::new(s, s)));
+        assert_eq!(motion::modal_fade(motion::InputSource::Keyboard), Transition::none());
+        assert_eq!(motion::overlay_fade(motion::drawer_spring(), motion::InputSource::Keyboard), Transition::none());
+        assert_eq!(motion::overlay_fade(Spring::NONE, motion::InputSource::Pointer), Transition::none());
+
+        let ds = motion::drawer_spring();
+        assert_eq!(
+            motion::overlay_slide(motion::Travel::Right, ds, false, motion::InputSource::Pointer),
+            motion::slide_reversible(motion::Travel::Right, ds, false),
+        );
+        assert_eq!(
+            motion::overlay_slide(motion::Travel::Right, ds, false, motion::InputSource::Keyboard),
+            Transition::none(),
+        );
+
+        let ts = motion::tab_spring();
+        assert_eq!(
+            motion::overlay_slide_pair(motion::Travel::Left, ts, motion::InputSource::Pointer),
+            motion::slide_pair(motion::Travel::Left, ts),
+        );
+        assert_eq!(
+            motion::overlay_slide_pair(motion::Travel::Left, ts, motion::InputSource::Keyboard),
+            (Transition::none(), Transition::none()),
+        );
+
+        crate::motion::set(true);
+        assert_eq!(motion::modal_fade(motion::InputSource::Pointer), Transition::none());
+        assert_eq!(motion::overlay_slide(motion::Travel::Left, ds, false, motion::InputSource::Pointer), Transition::none());
+        assert_eq!(motion::overlay_slide_pair(motion::Travel::Right, ts, motion::InputSource::Pointer), (Transition::none(), Transition::none()));
+        crate::motion::set(was_reduced);
     }
 
     /// Hard gate: every component size enum in `src/ui/components/` is locked to at most 2 sizes.

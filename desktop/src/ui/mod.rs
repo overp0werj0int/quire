@@ -120,11 +120,17 @@ pub(crate) const SWAP_FROM: f32 = 0.4;
 /// reverses it). Both edges share one critically damped 180 ms ease-out spring so the two pages
 /// glide edge-to-edge with full incoming opacity, zero gap, and no blank-screen flash.
 pub(crate) fn tab_transition(dir: i8) -> (rune::Transition, rune::Transition) {
+    tab_transition_for(dir, tokens::motion::InputSource::Pointer)
+}
+
+/// Like [`tab_transition`], gated by [`tokens::motion::InputSource`] for overlay pane switches
+/// (keyboard switches resolve to `Transition::none()`; pointer switches keep directional slide).
+pub(crate) fn tab_transition_for(dir: i8, source: tokens::motion::InputSource) -> (rune::Transition, rune::Transition) {
     if dir == 0 {
         return (rune::Transition::none(), rune::Transition::none());
     }
     let travel = if dir > 0 { tokens::motion::Travel::Left } else { tokens::motion::Travel::Right };
-    tokens::motion::slide_pair(travel, tokens::motion::tab_spring())
+    tokens::motion::overlay_slide_pair(travel, tokens::motion::tab_spring(), source)
 }
 
 /// Fast, directional vertical slide transition for switching stacked tabs such as Settings
@@ -247,8 +253,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     root = root.children(layer::layers(v));
     if s.layer_swap {
         s.layer_swap_shown.set(true);
-        // The palette giving way to Settings: the two cards never show together.
-        root = root.child_exit(rune::Transition::none());
+        // Replacing a layer or dismissing via keyboard (`Esc`) unmounts immediately (`P-MOT-01`).
+        root = root.child_exit(tokens::motion::modal_fade(tokens::motion::InputSource::Keyboard));
     }
     // Under reduced motion Rune still fades what opens, closes and changes opacity, for 180 ms
     // (Apple's reduced motion). PAGE-84 wants none: everything in the window lands at once.
@@ -281,7 +287,7 @@ pub(crate) fn prepare_cold(s: &App, cx: &mut Cx<App>) -> El {
 /// corner's buttons stay over the sidebar's top. The title bar and the window corner stay live
 /// to the pointer: their buttons close the drawer and act (`titlebar`), so both drawers answer
 /// them by one rule.
-fn drawer(v: V) -> Option<layer::Card> {
+fn drawer(v: V, source: tokens::motion::InputSource) -> Option<layer::Card> {
     let slide = tokens::motion::drawer_spring();
     let shadow = |x: f32| tokens::drawer_shadow(v.p, x);
     let (panel, travel) = if v.left_over() {
@@ -294,7 +300,7 @@ fn drawer(v: V) -> Option<layer::Card> {
     } else {
         return None;
     };
-    let panel = panel.role("dialog").transition(tokens::motion::slide_reversible(travel, slide, false));
+    let panel = panel.role("dialog").transition(tokens::motion::overlay_slide(travel, slide, false, source));
     Some(layer::Card { el: panel, plane: None })
 }
 

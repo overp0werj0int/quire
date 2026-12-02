@@ -33,6 +33,7 @@ pub struct PickerModal<'a> {
     footer_left: Vec<El>,
     footer_right: Option<El>,
     overlay: Option<El>,
+    overlay_exit: Option<rune::Transition>,
 }
 
 impl<'a> PickerModal<'a> {
@@ -60,6 +61,7 @@ impl<'a> PickerModal<'a> {
             footer_left: Vec::new(),
             footer_right: None,
             overlay: None,
+            overlay_exit: None,
         }
     }
 
@@ -81,6 +83,13 @@ impl<'a> PickerModal<'a> {
     /// Optional child overlay anchored to the frame (such as Palette's mode dropdown).
     pub fn overlay(mut self, el: El) -> Self {
         self.overlay = Some(el);
+        self
+    }
+
+    /// Optional child exit transition override for the frame's overlay (e.g. `Transition::none()`
+    /// on keyboard `Esc` dismissal).
+    pub fn overlay_exit(mut self, t: rune::Transition) -> Self {
+        self.overlay_exit = Some(t);
         self
     }
 
@@ -122,6 +131,9 @@ impl<'a> PickerModal<'a> {
             );
         if let Some(ov) = self.overlay {
             frame = frame.child(ov);
+        }
+        if let Some(exit) = self.overlay_exit {
+            frame = frame.child_exit(exit);
         }
 
         let top = (vh * PICKER_TOP_FRAC).round();

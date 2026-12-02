@@ -110,6 +110,16 @@ board layouts glide over 0.18, zen bar reveals over 0.25.
 Under reduced motion everything jumps. A toast stays 1.6 s, Undo 6 s, and armed destructive
 buttons lapse after 2 s in both the edit sheet and Trash.
 
+- **Keyboard-instant overlays (`P-MOT-01`)**: overlay motion helpers in `tokens::motion`
+  (`overlay_fade`, `modal_fade`, `overlay_slide`, `overlay_slide_pair`) take an explicit
+  `InputSource::{Pointer, Keyboard}` parameter rather than duplicating conditionals per screen.
+  - Keyboard-triggered opens (`Ctrl+K`, `Ctrl+O`, `Shift+F10` / Menu key, quick-move `M`,
+    `Ctrl+,`, `?`, `t`, `L`, narrow-window drawer shortcuts, palette `←`/`→` mode switches) and
+    `Esc` / keyboard dismissals resolve to `Transition::none()` for immediate crispness.
+  - Pointer-triggered popovers, menus, drawers, and modal dialogs keep `modal_spring()` /
+    `slide_reversible` / `slide_pair` feedback (preserving all directional-continuity structural
+    gates).
+
 - **Directional continuity**: every sliding transition must animate in the direction of the
   underlying move — entering from where the item came from and exiting toward where it goes.
   - Edge-anchored drawers and disclosures travel away from their anchor on enter and return into

@@ -66,10 +66,10 @@
   ],
   "motion": [
     ["hover-fade", "0.1 s linear", "ui/tokens.rs", "hover colour fade"],
-    ["modal-fade", "spring 0.08", "ui/tokens.rs", "modal dialog and scrim fade"],
+    ["modal-fade", "spring 0.08 (pointer) / instant (keyboard)", "ui/tokens.rs", "modal dialog, popup menu, and scrim fade gated by InputSource (P-MOT-01)"],
     ["tilt", "spring 0.12", "ui/tokens.rs", "held board card and column tilt"],
     ["swap", "spring 0.16, from 40%", "ui/tokens.rs", "in-place mode swap"],
-    ["drawer", "spring 0.16", "ui/tokens.rs", "sidebar and outline drawers"],
+    ["drawer", "spring 0.16 (pointer) / instant (keyboard)", "ui/tokens.rs", "sidebar and outline drawers gated by InputSource (P-MOT-01)"],
     ["tab-slide", "spring 0.18", "ui/tokens.rs", "switching note tabs"],
     ["layout-glide", "spring 0.18", "ui/tokens.rs", "board card and column layout glide and settle"],
     ["zen-reveal", "spring 0.25", "ui/tokens.rs", "zen title bar and map HUD"],

@@ -1,13 +1,13 @@
 //! The quick switcher and command palette.
 
 use crate::roles::Roles;
-use rune::{Key, KeyEvent, Span, Transition, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::V;
 use super::components::{kbd, key_hint, label, tag_badge};
 use super::icons::{self, FILE_TEXT, KEY_CMD, LOCK, SEARCH, WARNING};
 use super::layer::Card;
-use super::tokens::{Zone, radius, size, space};
+use super::tokens::{Zone, motion, radius, size, space};
 use crate::app::{App, PalMode, Palette};
 use crate::commands::{self, CmdIcon, pal_data};
 use crate::keymap::Ctx;
@@ -76,8 +76,10 @@ pub(super) fn prepare_commands(v: V) -> rune::El {
         idx: 0,
         move_path: None,
         slide_dir: 0,
+        slide_source: motion::InputSource::Pointer,
         mode_gen: 0,
         mode_picker_open: false,
+        mode_picker_source: motion::InputSource::Pointer,
     };
     let card = palette_card(v, d, &pal);
     col().w_full().items_center().px(20.0).child(card.el)
@@ -89,7 +91,6 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let cmds = d.mode == PalMode::Commands;
     let searching = d.mode == PalMode::Search;
     let moving = d.mode == PalMode::MoveFolder;
-    let reduced = crate::motion::reduced();
     let badge_lbl = match d.mode {
         PalMode::MoveFolder => "move",
         PalMode::Commands => "commands",
@@ -126,8 +127,10 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             badge = badge.help("Switch palette mode");
         }
         badge.on_press("button", |s: &mut App, tx| {
+            let source = motion::InputSource::from_tx(tx);
             if let Some(pal) = s.pal_mut() {
                 pal.mode_picker_open = !pal.mode_picker_open;
+                pal.mode_picker_source = source;
             }
             tx.focus("pal-input", false);
         })
@@ -269,11 +272,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     } else {
         (2.0 * LIST_PAD + rows_h).min(avail)
     };
-    let (enter_t, exit_t) = if reduced {
-        (Transition::none(), Transition::none())
-    } else {
-        super::tab_transition(pal.slide_dir)
-    };
+    let (enter_t, exit_t) = super::tab_transition_for(pal.slide_dir, pal.slide_source);
     let body = el()
         .key("pal-pane-clip")
         .w_full()
@@ -331,16 +330,19 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                     ic,
                     title,
                     Box::new(move |s: &mut App, tx| {
+                        let source = motion::InputSource::from_tx(tx);
                         if let Some(pal) = s.pal_mut() {
                             if pal.mode != m {
                                 let old_i = pal.mode.cycle_index().unwrap_or(0);
                                 let new_i = m.cycle_index().unwrap_or(0);
                                 pal.slide_dir = if new_i >= old_i { 1 } else { -1 };
+                                pal.slide_source = source;
                                 pal.mode = m;
                                 pal.mode_gen = pal.mode_gen.wrapping_add(1);
                                 pal.idx = 0;
                             }
                             pal.mode_picker_open = false;
+                            pal.mode_picker_source = source;
                         }
                         tx.focus("pal-input", false);
                     }),
@@ -352,6 +354,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             })
             .collect();
         super::components::menu_list(v, "pal-mode-picker", None, 180.0, None, 0.0, entries)
+            .transition(motion::modal_fade(pal.mode_picker_source))
             .pin(Some(18.0), Some(HEAD_H - 4.0), None, None)
             .paint_order(30)
     });
@@ -380,6 +383,9 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     if let Some(ov) = mode_picker {
         modal = modal.overlay(ov);
     }
+    if pal.mode_picker_source.is_keyboard() {
+        modal = modal.overlay_exit(motion::modal_fade(motion::InputSource::Keyboard));
+    }
     modal.build(v.vh)
 }
 
@@ -402,9 +408,11 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             let dir = if ev.key == Key::Right { 1 } else { -1 };
             p.mode = p.mode.cycle(dir);
             p.slide_dir = dir;
+            p.slide_source = motion::InputSource::Keyboard;
             p.mode_gen = p.mode_gen.wrapping_add(1);
             p.idx = 0;
             p.mode_picker_open = false;
+            p.mode_picker_source = motion::InputSource::Keyboard;
         }
         return true;
     }
@@ -435,6 +443,7 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     && p.mode_picker_open
                 {
                     p.mode_picker_open = false;
+                    p.mode_picker_source = motion::InputSource::Keyboard;
                     return true;
                 }
                 // IX-03: Esc clears a non-empty filter first; the next Esc closes the palette.
@@ -457,6 +466,7 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             && p.mode_picker_open
         {
             p.mode_picker_open = false;
+            p.mode_picker_source = motion::InputSource::Keyboard;
             return true;
         }
         if let Some(p) = s.pal_mut()

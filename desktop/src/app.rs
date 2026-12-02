@@ -100,10 +100,14 @@ pub struct Palette {
     pub move_path: Option<String>,
     /// Slide direction for mode switches (`-1` = left, `1` = right, `0` = initial open).
     pub slide_dir: i8,
+    /// Input source of the most recent mode switch (keyboard switches instantly; pointer slides).
+    pub slide_source: crate::motion::InputSource,
     /// Monotonic counter incremented on each mode switch so the results pane slides cleanly.
     pub mode_gen: u64,
     /// Whether the clickable mode badge dropdown selector is open.
     pub mode_picker_open: bool,
+    /// Input source that opened or dismissed the mode badge dropdown selector.
+    pub mode_picker_source: crate::motion::InputSource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3079,8 +3083,10 @@ impl App {
                 idx: 0,
                 move_path: None,
                 slide_dir: 0,
+                slide_source: crate::motion::InputSource::Pointer,
                 mode_gen: 0,
                 mode_picker_open: false,
+                mode_picker_source: crate::motion::InputSource::Pointer,
             }),
             tx,
         );
@@ -3099,8 +3105,10 @@ impl App {
                 idx: 0,
                 move_path: Some(note_path.to_string()),
                 slide_dir: 0,
+                slide_source: crate::motion::InputSource::Pointer,
                 mode_gen: 0,
                 mode_picker_open: false,
+                mode_picker_source: crate::motion::InputSource::Pointer,
             }),
             tx,
         );

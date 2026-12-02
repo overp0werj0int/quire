@@ -39,7 +39,7 @@ const SAMPLE: &str = "# R\n\n## A\n\n- a\n- b\n\n## B\n\n## C\n";
 /// its drawing is not shrunk to fit.
 const SAMPLE_BOTH: &str = "# R\n\n## A\n\n## B\n\n## C\n\n## D\n\n## E\n\n## F\n";
 
-pub(in crate::ui) fn layouts(v: V) -> Card {
+pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
     let c = Roles::new(v.p);
     let now = v.s.map_tree().opts.layout;
     let across = ((v.vw - 2.0 * EDGE - 2.0 * PAD + GAP) / (TILE_W + GAP)).floor().clamp(1.0, 5.0) as usize;
@@ -88,16 +88,7 @@ pub(in crate::ui) fn layouts(v: V) -> Card {
                 _ => false,
             }
         });
-    Card { el: fade(card), plane: None }
-}
-
-/// The card comes in over 120 ms and goes at once; under reduced motion it just shows.
-fn fade(card: El) -> El {
-    if crate::motion::reduced() {
-        return card;
-    }
-    let s = motion::modal_spring();
-    card.transition(rune::Transition::opacity().springs(rune::SpringPair::new(s, s)))
+    Card { el: card.transition(motion::modal_fade(source)), plane: None }
 }
 
 fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {

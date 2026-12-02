@@ -22,7 +22,7 @@ use super::icons;
 use super::layer::Card;
 use super::panel;
 use super::styles::literal;
-use super::tokens::space;
+use super::tokens::{motion, space};
 use crate::app::App;
 use crate::folders::MenuOn;
 use crate::keymap;
@@ -80,8 +80,9 @@ fn push_sep(entries: &mut Vec<Entry>) {
     }
 }
 
-/// The open menu's card.
-pub(super) fn menu(v: V, m: &Menu) -> Card {
+/// The open menu's card, gated by `source`: keyboard opens (`Shift+F10`, `M`, Menu key) appear
+/// instantly (`Transition::none()`); pointer clicks keep `modal_spring()` feedback (`P-MOT-01`).
+pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
     let el = match &m.of {
         MenuOf::Folder => folder(v, m.at),
         MenuOf::Tree(on) => list(v, "tree-menu", m.at, 208.0, None, 0.0, tree(v, on, m.at)),
@@ -96,7 +97,7 @@ pub(super) fn menu(v: V, m: &Menu) -> Card {
         MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
         MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
     };
-    Card { el, plane: None }
+    Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
 
 /// Delegates to canonical [`super::components::menu_list`].

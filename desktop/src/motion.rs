@@ -15,6 +15,28 @@ pub const LAYOUT_GLIDE_SPRING_SECS: f32 = 0.18;
 /// Seconds before an armed destructive action (`Delete` / `Esc`) disarms automatically.
 pub const ARMED_LAPSE_SECS: u64 = 2;
 
+/// Input modality that triggered an overlay open, switch, or dismissal (`P-MOT-01`).
+///
+/// Keyboard-triggered opens and dismissals resolve to `Transition::none()` for immediate
+/// crispness; pointer-triggered popovers and dialogs keep smooth spring feedback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum InputSource {
+    #[default]
+    Pointer,
+    Keyboard,
+}
+
+impl InputSource {
+    /// Classifies the active Rune transaction as keyboard- or pointer-triggered.
+    pub fn from_tx(tx: &rune::Tx) -> Self {
+        if tx.by_keys() { Self::Keyboard } else { Self::Pointer }
+    }
+
+    pub const fn is_keyboard(self) -> bool {
+        matches!(self, Self::Keyboard)
+    }
+}
+
 /// Quire's own reasons, read once: `QUIRE_REDUCED_MOTION=1`, or Hyprland with
 /// `animations:enabled` off. The system setting comes from Rune, per frame.
 pub fn forced() -> bool {
