@@ -74,9 +74,14 @@ pub struct Reader {
     /// The active note's blocks, kept until its `TextKey` changes, with a monotonic version id.
     doc: RefCell<Option<(crate::app::TextKey, u64, Rc<Doc>)>>,
     doc_ver: std::cell::Cell<u64>,
-    /// Key aliases preserving row identity across in-place Edit Sheet saves so Preview expands
-    /// or collapses the edited block smoothly instead of unmounting and sliding from below.
-    pub block_aliases: HashMap<(u64, u32), String>,
+    /// Stable per-block-index row keys for the active document version (`doc_ver`), reconciled
+    /// across in-place Preview edits (Mini-Edit card saves, task toggles, undo/redo) so unchanged
+    /// sibling blocks keep their exact keys even when duplicate-block ordinals shift, and edited
+    /// blocks keep their existing key to animate height changes in place (`P-PRV-02`).
+    row_keys: Option<(u64, Vec<String>)>,
+    /// Monotonic counter for freshly allocated unique keys when an edit inserts a new block whose
+    /// natural content key is already held or retiring in the same document.
+    row_key_gen: u64,
 }
 
 impl Reader {
@@ -112,7 +117,8 @@ impl Default for Reader {
             fm_expanded: HashSet::new(),
             doc: RefCell::new(None),
             doc_ver: std::cell::Cell::new(0),
-            block_aliases: HashMap::new(),
+            row_keys: None,
+            row_key_gen: 0,
         }
     }
 }
@@ -772,10 +778,62 @@ impl App {
         self.settings().size as f32
     }
 
-    /// Element key for Preview block `b`, preserving aliases recorded across in-place Edit Sheet
-    /// saves so Rune animates the edited block's height delta in place.
-    pub fn block_key(&self, b: &blocks::Block) -> String {
-        self.reader.block_aliases.get(&b.key).cloned().unwrap_or_else(|| block_key(b))
+    /// Stable element key for Preview block `i` of `doc`, reading reconciled row keys for the
+    /// current document version so unchanged siblings never shift keys and edited blocks resize in
+    /// place (`P-PRV-02`).
+    pub fn row_key(&self, doc: &Doc, i: usize) -> String {
+        if let Some((ver, keys)) = &self.reader.row_keys
+            && Some(*ver) == self.doc_hash()
+            && let Some(k) = keys.get(i)
+        {
+            return k.clone();
+        }
+        doc.blocks.get(i).map_or_else(String::new, block_key)
+    }
+
+    /// Snapshot of every current Preview row key for `doc`.
+    pub(crate) fn snapshot_row_keys(&self, doc: &Doc) -> Vec<String> {
+        (0..doc.blocks.len()).map(|i| self.row_key(doc, i)).collect()
+    }
+
+    /// Reconciles Preview row keys from `(old_doc, old_keys)` to the current `self.doc()`,
+    /// storing the resulting unique key vector on `self.reader.row_keys` and anchoring the edited
+    /// block's top edge via `tx.keep_on_screen` (`P-PRV-02`).
+    pub(crate) fn reconcile_preview_keys(
+        &mut self,
+        old_doc: &Doc,
+        old_keys: &[String],
+        edited_lines: Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+        tx: &mut Tx,
+    ) {
+        let new_doc = self.doc();
+        let Some(ver) = self.doc_hash() else { return };
+        let top_block = self.top();
+        let rec = reconcile_block_keys(
+            &old_doc.blocks,
+            old_keys,
+            &new_doc.blocks,
+            edited_lines,
+            top_block,
+            &mut self.reader.row_key_gen,
+        );
+        self.reader.row_keys = Some((ver, rec.keys));
+        if let Some(anchor) = rec.anchor_key {
+            tx.keep_on_screen(anchor);
+        }
+    }
+
+    /// Carries the active Preview row-key table forward across a same-structure edit (such as a
+    /// task checkbox toggle) so previously reconciled keys stay stable.
+    pub(crate) fn carry_preview_row_keys(&mut self, old_len: usize) {
+        let Some((_, keys)) = self.reader.row_keys.take() else { return };
+        let new_doc = self.doc();
+        if new_doc.blocks.len() == old_len
+            && keys.len() == old_len
+            && let Some(ver) = self.doc_hash()
+        {
+            self.reader.row_keys = Some((ver, keys));
+        }
     }
 
     /// A key scroll by `dy`, gliding from where the last one is heading (RD-20 to RD-22).
@@ -902,7 +960,7 @@ impl App {
         let doc = self.doc();
         let Some(b) = doc.blocks.get(i) else { return };
         let gap = crate::page::gap(self.b(), i.checked_sub(1).map(|p| crate::page::rk(&doc.blocks[p].kind)), crate::page::rk(&b.kind));
-        let key = self.block_key(b);
+        let key = self.row_key(&doc, i);
         self.reader.glide = None;
         let [offset, max, vh, _] = self.reader.scroll.get();
         let now = self.now.get();
@@ -971,7 +1029,7 @@ impl App {
         let line_h = crate::page::match_line(self.b(), b, hit.pid);
         let to = crate::reveal::match_to(vh, line_h, roof, band);
         let n = self.reader.reveal.begin_match(self.now.get(), false, true, line_h);
-        tx.scroll_key_to(format!("{}/{}", self.block_key(b), place_key(n)), to);
+        tx.scroll_key_to(format!("{}/{}", self.row_key(&doc, i), place_key(n)), to);
     }
 
     /// Brings the current match into view once it has laid out (`App::place_match`). Nothing
@@ -1107,7 +1165,7 @@ impl App {
         let mut last: Option<usize> = None;
         for t in sel.texts().iter().filter(|t| t.is_selected()) {
             let Some(k) = t.path().split('/').find(|seg| seg.starts_with("pb-")) else { continue };
-            let Some(i) = doc.blocks.iter().position(|b| self.block_key(b) == k) else { continue };
+            let Some(i) = (0..doc.blocks.len()).position(|i| self.row_key(&doc, i) == k) else { continue };
             first = Some(first.map_or(i, |f| f.min(i)));
             last = Some(last.map_or(i, |l| l.max(i)));
         }
@@ -1617,7 +1675,7 @@ impl App {
         self.close_find(tx);
         self.reader.hover = None;
         self.reader.glide = None;
-        self.reader.block_aliases.clear();
+        self.reader.row_keys = None;
         let y = if self.mode == Mode::Preview { self.reader.positions.get(to).copied().unwrap_or(0.0) } else { 0.0 };
         tx.scroll_to_instant(SCROLL, 0.0, y);
     }
@@ -1699,9 +1757,12 @@ impl App {
         if self.mode != Mode::Preview || self.active.is_none() || self.active_locked() {
             return;
         }
+        let old_doc = self.doc();
+        let old_keys = self.snapshot_row_keys(&old_doc);
         if self.undo_note(redo).is_none() {
             return;
         }
+        self.reconcile_preview_keys(&old_doc, &old_keys, None, tx);
         self.flush_notes();
         self.toast(if redo { "Redid" } else { "Undid" }, tx);
     }
@@ -1812,6 +1873,222 @@ impl App {
 /// above it change (RD-11).
 pub fn block_key(b: &blocks::Block) -> String {
     format!("pb-{:x}-{}", b.key.0, b.key.1)
+}
+
+/// Result of reconciling Preview row keys across an in-place edit (`P-PRV-02`).
+pub(crate) struct ReconciledKeys {
+    pub keys: Vec<String>,
+    pub anchor_key: Option<String>,
+}
+
+/// Reconciles Preview row keys from `(old_blocks, old_keys)` to `new_blocks` across a single-block
+/// or section edit (or Preview undo/redo when `edited_lines` is `None`):
+///
+/// 1. Untouched prefix and suffix blocks strictly outside the edited range keep their exact
+///    previous keys even if duplicate-block ordinals shifted elsewhere in the note.
+/// 2. Inside the edited slice, unchanged blocks match via content-hash LCS and keep their exact
+///    previous keys.
+/// 3. Remaining modified blocks pair in order within each gap between LCS anchors so an edited
+///    block keeps its own row key and animates its height delta in place.
+/// 4. Brand-new inserted blocks receive fresh keys that never collide with existing or retiring
+///    keys.
+pub(crate) fn reconcile_block_keys(
+    old_blocks: &[blocks::Block],
+    old_keys: &[String],
+    new_blocks: &[blocks::Block],
+    edited_lines: Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+    top_block: usize,
+    next_gen: &mut u64,
+) -> ReconciledKeys {
+    let old_len = old_blocks.len().min(old_keys.len());
+    let new_len = new_blocks.len();
+    let mut out: Vec<Option<String>> = vec![None; new_len];
+
+    // 1. Untouched prefix.
+    let max_prefix = old_len.min(new_len);
+    let mut prefix = 0;
+    while prefix < max_prefix {
+        let within_prefix = match &edited_lines {
+            Some((ol, nl)) => old_blocks[prefix].lines.end <= ol.start && new_blocks[prefix].lines.end <= nl.start,
+            None => true,
+        };
+        if within_prefix && old_blocks[prefix].key.0 == new_blocks[prefix].key.0 {
+            out[prefix] = Some(old_keys[prefix].clone());
+            prefix += 1;
+        } else {
+            break;
+        }
+    }
+
+    // 2. Untouched suffix (including trailing Footnotes blocks whose source lines can sit earlier).
+    let max_suffix = (old_len - prefix).min(new_len - prefix);
+    let mut suffix = 0;
+    while suffix < max_suffix {
+        let oi = old_len - 1 - suffix;
+        let ni = new_len - 1 - suffix;
+        let within_suffix = match &edited_lines {
+            Some((ol, nl)) => {
+                (old_blocks[oi].lines.start >= ol.end && new_blocks[ni].lines.start >= nl.end)
+                    || (matches!(old_blocks[oi].kind, blocks::Kind::Footnotes { .. })
+                        && matches!(new_blocks[ni].kind, blocks::Kind::Footnotes { .. }))
+            }
+            None => true,
+        };
+        if within_suffix && old_blocks[oi].key.0 == new_blocks[ni].key.0 {
+            out[ni] = Some(old_keys[oi].clone());
+            suffix += 1;
+        } else {
+            break;
+        }
+    }
+
+    // 3. Edited middle slice: exact unchanged blocks via content-hash LCS, then gap-local pairing.
+    let old_mid_end = old_len - suffix;
+    let new_mid_end = new_len - suffix;
+    let om = old_mid_end - prefix;
+    let nm = new_mid_end - prefix;
+    let anchors = lcs_block_hashes(&old_blocks[prefix..old_mid_end], &new_blocks[prefix..new_mid_end]);
+    for &(oi_rel, ni_rel) in &anchors {
+        out[prefix + ni_rel] = Some(old_keys[prefix + oi_rel].clone());
+    }
+
+    let mut prev_o = 0;
+    let mut prev_n = 0;
+    for &(oi_rel, ni_rel) in anchors.iter().chain(std::iter::once(&(om, nm))) {
+        let gap_o = oi_rel - prev_o;
+        let gap_n = ni_rel - prev_n;
+        for k in 0..gap_o.min(gap_n) {
+            out[prefix + prev_n + k] = Some(old_keys[prefix + prev_o + k].clone());
+        }
+        prev_o = oi_rel + 1;
+        prev_n = ni_rel + 1;
+    }
+
+    // 4. Fresh collision-free keys for brand-new inserted blocks (never hijacking any active or
+    // retiring key from `old_keys`).
+    let mut reserved: HashSet<String> = old_keys.iter().take(old_len).cloned().collect();
+    for k in out.iter().flatten() {
+        reserved.insert(k.clone());
+    }
+    let keys: Vec<String> = out
+        .into_iter()
+        .enumerate()
+        .map(|(ni, assigned)| {
+            if let Some(k) = assigned {
+                return k;
+            }
+            let natural = block_key(&new_blocks[ni]);
+            if reserved.insert(natural.clone()) {
+                return natural;
+            }
+            loop {
+                *next_gen = next_gen.wrapping_add(1);
+                let fresh = format!("pb-e-{:x}-{}", new_blocks[ni].key.0, *next_gen);
+                if reserved.insert(fresh.clone()) {
+                    return fresh;
+                }
+            }
+        })
+        .collect();
+
+    // 5. Choose scroll anchor: edited block/section's top edge (when mounted near or below top),
+    // else the first surviving block in the edited span at/below `top_block`, else the nearest
+    // surviving neighbour outside the edited span.
+    let old_key_set: HashSet<&str> = old_keys.iter().take(old_len).map(String::as_str).collect();
+    let kept = |ni: usize| keys.get(ni).is_some_and(|k| old_key_set.contains(k.as_str()));
+    let anchor_idx = if prefix < new_mid_end {
+        let visible_mid = (prefix..new_mid_end).find(|&ni| ni >= top_block && kept(ni));
+        let first_mid = (prefix..new_mid_end).find(|&ni| kept(ni));
+        if prefix + 2 >= top_block {
+            first_mid.or(visible_mid)
+        } else {
+            visible_mid.or(first_mid)
+        }
+    } else {
+        None
+    }
+    .or_else(|| {
+        let before = prefix.checked_sub(1).filter(|&ni| kept(ni));
+        let after = (new_mid_end < new_len).then_some(new_mid_end).filter(|&ni| kept(ni));
+        match before {
+            Some(b) if b + 2 >= top_block => Some(b),
+            _ => after.or(before),
+        }
+    });
+
+    let anchor_key = anchor_idx.map(|i| keys[i].clone());
+    ReconciledKeys { keys, anchor_key }
+}
+
+/// Content-hash LCS returning matched `(old_rel, new_rel)` index pairs in strictly increasing order.
+fn lcs_block_hashes(old: &[blocks::Block], new: &[blocks::Block]) -> Vec<(usize, usize)> {
+    let m = old.len();
+    let n = new.len();
+    if m == 0 || n == 0 {
+        return Vec::new();
+    }
+    // Trim exact common prefix and suffix inside the edited span first so common section edits
+    // (where the heading and trailing blocks are untouched) stay O(m + n).
+    let mut lead = 0;
+    while lead < m && lead < n && old[lead].key.0 == new[lead].key.0 {
+        lead += 1;
+    }
+    let mut tail = 0;
+    while tail < (m - lead) && tail < (n - lead) && old[m - 1 - tail].key.0 == new[n - 1 - tail].key.0 {
+        tail += 1;
+    }
+
+    let mut pairs = Vec::with_capacity(lead + tail);
+    for i in 0..lead {
+        pairs.push((i, i));
+    }
+
+    let om = m - lead - tail;
+    let nm = n - lead - tail;
+    if om > 0 && nm > 0 {
+        let a = &old[lead..m - tail];
+        let b = &new[lead..n - tail];
+        if om * nm <= 16_384 {
+            let cols = nm + 1;
+            let mut dp = vec![0u32; (om + 1) * cols];
+            for i in (0..om).rev() {
+                for j in (0..nm).rev() {
+                    dp[i * cols + j] = if a[i].key.0 == b[j].key.0 {
+                        dp[(i + 1) * cols + (j + 1)] + 1
+                    } else {
+                        dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+                    };
+                }
+            }
+            let (mut i, mut j) = (0, 0);
+            while i < om && j < nm {
+                if a[i].key.0 == b[j].key.0 {
+                    pairs.push((lead + i, lead + j));
+                    i += 1;
+                    j += 1;
+                } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+        } else {
+            // Greedy fallback for unusually giant sections.
+            let mut next_new = 0;
+            for (i, ob) in a.iter().enumerate() {
+                if let Some(rel) = b[next_new..].iter().position(|nb| nb.key.0 == ob.key.0) {
+                    let j = next_new + rel;
+                    pairs.push((lead + i, lead + j));
+                    next_new = j + 1;
+                }
+            }
+        }
+    }
+
+    for k in (0..tail).rev() {
+        pairs.push((m - 1 - k, n - 1 - k));
+    }
+    pairs
 }
 
 /// Renders Markdown to standalone semantic HTML for `Export › HTML` (`P-MOT-02`).
@@ -2109,5 +2386,82 @@ mod tests {
         rt.update(|s, tx| s.reader_undo(true, tx));
         assert!(rt.state.active_text().contains("- [x] First task"), "Ctrl+Shift+Z in Preview must redo task toggle");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconcile_keeps_duplicate_sibling_keys_stable_across_single_block_edit() {
+        let src = "# Doc\n\n---\n\n- A\n- B\n\n---\n\n- A\n- B\n\n---\n\n- A\n- B\n";
+        let old_doc = blocks::build(src);
+        let old_keys: Vec<String> = old_doc.blocks.iter().map(block_key).collect();
+        // Edit the first bullet list (lines 4..6) to a shorter list.
+        let edited = "# Doc\n\n---\n\n- Changed\n\n---\n\n- A\n- B\n\n---\n\n- A\n- B\n";
+        let new_doc = blocks::build(edited);
+        let mut seq = 0;
+        let rec = reconcile_block_keys(&old_doc.blocks, &old_keys, &new_doc.blocks, Some((4..6, 4..5)), 0, &mut seq);
+
+        assert_eq!(rec.keys.len(), new_doc.blocks.len());
+        // Edited block (index 2) keeps its exact previous key and is chosen as anchor.
+        assert_eq!(rec.keys[2], old_keys[2], "edited block keeps its row key to resize in place");
+        assert_eq!(rec.anchor_key.as_deref(), Some(old_keys[2].as_str()), "scroll anchor stays at edited block top");
+        // Every untouched sibling before and after — including later identical lists and rules — keeps its exact key.
+        for i in 0..old_keys.len() {
+            assert_eq!(rec.keys[i], old_keys[i], "block {i} key must remain stable across duplicate ordinal shift");
+        }
+        let unique: HashSet<&str> = rec.keys.iter().map(String::as_str).collect();
+        assert_eq!(unique.len(), rec.keys.len(), "all reconciled row keys must be unique");
+    }
+
+    #[test]
+    fn reconcile_section_insert_and_delete_preserves_unchanged_blocks() {
+        let src = "## S1\n\nPara A\n\n- Bullet 1\n- Bullet 2\n\nPara B\n\n## S2\n\n- Bullet 1\n- Bullet 2\n";
+        let old_doc = blocks::build(src);
+        let old_keys: Vec<String> = old_doc.blocks.iter().map(block_key).collect();
+        let mut seq = 0;
+
+        // 1. Insert a new paragraph inside Section 1 after the heading (`E` section edit).
+        let inserted = "## S1\n\nInserted\n\nPara A\n\n- Bullet 1\n- Bullet 2\n\nPara B\n\n## S2\n\n- Bullet 1\n- Bullet 2\n";
+        let ins_doc = blocks::build(inserted);
+        let rec_ins = reconcile_block_keys(&old_doc.blocks, &old_keys, &ins_doc.blocks, Some((0..9, 0..11)), 0, &mut seq);
+        assert_eq!(rec_ins.keys[0], old_keys[0], "section heading keeps key");
+        assert_ne!(rec_ins.keys[1], old_keys[1], "inserted paragraph gets fresh key");
+        assert_eq!(rec_ins.keys[2], old_keys[1], "Para A keeps its own key via LCS");
+        assert_eq!(rec_ins.keys[3], old_keys[2], "List keeps its own key via LCS");
+        assert_eq!(rec_ins.keys[4], old_keys[3], "Para B keeps its own key via LCS");
+        assert_eq!(rec_ins.keys[5], old_keys[4], "## S2 keeps its key");
+        assert_eq!(rec_ins.keys[6], old_keys[5], "S2 duplicate list keeps its key");
+        assert_eq!(rec_ins.anchor_key.as_deref(), Some(old_keys[0].as_str()));
+        assert_eq!(rec_ins.keys.iter().collect::<HashSet<_>>().len(), rec_ins.keys.len());
+
+        // 2. Delete middle paragraph Para A from Section 1 (`E` section edit).
+        let deleted = "## S1\n\n- Bullet 1\n- Bullet 2\n\nPara B\n\n## S2\n\n- Bullet 1\n- Bullet 2\n";
+        let del_doc = blocks::build(deleted);
+        let rec_del = reconcile_block_keys(&old_doc.blocks, &old_keys, &del_doc.blocks, Some((0..9, 0..7)), 0, &mut seq);
+        assert_eq!(rec_del.keys[0], old_keys[0], "section heading keeps key");
+        assert_eq!(rec_del.keys[1], old_keys[2], "List keeps its exact key without stealing Para A's");
+        assert_eq!(rec_del.keys[2], old_keys[3], "Para B keeps its exact key without stealing List's");
+        assert_eq!(rec_del.keys[3], old_keys[4], "## S2 keeps its key");
+        assert_eq!(rec_del.keys[4], old_keys[5], "S2 duplicate list keeps its key");
+        assert_eq!(rec_del.keys.iter().collect::<HashSet<_>>().len(), rec_del.keys.len());
+    }
+
+    #[test]
+    fn reconcile_repeated_edits_never_collide_on_reused_text() {
+        let doc1 = blocks::build("Alpha\n\nGamma\n");
+        let keys1: Vec<String> = doc1.blocks.iter().map(block_key).collect();
+        let mut seq = 0;
+
+        // Edit block 0: "Alpha" -> "Beta" (keeps Alpha's old key).
+        let doc2 = blocks::build("Beta\n\nGamma\n");
+        let rec2 = reconcile_block_keys(&doc1.blocks, &keys1, &doc2.blocks, Some((0..1, 0..1)), 0, &mut seq);
+        assert_eq!(rec2.keys[0], keys1[0]);
+        assert_eq!(rec2.keys[1], keys1[1]);
+
+        // Edit block 1: "Gamma" -> "Alpha" (plus split into a second "Alpha" block).
+        let doc3 = blocks::build("Beta\n\nAlpha\n\nAlpha\n");
+        let rec3 = reconcile_block_keys(&doc2.blocks, &rec2.keys, &doc3.blocks, Some((2..3, 2..5)), 0, &mut seq);
+        assert_eq!(rec3.keys[0], keys1[0], "block 0 still keeps its key");
+        assert_eq!(rec3.keys[1], keys1[1], "block 1 keeps its own key");
+        assert!(rec3.keys[2].starts_with("pb-"), "inserted block key keeps pb- prefix for selection");
+        assert_eq!(rec3.keys.iter().collect::<HashSet<_>>().len(), 3, "zero duplicate keys after text reuse");
     }
 }

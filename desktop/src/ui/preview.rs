@@ -374,15 +374,20 @@ pub fn preview(v: V) -> El {
     let in_margin = right_free >= bar_w + 16.0;
     let gutter_l = col_geom.gutter.min(r(look.b * 4.0).max(48.0));
     let gutter_r = if in_margin { (bar_w + bridge).min(right_free) } else { 0.0 };
+    let glide = if crate::motion::reduced() {
+        rune::Spring::NONE
+    } else {
+        super::tokens::motion::layout_glide_spring()
+    };
     col()
         .key("preview")
         .w_full()
         .selection_group(true)
-        .growth(rune::GrowthSpec::default())
+        .growth(rune::GrowthSpec { spring: glide, ..rune::GrowthSpec::default() })
         .virtual_rows(
             doc.blocks.len(),
             estimate,
-            move |s: &App, i| Cow::Owned(doc.blocks.get(i).map_or_else(String::new, |bl| s.block_key(bl))),
+            move |s: &App, i| Cow::Owned(s.row_key(&doc, i)),
             move |s: &App, i| {
                 let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None };
                 let doc = rows.clone();
@@ -392,7 +397,7 @@ pub fn preview(v: V) -> El {
                 }
                 let fold = folds.heads.get(&i).copied();
                 let gap = gaps.get(i).copied().unwrap_or(0.0);
-                let key = s.block_key(bl);
+                let key = s.row_key(&doc, i);
                 let row_ver = if matches!(bl.kind, Kind::FrontMatter { .. }) {
                     version ^ (fm_expanded as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 } else {
@@ -422,6 +427,7 @@ pub fn preview(v: V) -> El {
                             .apply(
                                 super::focus::stop(el())
                                     .key(sec_key)
+                                    .transition(rune::Transition::none())
                                     .ml(gutter_l - super::tokens::space::PX_6)
                                     .w(col_geom.width + 2.0 * super::tokens::space::PX_6)
                                     .px(super::tokens::space::PX_6)
@@ -522,7 +528,7 @@ pub fn preview(v: V) -> El {
                         .children((!v.s.active_locked()).then(|| cx.edit_mark(bl, in_margin)));
                     el().w_full()
                         .pt(gap)
-                        .fold_glide(super::tokens::motion::layout_glide_spring())
+                        .fold_glide(glide)
                         .child(band)
                         .on_layout_tx(move |s: &mut App, rect, tx| {
                             s.row_laid_out(&key, [rect[0] + col_geom.gutter, rect[1], col_geom.width, rect[3]], tx)

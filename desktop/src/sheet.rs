@@ -477,56 +477,10 @@ impl App {
             self.map_replace(lines, &with, tx);
         } else if self.mode == Mode::Preview && self.active.as_deref() == Some(rel.as_str()) {
             let old_doc = self.doc();
-            let old_keys: Vec<String> = old_doc
-                .blocks
-                .iter()
-                .filter(|b| b.lines.start < lines.end && b.lines.end > lines.start)
-                .map(|b| self.block_key(b))
-                .collect();
-            let before_key = old_doc
-                .blocks
-                .iter()
-                .rev()
-                .find(|b| b.lines.end <= lines.start)
-                .map(|b| self.block_key(b));
-            let after_key = old_doc
-                .blocks
-                .iter()
-                .find(|b| b.lines.start >= lines.end)
-                .map(|b| self.block_key(b));
+            let old_keys = self.snapshot_row_keys(&old_doc);
             self.splice_note(&rel, r, &with);
-            let new_doc = self.doc();
-            let new_line_count = if with.is_empty() { 0 } else { with.split('\n').count() };
-            let new_end = lines.start + new_line_count;
-            let edited_indices: Vec<usize> = new_doc
-                .blocks
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.lines.start < new_end && b.lines.end > lines.start)
-                .map(|(i, _)| i)
-                .collect();
-            let untouched_keys: std::collections::HashSet<String> = new_doc
-                .blocks
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !edited_indices.contains(i))
-                .map(|(_, b)| self.block_key(b))
-                .collect();
-            let mut used = untouched_keys;
-            for (old_k, &ni) in old_keys.iter().zip(&edited_indices) {
-                if !used.contains(old_k) {
-                    self.reader.block_aliases.insert(new_doc.blocks[ni].key, old_k.clone());
-                    used.insert(old_k.clone());
-                }
-            }
-            let anchor = edited_indices
-                .first()
-                .map(|&i| self.block_key(&new_doc.blocks[i]))
-                .or(before_key)
-                .or(after_key);
-            if let Some(anchor) = anchor {
-                tx.keep_on_screen(anchor);
-            }
+            let new_end = lines.start + with.split('\n').count();
+            self.reconcile_preview_keys(&old_doc, &old_keys, Some((lines.clone(), lines.start..new_end)), tx);
         } else {
             self.splice_note(&rel, r, &with);
         }
@@ -839,6 +793,151 @@ mod tests {
         rt.update(|s, tx| s.open_file("Plain.md", None, tx));
         rt.update(|s, tx| s.open_file("Board.md", None, tx));
         assert_eq!(rt.state.mode, Mode::Source, "explicit user mode choice on kanban note is respected");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-PRV-02: Saving a Mini-Edit card in Preview animates only the edited block's height delta
+    /// (shrink and expand) on the 180 ms `layout_glide_spring()`, holds its top edge anchored,
+    /// keeps surrounding duplicate sibling keys stable, and lands immediately under reduced motion.
+    #[test]
+    fn preview_mini_edit_reflows_in_place_on_180ms_glide_and_respects_reduced_motion() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let was_reduced = crate::motion::reduced();
+        crate::motion::set(false);
+        let dir = std::env::temp_dir().join(format!("quire-prv02-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut src = String::from("# Reflow\n\n");
+        for i in 1..=8 {
+            src.push_str(&format!(
+                "## Section {i}\n\nIntro {i}.\n\n---\n\n- Alpha\n- Beta\n- Gamma\n- Delta\n\nFooter.\n\n"
+            ));
+        }
+        std::fs::write(dir.join("Reflow.md"), &src).unwrap();
+
+        let mut app = crate::app::init();
+        app.persist.loaded_from_disk = false;
+        app.mode = Mode::Preview;
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Reflow.md", None, tx);
+            s.mode = Mode::Preview;
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Scroll down so Sections 3 and 4 sit comfortably in the viewport.
+        rt.update(|_, tx| tx.scroll_to_instant(crate::reader::SCROLL, 0.0, 400.0));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let (edit_line, edit_key, next_dup_key) = {
+            let doc = rt.state.doc();
+            // Section 3's bullet list (ordinal 2) and Section 4's identical bullet list (ordinal 3).
+            let lists: Vec<usize> = doc
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| matches!(b.kind, crate::blocks::Kind::List(_)))
+                .map(|(i, _)| i)
+                .collect();
+            let i3 = lists[2];
+            let i4 = lists[3];
+            (doc.blocks[i3].lines.start, rt.state.row_key(&doc, i3), rt.state.row_key(&doc, i4))
+        };
+        let rect_of = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("expected mounted element {key}"))
+        };
+
+        let before_edit = rect_of(&rt, &edit_key);
+        let before_dup = rect_of(&rt, &next_dup_key);
+
+        // 1. SHRINK: 4 bullets -> 1 bullet.
+        rt.update(|s, tx| s.open_sheet_at(Some(edit_line), Scope::Block, tx));
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| {
+            if let Some(sh) = s.sheet_mut() {
+                sh.edit.text = "- Only".to_string();
+            }
+            s.sheet_save(tx);
+        });
+        // Step ~50 ms (3 frames at 60 Hz): must be mid-glide (not snapped, top edge fixed, duplicate sibling moving up).
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let mid_shrink = rect_of(&rt, &edit_key);
+        let mid_dup = rect_of(&rt, &next_dup_key);
+        assert!((mid_shrink[1] - before_edit[1]).abs() < 0.25, "edited block top stayed anchored during shrink: {before_edit:?} -> {mid_shrink:?}");
+        assert!(mid_shrink[3] < before_edit[3] - 5.0 && mid_shrink[3] > 49.5, "shrink glides smoothly at 50 ms: {mid_shrink:?}");
+        assert!(mid_dup[1] < before_dup[1], "duplicate sibling below glides up, never down: {before_dup:?} -> {mid_dup:?}");
+
+        // Settle past 180 ms (~300 ms total).
+        for _ in 0..18 {
+            rt.frame(1.0 / 60.0);
+        }
+        let after_shrink = rect_of(&rt, &edit_key);
+        let after_dup = rect_of(&rt, &next_dup_key);
+        let dh_shrink = before_edit[3] - after_shrink[3];
+        assert!(dh_shrink > 50.0, "block shrank substantially: {dh_shrink}");
+        assert!((after_shrink[1] - before_edit[1]).abs() < 0.25, "edited block top stayed anchored after shrink");
+        assert!(
+            ((before_dup[1] - after_dup[1]) - dh_shrink).abs() < 0.5,
+            "duplicate sibling below moved up by exact height delta {dh_shrink}, got {}",
+            before_dup[1] - after_dup[1]
+        );
+
+        // 2. EXPAND: 1 bullet -> 5 bullets.
+        rt.update(|s, tx| s.open_sheet_at(Some(edit_line), Scope::Block, tx));
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| {
+            if let Some(sh) = s.sheet_mut() {
+                sh.edit.text = "- One\n- Two\n- Three\n- Four\n- Five".to_string();
+            }
+            s.sheet_save(tx);
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let mid_expand = rect_of(&rt, &edit_key);
+        assert!((mid_expand[1] - after_shrink[1]).abs() < 0.25, "edited block top stayed anchored during expand");
+        assert!(mid_expand[3] > after_shrink[3] + 5.0, "expand glides smoothly at 50 ms: {mid_expand:?}");
+        for _ in 0..18 {
+            rt.frame(1.0 / 60.0);
+        }
+        let after_expand = rect_of(&rt, &edit_key);
+        let after_expand_dup = rect_of(&rt, &next_dup_key);
+        let dh_expand = after_expand[3] - after_shrink[3];
+        assert!(dh_expand > 80.0, "block expanded substantially: {dh_expand}");
+        assert!(
+            ((after_expand_dup[1] - after_dup[1]) - dh_expand).abs() < 0.5,
+            "duplicate sibling below moved down by exact expand delta {dh_expand}"
+        );
+
+        // 3. REDUCED MOTION: lands immediately on frame 1 with zero glide.
+        rt.set_system_reduced_motion(true);
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| s.open_sheet_at(Some(edit_line), Scope::Block, tx));
+        rt.frame(1.0 / 60.0);
+        rt.update(|s, tx| {
+            if let Some(sh) = s.sheet_mut() {
+                sh.edit.text = "- Instant".to_string();
+            }
+            s.sheet_save(tx);
+        });
+        rt.frame(1.0 / 60.0);
+        let instant_rect = rect_of(&rt, &edit_key);
+        assert!((instant_rect[1] - after_expand[1]).abs() < 0.25, "top edge anchored under reduced motion");
+        assert!((instant_rect[3] - after_shrink[3]).abs() < 0.5, "reduced motion lands at target height on frame 1: {instant_rect:?}");
+
+        rt.set_system_reduced_motion(false);
+        crate::motion::set(was_reduced);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

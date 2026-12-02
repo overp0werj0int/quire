@@ -2788,7 +2788,11 @@ impl App {
     pub fn toggle_task(&mut self, line: usize, done: bool) {
         let Some(a) = self.active.clone() else { return };
         if let Some((r, with)) = crate::blocks::toggle_task_splice(self.active_text(), line, done) {
+            let old_len = (self.mode == Mode::Preview).then(|| self.doc().blocks.len());
             self.splice_note(&a, r, with);
+            if let Some(n) = old_len {
+                self.carry_preview_row_keys(n);
+            }
         }
     }
 
