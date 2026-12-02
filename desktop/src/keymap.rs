@@ -786,8 +786,10 @@ fn key_symbol(part: &str) -> &str {
     }
 }
 
-/// Formats one chord (`"Ctrl+Shift+K"`, `"Ctrl++"`, `"Alt+Up"`, `"Enter"`, `"Ctrl+click"`)
-/// using key-font symbols separated by spaces with no `+` joiner.
+/// Formats one chord (`"Ctrl+Shift+K"`, `"Ctrl++"`, `"Alt+Up"`, `"Enter"`, `"Ctrl+click"`,
+/// `"b"` -> `"B"`, `"B"` -> `"⇧ B"`, `"g"` -> `"G"`, `"G"` -> `"⇧ G"`) using key-font symbols
+/// separated by spaces with no `+` joiner. All single-letter keycaps display as uppercase, and
+/// any shifted letter displays the Shift symbol (`⇧`) explicitly.
 fn label_one(step: &str) -> String {
     if step == "Right-click" {
         return step.to_string();
@@ -797,8 +799,24 @@ fn label_one(step: &str) -> String {
         None if step.len() > 1 && step.contains('+') => step.rsplit_once('+').unwrap_or(("", step)),
         None => ("", step),
     };
-    let mut parts: Vec<&str> = mods.split('+').filter(|m| !m.is_empty()).map(key_symbol).collect();
-    parts.push(key_symbol(key));
+    let mut parts: Vec<String> = mods
+        .split('+')
+        .filter(|m| !m.is_empty())
+        .map(|m| key_symbol(m).to_string())
+        .collect();
+    if key.len() == 1 {
+        let b = key.as_bytes()[0];
+        if b.is_ascii_uppercase() && parts.is_empty() {
+            parts.push(key_symbol("Shift").to_string());
+            parts.push((b as char).to_string());
+            return parts.join(" ");
+        }
+        if b.is_ascii_lowercase() {
+            parts.push((b.to_ascii_uppercase() as char).to_string());
+            return parts.join(" ");
+        }
+    }
+    parts.push(key_symbol(key).to_string());
     parts.join(" ")
 }
 
@@ -1053,7 +1071,14 @@ mod tests {
         assert_eq!(label_of("End"), "↘");
         assert_eq!(label_of("PageUp"), "⇞");
         assert_eq!(label_of("PageDown"), "⇟");
-        assert_eq!(label_of("g g"), "g g");
+        assert_eq!(label_of("g g"), "G G");
+        assert_eq!(label_of("b"), "B");
+        assert_eq!(label_of("B"), "⇧ B");
+        assert_eq!(label_of("G"), "⇧ G");
+        assert_eq!(label_of("M"), "⇧ M");
+        assert_eq!(label_of("Ctrl+b"), format!("{primary} B"));
+        assert_eq!(label_of("Ctrl+B"), format!("{primary} B"));
+        assert_eq!(label_of("Shift+b"), "⇧ B");
         assert_eq!(label_of("Ctrl+click"), format!("{primary} click"));
         assert_eq!(label_of("Right-click"), "Right-click");
     }

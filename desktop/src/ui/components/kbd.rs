@@ -29,10 +29,22 @@ pub const KBD_ICON: f32 = 11.0;
 pub const KBD_GAP: f32 = 3.0;
 
 fn normalize_one(tok: &str) -> String {
-    match tok {
-        "↵" => "\u{23CE}".to_string(),
-        other => crate::keymap::label_of(other),
+    if tok == "↵" {
+        return "\u{23CE}".to_string();
     }
+    // Single uppercase ASCII letter arriving here is ALREADY formatted (for example from
+    // `keymap::label_of("b") -> "B"` or `keymap::label_of("Ctrl+B") -> "⌃ B"`); keep it as-is
+    // so normalization is idempotent and never double-prefixes `⇧`.
+    if tok.len() == 1 {
+        let b = tok.as_bytes()[0];
+        if b.is_ascii_uppercase() {
+            return tok.to_string();
+        }
+        if b.is_ascii_lowercase() {
+            return (b.to_ascii_uppercase() as char).to_string();
+        }
+    }
+    crate::keymap::label_of(tok)
 }
 
 /// Normalizes any key spec or pre-formatted shortcut label (`"Tab"`, `"Space"`, `"Enter"`,
@@ -92,6 +104,13 @@ pub struct Keycap<'a> {
 impl<'a> Keycap<'a> {
     pub fn new(p: &'a Pal, label_: impl Into<String>) -> Self {
         Self { p, raw: label_.into(), key: None }
+    }
+
+    /// Builds a keycap directly from a raw keymap chord spec (e.g. `"B"` -> `⇧ B`, `"b"` -> `B`,
+    /// `"Ctrl+Shift+K"` -> `⌃ ⇧ K`).
+    #[allow(dead_code)]
+    pub fn chord(p: &'a Pal, spec: &str) -> Self {
+        Self { p, raw: crate::keymap::label_of(spec), key: None }
     }
 
     pub fn key(mut self, key: impl Into<String>) -> Self {
@@ -170,7 +189,15 @@ mod tests {
         assert_eq!(normalize_label("Ctrl+/"), format!("{} /", crate::keymap::label_of("Ctrl")));
         assert_eq!(normalize_label("Ctrl++"), format!("{} +", crate::keymap::label_of("Ctrl")));
         assert_eq!(normalize_label("Right-click"), "Right-click");
-        for sym in ["⇥", "␣", "⏎", "⎋", "↑", "↓", "←", "→"] {
+        // All single-letter keycaps display uppercase; normalization is idempotent on `keymap::label_of`.
+        assert_eq!(normalize_label("b"), "B");
+        assert_eq!(normalize_label("e"), "E");
+        assert_eq!(normalize_label("x"), "X");
+        assert_eq!(normalize_label(&crate::keymap::label_of("b")), "B");
+        assert_eq!(normalize_label(&crate::keymap::label_of("B")), "⇧ B");
+        assert_eq!(normalize_label(&crate::keymap::label_of("Ctrl+B")), format!("{} B", crate::keymap::label_of("Ctrl")));
+        assert_eq!(normalize_label(&crate::keymap::label_of("g g")), "G G");
+        for sym in ["⇥", "␣", "⏎", "⎋", "↑", "↓", "←", "→", "⇧"] {
             assert!(keycap_icon(sym).is_some(), "missing Phosphor icon for {sym}");
         }
     }
@@ -266,7 +293,20 @@ mod tests {
                 golden_text_h,
                 golden_icon_h
             );
+            if let Some(lbl) = &k.label {
+                for tok in lbl.split(' ') {
+                    assert!(
+                        !(tok.len() == 1 && tok.as_bytes()[0].is_ascii_lowercase()),
+                        "Help keycap {lbl:?} must display uppercase letters, never lowercase {tok:?}"
+                    );
+                }
+            }
         }
+        // Shifted chords (e.g. Sidebar `B` / Move card `M` / Previous match `N`) always display `⇧` explicitly.
+        let help_labels: Vec<&str> = help_kbds.iter().filter_map(|e| e.label.as_deref()).collect();
+        assert!(help_labels.contains(&"B") && help_labels.contains(&"⇧ B"), "Sidebar displays B and ⇧ B: {help_labels:?}");
+        assert!(help_labels.contains(&"⇧ M"), "Move card to column displays ⇧ M: {help_labels:?}");
+        assert!(help_labels.contains(&"⇧ N"), "Previous match displays ⇧ N: {help_labels:?}");
 
         // 3. Settings -> Shortcuts: every keycap must match Ctrl+K golden standard height.
         rt.update(|s, tx| {

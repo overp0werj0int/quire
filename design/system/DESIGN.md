@@ -246,10 +246,14 @@ autocomplete popup, formatting toolbar, and undo toasts):
   height (`1.40×`), `11 pt` Phosphor Regular SVG icons (`KBD_ICON`), `3 pt` inner gap (`KBD_GAP`),
   `4 × 2` padding (`KBD_PX × KBD_PY`). No oversized secondary size — Help, Settings, Tag Picker,
   and Ctrl-K share the exact same keycap geometry.
-- **Automatic normalization**: `components/kbd.rs` (`normalize_label`) routes every keycap label
-  through `keymap::label_of` and symbolic aliases (`"↵"` → `"⏎"`) internally, so callers passing
-  `"Tab"`, `"Space"`, `"Enter"`, `"Esc"`, `"Ctrl+Shift+K"`, `"↑ ↓"`, or `"⌃ K"` always render
-  Phosphor SVG icons — never raw English words (`Tab`, `Space`, `Enter`, `Esc`).
+- **Automatic normalization & casing**: `components/kbd.rs` (`normalize_label`) and
+  `keymap::label_of` enforce two display rules everywhere:
+  - Every modifier and special key (`Tab`, `Space`, `Enter`, `Esc`, `Ctrl+K`, arrows, etc.) renders
+    as its Phosphor SVG icon — never raw English words.
+  - **All letter keycaps display as capitals, and any shifted shortcut displays the `⇧` icon
+    explicitly** (never lowercase `b` or implicit uppercase `B` alone: plain `b` → `B`, shifted `B`
+    → `⇧ B`, `g g` → `G G`, `M` → `⇧ M`, `Ctrl+B` → `⌃ B`, `Ctrl+Shift+B` → `⌃ ⇧ B`). Multi-word
+    mouse actions such as `Right-click` keep sentence case.
 - **Surface**: `radius::INNER` (`4 pt`), `panel.raised` fill, `1 pt` `panel.hairline` border,
   `panel.dim` ink (`>= 4.5:1`), `styles::keys` (`Berkeley Mono` / bundled `JetBrains Mono`,
   weight `400`, `-0.013em` tracking, `'cv01' 1, 'ss03' 1`).

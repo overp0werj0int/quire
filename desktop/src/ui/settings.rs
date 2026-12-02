@@ -664,7 +664,7 @@ fn keys(v: V) -> El {
         for (i, name, chords) in sb_shown {
             let mut chips = row().gap(5.0).center_y().flex_wrap();
             for ch in chords {
-                chips = chips.child(super::components::kbd(p, *ch));
+                chips = chips.child(super::components::kbd(p, keymap::label_of(ch)));
             }
             c = c.child(
                 row()

@@ -250,11 +250,12 @@ def components():
          ("Unified across", "Preview YAML frontmatter, Board cards/swimlanes/tags, Tag Picker header pills, Palette mode dropdown, Settings ('custom', 'writes')"),
          ("Extras", "count_pill (tabular), status_dot, progress_dot, subtask_progress (<= 5 dots), drag_stack_badge, note_status_icons (lock/conflict), error_line (>= 5.0:1)")]))
     c.append(comp("kbd", "Key cap", "ui/components/kbd.rs Keycap / kbd / key_hint / normalize_label; ui/icons.rs keycap_icon",
-        '<span class="q-kbd">↑ ↓</span><span class="q-kbd">← →</span><span class="q-kbd">⇥</span><span class="q-kbd">␣</span><span class="q-kbd">⏎</span><span class="q-kbd">⎋</span><span class="q-kbd">⌃ ⇧ K</span>',
+        '<span class="q-kbd">B</span><span class="q-kbd">⇧ B</span><span class="q-kbd">⌃ ⇧ K</span><span class="q-kbd">↑ ↓</span><span class="q-kbd">⇥</span><span class="q-kbd">␣</span><span class="q-kbd">⏎</span><span class="q-kbd">⎋</span>',
         [("Single golden size (Ctrl-K)", "10 pt mono / 14 pt lh, 11 pt Phosphor SVG icons, 4 × 2 pad, 3 pt gap everywhere (Palette, Tag Picker, Help, Settings, Menus, Sidebar, Sheets, Lightbox, Toasts)"),
-         ("Normalization", "normalize_label() runs keymap::label_of internally so Tab / Space / Enter / Esc / Ctrl+K always render as Phosphor SVG icons — never raw English words"),
+         ("Casing & Shift rule", "All letter keycaps display as uppercase capitals, and any shifted shortcut displays the ⇧ icon explicitly (b → B, B → ⇧ B, g g → G G, M → ⇧ M); never bare lowercase or implicit Shift"),
+         ("Icon normalization", "normalize_label() runs keymap::label_of internally so Tab / Space / Enter / Esc / Ctrl+K always render as Phosphor SVG icons — never raw English words"),
          ("Radius", "4 (INNER)"), ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
-         ("Helpers", "Keycap::new(), kbd(), kbd_spacer() for layout reservation, kbd_measure_w(), key_hint() for footer <kbd>+caption pairs")]))
+         ("Helpers", "Keycap::new(), Keycap::chord(), kbd(), kbd_spacer(), kbd_measure_w(), key_hint()")]))
     c.append(comp("tooltip", "Tooltip", "ui/components/tooltip.rs tooltip_look",
         '<span class="q-tooltip">Find in note</span><span class="q-tooltip">Show preview</span><span class="q-tooltip">Reveal folder in sidebar</span>',
         [("Surface", "floating pill surface: page colour at 94%, 1 pt p.line border, Elevation::Toolbar"),
