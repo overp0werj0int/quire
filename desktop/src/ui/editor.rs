@@ -1280,8 +1280,8 @@ fn ac_popover(v: V) -> Option<El> {
                     row()
                         .gap(super::tokens::space::PX_6)
                         .center_y()
-                        .child(super::components::key_hint(p, "Tab / ↵", "insert", quiet.faint))
-                        .child(super::components::kbd(p, "Esc", true)),
+                        .child(super::components::key_hint(p, "Tab Enter", "insert", quiet.faint))
+                        .child(super::components::kbd(p, "Esc")),
                 ),
         );
     for (i, item) in items.iter().enumerate() {
@@ -1436,7 +1436,7 @@ fn no_tab(v: V) -> El {
                         .label(l)
                         .control(move |s: &mut App, tx| run(s, tx))
                         .child(label(l, styles::body(), p.ink2).group_color(p.acc))
-                        .child(super::components::kbd(p, v.s.keymap.label(id), true)),
+                        .child(super::components::kbd(p, v.s.keymap.label(id))),
                 ),
         );
     }

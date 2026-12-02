@@ -206,7 +206,7 @@ pub fn keycap_icon(tok: &str) -> Option<&'static Icon> {
         "⌘" => Some(&KEY_CMD),
         "⌥" => Some(&KEY_ALT),
         "⇧" => Some(&KEY_SHIFT),
-        "⏎" => Some(&KEY_ENTER),
+        "⏎" | "↵" => Some(&KEY_ENTER),
         "⇥" => Some(&KEY_TAB),
         "⎋" => Some(&KEY_ESC),
         "␣" => Some(&KEY_SPACE),

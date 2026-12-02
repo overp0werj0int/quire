@@ -38,7 +38,7 @@ the desktop app and how a keystroke becomes a saved and synced file.
     in `desktop/src/ui/components/` for the same function (`Button`, `IconButton`, `SearchField`,
     `input_frame` / `password_field` / `literal_field` / `mono_box`, `choice_card` / `choice_pill`
     / `checkbox_box` / `checkbox_box_sized`, `status_toggle`, `action_card`, `switch`, `segmented`
-    / `segmented_sm`, `stepper`, `kbd` / `key_hint`, `TagBadge` / `tag_badge` / `count_pill` /
+    / `segmented_sm`, `stepper`, `Keycap` / `kbd` / `key_hint`, `TagBadge` / `tag_badge` / `count_pill` /
     `status_dot` / `error_line` / `drag_stack_badge` / `note_status_icons`, `menu_list` /
     `confirm_popover`, `PickerModal`, `MiniCard`, `mini_bar` / `mini_button`, `EmptyState`,
     `DiffView`, `selection_bar` / `selection_overlay` / `drop_zone` / `fold_pill` /

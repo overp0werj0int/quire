@@ -348,10 +348,10 @@ def fsm_palette_menu_and_tag_badge(tmp, fast, bin_path):
     check("commands" in r2.get("text:pal-mode-badge", "").lower(), f"pal-mode-badge expected commands, got {r2}")
     check(parse_rect(r2.get("rect:pal-mode-picker")) is None, f"pal-mode-picker should close after pick: {r2}")
 
-    # 2. Board Tag Picker PickerModal + removable TagBadge pill FSM (present -> tap × -> removed)
+    # 2. Board Tag Picker PickerModal + removable TagBadge pill + canonical golden-standard Keycaps
     r3, _ = run_probe(
         "tap:mode-board@0.2 key:t@0.6",
-        ["rect:tag-picker", "rect:tag-picker-pill:0", "rect:tag-picker-pill-rm:0"],
+        ["rect:tag-picker", "rect:tag-picker-pill:0", "rect:tag-picker-pill-rm:0", "rect:tag-picker-foot", "text:tag-picker-foot"],
         ["--note", note, "--at", "1.1"],
         fast=fast,
         bin_path=bin_path,
@@ -359,6 +359,9 @@ def fsm_palette_menu_and_tag_badge(tmp, fast, bin_path):
     check(parse_rect(r3.get("rect:tag-picker")) is not None, f"Tag Picker PickerModal must open on 't': {r3}")
     check(parse_rect(r3.get("rect:tag-picker-pill:0")) is not None, f"TagBadge removable pill expected: {r3}")
     check(parse_rect(r3.get("rect:tag-picker-pill-rm:0")) is not None, f"TagBadge remove button expected: {r3}")
+    foot_txt = r3.get("text:tag-picker-foot", "")
+    for bad in ("Tab", "Space", "Enter", "Esc"):
+        check(bad not in foot_txt, f"Tag Picker footer must render Phosphor keycap icons, never raw '{bad}': {foot_txt!r}")
 
     r4, _ = run_probe(
         "tap:mode-board@0.2 key:t@0.6 tap:tag-picker-pill-rm:0@1.0",

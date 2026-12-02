@@ -384,14 +384,14 @@ pub(super) fn help_sheet(v: V) -> Card {
                 }
                 if matches!(*id, "map.node-menu" | "reader.block-menu") {
                     keys = keys
-                        .child(kbd(v.p, keymap::label_of("Shift+F10"), false))
+                        .child(kbd(v.p, "Shift+F10"))
                         .child(text("or right-click").font(styles::small()).color(help_muted));
                     continue;
                 }
                 // Two actions on one key (Esc) show it once.
                 for k in crate::help::chords(km, id) {
                     if !shown.contains(&k) {
-                        keys = keys.child(kbd(v.p, k.clone(), false));
+                        keys = keys.child(kbd(v.p, k.clone()));
                         shown.push(k);
                     }
                 }
@@ -399,7 +399,7 @@ pub(super) fn help_sheet(v: V) -> Card {
             for k in r.keys {
                 let lbl = keymap::label_of(k);
                 if !shown.contains(&lbl) {
-                    keys = keys.child(kbd(v.p, lbl.clone(), false));
+                    keys = keys.child(kbd(v.p, lbl.clone()));
                     shown.push(lbl);
                 }
             }
@@ -668,7 +668,7 @@ pub fn undo_toast(v: V, d: &crate::folders::Deleted) -> El {
         .aria_label(format!("Undo ({key})"))
         .keeps_text_selection();
     if hint {
-        undo_btn = undo_btn.trailing(kbd(v.p, key, true));
+        undo_btn = undo_btn.trailing(kbd(v.p, key));
     }
     let undo = undo_btn.on_press(|s: &mut App, tx| s.undo_delete(tx));
     let left = if v.left_over() { super::sidebar::W } else { 0.0 };

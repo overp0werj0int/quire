@@ -116,7 +116,7 @@ fn list(v: V, r: &Results) -> El {
                 } else {
                     // Reserve the Enter keycap slot so truncated titles and match-count pills never
                     // jump horizontally when selection moves across rows (N5-04).
-                    el.child(kbd_spacer(v.p, &enter_lbl, true))
+                    el.child(kbd_spacer(v.p, &enter_lbl))
                 }
             } else {
                 el

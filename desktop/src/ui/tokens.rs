@@ -789,7 +789,7 @@ mod tests {
                 idx += 1;
             }
         }
-        assert!(size_enums.len() >= 7, "expected at least 7 component *Size enums, found: {size_enums:?}");
+        assert!(size_enums.len() >= 6, "expected at least 6 component *Size enums, found: {size_enums:?}");
         assert!(violations.is_empty(), "Every component is locked to at most 2 sizes:\n{}", violations.join("\n"));
     }
 
@@ -816,6 +816,8 @@ mod tests {
             "IconButtonSize::Bar",
             "IconButtonSize::Panel",
             "IconButtonSize::Toolbar",
+            "styles::keys(",
+            "KbdSize::",
         ];
         let forbidden_roles = [
             ".role(\"kbd\")",

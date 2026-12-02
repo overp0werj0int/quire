@@ -9,13 +9,13 @@ use std::borrow::Cow;
 
 use rune::{Color, Cursor, El, Icon, Key, KeyEvent, Mods, Tx, col, el, icon, row};
 
-use super::{Button, Highlight, kbd, label, popup_frame};
+use super::{Button, Highlight, kbd, kbd_measure_w, label, popup_frame};
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::V;
 use crate::ui::icons::CHECK;
 use crate::ui::panel;
-use crate::ui::styles::{self, CAPTION, keys, nav};
+use crate::ui::styles::{self, nav};
 use crate::ui::tokens::{Zone, radius, size, space, state};
 
 /// Menu panel inner padding (`4 pt`).
@@ -139,15 +139,12 @@ pub fn menu_list(
     let p = v.p;
     let entries = trim_entries(entries);
     let lbl_style = nav(styles::scale::CONTROL, false);
-    let cap_style = keys(CAPTION).lh(14.0);
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);
 
     let row_need = |it: &MenuItem| -> f32 {
         let lbl_w = rune::text::measure(it.label.as_ref(), &[], lbl_style, None).0;
-        let kbd_w = it.keys.as_deref().map_or(0.0, |k| {
-            space::GAP_SECTION + rune::text::measure(k, &[], cap_style, None).0 + 2.0 * space::PX_4 + 2.0
-        });
+        let kbd_w = it.keys.as_deref().map_or(0.0, |k| space::GAP_SECTION + kbd_measure_w(k));
         let check_w = if it.checked.is_some() { space::GAP_CONTROL + 13.0 } else { 0.0 };
         2.0 * MENU_PAD + 2.0 * space::PX_8 + MENU_ICON + space::GAP_CONTROL + lbl_w + kbd_w + check_w + 4.0
     };
@@ -234,7 +231,7 @@ pub fn menu_list(
                     .and_then(|k| (k.len() == 1).then(|| k.chars().next()).flatten())
                     .filter(|ch| ch.is_ascii_digit() && *ch != '0');
                 if let Some(k) = it.keys {
-                    r = r.child(el().ml(space::GAP_CONTROL).child(kbd(p, k, true)));
+                    r = r.child(el().ml(space::GAP_CONTROL).child(kbd(p, k)));
                 }
                 if it.enabled {
                     let direct = it.direct;

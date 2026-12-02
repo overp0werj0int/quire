@@ -145,7 +145,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 | `components/switch.rs` | `switch` | 50 × 28 pill toggle switch with 24 pt `Elevation::Knob` thumb in Settings. |
 | `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `settings_seg`, `settings_seg_literal`, `Seg` | Unified raised segmented control (`p.side` track + `Elevation::Segment` active pill) everywhere (Help mode tabs at `Sm`, Settings at `Md`). |
 | `components/stepper.rs` | `stepper` | Numeric `− / value / +` stepper composed from `IconButton::text(Sm)` on a `p.side` track (Settings font size). |
-| `components/kbd.rs` | `KbdSize::{Sm(10), Md(12)}`, `kbd`, `kbd_sized`, `kbd_spacer`, `key_hint` | All `<kbd>` badges and `key + caption` footer hints across menus, pickers, Help, Settings, Sheets, Lightbox, Toasts, and Autocomplete. |
+| `components/kbd.rs` | `Keycap`, `kbd`, `kbd_spacer`, `kbd_measure_w`, `key_hint`, `normalize_label` (single `Ctrl+K` golden size) | All `<kbd>` badges and `key + caption` hints across Ctrl-K Palette, Tag Picker, Keyboard Help, Settings → Shortcuts, menus, sidebar, sheets, lightbox, layouts, toasts, and autocomplete. |
 | `components/badge.rs` | `TagBadge`, `TagTone::{Accent, Neutral, Tinted}`, `tag_badge`, `count_pill`, `count_pill_on`, `status_dot`, `progress_dot`, `subtask_progress`, `drag_stack_badge`, `note_status_icons`, `error_line` | Unified borderless tag chips (`radius::INNER`) across Preview frontmatter, Board cards/swimlanes/tags, Tag Picker, Palette mode dropdown, and Settings; tabular counts, status dots, drag stack pill, lock/conflict icons, and WCAG error lines. |
 | `components/menu.rs` | `menu_list`, `menu_row`, `menu_item`, `menu_sep`, `picker_head`, `confirm_popover`, `MenuEntry`, `MenuItem` | All popup menus (`menuitem` and radio-checked `menuitemradio`), quick-move pickers, Palette mode dropdown, and anchored confirmation popovers. |
 | `components/picker_modal.rs` | `PickerModal`, `PICKER_TOP_FRAC`, `PICKER_FOOTER_H`, `PICKER_SCROLL_FADE` | Top-anchored (11% offset) modal picker frame with `SearchField::header`, native scroll fade, and 36 pt `key_hint` footer (Command Palette and Tag Picker). |
@@ -236,27 +236,33 @@ notices, the zen pill, and floating mini-bars:
 
 ## Keycaps
 
-All keyboard shortcuts shown in UI chrome render through `ui/components/kbd.rs` (`kbd`, `key_hint`)
-and format chords through `keymap::label_of`:
+All keyboard shortcuts shown in UI chrome render through the single canonical `Keycap` component in
+`ui/components/kbd.rs` (`Keycap`, `kbd`, `key_hint`, `kbd_spacer`, `kbd_measure_w`), matching the
+`Ctrl+K` Palette golden standard everywhere (Palette, Tag Picker, Keyboard Help, Settings →
+Shortcuts, context menus, sidebar search/results, edit/preview sheets, lightbox, layout picker,
+autocomplete popup, formatting toolbar, and undo toasts):
 
-- **Sizes**: compact (`10 pt` / `14 pt` line = `1.40×`, `11 pt` Phosphor icons, `3 pt` inner gap,
-  padding `4 × 2`) for menus, palette rows, sidebar search, and modal footers; full (`12 pt`
-  `scale::MONO_SM` / `17 pt` line = `1.42×`, `12 pt` Phosphor icons, `4 pt` inner gap, padding
-  `6 × 2`) for Keyboard Help and Settings → Shortcuts.
+- **Single canonical size (`Ctrl+K` golden standard)**: `10 pt` (`scale::CAPTION`) / `14 pt` line
+  height (`1.40×`), `11 pt` Phosphor Regular SVG icons (`KBD_ICON`), `3 pt` inner gap (`KBD_GAP`),
+  `4 × 2` padding (`KBD_PX × KBD_PY`). No oversized secondary size — Help, Settings, Tag Picker,
+  and Ctrl-K share the exact same keycap geometry.
+- **Automatic normalization**: `components/kbd.rs` (`normalize_label`) routes every keycap label
+  through `keymap::label_of` and symbolic aliases (`"↵"` → `"⏎"`) internally, so callers passing
+  `"Tab"`, `"Space"`, `"Enter"`, `"Esc"`, `"Ctrl+Shift+K"`, `"↑ ↓"`, or `"⌃ K"` always render
+  Phosphor SVG icons — never raw English words (`Tab`, `Space`, `Enter`, `Esc`).
 - **Surface**: `radius::INNER` (`4 pt`), `panel.raised` fill, `1 pt` `panel.hairline` border,
   `panel.dim` ink (`>= 4.5:1`), `styles::keys` (`Berkeley Mono` / bundled `JetBrains Mono`,
   weight `400`, `-0.013em` tracking, `'cv01' 1, 'ss03' 1`).
 - **Phosphor icons and spacing**: every modifier and special key inside `<kbd>` renders as its
-  Phosphor Regular SVG icon (`ui/icons.rs`, `keycap_icon`) sized to match the badge font cap-height
-  (`11 pt` compact, `12 pt` full), dropping `+` and keeping letters/digits/function keys in
-  `styles::keys`:
+  Phosphor Regular SVG icon (`ui/icons.rs`, `keycap_icon`) sized to match the `10 pt` badge font
+  cap-height (`11 pt`), dropping `+` and keeping letters/digits/function keys in `styles::keys`:
   - Modifiers (in order `⌃ ⌥ ⇧`): `⌃` Ctrl (`control`, optically centered; `⌘` `command` on macOS),
     `⌥` Alt (`option`), `⇧` Shift (`arrow-fat-up`).
   - Special keys: `⏎` Enter (`arrow-elbow-down-left`), `⇥` Tab (`arrow-line-right`), `⎋` Esc,
     `␣` Space, `⌫` Backspace (`backspace`), `⌦` Delete (mirrored `backspace`), `↑ ↓ ← →` Arrows
     (`arrow-up/down/left/right`), `↖ ↘` Home / End (`arrow-up-left` / `arrow-down-right`), `⇞ ⇟`
     Page Up / Page Down (`caret-double-up` / `caret-double-down`).
-  - Examples: `⌃ K`, `⌃ ⇧ K`, `⌥ ↑`, `⌃ ⏎`, `⇧ F10`, `⌃ +`, `⎋`, `⏎`, `⌦`.
+  - Examples: `⌃ K`, `⌃ ⇧ K`, `⌥ ↑`, `⌃ ⏎`, `⇧ F10`, `⌃ +`, `⇥`, `␣`, `⏎`, `⎋`, `⌦`.
 - **Search**: Keyboard Help and Settings → Shortcuts search match both the displayed symbol chord
   and canonical English key names (`ctrl`, `shift`, `enter`, `esc`, `delete`, `space`, `page`).
 

@@ -240,7 +240,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                 // The note's folder, or the command's key cap (`components::kbd`, `SCROLLFADE`).
                 .children((!it.sub.is_empty()).then(|| {
                     if cmds {
-                        kbd(p, it.sub.clone(), true).key("kbd")
+                        kbd(p, it.sub.clone()).key("kbd")
                     } else {
                         text(it.sub.clone()).font(styles::literal(styles::scale::SMALL)).color(p.mute).truncate_head().shrink().min_w(0.0).max_w(SUB_W).help_when_truncated(it.sub.clone())
                     }

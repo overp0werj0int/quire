@@ -256,7 +256,7 @@ fn search_field(v: V) -> El {
 
 /// A key's name in a chip, as the field's hint (SB-10) and the filled result's (SB-65).
 pub(super) fn kbd(v: V, k: String) -> El {
-    super::components::kbd(v.p, k, true)
+    super::components::kbd(v.p, k)
 }
 
 /// The footer: the tags button on the left, ambient sync status in the middle when configured,

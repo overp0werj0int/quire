@@ -591,7 +591,7 @@ fn keys(v: V) -> El {
                     chips = chips.child(label("Unbound", sans(12.0, 400.0), p.mute));
                 } else {
                     for kb in labels {
-                        chips = chips.child(super::components::kbd(p, kb, false));
+                        chips = chips.child(super::components::kbd(p, kb));
                     }
                 }
                 let trigger = if mouse_only {
@@ -664,7 +664,7 @@ fn keys(v: V) -> El {
         for (i, name, chords) in sb_shown {
             let mut chips = row().gap(5.0).center_y().flex_wrap();
             for ch in chords {
-                chips = chips.child(super::components::kbd(p, keymap::label_of(ch), false));
+                chips = chips.child(super::components::kbd(p, *ch));
             }
             c = c.child(
                 row()

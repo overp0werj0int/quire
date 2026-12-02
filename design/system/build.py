@@ -138,7 +138,7 @@ def specimen(s):
     if t == "text":
         return f'<span style="font:400 {s["fs"]}px var(--q-font-ui);color:var(--q-ink)">Quire notes 123</span>'
     if t == "kbd":
-        return f'<span class="q-kbd" style="font-size:{s["fs"]}px">Ctrl+K</span>'
+        return f'<span class="q-kbd" style="font-size:{s["fs"]}px">⌃ K</span>'
     if t == "ring":
         col = "var(--q-mute)" if s.get("faint") else "var(--q-ink)"
         return f'<span class="q-ibtn" style="width:28px;height:28px;border-radius:6px;background:var(--q-hover);outline:{s["w"]}px solid {col};outline-offset:{s["gap"]}px">{GLYPH.format(s=14)}</span>'
@@ -249,11 +249,12 @@ def components():
         [("TagBadge", "Borderless radius::INNER pill (11 pt Inter Variable 510) with TagTone::{Accent, Neutral, Tinted}, optional # prefix, leading icon, dropdown chevron, clickable on_press(), and removable ×"),
          ("Unified across", "Preview YAML frontmatter, Board cards/swimlanes/tags, Tag Picker header pills, Palette mode dropdown, Settings ('custom', 'writes')"),
          ("Extras", "count_pill (tabular), status_dot, progress_dot, subtask_progress (<= 5 dots), drag_stack_badge, note_status_icons (lock/conflict), error_line (>= 5.0:1)")]))
-    c.append(comp("kbd", "Key cap", "ui/components/kbd.rs KbdSize / kbd / key_hint; ui/icons.rs keycap_icon",
-        '<span class="q-kbd">⌃ ⇧ K</span><span class="q-kbd">⌥ ↑</span><span class="q-kbd">⌃ ⏎</span><span class="q-kbd q-kbd-c">⎋</span><span class="q-kbd q-kbd-c">⌦</span>',
-        [("Sizes (max 2)", "Sm (compact 10 pt / 14 lh, 11 pt icons, 4 × 2 pad) for menus, pickers, footers, sidebar, toasts; Md (full 12 pt / 17 lh, 12 pt icons, 6 × 2 pad) for Help & Settings → Shortcuts"),
+    c.append(comp("kbd", "Key cap", "ui/components/kbd.rs Keycap / kbd / key_hint / normalize_label; ui/icons.rs keycap_icon",
+        '<span class="q-kbd">↑ ↓</span><span class="q-kbd">← →</span><span class="q-kbd">⇥</span><span class="q-kbd">␣</span><span class="q-kbd">⏎</span><span class="q-kbd">⎋</span><span class="q-kbd">⌃ ⇧ K</span>',
+        [("Single golden size (Ctrl-K)", "10 pt mono / 14 pt lh, 11 pt Phosphor SVG icons, 4 × 2 pad, 3 pt gap everywhere (Palette, Tag Picker, Help, Settings, Menus, Sidebar, Sheets, Lightbox, Toasts)"),
+         ("Normalization", "normalize_label() runs keymap::label_of internally so Tab / Space / Enter / Esc / Ctrl+K always render as Phosphor SVG icons — never raw English words"),
          ("Radius", "4 (INNER)"), ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
-         ("Helpers", "kbd(), kbd_sized(), kbd_spacer() for layout reservation, key_hint() for footer <kbd>+caption pairs")]))
+         ("Helpers", "Keycap::new(), kbd(), kbd_spacer() for layout reservation, kbd_measure_w(), key_hint() for footer <kbd>+caption pairs")]))
     c.append(comp("tooltip", "Tooltip", "ui/components/tooltip.rs tooltip_look",
         '<span class="q-tooltip">Find in note</span><span class="q-tooltip">Show preview</span><span class="q-tooltip">Reveal folder in sidebar</span>',
         [("Surface", "floating pill surface: page colour at 94%, 1 pt p.line border, Elevation::Toolbar"),
@@ -450,7 +451,7 @@ table{border-collapse:collapse;font-size:12.5px}th,td{text-align:left;vertical-a
 .q-seg{display:inline-flex;gap:var(--q-sp-track);padding:var(--q-sp-track);border-radius:var(--q-r-field);background:var(--q-side)}
 .q-seg span{display:inline-flex;align-items:center;height:var(--q-h-seg);padding:0 var(--q-sp-button-x);border-radius:var(--q-r-control);font-size:var(--q-fs-control);color:var(--q-mute)}
 .q-seg .is-on{background:var(--q-bg);color:var(--q-ink);box-shadow:var(--q-sh-seg)}.q-modes span{height:22px;padding:0 9px;font-size:11.5px}
-.q-kbd{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:400 var(--q-fs-kbd)/17px var(--q-font-mono);letter-spacing:-0.013em;font-feature-settings:var(--q-font-mono-features);color:var(--q-ink2)}
+.q-kbd{display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:400 10px/14px var(--q-font-mono);letter-spacing:-0.013em;font-feature-settings:var(--q-font-mono-features);color:var(--q-ink2)}
 .q-kbd-c{font-size:10px;line-height:14px;gap:3px;padding:2px 4px}
 .q-tooltip{display:inline-flex;align-items:center;padding:4px 8px;border-radius:var(--q-r-control);border:1px solid var(--q-line);background:color-mix(in srgb,var(--q-bg) 94%,transparent);box-shadow:var(--q-sh-toolbar);font:11.5px/15px var(--q-font-panel);color:var(--q-ink)}
 .q-input{display:inline-flex;align-items:center;height:var(--q-h-control-dialog);padding:0 var(--q-sp-input-x);border-radius:var(--q-r-field);border:1px solid var(--q-line);background:var(--q-bg);color:var(--q-mute);font:var(--q-fs-body) var(--q-font-ui)}

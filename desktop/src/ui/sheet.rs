@@ -114,7 +114,7 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
                     row()
                         .gap(space::PX_4)
                         .center_y()
-                        .child(super::components::kbd(v.p, key_of("sheet.cancel"), true).key("kbd"))
+                        .child(super::components::kbd(v.p, key_of("sheet.cancel")).key("kbd"))
                         .child(text(cancel).key("sheet-cancel").font(styles::small()).color(tone).truncate().shrink().min_w(0.0)),
                 );
             if !armed {

@@ -63,7 +63,7 @@ pub(in crate::ui) fn layouts(v: V) -> Card {
         .center_y()
         .child(text("Layout").font(sans(scale::CONTROL, weight::SEMIBOLD)).color(c.text))
         .child(el().grow(1.0))
-        .child(kbd(v.p, esc, true));
+        .child(kbd(v.p, esc));
     let foot = text("Saved in this note, under markmap").font(sans(scale::SMALL, weight::REGULAR)).color(v.p.mute);
     let card = popup_frame(col(), v.p)
         .key("layouts")
@@ -109,7 +109,7 @@ fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
         .fill(c.sunken)
         .child(schematic(v.p, l));
     let digit = idx + 1;
-    let key_badge = kbd(v.p, digit.to_string(), true).key(format!("layout-key-{digit}"));
+    let key_badge = kbd(v.p, digit.to_string()).key(format!("layout-key-{digit}"));
     let mut name = row()
         .gap(5.0)
         .center_y()
