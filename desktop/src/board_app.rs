@@ -19,6 +19,18 @@ use crate::map::{self, NodeId};
 /// live-scroll path as per-column vertical scrolling.
 pub const LANES_SCROLL_ID: u64 = u64::MAX;
 
+/// Element key for the inline new-column header title field (`P-BRD-03`).
+pub const NEW_COL_FIELD: &str = "board-new-col-input";
+
+/// In-progress inline new-column creation draft appended to the right end of the board.
+pub struct NewColumn {
+    /// Note identity and text revision when inline creation began; stale drafts clear automatically.
+    pub origin: crate::app::TextKey,
+    pub edit: rune::TextEdit,
+    /// True until the newly mounted column has been scrolled smoothly into view.
+    pub scroll_pending: bool,
+}
+
 /// Layout rectangles reported by Rune (`El::on_layout`) during the last frame, in window points.
 #[derive(Default)]
 pub struct BoardLayout {
@@ -77,6 +89,8 @@ pub struct BoardLayout {
     pub tag_rows: HashMap<String, [f32; 4]>,
     /// `board-tags-list`-local rect of the active tag drop slot spacer for smooth dropzone glide.
     pub tag_slot_rel: Option<[f32; 4]>,
+    /// Laid-out window rect of the inline new-column draft (`board-new-col`), for smooth reveal.
+    pub new_col: Option<[f32; 4]>,
 }
 
 /// Active pointer drag state for reordering a tag row inside the Tags dropdown.
@@ -188,6 +202,10 @@ pub struct BoardState {
     pub multi_sel: HashSet<NodeId>,
     /// Range-selection anchor for `Shift+Arrow` / `Shift+Click` / `Ctrl+Shift+Click` extension.
     pub multi_anchor: Option<NodeId>,
+    /// Active inline new-column creation draft (`P-BRD-03`), appended on the right end of the board.
+    pub new_column: Option<NewColumn>,
+    /// Scratch `TextEdit` returned by `on_edit` if a trailing input event lands after `new_column` closes.
+    pub new_column_spare: rune::TextEdit,
 }
 
 impl Default for BoardState {
@@ -229,6 +247,8 @@ impl Default for BoardState {
             board_cache: RefCell::new(None),
             multi_sel: HashSet::new(),
             multi_anchor: None,
+            new_column: None,
+            new_column_spare: rune::TextEdit::new(""),
         }
     }
 }
@@ -534,6 +554,9 @@ impl App {
         if self.layer().is_some() || !self.board_editable() {
             return false;
         }
+        if tx.focused() == Some(NEW_COL_FIELD) {
+            return false;
+        }
         if ev.mods == rune::Mods::default() {
             match ev.key {
                 rune::Key::Up => {
@@ -553,6 +576,9 @@ impl App {
                     return true;
                 }
                 rune::Key::Escape => {
+                    if self.board_cancel_new_column(tx) {
+                        return true;
+                    }
                     if self.board_clear_multi() {
                         return true;
                     }
@@ -850,6 +876,7 @@ impl App {
         if !self.board_editable() {
             return;
         }
+        self.board_clear_new_column();
         self.board.tags_menu_open = !self.board.tags_menu_open;
         self.board_clear_tag_drag();
         if !self.board.tags_menu_open {
@@ -1134,6 +1161,7 @@ impl App {
         if !self.board_editable() {
             return;
         }
+        self.board_clear_new_column();
         let Some(rel) = self.active.clone() else { return };
         if !self.board.swimlanes.remove(&rel) {
             self.board.swimlanes.insert(rel);
@@ -1171,6 +1199,7 @@ impl App {
         if !self.board_editable() {
             return;
         }
+        self.board_clear_new_column();
         let Some(rel) = self.active.clone() else { return };
         if !self.board.hide_done.remove(&rel) {
             self.board.hide_done.insert(rel);
@@ -1257,6 +1286,7 @@ impl App {
     pub(crate) fn board_enforce_kanban(&mut self, tx: Option<&mut Tx>) {
         if self.mode == Mode::Board && !self.active_is_kanban() {
             self.board_cancel_hold();
+            self.board_clear_new_column();
             self.board.pan_drag = None;
             self.board.tags_menu_open = false;
             self.board_clear_tag_drag();
@@ -1341,6 +1371,7 @@ impl App {
         };
         self.mode = Mode::Board;
         self.board_cancel_hold();
+        self.board_clear_new_column();
         self.board.pan_drag = None;
         self.close_find(tx);
         self.keys_to_note(tx);
@@ -1364,6 +1395,7 @@ impl App {
             return;
         }
         self.board_cancel_hold();
+        self.board_clear_new_column();
         self.board.pan_drag = None;
         self.board.tags_menu_open = false;
         self.board_clear_tag_drag();
@@ -1704,6 +1736,7 @@ impl App {
     /// replaces selection with the contiguous range and moves focus; `Ctrl+Shift+Click` adds the
     /// range without moving focus (decision 0016).
     pub fn board_click(&mut self, id: NodeId, is_head: bool, double: bool, tx: &mut Tx) {
+        self.board_clear_new_column();
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
         if (ctrl || m.shift) && double {
@@ -1740,6 +1773,7 @@ impl App {
     /// the whole column's Markdown in the preview mini window; `Ctrl+Click` / `Shift+Click` /
     /// `Ctrl+Shift+Click` multi-select folded columns for batch unfolding (decision 0016).
     pub fn board_click_folded(&mut self, id: NodeId, double: bool, tx: &mut Tx) {
+        self.board_clear_new_column();
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
         if (ctrl || m.shift) && double {
@@ -1808,6 +1842,187 @@ impl App {
     /// `"- [ ] "` and the caret positioned after `"- [ ] "` for immediate name input.
     pub fn board_new_card(&mut self, col_heading: NodeId, tx: &mut Tx) {
         self.open_new_card_sheet(col_heading, tx);
+    }
+
+    /// Starts inline column creation (`P-BRD-03`): appends a draft column on the right with an
+    /// auto-focused inline `26 pt` title field in its `32 pt` header and scrolls it smoothly into
+    /// view once laid out.
+    pub fn board_start_add_column(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        self.board_cancel_hold();
+        self.board.tags_menu_open = false;
+        self.board_clear_tag_drag();
+        self.board_clear_multi();
+        let origin = self.active_text_key().to_owned();
+        if let Some(nc) = self.board.new_column.as_mut() {
+            nc.origin = origin;
+            nc.edit.focused = true;
+            nc.scroll_pending = true;
+        } else {
+            let mut edit = rune::TextEdit::new("");
+            edit.focused = true;
+            self.board.new_column = Some(NewColumn { origin, edit, scroll_pending: true });
+        }
+        self.board.layout.borrow_mut().new_col = None;
+        tx.focus(NEW_COL_FIELD, false);
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+
+    /// Mutable `TextEdit` backing the inline new-column header title field.
+    pub fn board_new_column_edit(&mut self) -> &mut rune::TextEdit {
+        match &mut self.board.new_column {
+            Some(nc) => &mut nc.edit,
+            None => &mut self.board.new_column_spare,
+        }
+    }
+
+    /// Key handler for the inline new-column title field (`Enter` commits, `Esc` cancels).
+    pub fn board_new_column_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        for a in self.keymap.lookup(crate::keymap::Ctx::Field, ev) {
+            match a.id {
+                "field.submit" => {
+                    self.board_commit_new_column(tx);
+                    return true;
+                }
+                "field.cancel" => {
+                    if !self.esc_takes_notice() {
+                        self.board_cancel_new_column(tx);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if ev.key == rune::Key::Escape
+            && !ev.mods.logo
+            && self.keymap.chords("field.cancel").contains(&"Esc")
+        {
+            if !self.esc_takes_notice() {
+                self.board_cancel_new_column(tx);
+            }
+            return true;
+        }
+        if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
+            self.board_cancel_new_column(tx);
+            return true;
+        }
+        false
+    }
+
+    /// Commits the inline new-column draft: writes `## <Title>` at the end of the board in one
+    /// shared undo step, selects the new column, and reveals it. An empty or whitespace-only title
+    /// cancels without modifying the `.md` file.
+    pub fn board_commit_new_column(&mut self, tx: &mut Tx) {
+        let Some(nc) = self.board.new_column.take() else { return };
+        self.board.layout.borrow_mut().new_col = None;
+        if !self.board_editable() || !nc.origin.matches(self.active_text_key()) {
+            self.keys_to_note(tx);
+            return;
+        }
+        let old_tree = self.map_tree();
+        let old_text = self.active_text().to_string();
+        let Some(splice) = board::new_column_splice(&old_text, &old_tree, &nc.edit.text) else {
+            self.keys_to_note(tx);
+            return;
+        };
+        let focus_line = splice.focus.unwrap_or(splice.lines.start);
+        self.board_clear_multi();
+        self.board_apply(&old_tree, &splice, tx);
+        self.flush_notes();
+        let new_tree = self.map_tree();
+        let at = new_tree.at_line(focus_line);
+        if board::is_heading(&new_tree, at) {
+            let new_id = new_tree.nodes[at].id;
+            self.board_select(new_id);
+            self.board.pending_reveal = Some(new_id);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        self.keys_to_note(tx);
+    }
+
+    /// Cancels an active inline new-column draft without modifying the `.md` file.
+    pub fn board_cancel_new_column(&mut self, tx: &mut Tx) -> bool {
+        if self.board.new_column.take().is_some() {
+            self.board.layout.borrow_mut().new_col = None;
+            self.keys_to_note(tx);
+            return true;
+        }
+        false
+    }
+
+    /// Drops any active inline new-column draft without moving focus (for mode/note/layer changes).
+    pub(crate) fn board_clear_new_column(&mut self) {
+        if self.board.new_column.take().is_some() {
+            self.board.layout.borrow_mut().new_col = None;
+        }
+    }
+
+    /// Records the inline new-column draft's laid-out window rect and wakes `poll_board` to glide
+    /// it smoothly into view.
+    pub fn board_new_col_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
+        self.board.layout.borrow_mut().new_col = Some(r);
+        if self.board.new_column.as_ref().is_some_and(|nc| nc.scroll_pending) {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        tx.live_only();
+    }
+
+    /// Glides `board-scroll` smoothly horizontally so the inline new column sits cleanly in view
+    /// with outer breathing room. Returns `true` once resolved (or `false` if waiting on layout).
+    pub(crate) fn board_scroll_to_new_column(&mut self, tx: &mut Tx) -> bool {
+        let Some(nc) = self.board.new_column.as_mut() else { return true };
+        if !nc.scroll_pending {
+            return true;
+        }
+        let b = self.settings().size as f32;
+        let outer_pad = crate::page::r(b * 16.0 / 14.0);
+        let cur_x = self.board.scroll_x.get();
+        let now = self.now.get();
+        let from_x = crate::reader::glide_from(cur_x, self.board.row_glide, now);
+        let target = {
+            let layout = self.board.layout.borrow();
+            let vw = if layout.scroll_view[2] > 0.0 { layout.scroll_view[2] } else { layout.view[2] };
+            let Some(col_r) = layout.new_col else { return false };
+            if vw <= 0.0 || layout.row_w <= 0.0 {
+                return false;
+            }
+            let col_left_in_row = col_r[0] - layout.row_origin[0];
+            let col_right_in_row = col_left_in_row + col_r[2];
+            let vis_left = col_left_in_row - from_x;
+            let vis_right = col_right_in_row - from_x;
+            let delta = if vis_left < outer_pad {
+                vis_left - outer_pad
+            } else if vis_right > vw - outer_pad {
+                vis_right - (vw - outer_pad)
+            } else {
+                0.0
+            };
+            if delta.abs() > 0.5 {
+                let row_w = layout.row_w.max(col_right_in_row + outer_pad);
+                let max_x = (row_w - vw).max(0.0);
+                let next_x = (from_x + delta).clamp(0.0, max_x);
+                ((next_x - from_x).abs() > 0.5).then_some(next_x)
+            } else {
+                None
+            }
+        };
+        if let Some(nc) = self.board.new_column.as_mut() {
+            nc.scroll_pending = false;
+        }
+        if let Some(next_x) = target {
+            if crate::motion::reduced() {
+                self.board.scroll_x.set(next_x);
+                self.board.row_glide = None;
+                tx.scroll_to_instant("board-scroll", next_x, 0.0);
+            } else {
+                self.board.row_glide = Some((next_x, now));
+                tx.animated();
+                tx.scroll_to("board-scroll", next_x, 0.0);
+            }
+        }
+        true
     }
 
     /// `c` (`board.new-task`): opens the new-task mini editor in the active column (the selected
@@ -3020,6 +3235,9 @@ impl App {
     /// else clears active ephemeral board filters, else runs `app.escape`.
     pub fn board_escape(&mut self, tx: &mut Tx) -> bool {
         if self.board_escape_hold(tx) {
+            return true;
+        }
+        if self.board_cancel_new_column(tx) {
             return true;
         }
         if self.board.tags_menu_open {

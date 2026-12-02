@@ -2753,11 +2753,7 @@ impl App {
             }
             Mode::Board => {
                 if !self.active_locked() {
-                    let (t, model) = self.board_model();
-                    let (_, total) = model.stats(&t);
-                    if total > 0 {
-                        return "board-filter-done";
-                    }
+                    return "board-add-column";
                 }
                 "mode-source"
             }

@@ -1,5 +1,5 @@
 use super::*;
-use super::column::{card_tree_el, column_header, held_card_host};
+use super::column::{card_tree_el, column_header, held_card_host, new_column_header_box};
 use super::drag::col_slot_space_el;
 
 pub(super) struct SwimlaneDrag {
@@ -38,7 +38,7 @@ pub(super) fn swimlanes_board_row(
         .enumerate()
         .filter(|(_, col_data)| !folded_cols.contains(&col_data.key_id(t)))
         .collect();
-    let open_n = open_cols.len();
+    let open_n = open_cols.len() + usize::from(rc.v.s.board.new_column.is_some());
     let row_inner_w = if open_n > 0 {
         open_n as f32 * col_w + (open_n - 1) as f32 * col_gap
     } else {
@@ -103,6 +103,9 @@ pub(super) fn swimlanes_board_row(
     }
     if col_drag_slot.is_some() && !col_slot_placed {
         headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+    }
+    if let Some(nc) = &rc.v.s.board.new_column {
+        headers_row = headers_row.child(new_column_header_box(rc, model.columns.len(), col_w, &nc.edit));
     }
 
     // 2. Vertically scrollable cross-board swimlanes stack with left-sticky Inter Variable tag chips

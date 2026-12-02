@@ -13,7 +13,7 @@ mod header;
 mod swimlanes;
 mod tags;
 
-use column::{column_el, folded_column_el};
+use column::{column_el, folded_column_el, new_column_el};
 use drag::{col_slot_el, col_slot_space_el, hold_overlay, slot_el};
 use header::board_header_el;
 use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
@@ -283,7 +283,9 @@ pub(super) fn board(v: V) -> El {
             cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
         }
 
-        if !model.has_headings() {
+        if let Some(nc) = &s.board.new_column {
+            cols_row = cols_row.child(new_column_el(&rc, model.columns.len(), col_w, &nc.edit));
+        } else if !model.has_headings() {
             cols_row = cols_row.child(empty_hint(v, outer_pad));
         }
 
@@ -314,6 +316,7 @@ pub(super) fn board(v: V) -> El {
     // Horizontal board/dock scroll and vertical column scroll update `sel_scroll_offset` live on
     // the GPU with zero view commits.
     let sel_rim = if !holding
+        && s.board.new_column.is_none()
         && let Some(sid) = sel
         && settling_card != Some(sid)
         && settling_col != Some(sid)

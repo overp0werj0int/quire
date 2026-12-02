@@ -42,6 +42,7 @@ pub enum CmdIcon {
     Help,
     Settings,
     Tag,
+    Plus,
 }
 
 pub struct Cmd {
@@ -192,6 +193,9 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     }
     if has && s.mode == Mode::Map && !s.active_locked() {
         v.push(cmd("Choose map layout…", "map.layout", CmdIcon::Layout, |s, tx| s.open_layouts(tx)));
+    }
+    if has && s.mode == Mode::Board && !s.active_locked() {
+        v.push(cmd("Add board column", "", CmdIcon::Plus, |s, tx| s.board_start_add_column(tx)));
     }
     if s.active.is_some() {
         v.push(cmd(INSERT_IMAGE, "app.insert-image", CmdIcon::Image, |s, tx| s.pick_image(tx)));

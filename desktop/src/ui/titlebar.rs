@@ -6,7 +6,7 @@ use rune::{El, Tx, el, row};
 use super::V;
 use super::components::{IconButton, IconButtonSize, ToggleKind};
 use super::icons::{
-    CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, ROWS,
+    CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, PLUS, ROWS,
     SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, icon_of,
 };
 use super::components::{DOTS_W, dots, label};
@@ -186,6 +186,14 @@ fn actions(v: V, mut r: El) -> El {
         }
         Mode::Board => {
             if !s.active_locked() {
+                r = r.child(bar_button(
+                    p,
+                    "board-add-column",
+                    &PLUS,
+                    "Add column",
+                    act(|s, tx| s.board_start_add_column(tx)),
+                ));
+                has_mode_tools = true;
                 let (t, model) = s.board_model();
                 let (_, total) = model.stats(&t);
                 if total > 0 {
@@ -223,7 +231,6 @@ fn actions(v: V, mut r: El) -> El {
                         .on_layout_tx(|s: &mut App, rect, tx| s.board_tags_btn_laid_out(rect, tx));
                         r = r.child(tags_btn);
                     }
-                    has_mode_tools = true;
                 }
             }
         }
@@ -302,9 +309,9 @@ fn actions(v: V, mut r: El) -> El {
     r
 }
 
-/// The width of zen mode's pill in the widest mode (Board on a tagged kanban note): ten buttons
+/// The width of zen mode's pill in the widest mode (Board on a tagged kanban note): eleven buttons
 /// (`actions`), two hairline dividers, their gaps and its padding.
-const PILL_ROOM: f32 = 10.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
+const PILL_ROOM: f32 = 11.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
 
 /// Zen mode's bar: the word count and how to leave, centred in the band above the text, so
 /// nothing covers it; the window dots and a button to leave show under the pointer.

@@ -234,7 +234,12 @@ Board mode rewrites no Markdown on its own: every card, sub-card, or column move
 (`SlotParent::{Column, Card}`) to a `map::Add`, checks `map::zone` (`board::slot_add`,
 `board::nearest_allowed`, `board::column_add`), and applies `map::move_to` through
 `App::board_apply` (which calls `App::map_apply_splice` and reconciles Board state while keeping
-`map_app.rs` free of Board dependencies) as one shared undo step. Selection is the tab's
+`map_app.rs` free of Board dependencies) as one shared undo step. The Board top bar's `+ Column`
+`IconButton` (`board-add-column`, or Command Palette `Add board column`) appends an inline column
+draft (`board-new-col`, `26 pt` title field `board-new-col-input` inside a `32 pt` header) on the
+right and glides it smoothly into view; `Enter` commits `## <Title>` via `board::new_column_splice`
+and `App::board_apply` in one undo step and selects the new column, while `Esc` or an empty commit
+cancels untouched. Selection is the tab's
 `MapView::selected`, so switching between Map and Board keeps the node; `doc-main` keeps one stable
 `focus::NOTE` anchor across selection moves and drags (while links inside board cards stay clickable
 and followable via `Ctrl+Enter` without taking keyboard focus), and the selected card, sub-card, or

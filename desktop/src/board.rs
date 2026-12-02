@@ -1072,6 +1072,53 @@ pub fn new_task_splice(src: &str, t: &Tree, col_heading: usize, raw: &str) -> Op
     Some(map::Splice { lines: at..at, with, focus: Some(focus), moved: None })
 }
 
+/// Computes the `map::Splice` that appends a new `## <Title>` column section at the end of the
+/// board (before any trailing footnotes block, preserving clean single-blank-line separation and
+/// any trailing newline). Returns `None` when `title` is empty or whitespace-only.
+pub fn new_column_splice(src: &str, t: &Tree, title: &str) -> Option<map::Splice> {
+    let single_line = title.replace(['\r', '\n'], " ");
+    let clean = single_line.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let board = build(t);
+    let raw_lines: Vec<&str> = src.split('\n').collect();
+    let content_len = if src.ends_with('\n') {
+        raw_lines.len().saturating_sub(1)
+    } else {
+        raw_lines.len()
+    };
+    let mut at = if let Some(last) = board.columns.last() {
+        t.nodes[last.heading].span.end.min(content_len)
+    } else if let Some(&fn_idx) = t
+        .root()
+        .children
+        .iter()
+        .find(|&&c| matches!(t.nodes[c].kind, NodeKind::Footnotes))
+    {
+        t.nodes[fn_idx].span.start.min(content_len)
+    } else {
+        content_len
+    };
+    while at > 0 && raw_lines[at - 1].trim().is_empty() {
+        at -= 1;
+    }
+    let mut end = at;
+    while end < content_len && raw_lines[end].trim().is_empty() {
+        end += 1;
+    }
+    let mut with = Vec::with_capacity(3);
+    if at > 0 {
+        with.push(String::new());
+    }
+    let focus = at + with.len();
+    with.push(format!("## {clean}"));
+    if end < content_len {
+        with.push(String::new());
+    }
+    Some(map::Splice { lines: at..end, with, focus: Some(focus), moved: None })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1178,6 +1225,53 @@ mod tests {
         let s2 = new_task_splice(src, &t, b.columns[2].heading, "- [ ] Shipped").unwrap();
         let out2 = apply(src, &s2);
         assert!(out2.ends_with("## Done\n\n- [ ] Shipped\n"), "empty tail col:\n{out2}");
+    }
+
+    #[test]
+    fn new_column_splice_appends_heading_cleanly_across_board_shapes() {
+        // Empty or whitespace title is refused without editing.
+        let base = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] One\n";
+        let (_, t) = doc_and_tree(base);
+        assert!(new_column_splice(base, &t, "").is_none());
+        assert!(new_column_splice(base, &t, "   \n\t ").is_none());
+
+        // Standard board with trailing newline.
+        let s = new_column_splice(base, &t, " Review ").unwrap();
+        let out = s.apply(base);
+        assert_eq!(out, "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] One\n\n## Review\n");
+        let (_, new_t) = doc_and_tree(&out);
+        let at = new_t.at_line(s.focus.unwrap());
+        assert_eq!(new_t.nodes[at].label, "Review");
+
+        // Board without trailing newline.
+        let no_nl = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] One";
+        let (_, t2) = doc_and_tree(no_nl);
+        let s2 = new_column_splice(no_nl, &t2, "Done").unwrap();
+        assert_eq!(s2.apply(no_nl), "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] One\n\n## Done");
+
+        // Board with trailing blank lines collapses to one separator line.
+        let trailing = "---\nkanban-plugin: board\n---\n\n## Todo\n\n\n";
+        let (_, t3) = doc_and_tree(trailing);
+        let s3 = new_column_splice(trailing, &t3, "Doing").unwrap();
+        assert_eq!(s3.apply(trailing), "---\nkanban-plugin: board\n---\n\n## Todo\n\n## Doing\n");
+
+        // Board with footnotes keeps footnotes at the bottom.
+        let with_fn = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] Note[^1]\n\n[^1]: Footnote\n";
+        let (_, t4) = doc_and_tree(with_fn);
+        let s4 = new_column_splice(with_fn, &t4, "Review").unwrap();
+        assert_eq!(
+            s4.apply(with_fn),
+            "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] Note[^1]\n\n## Review\n\n[^1]: Footnote\n"
+        );
+
+        // Empty board (no headings yet, H1 + preamble).
+        let empty = "---\nkanban-plugin: board\n---\n\n# Scratchpad\n\nLoose note.\n";
+        let (_, t5) = doc_and_tree(empty);
+        let s5 = new_column_splice(empty, &t5, "Backlog").unwrap();
+        assert_eq!(
+            s5.apply(empty),
+            "---\nkanban-plugin: board\n---\n\n# Scratchpad\n\nLoose note.\n\n## Backlog\n"
+        );
     }
 
     #[test]

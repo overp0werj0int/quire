@@ -57,6 +57,7 @@ fn cmd_icon(ic: CmdIcon) -> &'static rune::Icon {
         CmdIcon::Help => &icons::HELP,
         CmdIcon::Settings => &icons::GEAR,
         CmdIcon::Tag => &icons::TAG,
+        CmdIcon::Plus => &icons::PLUS,
     }
 }
 

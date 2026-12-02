@@ -1,0 +1,61 @@
+Clicking the Board top bar's + Column button (or running Add board column from the command palette) appends an inline column on the right with an auto-focused 26 pt title field in its 32 pt header and scrolls it smoothly into view; Esc and empty Enter cancel without modifying disk, Enter writes `## <Title>` in one undo step and selects the column, and Ctrl+Z undoes cleanly.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-add-column@0.2 type:Scratch@0.4 key:Escape@0.8 tap:board-add-column@1.0 key:Enter@1.2 tap:board-add-column@1.4 type:Review@1.6 key:Enter@2.0 key:z+cmd@2.4 key:k+cmd@2.7 type:Add_board_column@2.9 key:Enter@3.7 type:Shipped@4.0 key:Enter@4.5 key:s+cmd@4.8
+expect: focus: note-keys (no ring)
+expect: rect:board-add-column: [{any}, {any}, 24.0, 24.0]
+expect: rect:board-new-col: None
+expect: rect:board-selection: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Backlog
+
+- [ ] Idea one
+
+## Todo
+
+- [ ] Task one
+
+## Doing
+
+- [ ] Task two
+
+## QA
+
+- [ ] Verify flow
+
+## Done
+
+- [x] Done task
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Backlog
+
+- [ ] Idea one
+
+## Todo
+
+- [ ] Task one
+
+## Doing
+
+- [ ] Task two
+
+## QA
+
+- [ ] Verify flow
+
+## Done
+
+- [x] Done task
+
+## Shipped

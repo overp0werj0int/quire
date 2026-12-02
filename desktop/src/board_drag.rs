@@ -1078,6 +1078,15 @@ impl App {
         if self.board.fold_anim_shown.take() || self.mode != Mode::Board {
             self.board.fold_anim = None;
         }
+        if self
+            .board
+            .new_column
+            .as_ref()
+            .is_some_and(|nc| !self.board_editable() || !nc.origin.matches(self.active_text_key()))
+        {
+            self.board_clear_new_column();
+            return true;
+        }
         if self.board_hold_stale() {
             self.board_cancel_hold();
             return true;
@@ -1297,6 +1306,11 @@ impl App {
                 }
             }
             Hold::None => {
+                if self.board.new_column.as_ref().is_some_and(|nc| nc.scroll_pending)
+                    && !self.board_scroll_to_new_column(tx)
+                {
+                    tx.wake_after(Duration::from_millis(16));
+                }
                 if let Some(reveal_id) = self.board.pending_reveal.take() {
                     let t = self.map_tree();
                     if let Some(sel) = t.find(reveal_id) {

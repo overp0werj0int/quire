@@ -151,6 +151,107 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
     column
 }
 
+/// Inline header row (`32 pt` tall) hosting an auto-focused `26 pt` title field for creating a new
+/// Kanban column (`P-BRD-03`).
+fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) -> El {
+    let c = &rc.cx.look.c;
+    let b = rc.cx.look.b;
+    let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, next_branch), c.on_page(c.panel), 4.5);
+    let count_el = text("0")
+        .key("board-new-col-count")
+        .font(st.features(styles::INTER_FEATURES_TNUM))
+        .color(bar_col);
+    let bar = el().key("board-new-col-bar").size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let field = super::super::components::input_focus_ring(
+        row()
+            .key("board-new-col-box")
+            .grow(1.0)
+            .min_w(0.0)
+            .h(26.0)
+            .px(space::PX_6)
+            .center_y()
+            .radius(radius::CONTROL)
+            .fill(rc.v.p.bg)
+            .border(1.0, c.hairline)
+            .border_layout()
+            .clip_rounded(radius::CONTROL),
+        rc.v.p,
+    )
+    .child(
+        super::super::focus::stop(rune::text_input(edit, st))
+            .key(crate::board_app::NEW_COL_FIELD)
+            .single_line()
+            .grow(1.0)
+            .min_w(0.0)
+            .color(c.strong)
+            .placeholder("Column title", styles::placeholder_ink(rc.v.p))
+            .caret(rc.v.p.ink, rc.v.p.sel)
+            .label("New column title")
+            .on_edit(|s: &mut App| s.board_new_column_edit())
+            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_new_column_key(ev, tx)),
+    );
+
+    row()
+        .key("board-new-col-head")
+        .w_full()
+        .h(32.0)
+        .px(CARD_PX)
+        .gap(space::PX_8)
+        .center_y()
+        .radius(radius::FIELD)
+        .child(count_el)
+        .child(bar)
+        .child(field)
+}
+
+/// Inline new-column draft appended to the right end of `board-row` (`P-BRD-03`).
+pub(super) fn new_column_el(rc: &RenderCtx, next_branch: usize, col_w: f32, edit: &rune::TextEdit) -> El {
+    let c = &rc.cx.look.c;
+    let header = new_column_header(rc, next_branch, edit);
+    let hint_box = el()
+        .key("board-new-col-hint")
+        .w_full()
+        .px(space::PX_8)
+        .pt(space::PX_8)
+        .pb(space::PX_8)
+        .child(
+            row()
+                .w_full()
+                .h(52.0)
+                .center()
+                .radius(radius::FIELD)
+                .border(1.0, c.hairline.alpha(0.65))
+                .border_dash(4.0, 4.0)
+                .inert()
+                .child(text("Enter to add · Esc to cancel").font(styles::small()).color(c.faint)),
+        );
+    col()
+        .key("board-new-col")
+        .w(col_w)
+        .py(COL_PAD)
+        .radius(radius::COLUMN)
+        .fill(c.panel)
+        .on_layout_tx(|s: &mut App, r, tx| s.board_new_col_laid_out(r, tx))
+        .child(el().w_full().px(space::PX_8).child(header))
+        .child(hint_box)
+}
+
+/// Header-only inline new-column box appended to the sticky header row in swimlanes mode (`P-BRD-03`).
+pub(super) fn new_column_header_box(rc: &RenderCtx, next_branch: usize, col_w: f32, edit: &rune::TextEdit) -> El {
+    let c = &rc.cx.look.c;
+    let panel_surf = c.on_page(c.panel);
+    let header = new_column_header(rc, next_branch, edit);
+    col()
+        .key("board-new-col")
+        .w(col_w)
+        .py(COL_PAD)
+        .radius(radius::COLUMN)
+        .fill(panel_surf)
+        .on_layout_tx(|s: &mut App, r, tx| s.board_new_col_laid_out(r, tx))
+        .child(el().w_full().px(space::PX_8).child(header))
+}
+
 /// Compact folded column docked below the open columns: follows the exact same borderless tonal
 /// surface, width, radius, padding, 32 pt header, and hover `mini_bar` conventions as unfolded
 /// columns, with plain centered hidden-card count text directly over the column background.
@@ -899,6 +1000,119 @@ mod tests {
             rt.state.layer_is(crate::layer::Kind::Sheet),
             "clicking New task in an empty column opens the new-task edit sheet"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_column_topbar_inline_commit_undo_cancel_and_palette() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-board-add-col-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let initial = "---\nkanban-plugin: board\n---\n\n# Sprint\n\n## Todo\n\n- [ ] Task one\n\n## Doing\n\n- [ ] Task two\n";
+        std::fs::write(vault.join("Board.md"), initial).unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_file("Board.md", None, tx);
+            s.mode = Mode::Board;
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let focused_key = |rt: &rune::Runtime<crate::app::App>| {
+            rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+        };
+        let send_key = |rt: &mut rune::Runtime<crate::app::App>, key: rune::Key| {
+            rt.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+        };
+
+        // 1. Top-bar `+ Column` IconButton is 24 × 24 and there is no permanent ghost column.
+        let els = rt.elements();
+        assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-new-col")));
+        let add_btn = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("board-add-column"))
+            .expect("board-add-column button in top bar");
+        assert_eq!((add_btn.rect[2], add_btn.rect[3]), (24.0, 24.0));
+
+        // 2. Clicking `+ Column` mounts the inline 26 pt field in a 32 pt header and auto-focuses it.
+        let (bx, by) = (add_btn.rect[0] + add_btn.rect[2] / 2.0, add_btn.rect[1] + add_btn.rect[3] / 2.0);
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(focused_key(&rt).as_deref(), Some(crate::board_app::NEW_COL_FIELD));
+        let els = rt.elements();
+        let head = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-new-col-head")).expect("new col header");
+        let box_el = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-new-col-box")).expect("new col box");
+        assert_eq!(head.rect[3], 32.0);
+        assert_eq!(box_el.rect[3], 26.0);
+
+        // 3. Esc cancels without modifying the note.
+        send_key(&mut rt, rune::Key::Text("X".into()));
+        send_key(&mut rt, rune::Key::Escape);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.board.new_column.is_none());
+        assert_eq!(rt.state.active_text(), initial);
+
+        // 4. Empty Enter cancels without modifying the note.
+        rt.update(|s, tx| s.board_start_add_column(tx));
+        rt.frame(1.0 / 60.0);
+        send_key(&mut rt, rune::Key::Enter);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.board.new_column.is_none());
+        assert_eq!(rt.state.active_text(), initial);
+
+        // 5. Command palette lists "Add board column" in Board mode and running it opens the inline field.
+        let cmds = crate::commands::commands(&rt.state, false);
+        let add_cmd = cmds.iter().find(|c| c.label == "Add board column").expect("Add board column palette command");
+        let run = add_cmd.run;
+        rt.update(|s, tx| run(s, tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(focused_key(&rt).as_deref(), Some(crate::board_app::NEW_COL_FIELD));
+
+        // 6. Typing "Review" + Enter writes `## Review` at the end, selects the new column, and Ctrl+Z undoes in one step.
+        for ch in "Review".chars() {
+            send_key(&mut rt, rune::Key::Text(ch.to_string()));
+        }
+        send_key(&mut rt, rune::Key::Enter);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.board.new_column.is_none());
+        let expected = format!("{initial}\n## Review\n");
+        assert_eq!(rt.state.active_text(), expected);
+        let (t, model) = rt.state.board_model();
+        let review_id = model.columns.last().expect("Review column").key_id(&t);
+        assert_eq!(rt.state.board_selected(), Some(review_id), "newly added column is selected");
+
+        // Undo in one step restores the exact original board text.
+        rt.update(|s, tx| s.board_undo(false, tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.active_text(), initial);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
