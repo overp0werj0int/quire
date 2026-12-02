@@ -1048,13 +1048,15 @@ impl App {
         Vec::new()
     }
 
-    /// `Shift+Arrows` (`map.select-*`): moves keyboard focus while inserting BOTH the outgoing and
-    /// incoming non-root nodes into `multi_sel` (decision 0016).
+    /// `Shift+Arrows` (`map.select-*`): moves keyboard focus while extending selection from the
+    /// anchor along sibling ranges (contracting cleanly on reverse steps) or adding both outgoing
+    /// and incoming nodes across tree levels (decision 0016).
     pub fn map_select_arrow(&mut self, a: Arrow, tx: &mut Tx) {
         let t = self.map_tree();
         let prev = self.map_selected();
         let prev_id = t.nodes[prev].id;
-        let next = match self.map_laid().toward(prev, a) {
+        let rel = self.map_laid().toward(prev, a);
+        let next = match rel {
             Some(Rel::Parent) => t.nodes[prev].parent,
             Some(Rel::Child(d)) => {
                 if !t.nodes[prev].children.is_empty() {
@@ -1077,14 +1079,51 @@ impl App {
         let next_id = t.nodes[next].id;
         let prev_ok = Self::map_node_selectable(&t, prev);
         let next_ok = Self::map_node_selectable(&t, next);
+        let sibs: Option<Vec<usize>> = if prev_ok && next_ok && matches!(rel, Some(Rel::Prev | Rel::Next)) {
+            t.nodes[prev].parent.map(|p| {
+                let l = self.map_laid();
+                t.nodes[p]
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|&c| l.at[c].is_some() && l.sides.same(prev, c))
+                    .collect()
+            })
+        } else {
+            None
+        };
         if let Some(v) = self.map_view_mut() {
-            if prev_ok {
-                v.multi_sel.insert(prev_id);
-                v.multi_anchor.get_or_insert(prev_id);
-            }
-            if next_ok {
-                v.multi_sel.insert(next_id);
-                v.multi_anchor.get_or_insert(next_id);
+            if let Some(sibs) = sibs
+                && let (Some(pos), Some(next_pos)) = (sibs.iter().position(|&c| c == prev), sibs.iter().position(|&c| c == next))
+            {
+                let apos = v
+                    .multi_anchor
+                    .filter(|_| v.multi_sel.contains(&prev_id))
+                    .and_then(|a| sibs.iter().position(|&c| t.nodes[c].id == a))
+                    .unwrap_or_else(|| {
+                        v.multi_anchor = Some(prev_id);
+                        pos
+                    });
+                v.multi_sel.clear();
+                let (lo, hi) = (apos.min(next_pos), apos.max(next_pos));
+                for &c in &sibs[lo..=hi] {
+                    if Self::map_node_selectable(&t, c) {
+                        v.multi_sel.insert(t.nodes[c].id);
+                    }
+                }
+            } else {
+                if !v.multi_sel.contains(&prev_id) {
+                    v.multi_sel.clear();
+                    v.multi_anchor = None;
+                }
+                if prev_ok {
+                    v.multi_sel.insert(prev_id);
+                    v.multi_anchor.get_or_insert(prev_id);
+                }
+                if next_ok {
+                    v.multi_sel.insert(next_id);
+                    v.multi_anchor.get_or_insert(next_id);
+                }
             }
             v.selected = next_id;
         }
@@ -1176,6 +1215,7 @@ impl App {
         }
     }
 
+    /// Arrow keys (MAP-056): the arrow along the selected node's branches goes to its
     /// first child, the one against them to its parent, and the two across to its siblings.
     pub fn map_arrow(&mut self, a: Arrow, tx: &mut Tx) {
         self.map_clear_multi();
@@ -1213,17 +1253,22 @@ impl App {
             Some(Rel::Next) => map::Step::Down,
             None => return,
         };
-        if step == map::Step::In && self.map_editable() && map::step(&t, s, step).is_ok_and(|at| !l.sides.same(s, at.node())) {
-            return self.toast(OTHER_SIDE, tx);
-        }
-        if self.map_editable() && !group.is_empty() && (group.len() > 1 || has_multi) {
-            let lead = if group.len() == 1 {
+        let is_batch = self.map_editable() && !group.is_empty() && (group.len() > 1 || has_multi);
+        let lead = if is_batch {
+            if group.len() == 1 {
                 group[0]
             } else if step == map::Step::Down {
                 *group.last().unwrap()
             } else {
                 group[0]
-            };
+            }
+        } else {
+            s
+        };
+        if step == map::Step::In && self.map_editable() && map::step(&t, lead, step).is_ok_and(|at| !l.sides.same(lead, at.node())) {
+            return self.toast(OTHER_SIDE, tx);
+        }
+        if is_batch {
             match map::step(&t, lead, step) {
                 Ok(at) => match map::move_many_to(self.active_text(), &t, &group, at) {
                     Ok(sp) => self.map_apply(&t, &sp, tx),
@@ -1393,8 +1438,8 @@ impl App {
             if all {
                 let mut sub_branches = Vec::new();
                 for &i in &group {
-                    for j in i + 1..t.nodes[i].end {
-                        if !t.nodes[j].children.is_empty() {
+                    for (j, node) in t.nodes.iter().enumerate().take(t.nodes[i].end).skip(i + 1) {
+                        if !node.children.is_empty() {
                             sub_branches.push(j);
                         }
                     }
@@ -1602,6 +1647,9 @@ impl App {
         let id = t.nodes[i].id;
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
+        if (ctrl || m.shift) && double {
+            return;
+        }
         if ctrl && m.shift {
             self.map_range_select_to(i, true);
             self.keys_to_note(tx);

@@ -1129,12 +1129,26 @@ impl App {
                             .get(&id)
                             .filter(|&&(c, _)| c == scroll_cid)
                             .and_then(|_| l.cards.get(&id).copied())
-                            .map(|r| (r, l.view))
+                            .map(|r| {
+                                let in_col = l.col_views.get(&scroll_cid).is_none_or(|cv| {
+                                    r[1] >= cv[1] - 1.0 && r[1] + r[3] <= cv[1] + cv[3] + 1.0
+                                });
+                                let in_view = l.view[2] <= 0.0
+                                    || (r[0] >= l.view[0] - 1.0 && r[0] + r[2] <= l.view[0] + l.view[2] + 1.0);
+                                (r, l.view, in_col && in_view)
+                            })
                     };
-                    let Some((r, view)) = ready else {
+                    let Some((r, view, visible)) = ready else {
                         tx.wake_after(Duration::from_millis(16));
                         return false;
                     };
+                    if !visible {
+                        self.board.hold = Hold::None;
+                        if self.board.pending_reveal.is_some() {
+                            tx.wake_after(Duration::ZERO);
+                        }
+                        return true;
+                    }
                     let dest = [r[0] - view[0], r[1] - view[1]];
                     if let Hold::Settling { to, start, awaiting_target, .. } = &mut self.board.hold {
                         *to = dest;

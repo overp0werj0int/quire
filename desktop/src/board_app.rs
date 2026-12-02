@@ -314,6 +314,7 @@ impl App {
             l.folded_cols.remove(&id);
             l.folded_col_rel.remove(&id);
         }
+        self.board_clear_multi();
         if now_folded {
             let t = self.map_tree();
             let model = board::build(&t);
@@ -645,11 +646,16 @@ impl App {
                 rune::Key::Text(t) if t == "]" || t == "f" => {
                     let (t, model) = self.board_model();
                     let sel_cols = self.board_selected_columns(&t, &model);
-                    let to_unfold: Vec<NodeId> = sel_cols
+                    let mut to_unfold: Vec<NodeId> = sel_cols
                         .into_iter()
                         .map(|ci| t.nodes[ci].id)
                         .filter(|&id| self.board_is_col_folded(id))
                         .collect();
+                    if to_unfold.is_empty()
+                        && let Some(id) = self.board_selected().filter(|&id| self.board_is_col_folded(id))
+                    {
+                        to_unfold.push(id);
+                    }
                     if !to_unfold.is_empty() {
                         self.board_set_columns_folded(&to_unfold, false, tx);
                         tx.focus("board-columns", true);
@@ -1700,6 +1706,9 @@ impl App {
     pub fn board_click(&mut self, id: NodeId, is_head: bool, double: bool, tx: &mut Tx) {
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
+        if (ctrl || m.shift) && double {
+            return;
+        }
         if ctrl && m.shift {
             self.board_range_select_to(id, is_head, true);
             self.keys_to_note(tx);
@@ -1733,6 +1742,9 @@ impl App {
     pub fn board_click_folded(&mut self, id: NodeId, double: bool, tx: &mut Tx) {
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
+        if (ctrl || m.shift) && double {
+            return;
+        }
         if ctrl && m.shift {
             self.board_range_select_to(id, true, true);
             self.keys_to_note(tx);
@@ -2178,9 +2190,7 @@ impl App {
 
     /// Smoothly glides the board row and owning column by the least that shows board item `i`
     /// with breathing room (BRD-025, BRD-030), preserving full outer padding on first/last columns.
-    /// Returns the target `(scroll_x, col_scroll_y)` offsets so callers know where animated
-    /// scrolls will land without prematurely overwriting live `scroll_x` / `col_scroll`.
-    pub fn board_scroll_to_item(&mut self, i: usize, t: &map::Tree, tx: &mut Tx) -> (f32, f32) {
+    pub fn board_scroll_to_item(&mut self, i: usize, t: &map::Tree, tx: &mut Tx) {
         let n = &t.nodes[i];
         let is_head = n.parent == Some(map::ROOT) && board::is_heading(t, i);
         let model = board::build(t);
@@ -2190,12 +2200,12 @@ impl App {
             model.find_card_column(i).map(|ci| model.columns[ci].key_id(t))
         };
         let cur_x = self.board.scroll_x.get();
-        let Some(cid) = col_id else { return (cur_x, 0.0) };
+        let Some(cid) = col_id else { return };
         let scroll_cid = if self.board_swimlanes() { LANES_SCROLL_ID } else { cid };
         let cur_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
         if is_head && self.board_is_col_folded(cid) {
             tx.scroll_into_view(format!("board-folded-col:{cid}"));
-            return (cur_x, cur_y);
+            return;
         }
         let reduced = crate::motion::reduced();
         let now = self.now.get();
@@ -2272,9 +2282,7 @@ impl App {
             (h_target, h_fallback, v_target, v_fallback)
         };
 
-        let mut target_x = from_x;
         if let Some(next_x) = h_target {
-            target_x = next_x;
             if reduced {
                 self.board.scroll_x.set(next_x);
                 self.board.row_glide = None;
@@ -2288,9 +2296,7 @@ impl App {
             tx.scroll_into_view(format!("board-col-host:{cid}"));
         }
 
-        let mut target_y = from_y;
         if let Some(next_y) = v_target {
-            target_y = next_y;
             let key = if scroll_cid == LANES_SCROLL_ID {
                 "board-lanes-scroll".to_string()
             } else {
@@ -2308,8 +2314,6 @@ impl App {
         } else if v_fallback {
             tx.scroll_into_view(card_key(n.id));
         }
-
-        (target_x, target_y)
     }
 
     /// Selects item `i` in `t` and scrolls it into view (without stealing focus from Find).
@@ -2340,15 +2344,15 @@ impl App {
         ci: usize,
         cur: usize,
         next_ci: usize,
-        expanded: &HashSet<NodeId>,
-        filters: board::BoardFilters<'_>,
     ) -> Option<usize> {
+        let expanded = self.board_expanded();
+        let filters = self.board_filters();
         let next_col = &model.columns[next_ci];
         let tag_order = self.board_ordered_tags(t, model);
         let lanes = self.board_open_lanes(t, model, filters, &tag_order);
         let vis = match &lanes {
-            Some(ls) => next_col.visible_cards_in_lanes(t, expanded, None, filters, ls),
-            None => next_col.visible_cards_filtered(t, expanded, None, filters),
+            Some(ls) => next_col.visible_cards_in_lanes(t, &expanded, None, filters, ls),
+            None => next_col.visible_cards_filtered(t, &expanded, None, filters),
         };
         if vis.is_empty() {
             return None;
@@ -2372,7 +2376,7 @@ impl App {
                 })
                 .or_else(|| vis.last().map(|&(c, _)| c))
         } else {
-            let cur_vis = model.columns[ci].visible_cards_filtered(t, expanded, None, filters);
+            let cur_vis = model.columns[ci].visible_cards_filtered(t, &expanded, None, filters);
             let ki = cur_vis.iter().position(|&(c, _)| c == cur).unwrap_or(0);
             vis.get(ki).or_else(|| vis.last()).map(|&(c, _)| c)
         }
@@ -2390,8 +2394,6 @@ impl App {
         self.board_clear_multi();
         let t = self.map_tree();
         let model = board::build(&t);
-        let expanded = self.board_expanded();
-        let filters = self.board_filters();
         let Some(cur) = self.board_selected_index(&t) else { return };
         let (ci, is_card) = if let Some(ci) = model.find_column(cur) {
             (ci, false)
@@ -2427,7 +2429,7 @@ impl App {
         let next_col = &model.columns[next_ci];
 
         let target = if is_card {
-            self.board_adjacent_card_target(&t, &model, ci, cur, next_ci, &expanded, filters)
+            self.board_adjacent_card_target(&t, &model, ci, cur, next_ci)
                 .or(Some(next_col.heading))
         } else {
             Some(next_col.heading)
@@ -3053,6 +3055,7 @@ impl App {
             return;
         }
         if !self.board.multi_sel.contains(&id) {
+            self.board_clear_multi();
             self.board_select(id);
         }
         let pos = at.unwrap_or_else(|| {
@@ -3516,9 +3519,7 @@ impl App {
             }
             step_ci = cand;
         };
-        let expanded = self.board_expanded();
-        let filters = self.board_filters();
-        let Some(target) = self.board_adjacent_card_target(&t, &model, ci, cur, next_ci, &expanded, filters) else {
+        let Some(target) = self.board_adjacent_card_target(&t, &model, ci, cur, next_ci) else {
             return;
         };
         let cur_id = t.nodes[cur].id;

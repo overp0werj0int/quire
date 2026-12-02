@@ -52,14 +52,35 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
         return true;
     }
     if vault && s.mode == crate::app::Mode::Map && !s.active_locked() && crate::focus::on_note(tx) && menu_key(ev) {
-        s.map_node_menu(s.map_selected(), None, tx);
+        let target = {
+            let t = s.map_tree();
+            let cur = s.map_selected();
+            if s.map_view().is_some_and(|v| !v.multi_sel.is_empty() && !v.multi_sel.contains(&t.nodes[cur].id)) {
+                s.map_selected_group(&t).first().copied().unwrap_or(cur)
+            } else {
+                cur
+            }
+        };
+        s.map_node_menu(target, None, tx);
         return true;
     }
     if vault && s.mode == crate::app::Mode::Board && !s.active_locked() && crate::focus::on_note(tx) && menu_key(ev) {
         if s.board.hold.active() {
             return true;
         }
-        if let Some(id) = s.board_selected() {
+        let target = {
+            let (t, model) = s.board_model();
+            let cur = s.board_selected();
+            if !s.board.multi_sel.is_empty() && !cur.is_some_and(|id| s.board.multi_sel.contains(&id)) {
+                s.board_selected_cards(&t, &model)
+                    .first()
+                    .map(|&i| t.nodes[i].id)
+                    .or(cur)
+            } else {
+                cur
+            }
+        };
+        if let Some(id) = target {
             s.board_card_menu(id, None, tx);
         }
         return true;

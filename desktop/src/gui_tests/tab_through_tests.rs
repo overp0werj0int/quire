@@ -2894,3 +2894,150 @@ fn board_down_to_last_card_keeps_selection_inside_column_bounds() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn multi_select_and_tall_column_edge_cases_behave_cleanly() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-review-edge-cases-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut board_md = String::from(concat!(
+        "---\nkanban-plugin: board\n---\n\n",
+        "# Sprint\n\n",
+        "## Todo\n\n",
+        "- [ ] Alpha\n",
+        "- [ ] Beta\n",
+        "- [ ] Gamma\n\n",
+        "## Tall Dest\n\n",
+    ));
+    for i in 1..=16 {
+        board_md.push_str(&format!("- [ ] Dest {i:02}\n"));
+    }
+
+    let mut rt = vault(&dir, &[("board.md", board_md.as_str())], crate::watch::EVERY);
+    rt.on_key = Some(crate::keys::on_key);
+    let (todo_id, dest_id, alpha_id, beta_id) = {
+        let mut ids = (0u64, 0u64, 0u64, 0u64);
+        rt.update(|s, tx| {
+            crate::commands::show(Mode::Board)(s, tx);
+            let (t, model) = s.board_model();
+            ids = (
+                model.columns[0].key_id(&t),
+                model.columns[1].key_id(&t),
+                t.nodes[model.columns[0].cards[0].node].id,
+                t.nodes[model.columns[0].cards[1].node].id,
+            );
+            s.board_select(ids.2);
+            s.keys_to_note(tx);
+        });
+        settle(&mut rt);
+        ids
+    };
+
+    // 1. Rapid double Ctrl+Click on Beta toggles it on then off without bouncing back on.
+    let beta_r = rect(&rt, &format!("board-card:{beta_id}"));
+    let (bx, by) = (beta_r[0] + beta_r[2] * 0.5, beta_r[1] + beta_r[3] * 0.5);
+    let ctrl = Mods { ctrl: true, cmd: true, ..Default::default() };
+    rt.physical_input(rune::PhysicalInput::Modifiers(ctrl));
+    rt.pointer_move(bx, by);
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(DT);
+    assert!(rt.state.board.multi_sel.contains(&beta_id), "first Ctrl+Click selects Beta");
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(DT);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    assert!(!rt.state.board.multi_sel.contains(&beta_id), "second rapid Ctrl+Click unselects Beta without double-click bounce");
+    assert_eq!(rt.state.board_selected(), Some(alpha_id), "Ctrl+Click never moved focus off Alpha");
+
+    // 2. Single Ctrl+Clicked column folded clears multi_sel, and `]` in board-folded unfolds even
+    // when an open card is in multi_sel.
+    rt.update(|s, tx| {
+        s.board.multi_sel.clear();
+        s.board.multi_sel.insert(dest_id);
+        s.board_toggle_fold_column(dest_id, tx);
+    });
+    settle(&mut rt);
+    assert!(rt.state.board_is_col_folded(dest_id), "Dest column folded");
+    assert!(rt.state.board.multi_sel.is_empty(), "folding single Ctrl+Clicked column clears multi_sel");
+
+    rt.update(|s, tx| {
+        s.board.multi_sel.insert(alpha_id);
+        s.board_select(dest_id);
+        tx.focus("board-folded", true);
+    });
+    settle(&mut rt);
+    send_key(&mut rt, Key::Text("]".into()), Mods::default());
+    assert!(!rt.state.board_is_col_folded(dest_id), "] in board-folded unfolds focused folded column despite card multi_sel");
+    assert!(rt.state.board.multi_sel.is_empty(), "unfolding clears incompatible card multi_sel");
+
+    // 3. Alt+Right moving Alpha into the off-screen bottom of Tall Dest cancels the settling overlay
+    // instead of flying an unclipped card outside the column viewport.
+    rt.update(|s, tx| {
+        s.board_select(alpha_id);
+        s.keys_to_note(tx);
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods { alt: true, ..Default::default() } });
+    for _ in 0..8 {
+        rt.frame(DT);
+    }
+    assert!(!rt.state.board.hold.active(), "off-screen destination in tall column cancels unclipped key-slide overlay");
+    assert_eq!(rt.state.board_selected(), Some(beta_id), "focus stays on next card in source column");
+    assert!(rt.state.board_model().1.columns[0].key_id(&rt.state.map_tree()) == todo_id);
+
+    // 4. Map Shift+Down twice then Shift+Up contracts sibling selection cleanly, and rapid double
+    // Ctrl+Click in Map does not bounce.
+    send_key(&mut rt, Key::Text("m".into()), Mods::default());
+    let (todo_node, c0, c1, c2) = {
+        let t = rt.state.map_tree();
+        let todo_i = t.find(todo_id).expect("Todo heading in map");
+        let dest_i = t.find(dest_id).expect("Dest heading in map");
+        let kids = &t.nodes[dest_i].children;
+        (t.nodes[todo_i].id, t.nodes[kids[0]].id, t.nodes[kids[1]].id, t.nodes[kids[2]].id)
+    };
+    rt.update(|s, tx| {
+        if let Some(v) = s.map_view_mut() {
+            v.selected = c0;
+        }
+        s.keys_to_note(tx);
+    });
+    settle(&mut rt);
+    let shift = Mods { shift: true, ..Default::default() };
+    send_key(&mut rt, Key::Down, shift);
+    send_key(&mut rt, Key::Down, shift);
+    {
+        let sel = &rt.state.map_view().expect("map view").multi_sel;
+        assert_eq!(sel.len(), 3, "Shift+Down twice selects 3 siblings");
+        assert!(sel.contains(&c0) && sel.contains(&c1) && sel.contains(&c2));
+    }
+    send_key(&mut rt, Key::Up, shift);
+    {
+        let sel = &rt.state.map_view().expect("map view").multi_sel;
+        assert_eq!(sel.len(), 2, "Shift+Up contracts sibling selection back to 2");
+        assert!(sel.contains(&c0) && sel.contains(&c1) && !sel.contains(&c2));
+    }
+    // Rapid double Ctrl+Click on Todo heading in Map toggles on then off without bouncing back on.
+    rt.update(|s, tx| {
+        s.map_clear_multi();
+        if let Some(v) = s.map_view_mut() {
+            v.selected = c0;
+        }
+        s.keys_to_note(tx);
+    });
+    settle(&mut rt);
+    let todo_idx = rt.state.map_tree().find(todo_node).unwrap();
+    rt.physical_input(rune::PhysicalInput::Modifiers(ctrl));
+    rt.update(|s, tx| {
+        s.map_click(todo_idx, false, tx);
+        s.map_click(todo_idx, false, tx);
+        s.map_click(todo_idx, true, tx);
+    });
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+    assert!(
+        !rt.state.map_view().expect("map view").multi_sel.contains(&todo_node),
+        "rapid double Ctrl+Click in Map unselects without double-click bounce"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
