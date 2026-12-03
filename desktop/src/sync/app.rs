@@ -295,7 +295,7 @@ impl App {
             if cur.as_deref() == Some(hash(&pl.text).as_str()) {
                 continue;
             }
-            let path = if self.dirty.contains(&pl.path) || cur != pl.seen {
+            let path = if self.disk_sync.is_dirty(&pl.path) || cur != pl.seen {
                 let taken: std::collections::BTreeSet<String> = self.files().keys().cloned().collect();
                 let c = super::conflict_path(&pl.path, &pl.device, &taken);
                 conflicts.push(c.clone());
@@ -305,16 +305,16 @@ impl App {
             };
             let text = pl.text;
             self.writer.send(Op::Write { root: root.clone(), rel: path.clone(), text: text.clone(), expect_rev: None });
-            self.ingest_external_note(&path, text, true);
+            self.ingest_external_note(&path, text.clone(), true);
+            self.disk_sync.record_unconditional_write(&path, &text);
             any = true;
         }
         for (p, seen) in out.removes {
             let cur = self.files().get(&p).map(|t| hash(t));
-            if self.dirty.contains(&p) || cur.as_deref() != Some(seen.as_str()) {
+            if self.disk_sync.is_dirty(&p) || cur.as_deref() != Some(seen.as_str()) {
                 continue;
             }
-            self.disk_rev.remove(&p);
-            self.external_conflicts.remove(&p);
+            self.disk_sync.remove(&p);
             if let Some(v) = &mut self.vault {
                 v.take(&p);
             }

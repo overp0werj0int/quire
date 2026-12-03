@@ -11,6 +11,7 @@ mod attachments;
 mod bench;
 pub(crate) use quire_core::blocks;
 pub(crate) use quire_core::board;
+pub(crate) use quire_core::disk_sync;
 mod board_app;
 mod board_drag;
 mod cli;

@@ -2012,7 +2012,7 @@ impl App {
             return;
         }
         let (Some(a), Some(v), Some(w)) = (self.active.clone(), &self.vault, &self.watcher) else { return };
-        if self.dirty.contains(&a) {
+        if self.disk_sync.is_dirty(&a) {
             return;
         }
         let path = v.path.join(&a);

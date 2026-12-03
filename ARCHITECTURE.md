@@ -14,7 +14,7 @@ Quire is a native desktop app that edits a folder of plain `.md` files.
 | Folder | What it holds |
 | --- | --- |
 | `Cargo.toml`, `.cargo/config.toml` | Cargo workspace (`crates/quire-core` + `desktop`), shared profiles (`dev`, `fast`, `release`, `dist`), Rune `[patch.crates-io]`, and `target-dir = "desktop/target"` so `./dev`, `tests/probe.py`, `tests/cases.py`, `tests/component_fsm.py`, `tools/agent-eval/check.py`, and release packaging all share `desktop/target/`. |
-| `crates/quire-core/` | UI-free core Rust library (`front_matter`, `md`, `blocks`, `format`, `writer`, `map`, `map_geom`, `map_fold`, `board`, `lock`, pure `vault` helpers, and pure `sync` engine/store/sign/crypto) with zero `rune`/`winit`/`wgpu` dependencies, enabling fast `cargo test -p quire-core`, CLI/fuzz reuse, and future UniFFI bindings (`P-ENG-08`). |
+| `crates/quire-core/` | UI-free core Rust library (`front_matter`, `md`, `blocks`, `format`, `writer`, `map`, `map_geom`, `map_fold`, `board`, `lock`, `disk_sync`, pure `vault` helpers, and pure `sync` engine/store/sign/crypto) with zero `rune`/`winit`/`wgpu` dependencies, enabling fast `cargo test -p quire-core`, CLI/fuzz reuse, and future UniFFI bindings (`P-ENG-08`). |
 | `desktop/` | The desktop app, in Rust, on the [Rune](https://github.com/anomalyco/rune) GPU UI framework, re-exporting `quire-core` modules and adding Rune adapters, `App` controllers, and `ui/`. |
 | `design/` | `design/system/` is the desktop design-system reference (tokens, components, issues); `Quire.dc.html` is the historical browser prototype the app was first ported from. |
 | `site/` | The website, static files for GitHub Pages. |
@@ -516,15 +516,14 @@ of Quire's own goes into a notes folder, except `.trash` and `attachments/`.
 
 Rune calls `App::poll` before each frame. Everything that depends on time runs there:
 
-1. Notes in the `dirty` set are written once their save time has come (`flush_notes`).
+1. Background `Writer` outcomes (`Written`, `Conflict`, `Failed`) are drained into `App::disk_sync` (`poll_write_outcomes`), followed by outside folder changes (`apply_outside_changes`), before dirty notes are written once their save time has come (`flush_notes`).
 2. `state.json` is written 0.4 s after a settings change (`flush_state`).
 3. The HTTP MCP server is started, stopped or changed to match the settings
    (`sync_mcp_http`).
 4. A Ctrl-click on a link (`[[wikilink]]`, `[text](url)`, reference link, autolink, bare URL, or `#anchor`) is detected (`check_link_click`).
-5. Changes that other apps made to the folder are taken in (`apply_outside_changes`).
-6. Sync jobs are started and their results applied (`poll_sync` in
+5. Sync jobs are started and their results applied (`poll_sync` in
    `desktop/src/sync/app.rs`).
-7. Downloaded images, Omarchy theme changes and write errors are picked up.
+6. Downloaded images, Omarchy theme changes and write errors are picked up.
 
 Each background thread that finds something calls the Rune waker, so a frame and a `poll`
 run soon after.
@@ -601,15 +600,23 @@ unlock, lock again, remove the password.
 the shown note's file in Note mode). This picks up changes from other editors, sync tools
 and the MCP server.
 
-- Text that matches the copy in memory is ignored. This is how the app ignores its own writes.
+- Per-note persistence and external-change tracking live in the pure state machine
+  `quire_core::disk_sync::DiskSyncTracker` (`App::disk_sync`), which owns `dirty`,
+  last-confirmed disk revision (`confirmed_rev`), FIFO `in_flight` writes sent to `quire-writer`,
+  FIFO `just_written` echoes confirmed by `Writer::write_outcomes` (`WriteOutcome`), and any
+  active `ExternalConflict`.
+- Text matching the copy in memory, matching an in-flight or recently written self-write echo
+  (even if the user kept typing after an autosave before the 1.5 s watcher ticked), or matching
+  `confirmed_rev` (mtime-only touches) is ignored without triggering false conflicts or stale
+  reverts.
 - Clean notes reload in place (`ingest_external_note`).
-- Dirty notes never silently overwrite an outside change. Both `apply_outside_changes` and
-  `Writer`'s `expect_rev` check (`App::disk_rev` -> `vault::WriteConflict`) detect when the
-  file on disk changed or was removed before an autosave lands, pause autosave for that note
-  (`App::external_conflicts`), and surface the inline `conflict-banner` in `ui/editor.rs`
-  (`Compare` / `Hide diff` with `DiffView`, `Use disk`, `Keep mine`, or `Close tab` when
-  removed). On quit (`flush_all`), an unresolved external conflict writes the local unsaved
-  text to a conflict copy instead of clobbering disk.
+- Dirty notes never silently overwrite a genuine outside change. Both `apply_outside_changes`
+  (`on_watcher_changed` / `on_watcher_removed`) and `Writer`'s `expect_rev` check
+  (`WriteOutcome::Conflict` -> `on_write_conflict`) detect when the file on disk changed or was
+  removed by another process, pause autosave for that note, and surface the inline
+  `conflict-banner` in `ui/editor.rs` (`Compare` / `Hide diff` with `DiffView`, `Use disk`,
+  `Keep mine`, or `Close tab` when removed). On quit (`flush_all`), an unresolved external
+  conflict writes the local unsaved text to a conflict copy instead of clobbering disk.
 
 ### Sync
 
@@ -695,7 +702,7 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `focus.rs` | The focus stops, their panes, the rule a focused stop keeps, and F6 (see Focus). |
 | `commands.rs` | The unified `Ctrl+K` command palette (`All`, `Notes`, `Commands`, `Headings`, `Tasks`, `Tags` inline scope pills cycled via `Tab`/`Shift+Tab`, fixed empty-query order starting with `Recent Notes` / `Commands` under per-section `empty_limit` caps, dynamic top-hit group promotion with instant reorder while typing, invisible `Cmd::keywords` command synonyms, dimmed directory prefixes, `Ctrl+Enter` new-tab open) and the `Ctrl+Shift+O` quick switcher. |
 | `help.rs` | The keyboard help's rows for each mode (`help::groups`), its search (`help::filter`, `Layer::Help(Search)`), and what Enter or a click on a row runs (`App::help_run`). Unit tests check that every key bound in a mode shows on that mode's sheet and that it shows no key that does not act there. |
-| `vault.rs` | Desktop `Op`, `Writer` thread (`rune::Waker`, `Op::SaveState`), and `write_sample`, re-exporting `quire_core::vault` (`Vault`, `Scope`, `TrashEntry`, `WriteConflict`, `content_rev`, `write_atomic`, `write_note`, `trash_file`, `scan_trash_notes`, `list_images`, and strictly read-only Obsidian/Logseq discovery `detect_existing_vaults`, cached on `App::detected_vaults` per Welcome visit, `P-SIDE-04`). A vault's notes are private: every write goes through `Vault::put` or `Vault::take`, which count it (`writes`, and `ver` per note), so search's index knows which notes to read again, and `paths`, which moves only when a note is added or taken out, for the tree. |
+| `vault.rs` | Desktop `Op`, `Writer` thread (`rune::Waker`, `Op::SaveState`, `WriteOutcome`), and `write_sample`, re-exporting `quire_core::vault` (`Vault`, `Scope`, `TrashEntry`, `WriteConflict`, `content_rev`, `write_atomic`, `write_note`, `trash_file`, `scan_trash_notes`, `list_images`, and strictly read-only Obsidian/Logseq discovery `detect_existing_vaults`, cached on `App::detected_vaults` per Welcome visit, `P-SIDE-04`) alongside `quire_core::disk_sync` (`DiskSyncTracker`, `ExternalConflict`). A vault's notes are private: every write goes through `Vault::put` or `Vault::take`, which count it (`writes`, and `ver` per note), so search's index knows which notes to read again, and `paths`, which moves only when a note is added or taken out, for the tree. |
 | `store.rs` | `Persist`, `Settings` (including 3-step `LineHeight` and optional `"system:<Family>"` custom Preview/Source fonts), `state.json`. |
 | `watch.rs` | The watcher thread, plus the Omarchy theme watcher. |
 | `front_matter.rs` (`quire-core`) | Leaf YAML front-matter splitter and field parser with zero internal dependencies, re-exported from `quire_core::front_matter` and shared by `md`, `blocks`, `map`, and `board`. |

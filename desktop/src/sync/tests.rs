@@ -177,7 +177,7 @@ fn two_apps_sync_through_s3() {
     // An edit on the phone, saved the way the editor saves, reaches the laptop.
     phone.update(|s, _| {
         s.vault.as_mut().unwrap().put("Plan.md".into(), "# Plan\n\nfrom the phone".into());
-        s.dirty.insert("Plan.md".into());
+        s.disk_sync.mark_dirty("Plan.md");
     });
     sync(&mut phone);
     sync(&mut laptop);

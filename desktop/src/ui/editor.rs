@@ -201,7 +201,7 @@ fn conflict_banner(v: V) -> Option<El> {
             .keeps_text_selection()
             .on_press(move |s: &mut App, tx| run(s, tx))
     };
-    let (region_label, msg, buttons) = if let Some(ext) = v.s.external_conflicts.get(active) {
+    let (region_label, msg, buttons) = if let Some(ext) = v.s.disk_sync.conflict(active) {
         let path_keep = active.to_string();
         let path_other = active.to_string();
         let diff_open = v.s.conflict_diff.as_deref() == Some(active);
@@ -380,7 +380,7 @@ fn conflict_diff_view(v: V) -> Option<El> {
         .role("region")
         .label("Conflict diff");
 
-    let (left_label, right_label, left_text, right_text) = if let Some(ext) = v.s.external_conflicts.get(active) {
+    let (left_label, right_label, left_text, right_text) = if let Some(ext) = v.s.disk_sync.conflict(active) {
         let crate::app::ExternalConflict::Modified { disk_text } = ext else {
             return None;
         };

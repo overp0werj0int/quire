@@ -5,6 +5,7 @@
 
 pub mod blocks;
 pub mod board;
+pub mod disk_sync;
 pub mod format;
 pub mod front_matter;
 pub mod lock;

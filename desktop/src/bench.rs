@@ -365,7 +365,7 @@ fn bench_livepace_long() {
         let query_state = |rt: &mut Runtime<App>| -> (Mode, bool, usize, bool) {
             let mut out = (Mode::Preview, false, 0, false);
             rt.update_if(|s, _| {
-                out = (s.mode, s.pal().is_some(), s.active_text().len(), !s.dirty.is_empty());
+                out = (s.mode, s.pal().is_some(), s.active_text().len(), s.disk_sync.has_any_dirty());
                 false
             });
             out

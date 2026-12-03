@@ -865,7 +865,6 @@ pub struct App {
     /// The last delete, while its toast offers Undo.
     pub deleted: Option<crate::folders::Deleted>,
     pub writer: Writer,
-    pub(crate) dirty: BTreeSet<String>,
     save_at: Option<f64>,
     state_at: Option<f64>,
     /// The app clock in seconds, from `poll` (virtual in headless runs).
@@ -1003,11 +1002,9 @@ pub struct App {
     nav_jumping: bool,
     /// Trashed notes and folders inside `<vault>/.trash/`, scanned on the `Writer` thread.
     pub trash_entries: Vec<crate::vault::TrashEntry>,
-    /// Last known on-disk 12-hex content rev per relative path, used by `Writer` to detect
-    /// external edits before an autosave overwrites them.
-    pub(crate) disk_rev: HashMap<String, String>,
-    /// Active external-change conflicts on dirty tabs (autosave paused until resolved).
-    pub external_conflicts: HashMap<String, ExternalConflict>,
+    /// Per-note disk sync state machine (dirty flags, confirmed on-disk rev, in-flight `Writer`
+    /// queue, self-write echo suppression, and external-change conflict pausing).
+    pub disk_sync: crate::disk_sync::DiskSyncTracker,
     /// Conflict copy path whose inline diff view is currently expanded under `conflict-banner`.
     pub conflict_diff: Option<String>,
     /// Per-vault conflict lookup and inline diff cache so `ui/editor.rs` never scans every vault
@@ -1017,12 +1014,7 @@ pub struct App {
     pub gallery: GalleryState,
 }
 
-/// An external on-disk change detected while a tab had unsaved local edits in Quire.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ExternalConflict {
-    Modified { disk_text: String },
-    Deleted,
-}
+pub use crate::disk_sync::ExternalConflict;
 
 #[derive(Default)]
 struct ConflictCache {
@@ -1198,7 +1190,6 @@ pub fn init() -> App {
         notice_open: None,
         deleted: None,
         writer,
-        dirty: BTreeSet::new(),
         save_at: None,
         state_at: None,
         now: std::cell::Cell::new(0.0),
@@ -1268,8 +1259,7 @@ pub fn init() -> App {
         nav_fwd: Vec::new(),
         nav_jumping: false,
         trash_entries: Vec::new(),
-        disk_rev: HashMap::new(),
-        external_conflicts: HashMap::new(),
+        disk_sync: crate::disk_sync::DiskSyncTracker::new(),
         conflict_diff: None,
         conflict_cache: Default::default(),
         gallery: GalleryState::default(),
@@ -1599,8 +1589,8 @@ impl App {
         changed |= self.poll_quiet_typing(t, tx);
         changed |= self.poll_bloom(t, tx);
         changed |= self.poll_selection_bar(tx);
+        changed |= self.poll_write_outcomes();
         changed |= self.apply_outside_changes();
-        changed |= self.poll_write_conflicts();
         if self.save_at.is_some_and(|due| t >= due) {
             self.flush_notes();
         } else if let Some(due) = self.save_at {
@@ -1883,47 +1873,50 @@ impl App {
         }
         let mut names_changed = false;
         for (rel, text) in c.changed {
-            let rev = vault::content_rev(&text);
-            if self.files().get(&rel) == Some(&text) {
-                self.disk_rev.insert(rel.clone(), rev);
-                if self.external_conflicts.remove(&rel).is_some() {
-                    if self.conflict_diff.as_deref() == Some(rel.as_str()) {
-                        self.conflict_diff = None;
+            let local_text = self
+                .vault
+                .as_ref()
+                .and_then(|v| v.files().get(&rel))
+                .map(String::as_str);
+            match self.disk_sync.on_watcher_changed(&rel, text, local_text) {
+                crate::disk_sync::WatcherChangeAction::Ignore { conflict_cleared } => {
+                    if conflict_cleared {
+                        if self.conflict_diff.as_deref() == Some(rel.as_str()) {
+                            self.conflict_diff = None;
+                        }
+                        any = true;
                     }
+                }
+                crate::disk_sync::WatcherChangeAction::Conflict => {
                     any = true;
                 }
-                continue;
+                crate::disk_sync::WatcherChangeAction::IngestExternal { text } => {
+                    self.ingest_external_note(&rel, text, false);
+                    any = true;
+                    names_changed = true;
+                }
             }
-            if self.dirty.contains(&rel) || self.external_conflicts.contains_key(&rel) {
-                self.disk_rev.insert(rel.clone(), rev);
-                self.external_conflicts.insert(rel, ExternalConflict::Modified { disk_text: text });
-                any = true;
-                continue;
-            }
-            self.ingest_external_note(&rel, text, false);
-            any = true;
-            names_changed = true;
         }
         for rel in c.removed {
-            if self.dirty.contains(&rel) || self.external_conflicts.contains_key(&rel) {
-                self.disk_rev.remove(&rel);
-                self.external_conflicts.insert(rel, ExternalConflict::Deleted);
-                any = true;
-                continue;
+            match self.disk_sync.on_watcher_removed(&rel) {
+                crate::disk_sync::WatcherRemoveAction::Conflict => {
+                    any = true;
+                }
+                crate::disk_sync::WatcherRemoveAction::RemoveNote => {
+                    if let Some(v) = &mut self.vault
+                        && v.take(&rel).is_some()
+                    {
+                        v.remove_times(&rel);
+                        any = true;
+                        names_changed = true;
+                    }
+                    if self.tabs.contains(&rel) {
+                        self.close_tab(&rel);
+                    }
+                    self.recent.retain(|x| x != &rel);
+                    self.pinned.retain(|x| x != &rel);
+                }
             }
-            self.disk_rev.remove(&rel);
-            if let Some(v) = &mut self.vault
-                && v.take(&rel).is_some()
-            {
-                v.remove_times(&rel);
-                any = true;
-                names_changed = true;
-            }
-            if self.tabs.contains(&rel) {
-                self.close_tab(&rel);
-            }
-            self.recent.retain(|x| x != &rel);
-            self.pinned.retain(|x| x != &rel);
         }
         if names_changed {
             self.rebuild_names();
@@ -1932,41 +1925,55 @@ impl App {
         any
     }
 
-    /// Picks up `WriteConflict` reports when the `Writer` thread declined to overwrite a file
-    /// whose on-disk rev changed before an autosave landed.
-    fn poll_write_conflicts(&mut self) -> bool {
+    /// Drains `WriteOutcome` reports from the background `quire-writer` thread into `disk_sync`
+    /// (`Written` advances confirmed disk rev + echo tracking, `Conflict` pauses autosave and
+    /// surfaces the inline conflict banner, `Failed` keeps the note dirty for retry).
+    fn poll_write_outcomes(&mut self) -> bool {
         let cur_root = self.vault.as_ref().map(|v| v.path.clone());
-        let conflicts: Vec<crate::vault::WriteConflict> = match self.writer.write_conflicts.lock() {
+        let outcomes: Vec<crate::vault::WriteOutcome> = match self.writer.write_outcomes.lock() {
             Ok(mut q) => std::mem::take(&mut *q),
             Err(_) => return false,
         };
-        if conflicts.is_empty() {
+        if outcomes.is_empty() {
             return false;
         }
         let mut changed = false;
-        for c in conflicts {
-            if cur_root.as_ref() != Some(&c.root) {
-                continue;
-            }
-            match c.disk_text {
-                Some(disk_text) => {
-                    let rev = vault::content_rev(&disk_text);
-                    self.disk_rev.insert(c.rel.clone(), rev);
-                    if self.files().get(&c.rel) == Some(&disk_text) {
-                        if self.external_conflicts.remove(&c.rel).is_some() {
-                            changed = true;
-                        }
+        for out in outcomes {
+            match out {
+                crate::vault::WriteOutcome::Written { root, rel, rev } => {
+                    if cur_root.as_ref() != Some(&root) {
                         continue;
                     }
-                    self.dirty.insert(c.rel.clone());
-                    self.external_conflicts.insert(c.rel, ExternalConflict::Modified { disk_text });
+                    self.disk_sync.on_write_ok(&rel, &rev);
+                }
+                crate::vault::WriteOutcome::Failed { root, rel, rev } => {
+                    if cur_root.as_ref() != Some(&root) {
+                        continue;
+                    }
+                    self.disk_sync.on_write_failed(&rel, &rev);
                     changed = true;
                 }
-                None => {
-                    self.disk_rev.remove(&c.rel);
-                    self.dirty.insert(c.rel.clone());
-                    self.external_conflicts.insert(c.rel, ExternalConflict::Deleted);
-                    changed = true;
+                crate::vault::WriteOutcome::Conflict { root, rel, attempted_rev, disk_text } => {
+                    if cur_root.as_ref() != Some(&root) {
+                        continue;
+                    }
+                    let local_text = self
+                        .vault
+                        .as_ref()
+                        .and_then(|v| v.files().get(&rel))
+                        .map(String::as_str);
+                    match self.disk_sync.on_write_conflict(&rel, &attempted_rev, disk_text, local_text) {
+                        crate::disk_sync::WriteConflictEffect::Cleared => {
+                            if self.conflict_diff.as_deref() == Some(rel.as_str()) {
+                                self.conflict_diff = None;
+                            }
+                            changed = true;
+                        }
+                        crate::disk_sync::WriteConflictEffect::Conflicted => {
+                            changed = true;
+                        }
+                        crate::disk_sync::WriteConflictEffect::Unchanged => {}
+                    }
                 }
             }
         }
@@ -1977,7 +1984,7 @@ impl App {
     /// and sync (`sync/app.rs::apply_sync`): updates locked/unlocked state, clamps editor selection,
     /// updates `vault`, and reconciles both Map and Board views.
     pub(crate) fn ingest_external_note(&mut self, rel: &str, text: String, ensure_folders: bool) {
-        self.disk_rev.insert(rel.to_string(), vault::content_rev(&text));
+        self.disk_sync.seed_from_disk(rel, &text);
         self.note_reloaded(rel);
         if self.unlocked.contains_key(rel) {
             self.outside_locked_text(rel, text);
@@ -2023,15 +2030,7 @@ impl App {
         if let Some(e) = self.edits.remove(from) {
             self.edits.insert(to.to_string(), e);
         }
-        if self.dirty.remove(from) {
-            self.dirty.insert(to.to_string());
-        }
-        if let Some(rev) = self.disk_rev.remove(from) {
-            self.disk_rev.insert(to.to_string(), rev);
-        }
-        if let Some(conf) = self.external_conflicts.remove(from) {
-            self.external_conflicts.insert(to.to_string(), conf);
-        }
+        self.disk_sync.remap_path(from, to);
         if self.conflict_diff.as_deref() == Some(from) {
             self.conflict_diff = Some(to.to_string());
         }
@@ -2243,24 +2242,18 @@ impl App {
         self.save_at = None;
         let Some(v) = &self.vault else { return };
         let root = v.path.clone();
-        let mut paused = BTreeSet::new();
-        let mut to_write = Vec::new();
-        for rel in std::mem::take(&mut self.dirty) {
-            if self.external_conflicts.contains_key(&rel) {
-                paused.insert(rel);
-                continue;
+        let files = v.files();
+        let planned = self.disk_sync.prepare_flush(|rel| files.get(rel).map(String::as_str));
+        let wrote = !planned.is_empty();
+        for pw in planned {
+            if let Some(text) = files.get(&pw.rel) {
+                self.writer.send(Op::Write {
+                    root: root.clone(),
+                    rel: pw.rel,
+                    text: text.clone(),
+                    expect_rev: pw.expect_rev,
+                });
             }
-            if let Some(text) = v.files().get(&rel) {
-                to_write.push((rel, text.clone()));
-            }
-        }
-        self.dirty = paused;
-        let wrote = !to_write.is_empty();
-        for (rel, text) in to_write {
-            let expect_rev = self.disk_rev.get(&rel).cloned();
-            let next_rev = vault::content_rev(&text);
-            self.writer.send(Op::Write { root: root.clone(), rel: rel.clone(), text, expect_rev });
-            self.disk_rev.insert(rel, next_rev);
         }
         if trigger_sync && wrote {
             self.sync_after_save();
@@ -2279,15 +2272,18 @@ impl App {
     pub fn flush_all(&mut self) {
         self.save_at = None;
         self.writer.wait(Duration::from_secs(5));
+        self.poll_write_outcomes();
+        let dirty_paths = self.disk_sync.dirty_paths();
         if let Some(v) = &self.vault {
             let mut taken: BTreeSet<String> = v.files().keys().cloned().collect();
-            for rel in std::mem::take(&mut self.dirty) {
+            for rel in dirty_paths {
+                self.disk_sync.clear_dirty(&rel);
                 let Some(text) = v.files().get(&rel) else { continue };
-                let disk_diverged = self.external_conflicts.contains_key(&rel)
-                    || self.disk_rev.get(&rel).is_some_and(|exp| {
+                let disk_diverged = self.disk_sync.has_conflict(&rel)
+                    || self.disk_sync.confirmed_rev(&rel).is_some_and(|exp| {
                         std::fs::read_to_string(v.path.join(&rel))
                             .ok()
-                            .is_some_and(|raw| vault::content_rev(&raw.replace("\r\n", "\n")) != *exp)
+                            .is_some_and(|raw| vault::content_rev(&raw.replace("\r\n", "\n")) != exp)
                     });
                 let target = if disk_diverged {
                     let c = crate::sync::conflict_path(&rel, &crate::sync::device_name(), &taken);
@@ -2299,7 +2295,7 @@ impl App {
                 if let Err(e) = vault::write_note(&v.path, &target, text) {
                     eprintln!("quire: could not save {target}: {e}");
                 } else if target == rel {
-                    self.disk_rev.insert(rel, vault::content_rev(text));
+                    self.disk_sync.seed_from_disk(&rel, text);
                 }
             }
         }
@@ -2311,8 +2307,8 @@ impl App {
     }
 
     fn mark_dirty(&mut self, rel: &str) {
-        self.dirty.insert(rel.to_string());
-        if self.external_conflicts.contains_key(rel) {
+        self.disk_sync.mark_dirty(rel);
+        if self.disk_sync.has_conflict(rel) {
             return;
         }
         if self.save_at.is_none() {
@@ -2748,8 +2744,7 @@ impl App {
             }
             self.persist.last = Some(path);
         }
-        self.disk_rev = v.files().iter().map(|(p, t)| (p.clone(), vault::content_rev(t))).collect();
-        self.external_conflicts.clear();
+        self.disk_sync.reset_from_vault(v.files().iter());
         self.conflict_diff = None;
         self.vault = Some(v);
         self.edits.clear();
@@ -3371,9 +3366,7 @@ impl App {
         self.flush_notes();
         self.deleted = Some(self.record_delete(&p, false));
         self.unlocked.remove(&p);
-        self.dirty.remove(&p);
-        self.disk_rev.remove(&p);
-        self.external_conflicts.remove(&p);
+        self.disk_sync.remove(&p);
         let Some(v) = &mut self.vault else { return };
         v.take(&p);
         v.remove_times(&p);
@@ -3537,9 +3530,7 @@ impl App {
                 } else {
                     self.flush_notes();
                     self.unlocked.remove(&dest_rel);
-                    self.dirty.remove(&dest_rel);
-                    self.disk_rev.remove(&dest_rel);
-                    self.external_conflicts.remove(&dest_rel);
+                    self.disk_sync.remove(&dest_rel);
                     if let Some(v) = &mut self.vault {
                         v.take(&dest_rel);
                         v.remove_times(&dest_rel);
@@ -3682,7 +3673,7 @@ impl App {
                         }
                         v.folders.sort();
                         for (rel, text, born, modified) in files {
-                            self.disk_rev.insert(rel.clone(), vault::content_rev(&text));
+                            self.disk_sync.seed_from_disk(&rel, &text);
                             v.set_born(rel.clone(), born);
                             v.set_modified(rel.clone(), modified);
                             v.put(rel, text);
@@ -3909,12 +3900,7 @@ impl App {
         if let Some(ed) = self.edits.remove(&old) {
             self.edits.insert(np.clone(), ed);
         }
-        if let Some(rev) = self.disk_rev.remove(&old) {
-            self.disk_rev.insert(np.clone(), rev);
-        }
-        if let Some(conf) = self.external_conflicts.remove(&old) {
-            self.external_conflicts.insert(np.clone(), conf);
-        }
+        self.disk_sync.remap_path(&old, &np);
         if self.conflict_diff.as_deref() == Some(old.as_str()) {
             self.conflict_diff = Some(np.clone());
         }
@@ -4936,30 +4922,27 @@ impl App {
 
     /// Resolves an external-change conflict on `rel` by writing Quire's local version over disk.
     pub fn resolve_external_keep_mine(&mut self, rel: &str, tx: &mut Tx) {
-        self.external_conflicts.remove(rel);
         if self.conflict_diff.as_deref() == Some(rel) {
             self.conflict_diff = None;
         }
-        self.dirty.remove(rel);
         let Some((root, text)) = self.vault.as_ref().and_then(|v| v.files().get(rel).map(|t| (v.path.clone(), t.clone()))) else {
+            self.disk_sync.remove(rel);
             return;
         };
-        let rev = vault::content_rev(&text);
+        self.disk_sync.record_unconditional_write(rel, &text);
         self.writer.send(Op::Write { root, rel: rel.to_string(), text, expect_rev: None });
-        self.disk_rev.insert(rel.to_string(), rev);
         self.sync_after_save();
         self.toast("Kept your version", tx);
     }
 
     /// Resolves an external-change conflict on `rel` by loading the version currently on disk.
     pub fn resolve_external_use_disk(&mut self, rel: &str, tx: &mut Tx) {
-        let Some(conflict) = self.external_conflicts.remove(rel) else { return };
+        let Some(conflict) = self.disk_sync.resolve_use_disk(rel) else { return };
         if self.conflict_diff.as_deref() == Some(rel) {
             self.conflict_diff = None;
         }
         match conflict {
             ExternalConflict::Modified { disk_text } => {
-                self.dirty.remove(rel);
                 self.ingest_external_note(rel, disk_text, false);
                 self.rebuild_names();
                 self.board_enforce_kanban(None);
@@ -4974,9 +4957,7 @@ impl App {
     /// Resolves an external-deletion conflict on `rel` by discarding local unsaved edits and
     /// removing the note from the open vault and tabs.
     pub fn resolve_external_accept_delete(&mut self, rel: &str, tx: &mut Tx) {
-        self.external_conflicts.remove(rel);
-        self.dirty.remove(rel);
-        self.disk_rev.remove(rel);
+        self.disk_sync.resolve_accept_delete(rel);
         if self.conflict_diff.as_deref() == Some(rel) {
             self.conflict_diff = None;
         }

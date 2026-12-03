@@ -49,13 +49,24 @@ pub enum Op {
     SaveSyncBase { path: PathBuf, bytes: Vec<u8>, failures_before: usize },
 }
 
+/// Outcome reported back to the UI thread after `quire-writer` handles an [`Op::Write`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// Atomic write succeeded; `rev` is the 12-hex content rev now on disk.
+    Written { root: PathBuf, rel: String, rev: String },
+    /// Checked write was refused because on-disk content diverged from `expect_rev`.
+    Conflict { root: PathBuf, rel: String, attempted_rev: String, disk_text: Option<String> },
+    /// Non-conflict OS I/O error while reading or writing.
+    Failed { root: PathBuf, rel: String, rev: String },
+}
+
 /// Disk work runs on this thread in the order it was sent. Errors land in `errors`.
 #[derive(Clone)]
 pub struct Writer {
     tx: Sender<Op>,
     pub errors: Arc<Mutex<Vec<String>>>,
     pub trash_events: Arc<Mutex<Vec<TrashEvent>>>,
-    pub write_conflicts: Arc<Mutex<Vec<WriteConflict>>>,
+    pub write_outcomes: Arc<Mutex<Vec<WriteOutcome>>>,
     waker: Arc<Mutex<Option<rune::Waker>>>,
     /// How many operations failed since the start. It only goes up.
     pub failed: Arc<std::sync::atomic::AtomicUsize>,
@@ -68,8 +79,8 @@ impl Writer {
         let errs = errors.clone();
         let trash_events: Arc<Mutex<Vec<TrashEvent>>> = Arc::default();
         let tev = trash_events.clone();
-        let write_conflicts: Arc<Mutex<Vec<WriteConflict>>> = Arc::default();
-        let wconf = write_conflicts.clone();
+        let write_outcomes: Arc<Mutex<Vec<WriteOutcome>>> = Arc::default();
+        let wout = write_outcomes.clone();
         let waker_slot: Arc<Mutex<Option<rune::Waker>>> = Arc::new(Mutex::new(waker));
         let waker_bg = waker_slot.clone();
         let failed: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
@@ -90,41 +101,79 @@ impl Writer {
                         let _ = done.send(());
                         continue;
                     }
-                    if let Op::Write { root, rel, text, expect_rev: Some(expected) } = &op {
+                    if let Op::Write { root, rel, text, expect_rev } = &op {
                         let p = root.join(rel);
-                        match std::fs::read_to_string(&p) {
-                            Ok(raw) => {
-                                let disk_text = raw.replace("\r\n", "\n");
-                                if content_rev(&disk_text) != *expected {
-                                    if let Ok(mut q) = wconf.lock() {
-                                        q.push(WriteConflict { root: root.clone(), rel: rel.clone(), disk_text: Some(disk_text) });
+                        let written_rev = content_rev(text);
+                        if let Some(expected) = expect_rev {
+                            match std::fs::read_to_string(&p) {
+                                Ok(raw) => {
+                                    let disk_text = raw.replace("\r\n", "\n");
+                                    if content_rev(&disk_text) != *expected {
+                                        if let Ok(mut q) = wout.lock() {
+                                            q.push(WriteOutcome::Conflict {
+                                                root: root.clone(),
+                                                rel: rel.clone(),
+                                                attempted_rev: written_rev,
+                                                disk_text: Some(disk_text),
+                                            });
+                                        }
+                                        wake();
+                                        continue;
+                                    }
+                                }
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                    if let Ok(mut q) = wout.lock() {
+                                        q.push(WriteOutcome::Conflict {
+                                            root: root.clone(),
+                                            rel: rel.clone(),
+                                            attempted_rev: written_rev,
+                                            disk_text: None,
+                                        });
+                                    }
+                                    wake();
+                                    continue;
+                                }
+                                Err(e) => {
+                                    failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                    if let Ok(mut v) = errs.lock() {
+                                        v.push(format!("Could not save {rel}: {e}"));
+                                    }
+                                    if let Ok(mut q) = wout.lock() {
+                                        q.push(WriteOutcome::Failed {
+                                            root: root.clone(),
+                                            rel: rel.clone(),
+                                            rev: written_rev,
+                                        });
                                     }
                                     wake();
                                     continue;
                                 }
                             }
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                if let Ok(mut q) = wconf.lock() {
-                                    q.push(WriteConflict { root: root.clone(), rel: rel.clone(), disk_text: None });
+                        }
+                        match write_atomic(&p, text.as_bytes()) {
+                            Ok(()) => {
+                                if let Ok(mut q) = wout.lock() {
+                                    q.push(WriteOutcome::Written {
+                                        root: root.clone(),
+                                        rel: rel.clone(),
+                                        rev: written_rev,
+                                    });
                                 }
-                                wake();
-                                continue;
                             }
                             Err(e) => {
                                 failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                                 if let Ok(mut v) = errs.lock() {
                                     v.push(format!("Could not save {rel}: {e}"));
                                 }
+                                if let Ok(mut q) = wout.lock() {
+                                    q.push(WriteOutcome::Failed {
+                                        root: root.clone(),
+                                        rel: rel.clone(),
+                                        rev: written_rev,
+                                    });
+                                }
                                 wake();
-                                continue;
                             }
-                        }
-                        if let Err(e) = write_atomic(&p, text.as_bytes()) {
-                            failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            if let Ok(mut v) = errs.lock() {
-                                v.push(format!("Could not save {rel}: {e}"));
-                            }
-                            wake();
                         }
                         continue;
                     }
@@ -268,7 +317,7 @@ impl Writer {
                 }
             })
             .ok();
-        Writer { tx, errors, trash_events, write_conflicts, waker: waker_slot, failed }
+        Writer { tx, errors, trash_events, write_outcomes, waker: waker_slot, failed }
     }
 
     pub fn set_waker(&self, w: rune::Waker) {
@@ -732,7 +781,7 @@ mod tests {
             s.open_file("Notes.md", None, tx);
             // User edits the note locally so it becomes dirty with autosave pending at t + 0.5.
             s.set_text("Notes.md", "# Notes\nUser local edit.\n".into());
-            assert!(s.dirty.contains("Notes.md"));
+            assert!(s.disk_sync.is_dirty("Notes.md"));
         });
 
         // Before the 0.5s autosave fires, an MCP agent updates Notes.md on disk.
@@ -765,10 +814,10 @@ mod tests {
         rt.update(|s, tx| {
             assert!(s.poll(1.1, tx), "poll picks up WriteConflict");
             assert_eq!(
-                s.external_conflicts.get("Notes.md"),
+                s.disk_sync.conflict("Notes.md"),
                 Some(&crate::app::ExternalConflict::Modified { disk_text: "# Notes\nAgent edit on disk.\n".into() }),
             );
-            assert!(s.dirty.contains("Notes.md"));
+            assert!(s.disk_sync.is_dirty("Notes.md"));
             // Further local edits while conflicted must stay paused and never clobber disk.
             s.set_text("Notes.md", "# Notes\nUser local edit 2.\n".into());
             s.poll(2.0, tx);
@@ -790,8 +839,8 @@ mod tests {
         // Choosing "Use disk" loads the agent's version and clears the conflict banner.
         rt.update(|s, tx| s.resolve_external_use_disk("Notes.md", tx));
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.external_conflicts.is_empty());
-        assert!(!rt.state.dirty.contains("Notes.md"));
+        assert!(!rt.state.disk_sync.has_any_conflict());
+        assert!(!rt.state.disk_sync.is_dirty("Notes.md"));
         assert_eq!(rt.state.note_text("Notes.md"), Some("# Notes\nAgent edit on disk.\n"));
         assert!(rt.find("conflict-banner").is_none());
 
@@ -804,12 +853,12 @@ mod tests {
         rt.state.writer.wait(std::time::Duration::from_secs(2));
         rt.update(|s, tx| {
             s.poll(3.1, tx);
-            assert!(s.external_conflicts.contains_key("Notes.md"));
+            assert!(s.disk_sync.has_conflict("Notes.md"));
             s.resolve_external_keep_mine("Notes.md", tx);
         });
         rt.state.writer.wait(std::time::Duration::from_secs(2));
         assert_eq!(std::fs::read_to_string(root.join("Notes.md")).unwrap(), "# Notes\nUser final edit.\n");
-        assert!(rt.state.external_conflicts.is_empty());
+        assert!(!rt.state.disk_sync.has_any_conflict());
 
         // Test external deletion while dirty -> pauses autosave, Close tab resolves cleanly.
         rt.update(|s, _| s.set_text("Notes.md", "# Notes\nUnsaved before external delete.\n".into()));
@@ -820,14 +869,68 @@ mod tests {
         rt.state.writer.wait(std::time::Duration::from_secs(2));
         rt.update(|s, tx| {
             s.poll(4.1, tx);
-            assert_eq!(s.external_conflicts.get("Notes.md"), Some(&crate::app::ExternalConflict::Deleted));
+            assert_eq!(s.disk_sync.conflict("Notes.md"), Some(&crate::app::ExternalConflict::Deleted));
         });
         assert!(!root.join("Notes.md").exists(), "autosave must not resurrect deleted file without user choice");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("conflict-discard-local").is_some(), "Close tab button must render on external delete");
         rt.update(|s, tx| s.resolve_external_accept_delete("Notes.md", tx));
-        assert!(rt.state.external_conflicts.is_empty());
+        assert!(!rt.state.disk_sync.has_any_conflict());
         assert!(!rt.state.files().contains_key("Notes.md"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn continuous_typing_across_autosave_and_watcher_echo_never_shows_conflict_banner() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-autosave-echo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Draft.md"), "# Draft\nStart.\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+
+        let mut app = crate::app::init();
+        app.watch_every = std::time::Duration::from_millis(60);
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(root.clone(), tx);
+            s.open_file("Draft.md", None, tx);
+            // Edit 1 -> autosave due at 0.5
+            s.set_text("Draft.md", "# Draft\nEdit 1.\n".into());
+            s.poll(1.0, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        // Edit 2 arrives BEFORE the watcher delivers the echo of Edit 1.
+        rt.update(|s, tx| {
+            s.poll(1.1, tx);
+            s.set_text("Draft.md", "# Draft\nEdit 1 and Edit 2.\n".into());
+        });
+        // Simulate the watcher delivering Quire's own autosave ("Edit 1.") while Edit 2 is dirty.
+        if let Some(w) = &rt.state.watcher {
+            w.inbox.lock().unwrap().changed.push(("Draft.md".into(), "# Draft\nEdit 1.\n".into()));
+        }
+        rt.update(|s, tx| {
+            s.poll(1.2, tx);
+            assert!(!s.disk_sync.has_conflict("Draft.md"), "watcher echo of own autosave must NOT trigger conflict");
+            assert!(s.disk_sync.is_dirty("Draft.md"), "Edit 2 stays dirty");
+            // Next autosave persists Edit 2 cleanly.
+            s.poll(2.0, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(2.1, tx);
+            assert!(!s.disk_sync.has_conflict("Draft.md"));
+            assert!(!s.disk_sync.is_dirty("Draft.md"));
+        });
+        assert_eq!(std::fs::read_to_string(root.join("Draft.md")).unwrap(), "# Draft\nEdit 1 and Edit 2.\n");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("conflict-banner").is_none(), "conflict banner must never appear during normal typing");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
