@@ -1,21 +1,232 @@
-//! Command-line arguments: `quire [folder or note]` and `quire mcp --folder <path>`.
+//! Command-line arguments, thin vault CLI, `quire mcp`, and strictly validated `quire://` deep links.
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde_json::{Value, json};
 
 /// What the command line asks to open instead of the last folder.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Start {
-    /// A folder, with the path inside it of a note to open.
-    Folder(PathBuf, Option<String>),
+    /// A folder, with the path inside it of a note to open and an optional heading/section anchor.
+    Folder(PathBuf, Option<String>, Option<String>),
     /// A note in no known folder, opened in Note mode (`vault::Scope::Note`).
     Note(PathBuf),
 }
 
+/// A strictly validated, navigation-only `quire://open?doc=...&heading=...` URI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeepLink {
+    pub doc: String,
+    pub heading: Option<String>,
+    pub vault: Option<String>,
+}
+
+static PENDING_START: OnceLock<Start> = OnceLock::new();
+
+fn decode_query_value(raw: &str) -> Result<String, String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return Err("Incomplete percent-escape in quire:// URI".into());
+                }
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                let (Some(hi), Some(lo)) = (hi, lo) else {
+                    return Err("Invalid percent-escape in quire:// URI".into());
+                };
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    let decoded = String::from_utf8(out).map_err(|_| "Invalid UTF-8 in quire:// URI".to_string())?;
+    if decoded.chars().any(char::is_control) {
+        return Err("Control characters are not allowed in quire:// URI".into());
+    }
+    Ok(decoded)
+}
+
+fn validate_doc_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Missing 'doc' parameter in quire:// URI".into());
+    }
+    if trimmed.contains('\\') {
+        return Err(format!("Backslashes are not allowed in doc path: {trimmed}"));
+    }
+    if trimmed.starts_with('/') {
+        return Err(format!("Absolute paths are not allowed in quire:// URI: {trimmed}"));
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!("Drive-qualified paths are not allowed in quire:// URI: {trimmed}"));
+    }
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') || seg == "node_modules" {
+            return Err(format!("Unsafe doc path in quire:// URI: {trimmed}"));
+        }
+    }
+    Ok(if trimmed.to_lowercase().ends_with(".md") { trimmed.to_string() } else { format!("{trimmed}.md") })
+}
+
+/// Strictly parses a navigation-only `quire://open?doc=...&heading=...` URI.
+///
+/// Rejects unknown hosts/actions, unknown or mutating query parameters, duplicate keys,
+/// fragments, control characters, path traversal (`..`), absolute paths, backslashes,
+/// hidden folders (`.git`, `.trash`), and `node_modules`.
+pub fn parse_deep_link(raw: &str) -> Result<DeepLink, String> {
+    let s = raw.trim();
+    if s.chars().any(char::is_control) {
+        return Err("Control characters are not allowed in quire:// URI".into());
+    }
+    if s.len() < 8 || !s[..8].eq_ignore_ascii_case("quire://") {
+        return Err("URI must start with quire://".into());
+    }
+    let rest = &s[8..];
+    if rest.contains('#') {
+        return Err("Fragments (#) are not allowed in quire:// URI; use &heading=...".into());
+    }
+    let Some((action, query)) = rest.split_once('?') else {
+        return Err("quire:// URI must have the form quire://open?doc=...".into());
+    };
+    if action != "open" {
+        return Err(format!("Unsupported quire:// action '{action}'; only 'open' is allowed"));
+    }
+    if query.is_empty() {
+        return Err("quire://open requires a 'doc' parameter".into());
+    }
+
+    let mut doc: Option<String> = None;
+    let mut heading: Option<String> = None;
+    let mut vault: Option<String> = None;
+
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            return Err(format!("Malformed query parameter in quire:// URI: '{pair}'"));
+        };
+        let val = decode_query_value(v)?;
+        match k {
+            "doc" => {
+                if doc.is_some() {
+                    return Err("Duplicate 'doc' parameter in quire:// URI".into());
+                }
+                doc = Some(validate_doc_path(&val)?);
+            }
+            "heading" => {
+                if heading.is_some() {
+                    return Err("Duplicate 'heading' parameter in quire:// URI".into());
+                }
+                let h = val.trim().to_string();
+                if h.len() > 512 {
+                    return Err("Heading parameter is too long in quire:// URI".into());
+                }
+                heading = (!h.is_empty()).then_some(h);
+            }
+            "vault" => {
+                if vault.is_some() {
+                    return Err("Duplicate 'vault' parameter in quire:// URI".into());
+                }
+                let v = val.trim().to_string();
+                if v.contains('\\') || v.split('/').any(|c| c == ".." || c.starts_with('.')) {
+                    return Err(format!("Unsafe 'vault' parameter in quire:// URI: {v}"));
+                }
+                vault = (!v.is_empty()).then_some(v);
+            }
+            other => {
+                return Err(format!("Unsupported parameter '{other}' in navigation-only quire:// URI"));
+            }
+        }
+    }
+
+    let Some(doc) = doc else {
+        return Err("Missing required 'doc' parameter in quire:// URI".into());
+    };
+    Ok(DeepLink { doc, heading, vault })
+}
+
+fn resolve_deep_link(link: &DeepLink, explicit_folder: Option<&Path>, known: &[PathBuf], last: Option<&Path>) -> Result<Start, String> {
+    let vault_root = if let Some(dir) = explicit_folder {
+        if !dir.is_dir() {
+            return Err(format!("{} is not a folder", dir.display()));
+        }
+        if let Some(want) = &link.vault {
+            let name_match = dir.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(want));
+            let path_match = dir.to_string_lossy() == *want;
+            if !name_match && !path_match {
+                return Err(format!("Vault '{want}' does not match --folder {}", dir.display()));
+            }
+        }
+        dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
+    } else if let Some(want) = &link.vault {
+        let mut candidates: Vec<PathBuf> = known.to_vec();
+        if let Some(l) = last
+            && !candidates.iter().any(|p| p == l)
+        {
+            candidates.push(l.to_path_buf());
+        }
+        let found = candidates.into_iter().find(|p| {
+            p.is_dir()
+                && (p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(want))
+                    || p.to_string_lossy() == *want)
+        });
+        let Some(dir) = found else {
+            return Err(format!("No known notes folder named '{want}'"));
+        };
+        dir.canonicalize().unwrap_or(dir)
+    } else {
+        let candidate = last
+            .filter(|p| p.is_dir())
+            .map(Path::to_path_buf)
+            .or_else(|| known.iter().find(|p| p.is_dir()).cloned());
+        let Some(dir) = candidate else {
+            return Err("No known notes folder found for quire:// link; open a folder in Quire or pass --folder".into());
+        };
+        dir.canonicalize().unwrap_or(dir)
+    };
+
+    Ok(Start::Folder(vault_root, Some(link.doc.clone()), link.heading.clone()))
+}
+
+fn is_deep_link(s: &str) -> bool {
+    let t = s.trim();
+    t.len() >= 8 && t[..8].eq_ignore_ascii_case("quire://")
+}
+
 /// The folder or note named on the command line; `known` are the folders in the list.
-pub fn start_target(known: &[PathBuf]) -> Option<Start> {
+pub fn start_target(known: &[PathBuf], last: Option<&Path>) -> Option<Start> {
+    if let Some(pending) = PENDING_START.get() {
+        return Some(pending.clone());
+    }
     if rune::is_headless() {
+        let env_folder = std::env::var_os("QUIRE_FOLDER").map(PathBuf::from);
+        if let Some(uri) = rune::extra_args().iter().find(|a| is_deep_link(a)) {
+            if let Ok(link) = parse_deep_link(uri)
+                && let Ok(st) = resolve_deep_link(&link, env_folder.as_deref(), known, last)
+            {
+                return Some(st);
+            }
+            return None;
+        }
         // `QUIRE_NOTE` names a note in that folder to open, for snapshots of one note.
-        return std::env::var_os("QUIRE_FOLDER").map(|p| Start::Folder(PathBuf::from(p), std::env::var("QUIRE_NOTE").ok()));
+        return env_folder.map(|p| Start::Folder(p, std::env::var("QUIRE_NOTE").ok(), std::env::var("QUIRE_HEADING").ok()));
+    }
+    if let Some(uri) = rune::extra_args().iter().find(|a| is_deep_link(a)) {
+        let link = parse_deep_link(uri).ok()?;
+        return resolve_deep_link(&link, None, known, last).ok();
     }
     let arg = rune::extra_args().iter().map(PathBuf::from).find(|p| p.exists())?.canonicalize().ok()?;
     target(arg, known)
@@ -25,7 +236,7 @@ pub fn start_target(known: &[PathBuf]) -> Option<Start> {
 /// else on its own. Any other file opens nothing.
 fn target(arg: PathBuf, known: &[PathBuf]) -> Option<Start> {
     if arg.is_dir() {
-        return Some(Start::Folder(arg, None));
+        return Some(Start::Folder(arg, None, None));
     }
     if !arg.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown")) {
         return None;
@@ -34,13 +245,643 @@ fn target(arg: PathBuf, known: &[PathBuf]) -> Option<Start> {
     Some(match home {
         Some((root, rel)) => {
             let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-            Start::Folder(root.clone(), Some(rel))
+            Start::Folder(root.clone(), Some(rel), None)
         }
         None => Start::Note(arg),
     })
 }
 
-/// Runs `quire mcp`, if that is what was asked. Returns false to start the app instead.
+fn resolve_vault_folder(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(p) = explicit {
+        if !p.is_dir() {
+            return Err(format!("{} is not a folder", p.display()));
+        }
+        return Ok(p);
+    }
+    if let Some(p) = std::env::var_os("QUIRE_FOLDER").map(PathBuf::from)
+        && p.is_dir()
+    {
+        return Ok(p);
+    }
+    let st = crate::store::load();
+    if let Some(last) = st.last
+        && last.is_dir()
+    {
+        return Ok(last);
+    }
+    if let Some(v) = st.vaults.into_iter().find(|v| v.path.is_dir()) {
+        return Ok(v.path);
+    }
+    Err("No notes folder specified. Pass --folder <path> or open a folder in Quire first.".into())
+}
+
+fn take_opt_val(args: &[String], i: &mut usize) -> Result<String, String> {
+    let flag = args[*i].as_str();
+    if let Some(v) = args.get(*i + 1) {
+        *i += 1;
+        Ok(v.clone())
+    } else {
+        Err(format!("Missing value for {flag}"))
+    }
+}
+
+fn emit_tool_result(res: &Value, as_json: bool, plain_override: Option<String>) -> i32 {
+    let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    if is_err {
+        if as_json {
+            let payload = res.get("structuredContent").cloned().unwrap_or_else(|| {
+                json!({ "error": res.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("Tool failed") })
+            });
+            eprintln!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
+        } else {
+            let msg = res.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("Tool failed");
+            eprintln!("{msg}");
+        }
+        return 1;
+    }
+    if as_json {
+        let payload = res.get("structuredContent").cloned().unwrap_or_else(|| {
+            json!({ "text": res.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("") })
+        });
+        println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
+    } else if let Some(out) = plain_override {
+        if !out.is_empty() {
+            println!("{out}");
+        }
+    } else {
+        let out = res.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("");
+        print!("{out}");
+        if !out.is_empty() && !out.ends_with('\n') {
+            println!();
+        }
+    }
+    0
+}
+
+fn run_ls(args: &[String]) -> i32 {
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut sub = String::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire ls: {e}");
+                    return 2;
+                }
+            },
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire ls [subfolder] [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire ls: unknown option {s}");
+                return 2;
+            }
+            s => {
+                if !sub.is_empty() {
+                    eprintln!("quire ls: unexpected argument {s}");
+                    return 2;
+                }
+                sub = s.to_string();
+            }
+        }
+        i += 1;
+    }
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("quire ls: {e}");
+            return 2;
+        }
+    };
+    let ctx = crate::mcp::cli_ctx(root);
+    let res = crate::mcp::exec_tool(&ctx, "list_notes", &json!({ "folder": sub }));
+    let plain = res
+        .pointer("/structuredContent/notes")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"));
+    emit_tool_result(&res, as_json, plain)
+}
+
+fn run_outline(args: &[String]) -> i32 {
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut path: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire outline: {e}");
+                    return 2;
+                }
+            },
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire outline <note> [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire outline: unknown option {s}");
+                return 2;
+            }
+            s => {
+                if path.is_some() {
+                    eprintln!("quire outline: unexpected argument {s}");
+                    return 2;
+                }
+                path = Some(s.to_string());
+            }
+        }
+        i += 1;
+    }
+    let Some(path) = path else {
+        eprintln!("Usage: quire outline <note> [--folder <vault>] [--json]");
+        return 2;
+    };
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("quire outline: {e}");
+            return 2;
+        }
+    };
+    let ctx = crate::mcp::cli_ctx(root);
+    let res = crate::mcp::exec_tool(&ctx, "outline_note", &json!({ "path": path }));
+    emit_tool_result(&res, as_json, None)
+}
+
+fn run_read(args: &[String]) -> i32 {
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut section: Option<String> = None;
+    let mut path: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire read: {e}");
+                    return 2;
+                }
+            },
+            "--section" | "--ref" | "-s" => match take_opt_val(args, &mut i) {
+                Ok(v) => section = Some(v),
+                Err(e) => {
+                    eprintln!("quire read: {e}");
+                    return 2;
+                }
+            },
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire read <note> [--section <ref>] [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire read: unknown option {s}");
+                return 2;
+            }
+            s => {
+                if path.is_some() {
+                    eprintln!("quire read: unexpected argument {s}");
+                    return 2;
+                }
+                path = Some(s.to_string());
+            }
+        }
+        i += 1;
+    }
+    let Some(path) = path else {
+        eprintln!("Usage: quire read <note> [--section <ref>] [--folder <vault>] [--json]");
+        return 2;
+    };
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("quire read: {e}");
+            return 2;
+        }
+    };
+    let ctx = crate::mcp::cli_ctx(root);
+    let mut payload = json!({ "path": path });
+    if let Some(sec) = section {
+        payload["section"] = json!(sec);
+    }
+    let res = crate::mcp::exec_tool(&ctx, "read_note", &payload);
+    emit_tool_result(&res, as_json, None)
+}
+
+fn run_search(args: &[String]) -> i32 {
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut terms: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire search: {e}");
+                    return 2;
+                }
+            },
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire search <query> [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire search: unknown option {s}");
+                return 2;
+            }
+            s => terms.push(s.to_string()),
+        }
+        i += 1;
+    }
+    let query = terms.join(" ");
+    if query.trim().is_empty() {
+        eprintln!("Usage: quire search <query> [--folder <vault>] [--json]");
+        return 2;
+    }
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("quire search: {e}");
+            return 2;
+        }
+    };
+    let ctx = crate::mcp::cli_ctx(root);
+    let res = crate::mcp::exec_tool(&ctx, "search_notes", &json!({ "query": query }));
+    emit_tool_result(&res, as_json, None)
+}
+
+fn run_edit(args: &[String]) -> i32 {
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut dry_run = false;
+    let mut section: Option<String> = None;
+    let mut expect_rev: Option<String> = None;
+    let mut mode = String::from("replace");
+    let mut content: Option<String> = None;
+    let mut from_file: Option<PathBuf> = None;
+    let mut use_stdin = false;
+    let mut path: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire edit: {e}");
+                    return 2;
+                }
+            },
+            "--section" | "--ref" | "-s" => match take_opt_val(args, &mut i) {
+                Ok(v) => section = Some(v),
+                Err(e) => {
+                    eprintln!("quire edit: {e}");
+                    return 2;
+                }
+            },
+            "--expect-rev" => match take_opt_val(args, &mut i) {
+                Ok(v) => expect_rev = Some(v),
+                Err(e) => {
+                    eprintln!("quire edit: {e}");
+                    return 2;
+                }
+            },
+            "--mode" => match take_opt_val(args, &mut i) {
+                Ok(v) if v == "replace" || v == "append" => mode = v,
+                Ok(v) => {
+                    eprintln!("quire edit: --mode must be 'replace' or 'append', got '{v}'");
+                    return 2;
+                }
+                Err(e) => {
+                    eprintln!("quire edit: {e}");
+                    return 2;
+                }
+            },
+            "--append" => mode = "append".into(),
+            "--content" | "-c" => match take_opt_val(args, &mut i) {
+                Ok(v) => content = Some(v),
+                Err(e) => {
+                    eprintln!("quire edit: {e}");
+                    return 2;
+                }
+            },
+            "--file" => match take_opt_val(args, &mut i) {
+                Ok(v) => from_file = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire edit: {e}");
+                    return 2;
+                }
+            },
+            "--stdin" => use_stdin = true,
+            "--dry-run" => dry_run = true,
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire edit <note> [--content <text> | --file <path> | --stdin] [--section <ref>] [--mode replace|append] [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire edit: unknown option {s}");
+                return 2;
+            }
+            s => {
+                if path.is_some() {
+                    eprintln!("quire edit: unexpected argument {s}");
+                    return 2;
+                }
+                path = Some(s.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    let Some(path) = path else {
+        eprintln!("Usage: quire edit <note> [--content <text> | --file <path> | --stdin] [--section <ref>] [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]");
+        return 2;
+    };
+    let body = if let Some(c) = content {
+        c
+    } else if let Some(f) = from_file {
+        match std::fs::read_to_string(&f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("quire edit: cannot read {}: {e}", f.display());
+                return 1;
+            }
+        }
+    } else if use_stdin || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let mut s = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut s) {
+            eprintln!("quire edit: cannot read stdin: {e}");
+            return 1;
+        }
+        s
+    } else {
+        eprintln!("quire edit: pass --content <text>, --file <path>, or pipe content on stdin");
+        return 2;
+    };
+
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("quire edit: {e}");
+            return 2;
+        }
+    };
+    let ctx = crate::mcp::cli_ctx(root);
+    let mut payload = json!({
+        "path": path,
+        "content": body,
+        "mode": mode,
+        "dry_run": dry_run,
+    });
+    if let Some(sec) = section {
+        payload["section"] = json!(sec);
+    }
+    if let Some(rev) = expect_rev {
+        payload["expect_rev"] = json!(rev);
+    }
+    let res = crate::mcp::exec_tool(&ctx, "update_note", &payload);
+    emit_tool_result(&res, as_json, None)
+}
+
+fn run_move(args: &[String]) -> i32 {
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut dry_run = false;
+    let mut expect_rev: Option<String> = None;
+    let mut pos: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire move: {e}");
+                    return 2;
+                }
+            },
+            "--expect-rev" => match take_opt_val(args, &mut i) {
+                Ok(v) => expect_rev = Some(v),
+                Err(e) => {
+                    eprintln!("quire move: {e}");
+                    return 2;
+                }
+            },
+            "--dry-run" => dry_run = true,
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire move <from> <to> [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire move: unknown option {s}");
+                return 2;
+            }
+            s => pos.push(s.to_string()),
+        }
+        i += 1;
+    }
+    if pos.len() != 2 {
+        eprintln!("Usage: quire move <from> <to> [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]");
+        return 2;
+    }
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("quire move: {e}");
+            return 2;
+        }
+    };
+    let ctx = crate::mcp::cli_ctx(root);
+    let mut payload = json!({
+        "path": pos[0],
+        "to": pos[1],
+        "dry_run": dry_run,
+    });
+    if let Some(rev) = expect_rev {
+        payload["expect_rev"] = json!(rev);
+    }
+    let res = crate::mcp::exec_tool(&ctx, "move_note", &payload);
+    emit_tool_result(&res, as_json, None)
+}
+
+enum OpenOutcome {
+    Exit(i32),
+    LaunchGui(Start),
+}
+
+fn run_open(args: &[String]) -> OpenOutcome {
+    let mut folder: Option<PathBuf> = None;
+    let mut heading: Option<String> = None;
+    let mut dry_run = false;
+    let mut as_json = false;
+    let mut raw_target: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(args, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => {
+                    eprintln!("quire open: {e}");
+                    return OpenOutcome::Exit(2);
+                }
+            },
+            "--heading" => match take_opt_val(args, &mut i) {
+                Ok(v) => heading = (!v.trim().is_empty()).then_some(v.trim().to_string()),
+                Err(e) => {
+                    eprintln!("quire open: {e}");
+                    return OpenOutcome::Exit(2);
+                }
+            },
+            "--dry-run" => dry_run = true,
+            "--json" => as_json = true,
+            "-h" | "--help" => {
+                println!("Usage: quire open <note | quire://open?doc=...&heading=...> [--heading <heading>] [--folder <vault>] [--dry-run] [--json]");
+                return OpenOutcome::Exit(0);
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire open: unknown option {s}");
+                return OpenOutcome::Exit(2);
+            }
+            s => {
+                if raw_target.is_some() {
+                    eprintln!("quire open: unexpected argument {s}");
+                    return OpenOutcome::Exit(2);
+                }
+                raw_target = Some(s.to_string());
+            }
+        }
+        i += 1;
+    }
+
+    let Some(raw_target) = raw_target else {
+        eprintln!("Usage: quire open <note | quire://open?doc=...&heading=...> [--folder <vault>] [--dry-run] [--json]");
+        return OpenOutcome::Exit(2);
+    };
+
+    let st = crate::store::load();
+    let known: Vec<PathBuf> = st.vaults.iter().map(|v| v.path.clone()).collect();
+    let resolved = if is_deep_link(&raw_target) {
+        let link = match parse_deep_link(&raw_target) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("quire open: {e}");
+                return OpenOutcome::Exit(2);
+            }
+        };
+        let env_folder = folder.or_else(|| std::env::var_os("QUIRE_FOLDER").map(PathBuf::from));
+        match resolve_deep_link(&link, env_folder.as_deref(), &known, st.last.as_deref()) {
+            Ok(mut s) => {
+                if let Start::Folder(_, _, ref mut h) = s
+                    && h.is_none()
+                    && heading.is_some()
+                {
+                    *h = heading;
+                }
+                s
+            }
+            Err(e) => {
+                eprintln!("quire open: {e}");
+                return OpenOutcome::Exit(1);
+            }
+        }
+    } else {
+        let as_path = PathBuf::from(&raw_target);
+        if folder.is_none() && as_path.exists() {
+            let canon = as_path.canonicalize().unwrap_or(as_path);
+            match target(canon, &known) {
+                Some(Start::Folder(dir, note, _)) => Start::Folder(dir, note, heading),
+                Some(Start::Note(file)) => Start::Note(file),
+                None => {
+                    eprintln!("quire open: {raw_target} is not a Markdown note or folder");
+                    return OpenOutcome::Exit(2);
+                }
+            }
+        } else {
+            let doc = match validate_doc_path(&raw_target) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("quire open: {e}");
+                    return OpenOutcome::Exit(2);
+                }
+            };
+            let root = match resolve_vault_folder(folder) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("quire open: {e}");
+                    return OpenOutcome::Exit(2);
+                }
+            };
+            let canon = root.canonicalize().unwrap_or(root);
+            Start::Folder(canon, Some(doc), heading)
+        }
+    };
+
+    if dry_run {
+        if as_json {
+            let payload = match &resolved {
+                Start::Folder(dir, note, heading) => json!({
+                    "kind": "folder",
+                    "folder": dir.to_string_lossy(),
+                    "note": note,
+                    "heading": heading,
+                }),
+                Start::Note(file) => json!({
+                    "kind": "note",
+                    "path": file.to_string_lossy(),
+                }),
+            };
+            println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
+        } else {
+            match &resolved {
+                Start::Folder(dir, note, heading) => {
+                    let mut line = dir.display().to_string();
+                    if let Some(n) = note {
+                        line.push_str(&format!(" :: {n}"));
+                    }
+                    if let Some(h) = heading {
+                        line.push_str(&format!(" #{h}"));
+                    }
+                    println!("{line}");
+                }
+                Start::Note(file) => println!("{}", file.display()),
+            }
+        }
+        return OpenOutcome::Exit(0);
+    }
+
+    OpenOutcome::LaunchGui(resolved)
+}
+
+fn print_help() {
+    println!(
+        "Quire, a plain editor for folders of Markdown files.\n\n\
+Usage:\n  \
+  quire [folder | note.md | quire://open?doc=...&heading=...]\n  \
+  quire ls [subfolder] [--folder <vault>] [--json]\n  \
+  quire outline <note> [--folder <vault>] [--json]\n  \
+  quire read <note> [--section <ref>] [--folder <vault>] [--json]\n  \
+  quire search <query> [--folder <vault>] [--json]\n  \
+  quire edit <note> [--content <text> | --file <path> | --stdin] [--section <ref>] [--mode replace|append] [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]\n  \
+  quire move <from> <to> [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]\n  \
+  quire open <note | quire://...> [--heading <heading>] [--folder <vault>] [--dry-run] [--json]\n  \
+  quire mcp --folder <path>    Serve a folder to AI apps over MCP (stdio)"
+    );
+}
+
+/// Runs a CLI subcommand (`ls`, `outline`, `read`, `search`, `edit`, `move`, `open`, `mcp`).
+/// Returns `true` when the command completed and no GUI window should open.
 pub fn run_subcommand() -> bool {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -60,8 +901,84 @@ pub fn run_subcommand() -> bool {
             }
             true
         }
-        Some("--help" | "-h") => {
-            println!("Quire, a plain editor for folders of Markdown files.\n\nUsage:\n  quire [folder | note.md]     Open the app, optionally on a folder or a note\n  quire mcp --folder <path>    Serve a folder to AI apps over MCP (stdio)");
+        Some("ls") => {
+            let code = run_ls(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
+        Some("outline") => {
+            let code = run_outline(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
+        Some("read") => {
+            let code = run_read(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
+        Some("search") => {
+            let code = run_search(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
+        Some("edit") => {
+            let code = run_edit(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
+        Some("move") => {
+            let code = run_move(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
+        Some("open") => match run_open(&args[1..]) {
+            OpenOutcome::Exit(code) => {
+                if code != 0 {
+                    std::process::exit(code);
+                }
+                true
+            }
+            OpenOutcome::LaunchGui(start) => {
+                let _ = PENDING_START.set(start);
+                false
+            }
+        },
+        Some(first) if is_deep_link(first) => {
+            let link = match parse_deep_link(first) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("quire: {e}");
+                    std::process::exit(2);
+                }
+            };
+            let st = crate::store::load();
+            let known: Vec<PathBuf> = st.vaults.iter().map(|v| v.path.clone()).collect();
+            let env_folder = std::env::var_os("QUIRE_FOLDER").map(PathBuf::from);
+            match resolve_deep_link(&link, env_folder.as_deref(), &known, st.last.as_deref()) {
+                Ok(start) => {
+                    let _ = PENDING_START.set(start);
+                    false
+                }
+                Err(e) => {
+                    eprintln!("quire: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some("--help" | "-h" | "help") => {
+            print_help();
             true
         }
         _ => false,
@@ -70,7 +987,7 @@ pub fn run_subcommand() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Start, target};
+    use super::{DeepLink, Start, parse_deep_link, resolve_deep_link, target};
 
     #[test]
     fn a_note_opens_in_its_known_folder_or_alone() {
@@ -83,10 +1000,67 @@ mod tests {
         }
         let canon = |p: std::path::PathBuf| p.canonicalize().unwrap();
         let list = [known.clone()];
-        assert_eq!(target(canon(known.join("Drafts/a.md")), &list), Some(Start::Folder(known.clone(), Some("Drafts/a.md".into()))), "a note in a known folder opens that folder, not its subfolder");
+        assert_eq!(target(canon(known.join("Drafts/a.md")), &list), Some(Start::Folder(known.clone(), Some("Drafts/a.md".into()), None)), "a note in a known folder opens that folder, not its subfolder");
         assert_eq!(target(canon(loose.join("b.md")), &list), Some(Start::Note(canon(loose.join("b.md")))), "a note in no known folder opens alone");
         assert_eq!(target(canon(loose.join("c.txt")), &list), None, "another file opens nothing");
-        assert_eq!(target(canon(loose.clone()), &list), Some(Start::Folder(canon(loose), None)), "a folder opens as itself");
+        assert_eq!(target(canon(loose.clone()), &list), Some(Start::Folder(canon(loose), None, None)), "a folder opens as itself");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deep_link_parser_accepts_navigation_only_and_rejects_unsafe_uris() {
+        assert_eq!(
+            parse_deep_link("quire://open?doc=Drafts/My%20Plan.md&heading=Next+Steps").unwrap(),
+            DeepLink { doc: "Drafts/My Plan.md".into(), heading: Some("Next Steps".into()), vault: None }
+        );
+        assert_eq!(
+            parse_deep_link("quire://open?doc=Drafts/Plan&vault=Notes").unwrap(),
+            DeepLink { doc: "Drafts/Plan.md".into(), heading: None, vault: Some("Notes".into()) }
+        );
+
+        let rejected = [
+            "http://open?doc=A.md",
+            "quire://delete?doc=A.md",
+            "quire://edit?doc=A.md",
+            "quire://exec?doc=A.md",
+            "quire://open",
+            "quire://open?",
+            "quire://open?heading=Goals",
+            "quire://open?doc=../etc/passwd",
+            "quire://open?doc=Drafts/%2e%2e/secret.md",
+            "quire://open?doc=/etc/passwd",
+            "quire://open?doc=C:/Windows/win.ini",
+            "quire://open?doc=Drafts\\Plan.md",
+            "quire://open?doc=.git/config",
+            "quire://open?doc=.trash/Note.md",
+            "quire://open?doc=node_modules/pkg.md",
+            "quire://open?doc=A.md&content=pwned",
+            "quire://open?doc=A.md&mode=replace",
+            "quire://open?doc=A.md&doc=B.md",
+            "quire://open?doc=A.md#frag",
+            "quire://open?doc=A%00.md",
+        ];
+        for uri in rejected {
+            assert!(parse_deep_link(uri).is_err(), "expected rejection for {uri}");
+        }
+    }
+
+    #[test]
+    fn deep_link_resolves_against_known_vaults() {
+        let dir = std::env::temp_dir().join(format!("quire-cli-dl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let v1 = dir.join("Work");
+        let v2 = dir.join("Personal");
+        std::fs::create_dir_all(&v1).unwrap();
+        std::fs::create_dir_all(&v2).unwrap();
+
+        let link = parse_deep_link("quire://open?doc=Plan.md&heading=Goals&vault=Personal").unwrap();
+        let st = resolve_deep_link(&link, None, &[v1.clone(), v2.clone()], Some(&v1)).unwrap();
+        assert_eq!(st, Start::Folder(v2.canonicalize().unwrap(), Some("Plan.md".into()), Some("Goals".into())));
+
+        let unknown = parse_deep_link("quire://open?doc=Plan.md&vault=/etc").unwrap();
+        assert!(resolve_deep_link(&unknown, None, &[v1.clone()], Some(&v1)).is_err());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

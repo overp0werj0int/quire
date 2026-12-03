@@ -117,20 +117,22 @@ pub struct Mcp {
     pub tools: BTreeMap<String, bool>,
 }
 
-pub const MCP_TOOLS: [(&str, &str, bool); 8] = [
+pub const MCP_TOOLS: [(&str, &str, bool); 10] = [
     ("list_notes", "List notes and folders", false),
-    ("read_note", "Read a note as Markdown", false),
+    ("outline_note", "List headings and section refs for a note", false),
+    ("read_note", "Read a note or section as Markdown", false),
     ("search_notes", "Full-text and tag search", false),
     ("get_backlinks", "Find notes that link to a note", false),
     ("create_note", "Create a new note", true),
-    ("update_note", "Replace or append to a note", true),
+    ("update_note", "Replace or append to a note or section", true),
     ("rename_note", "Rename a note and update links", true),
+    ("move_note", "Move a note and rewrite wiki links", true),
     ("delete_note", "Move a note to the trash", true),
 ];
 
 impl Default for Mcp {
     fn default() -> Self {
-        let on = ["list_notes", "read_note", "search_notes", "get_backlinks", "create_note", "update_note"];
+        let on = ["list_notes", "outline_note", "read_note", "search_notes", "get_backlinks", "create_note", "update_note", "move_note"];
         Mcp {
             enabled: false,
             transport: "stdio".into(),

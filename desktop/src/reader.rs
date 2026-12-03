@@ -2983,13 +2983,24 @@ impl App {
         }
     }
 
-    /// A heading slug or footnote anchor in the open note (RD-04, RD-62), or its node on the
-    /// map (MAP-054).
+    /// A heading slug, section ref (`#3.1`), or footnote anchor in the open note (RD-04, RD-62),
+    /// or its node on the map (MAP-054).
     pub fn go_anchor(&mut self, anchor: &str, tx: &mut Tx) {
         let doc = self.doc();
-        let a = crate::md::percent_decode(anchor);
-        let a = if doc.anchors.contains_key(a.as_str()) { a } else { blocks::slugify(&a) };
-        let Some(&i) = doc.anchors.get(a.as_str()) else { return };
+        let raw = crate::md::percent_decode(anchor);
+        let a = if doc.anchors.contains_key(raw.as_str()) {
+            raw.clone()
+        } else {
+            blocks::slugify(&raw)
+        };
+        let resolved_idx = doc.anchors.get(a.as_str()).copied().or_else(|| {
+            let sec = crate::md::resolve_section(self.active_text(), &raw).ok()?;
+            let sec_line = sec.line_start.saturating_sub(1);
+            doc.blocks
+                .iter()
+                .position(|b| matches!(b.kind, blocks::Kind::Heading { .. }) && b.lines.start == sec_line)
+        });
+        let Some(i) = resolved_idx else { return };
         let line = match &doc.blocks[i].kind {
             blocks::Kind::Footnotes { items } => items.iter().find(|f| f.anchor == a).map(|f| f.lines.start),
             _ => None,

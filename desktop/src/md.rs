@@ -120,6 +120,304 @@ pub fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
     out
 }
 
+/// Formats `line_diff(old, new)` as a standard unified diff with 3 lines of context.
+/// Returns an empty string when `old` and `new` have identical lines.
+pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
+    let diff = line_diff(old, new);
+    if !diff.iter().any(|l| l.kind != DiffKind::Context) {
+        return String::new();
+    }
+    let mut coords = Vec::with_capacity(diff.len());
+    let (mut old_ln, mut new_ln) = (1usize, 1usize);
+    for d in &diff {
+        coords.push((old_ln, new_ln));
+        match d.kind {
+            DiffKind::Context => {
+                old_ln += 1;
+                new_ln += 1;
+            }
+            DiffKind::Removed => old_ln += 1,
+            DiffKind::Added => new_ln += 1,
+        }
+    }
+    const CTX: usize = 3;
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (idx, d) in diff.iter().enumerate() {
+        if d.kind == DiffKind::Context {
+            continue;
+        }
+        let s = idx.saturating_sub(CTX);
+        let e = (idx + CTX + 1).min(diff.len());
+        if let Some(last) = ranges.last_mut()
+            && s <= last.1
+        {
+            last.1 = last.1.max(e);
+        } else {
+            ranges.push((s, e));
+        }
+    }
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(&mut out, "--- a/{path}");
+    let _ = writeln!(&mut out, "+++ b/{path}");
+    for (s, e) in ranges {
+        let old_count = diff[s..e].iter().filter(|l| l.kind != DiffKind::Added).count();
+        let new_count = diff[s..e].iter().filter(|l| l.kind != DiffKind::Removed).count();
+        let old_start = if old_count == 0 { coords[s].0.saturating_sub(1) } else { coords[s].0 };
+        let new_start = if new_count == 0 { coords[s].1.saturating_sub(1) } else { coords[s].1 };
+        let _ = writeln!(&mut out, "@@ -{old_start},{old_count} +{new_start},{new_count} @@");
+        for l in &diff[s..e] {
+            let prefix = match l.kind {
+                DiffKind::Context => ' ',
+                DiffKind::Removed => '-',
+                DiffKind::Added => '+',
+            };
+            let _ = writeln!(&mut out, "{prefix}{}", l.text);
+        }
+    }
+    out
+}
+
+/// One Markdown heading section with hierarchical ref (`#3.1~k7f2`) and byte/line spans.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// Hierarchical section id without fingerprint, e.g. `"#1"`, `"#3.1"`.
+    pub id: String,
+    /// 4-char lowercase base36 content fingerprint, e.g. `"k7f2"`.
+    pub fingerprint: String,
+    /// Fingerprinted section ref, e.g. `"#3.1~k7f2"`.
+    pub section_ref: String,
+    /// Heading level (`1..=6`).
+    pub level: usize,
+    /// Cleaned heading title.
+    pub title: String,
+    /// 1-based inclusive start line of the heading.
+    pub line_start: usize,
+    /// 1-based inclusive end line of the section content.
+    pub line_end: usize,
+    /// Full byte range of the section (including trailing separator newlines before the next section).
+    pub bytes: std::ops::Range<usize>,
+    /// Byte range of the section content without trailing newlines.
+    pub content_bytes: std::ops::Range<usize>,
+}
+
+/// Failure when resolving a section selector against a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SectionError {
+    NotFound(String),
+    StaleFingerprint { section_ref: String, expected: String, current: String },
+}
+
+/// Short 4-char lowercase base36 content fingerprint for a section (`#3.1~k7f2`).
+pub fn section_fingerprint(content: &str) -> String {
+    use sha2::{Digest, Sha256};
+    const ALPH: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let hash = Sha256::digest(content.as_bytes());
+    let mut v = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
+    let mut out = [b'0'; 4];
+    for slot in out.iter_mut().rev() {
+        *slot = ALPH[(v % 36) as usize];
+        v /= 36;
+    }
+    String::from_utf8(out.to_vec()).unwrap_or_default()
+}
+
+fn clean_heading_title(raw: &str) -> String {
+    let mut t = raw.to_string();
+    while let Some(a) = t.find("<!--")
+        && let Some(b) = t[a..].find("-->")
+    {
+        t.replace_range(a..a + b + 3, "");
+    }
+    let t = t.trim_end().trim_end_matches('#').trim_end();
+    let clean = t.replace("**", "").replace("__", "").replace("[[", "").replace("]]", "");
+    clean.chars().filter(|c| !matches!(c, '*' | '_' | '`')).collect()
+}
+
+fn heading_slug(s: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in s.trim().to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            if dash && !out.is_empty() {
+                out.push('-');
+            }
+            dash = false;
+            out.push(c);
+        } else if !out.is_empty() {
+            dash = true;
+        }
+    }
+    out
+}
+
+/// Parses every heading section in `text` with hierarchical IDs (`#1`, `#1.1`, ...),
+/// short fingerprints (`#1.1~k7f2`), 1-based line ranges, and byte spans.
+/// Skips leading YAML front matter and fenced code blocks.
+pub fn sections(text: &str) -> Vec<Section> {
+    let mut raw_heads: Vec<(usize, String, usize, usize)> = Vec::new();
+    let mut fence = false;
+    let mut in_front_matter = false;
+    let mut off = 0usize;
+    for (line_idx, seg) in text.split_inclusive('\n').enumerate() {
+        let ln = seg.strip_suffix('\n').unwrap_or(seg);
+        if line_idx == 0 && ln.trim_end() == "---" {
+            in_front_matter = true;
+            off += seg.len();
+            continue;
+        }
+        if in_front_matter {
+            if matches!(ln.trim_end(), "---" | "...") {
+                in_front_matter = false;
+            }
+            off += seg.len();
+            continue;
+        }
+        if ln.trim_start().starts_with("```") {
+            fence = !fence;
+            off += seg.len();
+            continue;
+        }
+        if !fence
+            && let Some((level, start)) = heading_line(ln)
+        {
+            let title = clean_heading_title(&ln[start..]);
+            if !title.is_empty() {
+                raw_heads.push((level, title, line_idx, off));
+            }
+        }
+        off += seg.len();
+    }
+
+    let mut ancestors: Vec<(usize, usize, usize)> = Vec::new();
+    let mut root_count = 0usize;
+    let mut out = Vec::with_capacity(raw_heads.len());
+
+    for (i, (level, title, line_idx, start_byte)) in raw_heads.iter().enumerate() {
+        while ancestors.last().is_some_and(|&(lv, _, _)| lv >= *level) {
+            ancestors.pop();
+        }
+        let my_idx = if let Some(parent) = ancestors.last_mut() {
+            parent.2 += 1;
+            parent.2
+        } else {
+            root_count += 1;
+            root_count
+        };
+        ancestors.push((*level, my_idx, 0));
+        let mut id = String::from("#");
+        for (k, (_, idx, _)) in ancestors.iter().enumerate() {
+            if k > 0 {
+                id.push('.');
+            }
+            id.push_str(&idx.to_string());
+        }
+
+        let end_byte = raw_heads[i + 1..]
+            .iter()
+            .find(|(next_lv, _, _, _)| *next_lv <= *level)
+            .map_or(text.len(), |(_, _, _, b)| *b);
+        let raw_slice = &text[*start_byte..end_byte];
+        let trimmed = raw_slice.trim_end_matches('\n');
+        let content_end = *start_byte + trimmed.len();
+        let line_start = line_idx + 1;
+        let line_end = line_start + trimmed.bytes().filter(|&b| b == b'\n').count();
+        let fingerprint = section_fingerprint(trimmed);
+        let section_ref = format!("{id}~{fingerprint}");
+
+        out.push(Section {
+            id,
+            fingerprint,
+            section_ref,
+            level: *level,
+            title: title.clone(),
+            line_start,
+            line_end,
+            bytes: *start_byte..end_byte,
+            content_bytes: *start_byte..content_end,
+        });
+    }
+    out
+}
+
+fn is_numeric_section_id(s: &str) -> bool {
+    let body = s.strip_prefix('#').unwrap_or(s);
+    !body.is_empty() && body.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Resolves a section selector: fingerprinted ref (`#3.1~k7f2`), numeric id (`#3.1` or `3.1`),
+/// or heading name/slug (optionally with `~xxxx` fingerprint).
+pub fn resolve_section(text: &str, query: &str) -> Result<Section, SectionError> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Err(SectionError::NotFound(q.to_string()));
+    }
+    let (target, expected_fp) = match q.rsplit_once('~') {
+        Some((head, fp)) if !head.is_empty() && fp.len() == 4 && fp.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            (head.trim(), Some(fp))
+        }
+        _ => (q, None),
+    };
+    let all = sections(text);
+    let found = if is_numeric_section_id(target) {
+        let want = if target.starts_with('#') { target.to_string() } else { format!("#{target}") };
+        all.into_iter().find(|s| s.id == want)
+    } else {
+        let clean_q = target.trim_start_matches('#').trim();
+        let q_lower = clean_q.to_lowercase();
+        let q_slug = heading_slug(clean_q);
+        all.iter()
+            .find(|s| s.title.to_lowercase() == q_lower)
+            .or_else(|| {
+                (!q_slug.is_empty())
+                    .then(|| all.iter().find(|s| heading_slug(&s.title) == q_slug))
+                    .flatten()
+            })
+            .cloned()
+    };
+    let Some(sec) = found else {
+        return Err(SectionError::NotFound(q.to_string()));
+    };
+    if let Some(expected) = expected_fp
+        && !sec.fingerprint.eq_ignore_ascii_case(expected)
+    {
+        return Err(SectionError::StaleFingerprint {
+            section_ref: sec.section_ref,
+            expected: expected.to_string(),
+            current: sec.fingerprint,
+        });
+    }
+    Ok(sec)
+}
+
+/// Replaces or appends within `sec`, preserving surrounding sections and original blank-line spacing.
+pub fn splice_section(text: &str, sec: &Section, content: &str, append: bool) -> String {
+    let body = content.replace("\r\n", "\n");
+    let body = body.trim_end_matches('\n');
+    let sep = &text[sec.content_bytes.end..sec.bytes.end];
+    let replacement = if append {
+        let old = &text[sec.content_bytes.clone()];
+        let joined = if body.is_empty() {
+            old.to_string()
+        } else if old.is_empty() {
+            body.to_string()
+        } else {
+            format!("{old}\n{body}")
+        };
+        format!("{joined}{sep}")
+    } else if body.is_empty() {
+        String::new()
+    } else {
+        let eff_sep = if sec.bytes.end < text.len() && sep.is_empty() { "\n" } else { sep };
+        format!("{body}{eff_sep}")
+    };
+    let mut out = String::with_capacity(text.len() - (sec.bytes.end - sec.bytes.start) + replacement.len());
+    out.push_str(&text[..sec.bytes.start]);
+    out.push_str(&replacement);
+    out.push_str(&text[sec.bytes.end..]);
+    out
+}
+
 #[cfg(test)]
 mod conflict_diff_tests {
     use super::{DiffKind, DiffLine, line_diff};
@@ -1120,9 +1418,9 @@ pub fn line_start(text: &str, line: usize) -> usize {
     pos
 }
 
-/// Rewrites `[[old]]` and `[[old|alias]]` links to `new`, case-insensitively.
+/// Rewrites `[[old]]`, `[[old#Heading]]`, `[[old|alias]]`, and `[[old#Heading|alias]]` links to `new`, case-insensitively.
 pub fn rewrite_links(text: &str, old: &str, new: &str) -> String {
-    let old_l = old.to_lowercase();
+    let old_l = old.trim().to_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(a) = rest.find("[[") {
@@ -1134,14 +1432,14 @@ pub fn rewrite_links(text: &str, old: &str, new: &str) -> String {
             break;
         };
         let inner = &after[..e];
-        let (target, alias) = match inner.find('|') {
+        let (target, suffix) = match inner.find(['#', '|']) {
             Some(k) => (&inner[..k], &inner[k..]),
             None => (inner, ""),
         };
-        if !inner.contains('\n') && target.to_lowercase() == old_l {
+        if !inner.contains('\n') && target.trim().to_lowercase() == old_l {
             out.push_str("[[");
             out.push_str(new);
-            out.push_str(alias);
+            out.push_str(suffix);
             out.push_str("]]");
         } else {
             out.push_str("[[");
@@ -1152,6 +1450,27 @@ pub fn rewrite_links(text: &str, old: &str, new: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Rewrites wiki links in `text` after moving a note from `old_path` to `new_path`.
+/// Handles both path-qualified links (`[[Drafts/Plan]]`) and bare links (`[[Plan]]`) when the
+/// note's basename also changes, preserving `#Heading` fragments and `|alias` labels.
+pub fn rewrite_links_for_move(text: &str, old_path: &str, new_path: &str, new_base_unique: bool) -> String {
+    let old_full = strip_md(old_path);
+    let new_full = strip_md(new_path);
+    let old_base = base(old_path);
+    let new_base = base(new_path);
+
+    let mut cur = if old_full.eq_ignore_ascii_case(new_full) {
+        text.to_string()
+    } else {
+        rewrite_links(text, old_full, new_full)
+    };
+    if !old_base.eq_ignore_ascii_case(new_base) && !old_full.eq_ignore_ascii_case(old_base) {
+        let bare_target = if new_base_unique { new_base } else { new_full };
+        cur = rewrite_links(&cur, old_base, bare_target);
+    }
+    cur
 }
 
 /// The file types the preview shows as images, and that sync carries next to the notes.
@@ -1402,5 +1721,76 @@ mod image_tests {
         assert_eq!(resolve("", "../a.png"), None);
         assert_eq!(link_path("My cat (1).png"), "My%20cat%20%281%29.png");
         assert!(is_image("x/Y.JPG") && !is_image("x.md"));
+    }
+}
+
+#[cfg(test)]
+mod section_and_diff_tests {
+    use super::*;
+
+    #[test]
+    fn sections_outline_fingerprints_resolve_and_splice() {
+        let doc = "---\n# yaml comment\ntitle: Demo\n---\n\n# Intro\nHello\n\n## Goals\n- Ship fast\n\n### Sub-goal\nDetails\n\n# Architecture\n```md\n# Fake Heading\n```\nBody\n";
+        let secs = sections(doc);
+        let ids: Vec<&str> = secs.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["#1", "#1.1", "#1.1.1", "#2"]);
+        assert_eq!(secs[0].title, "Intro");
+        assert_eq!(secs[1].title, "Goals");
+        assert_eq!(secs[2].title, "Sub-goal");
+        assert_eq!(secs[3].title, "Architecture");
+        assert_eq!(secs[1].fingerprint.len(), 4);
+        assert!(secs[1].section_ref.starts_with("#1.1~"));
+
+        // Resolve by fingerprinted ref, numeric id, heading title, and slug.
+        let by_ref = resolve_section(doc, &secs[1].section_ref).unwrap();
+        assert_eq!(by_ref, secs[1]);
+        assert_eq!(resolve_section(doc, "#1.1").unwrap(), secs[1]);
+        assert_eq!(resolve_section(doc, "goals").unwrap(), secs[1]);
+        assert_eq!(resolve_section(doc, "sub-goal").unwrap(), secs[2]);
+
+        // Bad fingerprint fails with StaleFingerprint.
+        let bad = resolve_section(doc, "#1.1~0000");
+        assert!(matches!(bad, Err(SectionError::StaleFingerprint { .. })), "{bad:?}");
+
+        // Replace section #1.1.1 preserving blank line before # Architecture.
+        let updated = splice_section(doc, &secs[2], "### Sub-goal\nUpdated details", false);
+        assert!(updated.contains("### Sub-goal\nUpdated details\n\n# Architecture\n"), "{updated}");
+        assert!(updated.contains("# Intro\nHello\n\n## Goals\n- Ship fast\n\n"));
+
+        // Append inside #2.
+        let appended = splice_section(&updated, &resolve_section(&updated, "#2").unwrap(), "More body", true);
+        assert!(appended.ends_with("Body\nMore body\n"), "{appended}");
+    }
+
+    #[test]
+    fn unified_diff_emits_standard_hunks_and_empty_for_identical() {
+        assert_eq!(unified_diff("A.md", "one\ntwo\n", "one\ntwo\n"), "");
+        let d = unified_diff("A.md", "a\nb\nc\nd\n", "a\nB\nc\nd\n");
+        assert!(d.contains("--- a/A.md\n+++ b/A.md\n"), "{d}");
+        assert!(d.contains("@@ -1,4 +1,4 @@\n"), "{d}");
+        assert!(d.contains("-b\n+B\n"), "{d}");
+    }
+
+    #[test]
+    fn rewrite_links_preserves_headings_aliases_and_handles_moves() {
+        assert_eq!(
+            rewrite_links("See [[Old#Goals|g]] and [[Old#Next]] and [[Old]]", "Old", "New"),
+            "See [[New#Goals|g]] and [[New#Next]] and [[New]]"
+        );
+        // Move root -> folder same name
+        assert_eq!(
+            rewrite_links_for_move("See [[Plan#Goals|p]]", "Plan.md", "Archive/Plan.md", true),
+            "See [[Archive/Plan#Goals|p]]"
+        );
+        // Move folder -> folder + rename
+        assert_eq!(
+            rewrite_links_for_move("A [[Drafts/Plan#H]] B [[Plan|p]]", "Drafts/Plan.md", "Archive/Roadmap.md", true),
+            "A [[Archive/Roadmap#H]] B [[Roadmap|p]]"
+        );
+        // Move folder -> folder + rename when basename collides
+        assert_eq!(
+            rewrite_links_for_move("B [[Plan|p]]", "Drafts/Plan.md", "Archive/Roadmap.md", false),
+            "B [[Archive/Roadmap|p]]"
+        );
     }
 }

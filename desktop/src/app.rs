@@ -832,6 +832,8 @@ pub struct App {
     pub counts: HashMap<PathBuf, usize>,
     /// Set by a view that wants the editor focused once it exists.
     pub want_editor_focus: bool,
+    /// Heading or section ref from a startup `quire://open?doc=...&heading=...` link, jumped once laid out.
+    pub pending_heading: Option<String>,
     /// The system appearance as the last view saw it, for commands run from keys.
     pub sys_dark: std::cell::Cell<bool>,
     /// The window height as the last view saw it.
@@ -1146,6 +1148,7 @@ pub fn init() -> App {
         now: std::cell::Cell::new(0.0),
         counts: HashMap::new(),
         want_editor_focus: false,
+        pending_heading: None,
         sys_dark: std::cell::Cell::new(false),
         view_h: std::cell::Cell::new(800.0),
         view_w: std::cell::Cell::new(1280.0),
@@ -1221,18 +1224,21 @@ pub fn init() -> App {
         _ => Mode::Source,
     };
     let known: Vec<PathBuf> = app.persist.vaults.iter().map(|v| v.path.clone()).collect();
-    let (start, note) = match crate::cli::start_target(&known) {
+    let (start, note, heading) = match crate::cli::start_target(&known, app.persist.last.as_deref()) {
         Some(crate::cli::Start::Note(file)) => {
             if !app.start_note(&file) {
                 app.screen = Screen::Welcome;
             }
-            (None, None)
+            (None, None, None)
         }
-        Some(crate::cli::Start::Folder(dir, note)) => (Some(dir), note),
-        None => (app.persist.last.clone(), None),
+        Some(crate::cli::Start::Folder(dir, note, heading)) => (Some(dir), note, heading),
+        None => (app.persist.last.clone(), None, None),
     };
     if let Some(p) = start {
         app.open_startup(&p, note.as_deref());
+        if app.active.is_some() {
+            app.pending_heading = heading;
+        }
     }
     if app.screen == Screen::Welcome {
         app.refresh_counts();
@@ -1556,6 +1562,12 @@ impl App {
                     tx.focus(crate::focus::UNLOCK_PASS, false);
                 }
             }
+        }
+        if self.laid_out.get()
+            && let Some(heading) = self.pending_heading.take()
+        {
+            self.go_anchor(&heading, tx);
+            changed = true;
         }
         self.poll_prepare(t, tx);
         changed |= self.poll_search(t, tx);

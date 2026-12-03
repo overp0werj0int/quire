@@ -17,6 +17,8 @@ Quire is a native desktop app that edits a folder of plain `.md` files.
 | `design/` | `design/system/` is the desktop design-system reference (tokens, components, issues); `Quire.dc.html` is the historical browser prototype the app was first ported from. |
 | `site/` | The website, static files for GitHub Pages. |
 | `assets/` | Brand marks and fonts. |
+| `skills/` | Agent skills, including `skills/quire/SKILL.md` for using Quire's CLI and MCP tools. |
+| `tools/` | Verification scripts, including `tools/agent-eval/check.py` for end-to-end CLI and MCP checks. |
 | `SYNC.md` | The sync format and the locked-note format. |
 
 The file and wire contracts are:
@@ -637,30 +639,50 @@ edit from a delete:
 The base is saved only after all disk writes of a sync succeed. If a write fails, the base is
 deleted. Otherwise the next sync would upload the old text over the newer remote one.
 
-### The MCP server
+### The MCP server, thin CLI, and deep links
 
-`desktop/src/mcp.rs` serves one notes folder to AI apps through the Model Context Protocol.
+`desktop/src/mcp.rs` serves one notes folder to AI apps through the Model Context Protocol, and shares its validated tool handlers with the thin `quire` CLI in `desktop/src/cli.rs`.
 
-- `quire mcp --folder <path>` serves it over stdio. The AI app starts this process itself.
-  See `desktop/src/cli.rs`.
+- `quire mcp --folder <path>` serves MCP over stdio. The AI app starts this process itself.
 - While the app is open, the same `handle` function can also answer `POST /mcp` on
   `127.0.0.1`. That needs the access token from Settings.
 - Settings are read again for every call, so a change in the app applies at once.
-- Locked notes are refused for `read_note`, `update_note`, `rename_note` and `delete_note`, and `delete_note` moves
-  files through `vault::trash_file` so `.trash/.meta.json` records their original path.
+- Locked notes are refused for `outline_note`, `read_note`, `update_note`, `rename_note`,
+  `move_note` and `delete_note`, and `delete_note` moves files through `vault::trash_file` so
+  `.trash/.meta.json` records their original path.
+- `outline_note` returns a note's heading hierarchy with fingerprinted section refs (`#3.1~k7f2`)
+  and 1-based line ranges (`md::sections`). `read_note` and `update_note` accept an optional
+  `section` / `ref` (heading title, `#3.1`, or `#3.1~k7f2`, returning a structured `stale_section`
+  error on fingerprint mismatch), and `update_note`, `rename_note`, and `move_note` accept
+  `dry_run: true` to return unified diffs (`md::unified_diff` via `md::line_diff`) without
+  touching disk.
+- `move_note` relocates a note to a new vault-relative path or folder (creating parent folders
+  and refusing hidden, outside, symlink, and locked paths) and rewrites `[[wikilink]]`s across
+  the vault atomically (`md::rewrite_links_for_move` + `vault::write_note`).
 - Writes go straight to disk through `vault::write_note` (`vault::write_atomic`: unique hidden
-  temp file + atomic rename), not through `App`. `read_note` and write tools return a 12-hex
-  SHA-256 content hash `rev` (`vault::content_rev`) in `structuredContent`; `update_note`,
-  `rename_note` and `delete_note` accept an optional `expect_rev` and return a structured
-  `stale_rev` error (`expected_rev`, `current_rev`) when the file on disk has moved. The app
-  sees external writes through the watcher and `Writer`'s `expect_rev` guard.
+  temp file + atomic rename), not through `App`. `outline_note`, `read_note`, and write tools
+  return a 12-hex SHA-256 content hash `rev` (`vault::content_rev`) in `structuredContent`;
+  `update_note`, `rename_note`, `move_note`, and `delete_note` accept an optional `expect_rev`
+  and return a structured `stale_rev` error (`expected_rev`, `current_rev`) when the file on
+  disk has moved. The app sees external writes through the watcher and `Writer`'s `expect_rev`
+  guard.
+- The thin CLI (`quire ls|outline|read|search|edit|move|open`, supporting `--folder <path>` or
+  the active vault in `state.json`, `--json`, `--section`, `--expect-rev`, and `--dry-run`)
+  calls the same validated handlers in `mcp.rs`, with `skills/quire/SKILL.md` documenting the
+  agent workflow and `tools/agent-eval/check.py` testing the built binary end to end.
+- `quire://open?doc=...&heading=...` (plus optional `&vault=...`) is a strictly validated,
+  navigation-only URI scheme (`cli::parse_deep_link`, registered via `x-scheme-handler/quire`
+  in `desktop/packaging/quire.desktop` and `desktop/install.sh`). It rejects traversal,
+  absolute paths, hidden folders, unknown actions, and mutating parameters; on startup,
+  `App::pending_heading` jumps to the requested heading or section ref via `App::go_anchor`
+  once laid out.
 
 ### Desktop module map
 
 | Module | What it does |
 | --- | --- |
 | `main.rs` | The entry point. It builds the Rune app, or runs a CLI subcommand. Also the headless scenes. |
-| `cli.rs` | Subcommands (`quire mcp`), and what the launch argument opens (`start_target`). |
+| `cli.rs` | Thin vault CLI (`quire ls\|outline\|read\|search\|edit\|move\|open`), `quire mcp`, strictly validated `quire://` deep links (`parse_deep_link`), and what the launch argument opens (`start_target`). |
 | `app.rs` | `App`, `init`, `poll` and most actions. |
 | `keymap.rs` | The single unified keymap table (`TABLE`) and user overrides (`Overrides`, persisted in `~/.config/quire/keybindings.json` and edited in Settings → Shortcuts), with AltGr-safe `Ctrl+Alt` matching, shifted-digit matching (`Ctrl+Shift+7..9`), and conflict checks. |
 | `keys.rs` | Routes window keys through `App::keymap` to each action's handler, intercepts Settings keybinding recording, and runs one-directional idempotent mode switches (`Ctrl+E` Source, `Ctrl+P`/`p` Preview, `Ctrl+M`/`m` Map, `k` Board), plus one-way `Esc` out of Source into Preview. |
@@ -672,7 +694,7 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `store.rs` | `Persist`, `Settings`, `state.json`. |
 | `watch.rs` | The watcher thread, plus the Omarchy theme watcher. |
 | `front_matter.rs` | Leaf YAML front-matter splitter and field parser with zero internal dependencies, shared by `md`, `blocks`, `map`, and `board`. |
-| `md.rs` | Markdown analysis: names, links, tags, headings, backlinks, in-note Find (`FindOpts`, `FindMatcher`: literal `find_in_opts` plus guarded `regex::Regex` with `size_limit`/`dfa_size_limit`, `FIND_MATCH_CAP`, and `$1`/`${name}`/`$$` capture expansion for Find & Replace across Source, Preview, Map, and Board), search for the MCP server, and plain-text search snippets (`snippet`). |
+| `md.rs` | Markdown analysis: names, links (`rewrite_links`, `rewrite_links_for_move`), tags, headings, fingerprinted sections (`sections`, `resolve_section`, `splice_section`), diffs (`line_diff`, `unified_diff`), backlinks, in-note Find (`FindOpts`, `FindMatcher`: literal `find_in_opts` plus guarded `regex::Regex` with `size_limit`/`dfa_size_limit`, `FIND_MATCH_CAP`, and `$1`/`${name}`/`$$` capture expansion for Find & Replace across Source, Preview, Map, and Board), search for the MCP server, and plain-text search snippets (`snippet`). |
 | `blocks.rs` | The preview's block model: a note parsed with pulldown-cmark into omarky's blocks (including `==highlight==`, `~sub~`, `^sup^`, safe `<mark>`/`<kbd>`/`<sub>`/`<sup>` inline HTML allowlist, and collapsible `<details>` blocks as `Kind::Details`), each with its source lines and a stable key, plus `item_content_blocks`, `find_code_at`, headings, anchors and find index (`docs/reader-writer/`, phase 4). |
 | `export_html.rs` | Layer-0 pure standalone HTML5 document and rich-text HTML fragment renderer from `blocks::Doc` (`P-MD-05`): embeds CSS custom properties from the active Quire `Pal`/`Roles` tokens, syntax-highlighted code via `highlight::highlight`, diff blocks, GFM tables, alerts, task lists, wikilinks, footnotes, `<mark>`/`<sub>`/`<sup>`/`<kbd>`/`<details>`, inline `rune-mermaid` SVGs (falling back to code blocks on invalid syntax), base64 data-URI (or relative) local images, and KaTeX-compatible MathML (`<math>` + `<annotation encoding="application/x-tex">`) when math blocks or inlines are present. Powers `"Export as HTML…"` (palette + `Export › HTML` Save dialog) and `"Copy as rich text / HTML"` (palette + `edit-menu` / `block-menu`, writing HTML + plain-text fallback via `Tx::copy_rich`). |
 | `page.rs` | The reader page's geometry as pure functions: the type steps, the measure, gutter and lean, the vertical rhythm between blocks, the room after the last line (`end_room`) and table column widths (`docs/reader-writer/`, phase 5). |

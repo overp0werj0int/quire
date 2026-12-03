@@ -29,16 +29,31 @@ fn tool_schema(id: &str) -> Value {
     let path = json!({ "type": "string", "description": "Note path relative to the folder, such as Drafts/Ideas.md" });
     let expect_rev = json!({
         "type": "string",
-        "description": "Optional 12-hex content revision hash from read_note; rejects the call with stale_rev if the note changed on disk"
+        "description": "Optional 12-hex content revision hash from read_note or outline_note; rejects the call with stale_rev if the note changed on disk"
+    });
+    let section = json!({
+        "type": "string",
+        "description": "Optional heading title, hierarchical section id (#3.1), or fingerprinted section ref (#3.1~k7f2)"
+    });
+    let section_ref = json!({
+        "type": "string",
+        "description": "Alias for section (e.g. #3.1~k7f2)"
+    });
+    let dry_run = json!({
+        "type": "boolean",
+        "description": "If true, compute and return a unified diff without modifying files on disk"
     });
     match id {
         "list_notes" => json!({ "type": "object", "properties": { "folder": { "type": "string", "description": "Only list notes in this folder" } } }),
-        "read_note" | "get_backlinks" => json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
+        "outline_note" => json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
+        "read_note" => json!({ "type": "object", "properties": { "path": path, "section": section, "ref": section_ref }, "required": ["path"] }),
+        "get_backlinks" => json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
         "delete_note" => json!({ "type": "object", "properties": { "path": path, "expect_rev": expect_rev }, "required": ["path"] }),
         "search_notes" => json!({ "type": "object", "properties": { "query": { "type": "string", "description": "Text to find, or #tag" } }, "required": ["query"] }),
         "create_note" => json!({ "type": "object", "properties": { "path": path, "content": { "type": "string" } }, "required": ["path"] }),
-        "update_note" => json!({ "type": "object", "properties": { "path": path, "content": { "type": "string" }, "mode": { "type": "string", "enum": ["replace", "append"] }, "expect_rev": expect_rev }, "required": ["path", "content"] }),
-        "rename_note" => json!({ "type": "object", "properties": { "path": path, "new_name": { "type": "string", "description": "The new file name, without a folder" }, "expect_rev": expect_rev }, "required": ["path", "new_name"] }),
+        "update_note" => json!({ "type": "object", "properties": { "path": path, "content": { "type": "string" }, "mode": { "type": "string", "enum": ["replace", "append"] }, "section": section, "ref": section_ref, "expect_rev": expect_rev, "dry_run": dry_run }, "required": ["path", "content"] }),
+        "rename_note" => json!({ "type": "object", "properties": { "path": path, "new_name": { "type": "string", "description": "The new file name, without a folder" }, "expect_rev": expect_rev, "dry_run": dry_run }, "required": ["path", "new_name"] }),
+        "move_note" => json!({ "type": "object", "properties": { "path": path, "to": { "type": "string", "description": "Destination vault-relative note path (e.g. Archive/Plan.md) or destination folder ending with '/'" }, "expect_rev": expect_rev, "dry_run": dry_run }, "required": ["path", "to"] }),
         _ => json!({ "type": "object" }),
     }
 }
@@ -116,6 +131,93 @@ fn arg<'a>(a: &'a Value, k: &str) -> &'a str {
     a.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
+fn section_arg<'a>(a: &'a Value) -> Option<&'a str> {
+    a.get("section")
+        .or_else(|| a.get("ref"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn bool_arg(a: &Value, k: &str) -> Result<bool, Value> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(fail(format!("{k} must be a boolean"))),
+    }
+}
+
+fn stale_section_error(path: &str, selector: &str, expected: &str, current: &str, current_ref: &str, rev: &str) -> Value {
+    let payload = json!({
+        "error": "stale_section",
+        "path": path,
+        "section": selector,
+        "expected_fingerprint": expected,
+        "current_fingerprint": current,
+        "current_ref": current_ref,
+        "rev": rev,
+        "message": format!("Section {selector} in {path} changed (expected ~{expected}, current {current_ref}). Re-read outline_note and retry."),
+    });
+    json!({
+        "content": [{ "type": "text", "text": payload.to_string() }],
+        "structuredContent": payload,
+        "isError": true,
+    })
+}
+
+fn resolve_section_or_err(path: &str, text: &str, rev: &str, sel: &str) -> Result<md::Section, Value> {
+    md::resolve_section(text, sel).map_err(|e| match e {
+        md::SectionError::NotFound(_) => fail(format!("No section matching '{sel}' in {path}")),
+        md::SectionError::StaleFingerprint { section_ref, expected, current } => {
+            stale_section_error(path, sel, &expected, &current, &section_ref, rev)
+        }
+    })
+}
+
+fn resolve_move_dest(root: &Path, from: &str, raw_to: &str) -> Result<String, String> {
+    let trimmed = raw_to.trim().replace('\\', "/");
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return Err(format!("Not a note path inside the folder: {raw_to}"));
+    }
+    let trimmed = trimmed.strip_prefix("./").unwrap_or(&trimmed);
+    let file_name = from.rsplit('/').next().unwrap_or(from);
+    if let Some(dir_part) = trimmed.strip_suffix('/') {
+        let dir_clean = dir_part.trim_end_matches('/');
+        if dir_clean.is_empty() {
+            return clean_path(file_name);
+        }
+        if dir_clean.split('/').any(|c| c == ".." || c.is_empty() || c.starts_with('.') || c == "node_modules") {
+            return Err(format!("Not a folder path inside the folder: {raw_to}"));
+        }
+        return clean_path(&format!("{dir_clean}/{file_name}"));
+    }
+    if !trimmed.to_lowercase().ends_with(".md")
+        && !trimmed.split('/').any(|c| c == ".." || c.is_empty() || c.starts_with('.') || c == "node_modules")
+        && !has_symlink_component(root, trimmed)
+        && std::fs::symlink_metadata(root.join(trimmed)).is_ok_and(|m| m.file_type().is_dir())
+    {
+        return clean_path(&format!("{trimmed}/{file_name}"));
+    }
+    clean_path(trimmed)
+}
+
+/// Builds a local CLI context for `root` (enforcing path/symlink/lock safety and link updates).
+pub(crate) fn cli_ctx(root: PathBuf) -> Ctx {
+    let p = store::load();
+    let mut mcp = Mcp::default();
+    mcp.access = "write".into();
+    mcp.confirm = false;
+    for (id, _, _) in MCP_TOOLS {
+        mcp.tools.insert(id.to_string(), true);
+    }
+    Ctx { root, mcp, update_links: p.settings.update_links }
+}
+
+/// Executes a single tool call directly (shared by MCP JSON-RPC and the thin `quire` CLI).
+pub(crate) fn exec_tool(ctx: &Ctx, name: &str, a: &Value) -> Value {
+    call(ctx, name, a)
+}
+
 fn read_single_note(ctx: &Ctx, raw_path: &str) -> Result<(String, String), Value> {
     let p = clean_path(raw_path).map_err(fail)?;
     if !visible(&ctx.mcp, &p) || has_symlink_component(&ctx.root, &p) {
@@ -138,6 +240,44 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
     }
     // Single-note tools read or write only the target path without scanning the entire vault.
     match name {
+        "outline_note" => {
+            return match read_single_note(ctx, arg(a, "path")) {
+                Ok((p, content)) => {
+                    if crate::lock::is_locked(&content) {
+                        return fail("Note is password-locked and cannot be read or modified via MCP");
+                    }
+                    let rev = crate::vault::content_rev(&content);
+                    let secs = md::sections(&content);
+                    let items: Vec<Value> = secs
+                        .iter()
+                        .map(|s| {
+                            json!({
+                                "ref": s.section_ref,
+                                "id": s.id,
+                                "fingerprint": s.fingerprint,
+                                "level": s.level,
+                                "title": s.title,
+                                "line_start": s.line_start,
+                                "line_end": s.line_end,
+                            })
+                        })
+                        .collect();
+                    let text_out = if secs.is_empty() {
+                        format!("No headings in {p} (rev {rev})")
+                    } else {
+                        secs.iter()
+                            .map(|s| {
+                                let hashes = "#".repeat(s.level);
+                                format!("{}  {} {} (L{}-L{})", s.section_ref, hashes, s.title, s.line_start, s.line_end)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    text_structured(text_out, json!({ "path": p, "rev": rev, "sections": items }))
+                }
+                Err(e) => e,
+            };
+        }
         "read_note" => {
             return match read_single_note(ctx, arg(a, "path")) {
                 Ok((p, content)) => {
@@ -145,6 +285,27 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                         return fail("Note is password-locked and cannot be read or modified via MCP");
                     }
                     let rev = crate::vault::content_rev(&content);
+                    if let Some(sel) = section_arg(a) {
+                        let sec = match resolve_section_or_err(&p, &content, &rev, sel) {
+                            Ok(s) => s,
+                            Err(e) => return e,
+                        };
+                        let sec_text = content[sec.content_bytes.clone()].to_string();
+                        return text_structured(
+                            sec_text.clone(),
+                            json!({
+                                "path": p,
+                                "content": sec_text,
+                                "rev": rev,
+                                "section_ref": sec.section_ref,
+                                "id": sec.id,
+                                "title": sec.title,
+                                "level": sec.level,
+                                "line_start": sec.line_start,
+                                "line_end": sec.line_end,
+                            }),
+                        );
+                    }
                     text_structured(content.clone(), json!({ "path": p, "content": content, "rev": rev }))
                 }
                 Err(e) => e,
@@ -172,24 +333,64 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             );
         }
         "update_note" => {
+            let dry_run = match bool_arg(a, "dry_run") {
+                Ok(b) => b,
+                Err(e) => return e,
+            };
             return match read_single_note(ctx, arg(a, "path")) {
                 Ok((p, old)) => {
                     if crate::lock::is_locked(&old) {
                         return fail("Note is password-locked and cannot be read or modified via MCP");
                     }
-                    if let Err(err) = check_expect_rev(a, &p, &old) {
-                        return err;
-                    }
-                    let content = arg(a, "content").replace("\r\n", "\n");
-                    let new = if arg(a, "mode") == "append" {
-                        if old.is_empty() || old.ends_with('\n') { format!("{old}{content}") } else { format!("{old}\n{content}") }
-                    } else {
-                        content
+                    let old_rev = match check_expect_rev(a, &p, &old) {
+                        Ok(r) => r,
+                        Err(err) => return err,
                     };
-                    let rev = crate::vault::content_rev(&new);
+                    let content = arg(a, "content").replace("\r\n", "\n");
+                    let append = arg(a, "mode") == "append";
+                    let (new, sec_id) = if let Some(sel) = section_arg(a) {
+                        let sec = match resolve_section_or_err(&p, &old, &old_rev, sel) {
+                            Ok(s) => s,
+                            Err(e) => return e,
+                        };
+                        let spliced = md::splice_section(&old, &sec, &content, append);
+                        (spliced, Some(sec.id))
+                    } else if append {
+                        let joined = if old.is_empty() || old.ends_with('\n') { format!("{old}{content}") } else { format!("{old}\n{content}") };
+                        (joined, None)
+                    } else {
+                        (content, None)
+                    };
+                    let new_rev = crate::vault::content_rev(&new);
+                    let new_section_ref = sec_id
+                        .as_deref()
+                        .and_then(|id| md::resolve_section(&new, id).ok())
+                        .map(|s| s.section_ref);
+                    if dry_run {
+                        let diff = md::unified_diff(&p, &old, &new);
+                        let summary = if diff.is_empty() { format!("No changes for {p} (dry_run)") } else { diff.clone() };
+                        let mut structured = json!({
+                            "path": p,
+                            "dry_run": true,
+                            "changed": old != new,
+                            "rev": old_rev,
+                            "new_rev": new_rev,
+                            "diff": diff,
+                        });
+                        if let Some(sr) = new_section_ref {
+                            structured["section_ref"] = json!(sr);
+                        }
+                        return text_structured(summary, structured);
+                    }
                     crate::vault::write_note(&ctx.root, &p, &new).map_or_else(
                         |e| fail(e.to_string()),
-                        |_| text_structured(format!("Updated {p} (rev {rev})"), json!({ "path": p, "rev": rev })),
+                        |_| {
+                            let mut structured = json!({ "path": p, "rev": new_rev });
+                            if let Some(sr) = new_section_ref {
+                                structured["section_ref"] = json!(sr);
+                            }
+                            text_structured(format!("Updated {p} (rev {new_rev})"), structured)
+                        },
                     )
                 }
                 Err(e) => e,
@@ -228,7 +429,14 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
         "list_notes" => {
             let f = arg(a, "folder").trim_matches('/');
             let list: Vec<&String> = files.keys().filter(|p| f.is_empty() || md::dir(p) == f || md::dir(p).starts_with(&format!("{f}/"))).collect();
-            text(serde_json::to_string_pretty(&json!({ "notes": list, "folders": vault.folders.iter().filter(|d| visible(&ctx.mcp, &format!("{d}/x.md"))).collect::<Vec<_>>() })).unwrap_or_default())
+            let folders: Vec<&String> = vault
+                .folders
+                .iter()
+                .filter(|d| visible(&ctx.mcp, &format!("{d}/x.md")))
+                .filter(|d| f.is_empty() || d.as_str() == f || d.starts_with(&format!("{f}/")))
+                .collect();
+            let payload = json!({ "notes": list, "folders": folders });
+            text_structured(serde_json::to_string_pretty(&payload).unwrap_or_default(), payload)
         }
         "search_notes" => {
             let q = arg(a, "query").trim();
@@ -236,14 +444,22 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 return fail("The query is empty.");
             }
             let mut out = String::new();
+            let mut matches = Vec::new();
             for r in md::search(&files, q).iter().take(50) {
                 out.push_str(&format!("{}\n", r.path));
                 let lines: Vec<&str> = files[&r.path].split('\n').collect();
+                let mut hits_json = Vec::new();
                 for h in r.hits.iter().take(5) {
-                    out.push_str(&format!("  {}: {}\n", h.line + 1, lines.get(h.line).unwrap_or(&"").trim()));
+                    let snippet = lines.get(h.line).unwrap_or(&"").trim();
+                    out.push_str(&format!("  {}: {}\n", h.line + 1, snippet));
+                    hits_json.push(json!({ "line": h.line + 1, "col": h.col, "text": snippet }));
                 }
+                matches.push(json!({ "path": r.path, "name_hit": r.name_hit, "hits": hits_json }));
             }
-            text(if out.is_empty() { "No matches.".into() } else { out })
+            text_structured(
+                if out.is_empty() { "No matches.".into() } else { out },
+                json!({ "query": q, "matches": matches }),
+            )
         }
         "get_backlinks" => match get(arg(a, "path")) {
             Ok(p) => {
@@ -252,58 +468,211 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             }
             Err(e) => e,
         },
-        "rename_note" => match get(arg(a, "path")) {
-            Ok(p) => {
-                if has_symlink_component(&ctx.root, &p) {
-                    return fail(format!("No note at {p}"));
-                }
-                if crate::lock::is_locked(&files[&p]) {
-                    return fail("Note is password-locked and cannot be renamed via MCP");
-                }
-                if let Err(err) = check_expect_rev(a, &p, &files[&p]) {
-                    return err;
-                }
-                let name = md::clean_name(md::strip_md(arg(a, "new_name")));
-                if name.is_empty() {
-                    return fail("The new name is empty.");
-                }
-                let np = md::join(md::dir(&p), &format!("{name}.md"));
-                if !visible(&ctx.mcp, &np) || has_symlink_component(&ctx.root, &np) {
-                    return fail(format!("Cannot rename a note into a hidden folder: {np}"));
-                }
-                if std::fs::symlink_metadata(ctx.root.join(&np)).is_ok() {
-                    return fail(format!("A note already exists at {np}"));
-                }
-                if let Err(e) = std::fs::rename(ctx.root.join(&p), ctx.root.join(&np)) {
-                    return fail(e.to_string());
-                }
-                let mut changed = 0;
-                let mut final_text = files[&p].clone();
-                if ctx.update_links {
-                    for (q, t) in &files {
-                        if crate::lock::is_locked(t) {
-                            continue;
-                        }
-                        let nt = md::rewrite_links(t, md::base(&p), &name);
-                        if nt != *t {
-                            let target = if *q == p { np.clone() } else { q.clone() };
-                            if crate::vault::write_note(&ctx.root, &target, &nt).is_ok() {
-                                changed += 1;
+        "rename_note" => {
+            let dry_run = match bool_arg(a, "dry_run") {
+                Ok(b) => b,
+                Err(e) => return e,
+            };
+            match get(arg(a, "path")) {
+                Ok(p) => {
+                    if has_symlink_component(&ctx.root, &p) {
+                        return fail(format!("No note at {p}"));
+                    }
+                    if crate::lock::is_locked(&files[&p]) {
+                        return fail("Note is password-locked and cannot be renamed via MCP");
+                    }
+                    if let Err(err) = check_expect_rev(a, &p, &files[&p]) {
+                        return err;
+                    }
+                    let name = md::clean_name(md::strip_md(arg(a, "new_name")));
+                    if name.is_empty() {
+                        return fail("The new name is empty.");
+                    }
+                    let np = md::join(md::dir(&p), &format!("{name}.md"));
+                    if !visible(&ctx.mcp, &np) || has_symlink_component(&ctx.root, &np) {
+                        return fail(format!("Cannot rename a note into a hidden folder: {np}"));
+                    }
+                    if std::fs::symlink_metadata(ctx.root.join(&np)).is_ok() {
+                        return fail(format!("A note already exists at {np}"));
+                    }
+                    let mut rewrites: Vec<(String, String, String)> = Vec::new();
+                    let mut final_text = files[&p].clone();
+                    if ctx.update_links {
+                        for (q, t) in &files {
+                            if crate::lock::is_locked(t) {
+                                continue;
+                            }
+                            let nt = md::rewrite_links(t, md::base(&p), &name);
+                            if nt != *t {
+                                let target = if *q == p { np.clone() } else { q.clone() };
                                 if *q == p {
-                                    final_text = nt;
+                                    final_text = nt.clone();
                                 }
+                                rewrites.push((target, t.clone(), nt));
                             }
                         }
                     }
+                    let rev = crate::vault::content_rev(&final_text);
+                    if dry_run {
+                        let diff = rewrites
+                            .iter()
+                            .map(|(target, old_t, new_t)| md::unified_diff(target, old_t, new_t))
+                            .filter(|d| !d.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let updated_files: Vec<&str> = rewrites.iter().map(|(t, _, _)| t.as_str()).collect();
+                        let summary = if diff.is_empty() {
+                            format!("Would rename {p} to {np} (dry_run). No links to update.")
+                        } else {
+                            format!("Would rename {p} to {np} (dry_run). Would update links in {} notes.\n{diff}", rewrites.len())
+                        };
+                        return text_structured(
+                            summary,
+                            json!({
+                                "path": np,
+                                "old_path": p,
+                                "dry_run": true,
+                                "updated_links": rewrites.len(),
+                                "updated_files": updated_files,
+                                "diff": diff,
+                                "rev": rev,
+                            }),
+                        );
+                    }
+                    if let Err(e) = std::fs::rename(ctx.root.join(&p), ctx.root.join(&np)) {
+                        return fail(e.to_string());
+                    }
+                    let mut changed = 0;
+                    for (target, _, nt) in rewrites {
+                        if crate::vault::write_note(&ctx.root, &target, &nt).is_ok() {
+                            changed += 1;
+                        }
+                    }
+                    text_structured(
+                        format!("Renamed {p} to {np}. Updated links in {changed} notes. (rev {rev})"),
+                        json!({ "path": np, "old_path": p, "updated_links": changed, "rev": rev }),
+                    )
                 }
-                let rev = crate::vault::content_rev(&final_text);
-                text_structured(
-                    format!("Renamed {p} to {np}. Updated links in {changed} notes. (rev {rev})"),
-                    json!({ "path": np, "old_path": p, "updated_links": changed, "rev": rev }),
-                )
+                Err(e) => e,
             }
-            Err(e) => e,
-        },
+        }
+        "move_note" => {
+            let dry_run = match bool_arg(a, "dry_run") {
+                Ok(b) => b,
+                Err(e) => return e,
+            };
+            match get(arg(a, "path")) {
+                Ok(from) => {
+                    if has_symlink_component(&ctx.root, &from) {
+                        return fail(format!("No note at {from}"));
+                    }
+                    if crate::lock::is_locked(&files[&from]) {
+                        return fail("Note is password-locked and cannot be moved via MCP");
+                    }
+                    if let Err(err) = check_expect_rev(a, &from, &files[&from]) {
+                        return err;
+                    }
+                    let to = match resolve_move_dest(&ctx.root, &from, arg(a, "to")) {
+                        Ok(t) => t,
+                        Err(e) => return fail(e),
+                    };
+                    if from == to {
+                        return fail(format!("Source and destination paths are the same: {to}"));
+                    }
+                    if !visible(&ctx.mcp, &to) {
+                        return fail(format!("Cannot move a note into a hidden folder: {to}"));
+                    }
+                    if has_symlink_component(&ctx.root, &to) {
+                        return fail(format!("Not a note path inside the folder: {to}"));
+                    }
+                    if std::fs::symlink_metadata(ctx.root.join(&to)).is_ok() {
+                        return fail(format!("A note already exists at {to}"));
+                    }
+                    let new_base_l = md::base(&to).to_lowercase();
+                    let new_base_unique = !files
+                        .keys()
+                        .any(|k| k != &from && md::base(k).to_lowercase() == new_base_l);
+                    let mut rewrites: Vec<(String, String, String)> = Vec::new();
+                    let mut final_text = files[&from].clone();
+                    if ctx.update_links {
+                        for (q, t) in &files {
+                            if crate::lock::is_locked(t) {
+                                continue;
+                            }
+                            let nt = md::rewrite_links_for_move(t, &from, &to, new_base_unique);
+                            if nt != *t {
+                                let target = if *q == from { to.clone() } else { q.clone() };
+                                if *q == from {
+                                    final_text = nt.clone();
+                                }
+                                rewrites.push((target, t.clone(), nt));
+                            }
+                        }
+                    }
+                    let rev = crate::vault::content_rev(&final_text);
+                    if dry_run {
+                        let diff = rewrites
+                            .iter()
+                            .map(|(target, old_t, new_t)| md::unified_diff(target, old_t, new_t))
+                            .filter(|d| !d.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let updated_files: Vec<&str> = rewrites.iter().map(|(t, _, _)| t.as_str()).collect();
+                        let summary = if diff.is_empty() {
+                            format!("Would move {from} to {to} (dry_run). No links to update.")
+                        } else {
+                            format!("Would move {from} to {to} (dry_run). Would update links in {} notes.\n{diff}", rewrites.len())
+                        };
+                        return text_structured(
+                            summary,
+                            json!({
+                                "path": to,
+                                "old_path": from,
+                                "dry_run": true,
+                                "updated_links": rewrites.len(),
+                                "updated_files": updated_files,
+                                "diff": diff,
+                                "rev": rev,
+                            }),
+                        );
+                    }
+                    let dst = ctx.root.join(&to);
+                    if let Some(parent) = dst.parent()
+                        && let Err(e) = std::fs::create_dir_all(parent)
+                    {
+                        return fail(format!("Cannot create destination folder for {to}: {e}"));
+                    }
+                    if has_symlink_component(&ctx.root, &to) {
+                        return fail(format!("Not a note path inside the folder: {to}"));
+                    }
+                    if let Err(e) = std::fs::rename(ctx.root.join(&from), &dst) {
+                        return fail(e.to_string());
+                    }
+                    let mut changed = 0;
+                    let mut updated_files = Vec::new();
+                    for (target, _, nt) in rewrites {
+                        if has_symlink_component(&ctx.root, &target) {
+                            continue;
+                        }
+                        if crate::vault::write_note(&ctx.root, &target, &nt).is_ok() {
+                            changed += 1;
+                            updated_files.push(target);
+                        }
+                    }
+                    text_structured(
+                        format!("Moved {from} to {to}. Updated links in {changed} notes. (rev {rev})"),
+                        json!({
+                            "path": to,
+                            "old_path": from,
+                            "updated_links": changed,
+                            "updated_files": updated_files,
+                            "rev": rev,
+                        }),
+                    )
+                }
+                Err(e) => e,
+            }
+        }
         _ => fail("Unknown tool"),
     }
 }
@@ -317,7 +686,7 @@ pub fn handle(ctx: &Ctx, msg: &Value) -> Option<Value> {
         "initialize" => {
             let v = msg.pointer("/params/protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL);
             json!({ "protocolVersion": v, "capabilities": { "tools": { "listChanged": false } }, "serverInfo": { "name": "quire", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Notes are Markdown files. Link notes with [[Note name]] and tag them with #tag. Pass the 12-hex rev returned by read_note as expect_rev when calling update_note, rename_note, or delete_note." })
+                "instructions": "Notes are Markdown files. Link notes with [[Note name]] and tag them with #tag. Use outline_note to get fingerprinted section refs (#3.1~k7f2), pass section/ref to read_note or update_note, pass dry_run: true to preview unified diffs, use move_note to relocate notes with wiki-link rewrites, and pass rev as expect_rev to guard writes." })
         }
         "ping" => json!({}),
         "tools/list" => {
@@ -853,6 +1222,121 @@ mod tests {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().contains("quire-tmp"));
         assert!(!stray_tmp, "no .quire-tmp leftovers should remain");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outline_section_read_update_and_dry_run_work_with_fingerprints() {
+        let dir = std::env::temp_dir().join(format!("quire-mcp-sections-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let initial = "# Spec\nOverview text.\n\n## Goals\n- Fast\n- Plain\n\n### Details\nOld details.\n\n## Risks\nNone yet.\n";
+        std::fs::write(dir.join("Spec.md"), initial).unwrap();
+        let c = ctx(&dir);
+
+        // outline_note returns heading hierarchy with fingerprinted refs and line ranges.
+        let r_out = handle(&c, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"outline_note","arguments":{"path":"Spec.md"}}})).unwrap();
+        assert!(r_out["result"].get("isError").is_none(), "{r_out}");
+        let rev1 = r_out["result"]["structuredContent"]["rev"].as_str().unwrap().to_string();
+        let secs = r_out["result"]["structuredContent"]["sections"].as_array().unwrap();
+        assert_eq!(secs.len(), 4);
+        assert_eq!(secs[0]["id"], "#1");
+        assert_eq!(secs[1]["id"], "#1.1");
+        assert_eq!(secs[2]["id"], "#1.1.1");
+        assert_eq!(secs[3]["id"], "#1.2");
+        let details_ref = secs[2]["ref"].as_str().unwrap().to_string();
+        assert!(details_ref.starts_with("#1.1.1~") && details_ref.len() == "#1.1.1~".len() + 4);
+
+        // read_note with fingerprinted section ref returns only that section.
+        let r_sec = handle(&c, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_note","arguments":{"path":"Spec.md","section":details_ref}}})).unwrap();
+        assert!(r_sec["result"].get("isError").is_none(), "{r_sec}");
+        assert_eq!(r_sec["result"]["content"][0]["text"], "### Details\nOld details.");
+        assert_eq!(r_sec["result"]["structuredContent"]["section_ref"], details_ref);
+        assert_eq!(r_sec["result"]["structuredContent"]["rev"], rev1);
+
+        // read_note with mismatched fingerprint fails with stale_section.
+        let r_bad_fp = handle(&c, &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_note","arguments":{"path":"Spec.md","ref":"#1.1.1~zzzz"}}})).unwrap();
+        assert_eq!(r_bad_fp["result"]["isError"], true);
+        assert_eq!(r_bad_fp["result"]["structuredContent"]["error"], "stale_section");
+
+        // update_note with dry_run: true returns unified diff and leaves disk untouched.
+        let r_dry = handle(&c, &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"update_note","arguments":{"path":"Spec.md","section":details_ref,"content":"### Details\nNew details.","expect_rev":rev1,"dry_run":true}}})).unwrap();
+        assert!(r_dry["result"].get("isError").is_none(), "{r_dry}");
+        assert_eq!(r_dry["result"]["structuredContent"]["dry_run"], true);
+        assert_eq!(r_dry["result"]["structuredContent"]["changed"], true);
+        let diff = r_dry["result"]["structuredContent"]["diff"].as_str().unwrap();
+        assert!(diff.contains("--- a/Spec.md") && diff.contains("-Old details.") && diff.contains("+New details."), "{diff}");
+        assert_eq!(std::fs::read_to_string(dir.join("Spec.md")).unwrap(), initial, "dry_run must not modify disk");
+
+        // Real section update replaces only that section and preserves surrounding sections.
+        let r_upd = handle(&c, &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"update_note","arguments":{"path":"Spec.md","section":details_ref,"content":"### Details\nNew details.","expect_rev":rev1}}})).unwrap();
+        assert!(r_upd["result"].get("isError").is_none(), "{r_upd}");
+        let on_disk = std::fs::read_to_string(dir.join("Spec.md")).unwrap();
+        assert!(on_disk.contains("### Details\nNew details.\n\n## Risks\nNone yet.\n"), "{on_disk}");
+        assert!(on_disk.contains("# Spec\nOverview text.\n\n## Goals\n- Fast\n- Plain\n\n"));
+
+        // Reusing the old fingerprinted section ref now fails with stale_section.
+        let r_stale_sec = handle(&c, &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"update_note","arguments":{"path":"Spec.md","section":details_ref,"content":"### Details\nClobber"}}})).unwrap();
+        assert_eq!(r_stale_sec["result"]["isError"], true);
+        assert_eq!(r_stale_sec["result"]["structuredContent"]["error"], "stale_section");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_note_rewrites_wikilinks_supports_dry_run_and_guards_locked_and_hidden() {
+        let dir = std::env::temp_dir().join(format!("quire-mcp-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Drafts")).unwrap();
+        std::fs::create_dir_all(dir.join("Secret")).unwrap();
+        let plan_text = "# Plan\n\n## Goals\nShip.\n";
+        std::fs::write(dir.join("Drafts/Plan.md"), plan_text).unwrap();
+        std::fs::write(dir.join("Index.md"), "See [[Drafts/Plan#Goals|goals]] and [[Plan]].\n").unwrap();
+        let key = crate::lock::new_key("pass");
+        std::fs::write(dir.join("Locked.md"), crate::lock::seal(&key, "# Secret\n")).unwrap();
+
+        let mut c = ctx(&dir);
+        c.mcp.hidden = vec!["Secret".into()];
+        let rev = crate::vault::content_rev(plan_text);
+
+        // Refuses locked note on outline_note and move_note.
+        let r_lock_out = handle(&c, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"outline_note","arguments":{"path":"Locked.md"}}})).unwrap();
+        assert_eq!(r_lock_out["result"]["isError"], true);
+        let r_lock_mv = handle(&c, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"move_note","arguments":{"path":"Locked.md","to":"Archive/Locked.md"}}})).unwrap();
+        assert_eq!(r_lock_mv["result"]["isError"], true);
+        assert!(dir.join("Locked.md").is_file());
+
+        // Refuses hidden folder and traversal paths.
+        for (id, to) in [(3, "Secret/Plan.md"), (4, "../Outside.md"), (5, "/etc/evil.md"), (6, ".git/Plan.md")] {
+            let r = handle(&c, &json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"move_note","arguments":{"path":"Drafts/Plan.md","to":to}}})).unwrap();
+            assert_eq!(r["result"]["isError"], true, "should refuse destination {to}: {r}");
+        }
+
+        // Refuses stale expect_rev.
+        let r_stale = handle(&c, &json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"move_note","arguments":{"path":"Drafts/Plan.md","to":"Archive/Roadmap.md","expect_rev":"000000000000"}}})).unwrap();
+        assert_eq!(r_stale["result"]["isError"], true);
+        assert_eq!(r_stale["result"]["structuredContent"]["error"], "stale_rev");
+
+        // dry_run previews unified diff without moving or writing.
+        let r_dry = handle(&c, &json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"move_note","arguments":{"path":"Drafts/Plan.md","to":"Archive/Roadmap.md","expect_rev":rev,"dry_run":true}}})).unwrap();
+        assert!(r_dry["result"].get("isError").is_none(), "{r_dry}");
+        assert_eq!(r_dry["result"]["structuredContent"]["dry_run"], true);
+        assert_eq!(r_dry["result"]["structuredContent"]["updated_links"], 1);
+        let diff = r_dry["result"]["structuredContent"]["diff"].as_str().unwrap();
+        assert!(diff.contains("[[Archive/Roadmap#Goals|goals]]") && diff.contains("[[Roadmap]]"), "{diff}");
+        assert!(dir.join("Drafts/Plan.md").is_file() && !dir.join("Archive/Roadmap.md").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("Index.md")).unwrap(), "See [[Drafts/Plan#Goals|goals]] and [[Plan]].\n");
+
+        // Real move creates parent dirs, relocates file, and rewrites wikilinks atomically.
+        let r_mv = handle(&c, &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"move_note","arguments":{"path":"Drafts/Plan.md","to":"Archive/Roadmap.md","expect_rev":rev}}})).unwrap();
+        assert!(r_mv["result"].get("isError").is_none(), "{r_mv}");
+        assert!(!dir.join("Drafts/Plan.md").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("Archive/Roadmap.md")).unwrap(), plan_text);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Index.md")).unwrap(),
+            "See [[Archive/Roadmap#Goals|goals]] and [[Roadmap]].\n"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

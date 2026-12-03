@@ -14,4 +14,5 @@ done
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" || true
 install -Dm644 packaging/quire.desktop "$HOME/.local/share/applications/quire.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" || true
+command -v xdg-mime >/dev/null && xdg-mime default quire.desktop x-scheme-handler/quire || true
 echo "Installed. Run quire, or open Quire from the app launcher."
