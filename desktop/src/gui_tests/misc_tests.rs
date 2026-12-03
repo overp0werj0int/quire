@@ -285,7 +285,7 @@ mod a11y_tests {
         });
         assert!(!q_foc, "search-box drops input focus ring while search-clear has focus");
 
-        // Find with matches: Tab moves through find-case, find-word to find-prev and drops find-bar's input ring.
+        // Find with matches: Tab moves through find-case, find-word, find-regex to find-prev and drops find-bar's input ring.
         rt.update(|s, tx| {
             s.writer_find(tx);
             s.reader.find.q = rune::TextEdit::new("hello");
@@ -308,7 +308,10 @@ mod a11y_tests {
         assert_eq!(focused_key(&rt).as_deref(), Some("find-word"), "Tab moves from find-case to find-word");
         rt.key(tab.clone());
         step(&mut rt, 6);
-        assert_eq!(focused_key(&rt).as_deref(), Some("find-prev"), "Tab moves from find-word to find-prev when matches exist");
+        assert_eq!(focused_key(&rt).as_deref(), Some("find-regex"), "Tab moves from find-word to find-regex");
+        rt.key(tab.clone());
+        step(&mut rt, 6);
+        assert_eq!(focused_key(&rt).as_deref(), Some("find-prev"), "Tab moves from find-regex to find-prev when matches exist");
 
         // Find with 0 matches: find-prev & find-next are non-focusable, Tab skips them to find-close.
         rt.update(|s, tx| {
@@ -329,6 +332,9 @@ mod a11y_tests {
         rt.key(tab.clone());
         step(&mut rt, 6);
         assert_eq!(focused_key(&rt).as_deref(), Some("find-word"));
+        rt.key(tab.clone());
+        step(&mut rt, 6);
+        assert_eq!(focused_key(&rt).as_deref(), Some("find-regex"));
         rt.key(tab.clone());
         step(&mut rt, 6);
         assert_eq!(focused_key(&rt).as_deref(), Some("find-close"), "0-match Tab skips disabled prev/next to find-close");

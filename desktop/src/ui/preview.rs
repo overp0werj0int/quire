@@ -330,10 +330,13 @@ pub(super) fn scroll_fade() -> rune::ScrollFade {
 pub fn preview(v: V) -> El {
     let s = v.s;
     let doc = s.doc();
-    let find = s.find_query().map(|q| {
-        let cur = s.find_matches().get(s.reader.find.cur).map(|m| (m.pid, m.k));
-        Hl { q: q.to_lowercase(), q_ascii: q.to_ascii_lowercase(), cur, place: s.reader.reveal.place_n() }
-    });
+    let find = match s.find_matcher() {
+        Ok(Some(matcher)) => {
+            let cur = s.find_matches().get(s.reader.find.cur).map(|m| (m.pid, m.k));
+            Some(Hl { matcher, cur, place: s.reader.reveal.place_n() })
+        }
+        _ => None,
+    };
     // A row is built again only when something it draws from changes.
     let set = s.settings();
     let col_geom = column(v);
@@ -354,7 +357,7 @@ pub fn preview(v: V) -> El {
             (set.size, &set.preview_font, &set.code_font),
             v.p as *const crate::theme::Pal as usize,
             (col_geom.width.to_bits(), col_geom.gutter.to_bits(), doc_w.to_bits()),
-            find.as_ref().map(|f| (&f.q, f.cur, f.place)),
+            find.as_ref().map(|f| (s.find_query(), s.find_opts(), f.cur, f.place)),
             s.names_gen,
             s.images.epoch.get(),
             s.reader.copied.map(|(l, _)| l),
@@ -576,11 +579,9 @@ pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     cx.stack(blocks, tone, false).w_full()
 }
 
-/// The find query, lower-cased, and the current match as (piece, match in the piece).
+/// The compiled find matcher and the current match as (piece, match in the piece).
 pub(super) struct Hl {
-    q: String,
-    /// For text whose lower case changes its length, where byte offsets would not line up.
-    q_ascii: String,
+    matcher: Rc<crate::md::FindMatcher>,
     cur: Option<(usize, usize)>,
     /// The current match's `place` number while it waits to be placed above a band.
     place: Option<u32>,
@@ -614,9 +615,9 @@ pub(super) struct Cx<'a> {
 }
 
 impl Hl {
-    /// Query `q`, with `cur` the current match as (piece, match in the piece).
-    pub(super) fn new(q: &str, cur: Option<(usize, usize)>) -> Hl {
-        Hl { q: q.to_lowercase(), q_ascii: q.to_ascii_lowercase(), cur, place: None }
+    /// Compiled `matcher`, with `cur` the current match as (piece, match in the piece).
+    pub(super) fn with_matcher(matcher: Rc<crate::md::FindMatcher>, cur: Option<(usize, usize)>) -> Hl {
+        Hl { matcher, cur, place: None }
     }
 }
 
@@ -668,26 +669,39 @@ impl Cx<'_> {
     /// highlights and the number of matches.
     pub(super) fn marks(&self, pid: Option<usize>, text: &str, k0: usize) -> (Vec<TextHighlight>, usize) {
         let (Some(h), Some(pid)) = (self.find, pid) else { return (Vec::new(), 0) };
-        let lower = text.to_lowercase();
-        let (hay, q) = if lower.len() == text.len() { (lower, &h.q) } else { (text.to_ascii_lowercase(), &h.q_ascii) };
         let c = &self.look.c;
+        let ranges = h.matcher.find_ranges(text);
+        let n = ranges.len();
         let mut out = Vec::new();
-        let mut at = 0;
-        let mut k = k0;
-        while let Some(f) = hay[at..].find(q.as_str()) {
-            let (a, b) = (at + f, at + f + q.len());
-            if h.cur == Some((pid, k)) && let Some(n) = h.place {
-                out.push(TextHighlight::new(a..b, Color::TRANSPARENT).key(crate::reader::place_key(n)));
+        for (i, r) in ranges.into_iter().enumerate() {
+            let k = k0 + i;
+            let is_cur = h.cur == Some((pid, k));
+            if r.is_empty() {
+                if is_cur {
+                    let anchor = if r.start < text.len() {
+                        Some(r.start..r.start + text[r.start..].chars().next().map_or(1, char::len_utf8))
+                    } else {
+                        text[..r.start].chars().next_back().map(|ch| r.start - ch.len_utf8()..r.start)
+                    };
+                    if let Some(ar) = anchor {
+                        if let Some(pn) = h.place {
+                            out.push(TextHighlight::new(ar.clone(), Color::TRANSPARENT).key(crate::reader::place_key(pn)));
+                        }
+                        out.push(TextHighlight::new(ar, Color::TRANSPARENT).key(crate::reader::FIND_CUR));
+                    }
+                }
+                continue;
             }
-            out.push(if h.cur == Some((pid, k)) {
-                TextHighlight::new(a..b, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR)
+            if is_cur && let Some(pn) = h.place {
+                out.push(TextHighlight::new(r.clone(), Color::TRANSPARENT).key(crate::reader::place_key(pn)));
+            }
+            out.push(if is_cur {
+                TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR)
             } else {
-                TextHighlight::new(a..b, c.find)
+                TextHighlight::new(r, c.find)
             });
-            k += 1;
-            at = b.max(a + 1);
         }
-        (out, k - k0)
+        (out, n)
     }
 
     /// A top-level block of the page. The block under the pointer is the one Ctrl+Shift+C and e

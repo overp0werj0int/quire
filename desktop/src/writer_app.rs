@@ -704,20 +704,9 @@ impl App {
     // ---------- Find in the source (WR-115 to WR-123) ----------
 
     pub fn source_matches(&self) -> Vec<Range<usize>> {
-        self.find_query().map_or_else(Vec::new, |q| crate::md::find_in_opts(self.active_text(), q, self.reader.find.case_sensitive, self.reader.find.whole_word))
-    }
-
-    pub fn toggle_find_case(&mut self) {
-        self.reader.find.case_sensitive = !self.reader.find.case_sensitive;
-        if self.reader.find.open && self.find_query().is_some() {
-            self.source_found();
-        }
-    }
-
-    pub fn toggle_find_word(&mut self) {
-        self.reader.find.whole_word = !self.reader.find.whole_word;
-        if self.reader.find.open && self.find_query().is_some() {
-            self.source_found();
+        match self.find_matcher() {
+            Ok(Some(m)) => m.find_ranges(self.active_text()),
+            _ => Vec::new(),
         }
     }
 
@@ -824,31 +813,26 @@ impl App {
         }
     }
 
-    fn adjust_find_slot(&mut self, delta: f32, tx: &mut Tx) {
-        let shows_toolbar = !self.focus && self.mode == Mode::Source && self.settings().toolbar;
-        if shows_toolbar {
-            return;
-        }
-        let offset = self.reader.scroll.get()[0];
-        if offset <= 0.5 {
-            return;
-        }
-        let to = (offset + delta).max(0.0);
-        tx.scroll_to_instant(crate::reader::SCROLL, 0.0, to);
-    }
-
     /// Replaces the current Find match in Source mode as one undo step and advances to the next.
+    /// In Regex (`.*`) mode, expands `$0`/`$1`/`${name}`/`$$` capture templates.
     pub fn replace_one(&mut self, tx: &mut Tx) {
         if self.mode != Mode::Source || self.active.is_none() || self.active_locked() {
             return;
         }
-        let m = self.source_matches();
+        let Ok(Some(matcher)) = self.find_matcher() else {
+            return;
+        };
+        let text = self.active_text();
+        let m = matcher.find_ranges(text);
         if m.is_empty() {
             return;
         }
         let cur = self.reader.find.cur.min(m.len() - 1);
         let r = m[cur].clone();
-        let rep = self.reader.find.replace.text.clone();
+        let tpl = self.reader.find.replace.text.clone();
+        let Some(rep) = matcher.expand_match(text, r.clone(), &tpl) else {
+            return;
+        };
         if let Some(e) = self.cur_edit_opt() {
             e.undo_group(|e| {
                 e.set_selection(r.start, r.end);
@@ -857,7 +841,7 @@ impl App {
             });
         }
         self.after_edit();
-        let after = r.start + rep.len();
+        let after = if r.is_empty() && rep.is_empty() { r.start + 1 } else { r.start + rep.len() };
         let m2 = self.source_matches();
         if m2.is_empty() {
             self.reader.find.cur = 0;
@@ -869,24 +853,28 @@ impl App {
     }
 
     /// Replaces every Find match in the active Source note in a single undo group.
+    /// In Regex (`.*`) mode, expands `$0`/`$1`/`${name}`/`$$` capture templates per match.
     pub fn replace_all(&mut self, tx: &mut Tx) {
         if self.mode != Mode::Source || self.active.is_none() || self.active_locked() {
             return;
         }
-        let m = self.source_matches();
-        if m.is_empty() {
+        let Ok(Some(matcher)) = self.find_matcher() else {
+            return;
+        };
+        let tpl = self.reader.find.replace.text.clone();
+        let edits = matcher.replace_all_edits(self.active_text(), &tpl);
+        if edits.is_empty() {
             return;
         }
-        let count = m.len();
-        let rep = self.reader.find.replace.text.clone();
+        let count = edits.len();
         if let Some(e) = self.cur_edit_opt() {
             e.undo_group(|e| {
-                for r in m.iter().rev() {
+                for (r, rep) in edits.iter().rev() {
                     e.set_selection(r.start, r.end);
-                    e.insert(&rep);
+                    e.insert(rep);
                 }
-                if let Some(first) = m.first() {
-                    let at = first.start + rep.len();
+                if let Some((first_r, first_rep)) = edits.first() {
+                    let at = first_r.start + first_rep.len();
                     e.set_selection(at, at);
                 }
             });

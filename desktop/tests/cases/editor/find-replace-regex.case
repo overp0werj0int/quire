@@ -1,0 +1,20 @@
+Regex (.*) mode supports capture replacement ($1, ${name}, $$) in Replace and Replace All, and shows an inline error on invalid regex without clearing the query.
+note: Tasks.md
+state: {"mode": "source"}
+events: key:h+cmd@0.2 tap:find-regex@0.4 tap:find-input@0.6 type:(?P<kind>fix|feat)\((\w+)\):_(\w+)_(\d+)@0.8
+events: tap:replace-input@2.4 type:[${kind}:$2]_$3_#$4_($$)@2.6
+events: tap:replace-one@3.8 tap:replace-all@4.2 key:s+cmd@4.6
+events: key:f+cmd@5.0 type:([unclosed@5.3
+expect: text:find-error: 'Invalid regex: unclosed character class'
+--- before
+# Tasks
+
+- [ ] fix(ui): button 12
+- [ ] feat(sync): queue 34
+- [ ] fix(api): retry 56
+--- after
+# Tasks
+
+- [ ] [fix:ui] button #12 ($)
+- [ ] [feat:sync] queue #34 ($)
+- [ ] [fix:api] retry #56 ($)

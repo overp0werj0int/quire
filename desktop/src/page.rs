@@ -11,6 +11,7 @@ pub const SIDEBAR_DOCKED_W: f32 = SIDEBAR_W + 1.0;
 pub const OUTLINE_W: f32 = 236.0;
 pub const FIND_H: f32 = 40.0;
 pub const FIND_REPLACE_H: f32 = 36.0;
+pub const FIND_ERR_H: f32 = 28.0;
 pub const FIND_NARROW_H: f32 = 36.0;
 pub const FIND_BACKING_PAD: f32 = 8.0;
 pub const TOOLBAR_TOP: f32 = 10.0;

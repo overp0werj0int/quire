@@ -751,7 +751,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     let cur_scroll_target = if overflows && has_find_hit && interactive
         && let Some(f) = rc.find
         && let Some(cur) = f.cur.filter(|h| h.node == i && h.pid.is_none())
-        && let Some(r) = crate::md::find_in(&rich.text, f.q).get(cur.k)
+        && let Some(r) = f.matcher.find_ranges(&rich.text).get(cur.k).cloned()
     {
         let end = r.end.min(rich.text.len());
         let pre_spans: Vec<rune::Span> = rich
@@ -818,7 +818,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .iter()
             .map(|tg| {
                 let lbl = format!("#{tg}");
-                let matched = rc.find.is_some_and(|f| !crate::md::find_in(&lbl, f.q).is_empty());
+                let matched = rc.find.is_some_and(|f| f.matcher.is_match(&lbl));
                 super::super::components::tag_badge_measure_w(&lbl) + if matched { 2.0 } else { 0.0 }
             })
             .collect();
@@ -856,7 +856,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .center_y();
         for (ti, tg) in footer_tags[..visible_count].iter().enumerate() {
             let tag_lbl = format!("#{tg}");
-            let matched = rc.find.is_some_and(|f| !crate::md::find_in(&tag_lbl, f.q).is_empty());
+            let matched = rc.find.is_some_and(|f| f.matcher.is_match(&tag_lbl));
             let tone = if checked && !matched {
                 super::super::components::TagTone::Neutral
             } else {
@@ -882,7 +882,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             let hidden_list = hidden_tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(", ");
             let hidden_matched = rc
                 .find
-                .is_some_and(|f| hidden_tags.iter().any(|t| !crate::md::find_in(&format!("#{t}"), f.q).is_empty()));
+                .is_some_and(|f| hidden_tags.iter().any(|t| f.matcher.is_match(&format!("#{t}"))));
             let mut more = super::super::components::TagBadge::new(rc.v.p, format!("+{hidden_count}"))
                 .tone(super::super::components::TagTone::Neutral)
                 .key(format!("board-card-tags-more:{id}"))

@@ -726,6 +726,170 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+fn whole_word_ok(text: &str, start: usize, end: usize) -> bool {
+    !text[..start].chars().next_back().is_some_and(is_word_char)
+        && !text[end..].chars().next().is_some_and(is_word_char)
+}
+
+/// Hard cap on returned in-note Find matches so pathological patterns never stall the UI.
+pub const FIND_MATCH_CAP: usize = 10_000;
+/// Raw regex match scan cap before whole-word filtering so dense patterns stay bounded.
+const FIND_SCAN_CAP: usize = 100_000;
+/// Guarded `regex::RegexBuilder` compiled program and DFA cache limits (`P-MD-03`).
+const REGEX_SIZE_LIMIT: usize = 1 << 20;
+const REGEX_DFA_SIZE_LIMIT: usize = 2 << 20;
+
+/// Options controlling in-note Find (`Aa` case sensitivity, `W` whole word, `.*` regex).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FindOpts {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+}
+
+/// Compiled in-note Find matcher: literal or guarded `regex::Regex`, built once per `(query, opts)`.
+#[derive(Clone, Debug)]
+pub struct FindMatcher {
+    opts: FindOpts,
+    kind: FindMatcherKind,
+}
+
+#[derive(Clone, Debug)]
+enum FindMatcherKind {
+    Empty,
+    Literal(String),
+    Regex(regex::Regex),
+}
+
+fn format_regex_error(err: regex::Error) -> String {
+    let raw = match err {
+        regex::Error::CompiledTooBig(_) => return "Regex too large".to_string(),
+        regex::Error::Syntax(s) => s,
+        other => other.to_string(),
+    };
+    let reason = raw
+        .lines()
+        .rev()
+        .find_map(|ln| {
+            let t = ln.trim();
+            t.strip_prefix("error:").map(str::trim).filter(|s| !s.is_empty())
+        })
+        .or_else(|| raw.lines().rev().map(str::trim).find(|s| !s.is_empty()))
+        .unwrap_or("invalid pattern");
+    let msg = format!("Invalid regex: {reason}");
+    let chars: Vec<char> = msg.chars().collect();
+    if chars.len() > 54 {
+        format!("{}…", chars[..53].iter().collect::<String>().trim_end())
+    } else {
+        msg
+    }
+}
+
+impl FindMatcher {
+    /// Compiles `q` under `opts`. Invalid or oversized regexes return a concise single-line error
+    /// message for the Find bar's inline `error_line`.
+    pub fn compile(q: &str, opts: FindOpts) -> Result<Self, String> {
+        if q.is_empty() {
+            return Ok(Self { opts, kind: FindMatcherKind::Empty });
+        }
+        if !opts.regex {
+            return Ok(Self { opts, kind: FindMatcherKind::Literal(q.to_string()) });
+        }
+        let re = regex::RegexBuilder::new(q)
+            .case_insensitive(!opts.case_sensitive)
+            .multi_line(true)
+            .size_limit(REGEX_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
+            .build()
+            .map_err(format_regex_error)?;
+        Ok(Self { opts, kind: FindMatcherKind::Regex(re) })
+    }
+
+    /// Non-overlapping match byte ranges in `text`, capped at [`FIND_MATCH_CAP`].
+    pub fn find_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        match &self.kind {
+            FindMatcherKind::Empty => Vec::new(),
+            FindMatcherKind::Literal(q) => find_in_opts(text, q, self.opts.case_sensitive, self.opts.whole_word),
+            FindMatcherKind::Regex(re) => {
+                let mut out = Vec::new();
+                for m in re.find_iter(text).take(FIND_SCAN_CAP) {
+                    let r = m.range();
+                    if !self.opts.whole_word || whole_word_ok(text, r.start, r.end) {
+                        out.push(r);
+                        if out.len() >= FIND_MATCH_CAP {
+                            break;
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// True if `text` contains at least one match under this matcher.
+    pub fn is_match(&self, text: &str) -> bool {
+        match &self.kind {
+            FindMatcherKind::Empty => false,
+            FindMatcherKind::Literal(q) => !find_in_opts(text, q, self.opts.case_sensitive, self.opts.whole_word).is_empty(),
+            FindMatcherKind::Regex(re) => {
+                if !self.opts.whole_word {
+                    return re.is_match(text);
+                }
+                re.find_iter(text).take(FIND_SCAN_CAP).any(|m| whole_word_ok(text, m.start(), m.end()))
+            }
+        }
+    }
+
+    /// Expands `replacement` for the single match at `range` (`$1`, `${name}`, `$0`, `$$` in regex
+    /// mode; verbatim `replacement` in literal mode).
+    pub fn expand_match(&self, text: &str, range: std::ops::Range<usize>, replacement: &str) -> Option<String> {
+        match &self.kind {
+            FindMatcherKind::Empty => None,
+            FindMatcherKind::Literal(_) => Some(replacement.to_string()),
+            FindMatcherKind::Regex(re) => {
+                if range.start > text.len() || range.end > text.len() || !text.is_char_boundary(range.start) {
+                    return None;
+                }
+                let caps = re.captures_at(text, range.start)?;
+                let m = caps.get(0)?;
+                if m.start() != range.start || m.end() != range.end {
+                    return None;
+                }
+                let mut out = String::new();
+                caps.expand(replacement, &mut out);
+                Some(out)
+            }
+        }
+    }
+
+    /// All `(range, expanded_replacement)` pairs for Replace All, capped at [`FIND_MATCH_CAP`].
+    pub fn replace_all_edits(&self, text: &str, replacement: &str) -> Vec<(std::ops::Range<usize>, String)> {
+        match &self.kind {
+            FindMatcherKind::Empty => Vec::new(),
+            FindMatcherKind::Literal(q) => find_in_opts(text, q, self.opts.case_sensitive, self.opts.whole_word)
+                .into_iter()
+                .map(|r| (r, replacement.to_string()))
+                .collect(),
+            FindMatcherKind::Regex(re) => {
+                let mut out = Vec::new();
+                for caps in re.captures_iter(text).take(FIND_SCAN_CAP) {
+                    let Some(m) = caps.get(0) else { continue };
+                    let r = m.range();
+                    if !self.opts.whole_word || whole_word_ok(text, r.start, r.end) {
+                        let mut dst = String::new();
+                        caps.expand(replacement, &mut dst);
+                        out.push((r, dst));
+                        if out.len() >= FIND_MATCH_CAP {
+                            break;
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
 /// Literal, non-overlapping matches of `q` in `text`, at most 10000, with optional case-sensitive
 /// and whole-word filtering (WR-116).
 pub fn find_in_opts(text: &str, q: &str, case_sensitive: bool, whole_word: bool) -> Vec<std::ops::Range<usize>> {
@@ -745,14 +909,11 @@ pub fn find_in_opts(text: &str, q: &str, case_sensitive: bool, whole_word: bool)
     };
     let mut out = Vec::new();
     let mut at = 0;
-    while at + needle.len() <= hay.len() && out.len() < 10_000 {
+    while at + needle.len() <= hay.len() && out.len() < FIND_MATCH_CAP {
         let hit = if ascii { hay.get(at..at + needle.len()).is_some_and(|w| w.eq_ignore_ascii_case(needle)) } else { hay[at..].starts_with(needle) };
         if hit && text.is_char_boundary(at) && text.is_char_boundary(at + needle.len()) {
             let end = at + needle.len();
-            let word_ok = !whole_word
-                || (!text[..at].chars().next_back().is_some_and(is_word_char)
-                    && !text[end..].chars().next().is_some_and(is_word_char));
-            if word_ok {
+            if !whole_word || whole_word_ok(text, at, end) {
                 out.push(at..end);
                 at = end;
             } else {
@@ -766,6 +927,7 @@ pub fn find_in_opts(text: &str, q: &str, case_sensitive: bool, whole_word: bool)
 }
 
 /// Literal, case-insensitive, non-overlapping matches of `q` in `text`, at most 10000 (WR-116).
+#[cfg(test)]
 pub fn find_in(text: &str, q: &str) -> Vec<std::ops::Range<usize>> {
     find_in_opts(text, q, false, false)
 }
@@ -1180,6 +1342,41 @@ mod tests {
                 Task { text: "Verify tab cycle".into(), done: true, line: 7 },
             ]
         );
+    }
+
+    #[test]
+    fn regex_find_matcher_supports_flags_captures_zero_length_and_limits() {
+        let opts = FindOpts { case_sensitive: false, whole_word: false, regex: true };
+        let m = FindMatcher::compile(r"(?P<verb>fix|feat)\((\w+)\)", opts).unwrap();
+        let text = "Fix(ui) and FEAT(sync) done";
+        let ranges = m.find_ranges(text);
+        assert_eq!(ranges, vec![0..7, 12..22]);
+        assert_eq!(m.expand_match(text, 0..7, "${verb}: $2 ($$)").as_deref(), Some("Fix: ui ($)"));
+        let edits = m.replace_all_edits(text, "[$2/${verb}]");
+        assert_eq!(edits, vec![(0..7, "[ui/Fix]".into()), (12..22, "[sync/FEAT]".into())]);
+
+        // Case-sensitive and whole-word flags apply to regex matches.
+        let cs = FindMatcher::compile(r"cat", FindOpts { case_sensitive: true, whole_word: false, regex: true }).unwrap();
+        assert_eq!(cs.find_ranges("Cat cat scat"), vec![4..7, 9..12]);
+        let ww = FindMatcher::compile(r"cat|dog", FindOpts { case_sensitive: false, whole_word: true, regex: true }).unwrap();
+        assert_eq!(ww.find_ranges("Cat scat doghouse DOG"), vec![0..3, 18..21]);
+
+        // Multi-line `^` and zero-length `.*` never infinite-loop and stay capped.
+        let start = FindMatcher::compile(r"^", opts).unwrap();
+        assert_eq!(start.find_ranges("a\nb\nc"), vec![0..0, 2..2, 4..4]);
+        let star = FindMatcher::compile(r".*", opts).unwrap();
+        let big = "x\n".repeat(FIND_MATCH_CAP + 500);
+        assert_eq!(star.find_ranges(&big).len(), FIND_MATCH_CAP);
+
+        // Invalid syntax and size-limit overflow return clean single-line errors.
+        let err = FindMatcher::compile(r"(unclosed", opts).unwrap_err();
+        assert!(err.starts_with("Invalid regex:") && !err.contains('\n'), "unexpected error: {err:?}");
+        let huge = FindMatcher::compile(r"a{1000000}", opts).unwrap_err();
+        assert!(!huge.is_empty() && !huge.contains('\n'), "oversized regex must fail cleanly: {huge:?}");
+
+        // Literal mode does not expand `$1` or `$$`.
+        let lit = FindMatcher::compile(r"(a)", FindOpts::default()).unwrap();
+        assert_eq!(lit.expand_match("(a)", 0..3, "$1 $$").as_deref(), Some("$1 $$"));
     }
 }
 

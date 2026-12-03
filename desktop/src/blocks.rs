@@ -1626,24 +1626,27 @@ pub struct Match {
     pub k: usize,
 }
 
-/// Every case-insensitive, non-overlapping match of `q`, in document order (RD-55).
-pub fn find_all(doc: &Doc, q: &str) -> Vec<Match> {
+/// Every non-overlapping match of `matcher`, in document order, capped at [`md::FIND_MATCH_CAP`].
+pub fn find_all_with(doc: &Doc, matcher: &md::FindMatcher) -> Vec<Match> {
     let mut out = Vec::new();
-    if q.is_empty() {
-        return out;
-    }
-    let needle = q.to_lowercase();
     for (pid, p) in doc.pieces.iter().enumerate() {
-        let hay = p.text.to_lowercase();
-        let mut at = 0;
-        let mut k = 0;
-        while let Some(f) = hay[at..].find(&needle) {
+        for k in 0..matcher.find_ranges(&p.text).len() {
             out.push(Match { pid, block: p.block, k });
-            k += 1;
-            at += f + needle.len();
+            if out.len() >= md::FIND_MATCH_CAP {
+                return out;
+            }
         }
     }
     out
+}
+
+/// Every case-insensitive, non-overlapping match of `q`, in document order (RD-55).
+#[cfg(test)]
+pub fn find_all(doc: &Doc, q: &str) -> Vec<Match> {
+    let Ok(m) = md::FindMatcher::compile(q, md::FindOpts::default()) else {
+        return Vec::new();
+    };
+    find_all_with(doc, &m)
 }
 
 /// Byte range and replacement character to tick (`done`) or clear the task box on 0-based `line`.

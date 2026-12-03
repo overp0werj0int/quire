@@ -74,18 +74,21 @@ fn board_look(v: V, width: f32) -> Look {
     look
 }
 
-/// Active Board Find query and current match, for painting match highlights (BRD-030).
+/// Active Board Find query, compiled matcher, and current match, for painting match highlights (BRD-030).
 #[derive(Clone, Copy)]
 pub(super) struct BoardFind<'a> {
     q: &'a str,
+    matcher: &'a std::rc::Rc<crate::md::FindMatcher>,
     cur: Option<crate::map_find::Hit>,
 }
 
 pub(super) fn find_marks(c: &Roles, text: &str, f: BoardFind, node: usize) -> Vec<TextHighlight> {
     let cur_k = f.cur.filter(|h| h.node == node && h.pid.is_none()).map(|h| h.k);
-    crate::md::find_in(text, f.q)
+    f.matcher
+        .find_ranges(text)
         .into_iter()
         .enumerate()
+        .filter(|(_, r)| !r.is_empty())
         .map(|(k, r)| {
             if Some(k) == cur_k {
                 TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR)
@@ -170,7 +173,12 @@ pub(super) fn board(v: V) -> El {
     let filters = s.board_filters();
     let ordered_tags = s.board_ordered_tags(&t, &model);
     let swimlanes_on = s.board_swimlanes();
-    let find = s.find_query().map(|q| BoardFind { q, cur: s.board_hits().get(s.reader.find.cur).copied() });
+    let matcher = s.find_matcher().ok().flatten();
+    let find = s.find_query().zip(matcher.as_ref()).map(|(q, m)| BoardFind {
+        q,
+        matcher: m,
+        cur: s.board_hits().get(s.reader.find.cur).copied(),
+    });
     let hold = &s.board.hold;
     let holding = hold.active();
     let held_card = hold.held_card();

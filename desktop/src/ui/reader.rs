@@ -6,8 +6,8 @@ use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text, t
 use super::V;
 use super::components::{
     Button, Control, EmptyState, Highlight, IconButton, IconButtonSize, MiniCard, SCROLL_FADE, SearchField, ToggleKind,
-    bar_edge, faded, input_focus_ring_when, kbd, key_hint, mini_button, popup_frame, seg, segmented_sm, status_dot,
-    toast_bar,
+    bar_edge, error_line, faded, input_focus_ring_when, kbd, key_hint, mini_button, popup_frame, seg, segmented_sm,
+    status_dot, toast_bar,
 };
 use super::layer::Card;
 use super::styles::{self, caption, keys, sans};
@@ -20,6 +20,7 @@ use crate::roles::Roles;
 /// The find bar's size, and its room from the note area's right edge.
 pub const FIND_H: f32 = crate::page::FIND_H;
 pub const FIND_REPLACE_H: f32 = crate::page::FIND_REPLACE_H;
+pub const FIND_ERR_H: f32 = crate::page::FIND_ERR_H;
 pub const FIND_W: f32 = 380.0;
 pub const FIND_RIGHT: f32 = 16.0;
 
@@ -31,7 +32,9 @@ pub(crate) fn find_slot_h_for_width(doc_w: f32) -> f32 {
 
 /// Total height of the top Find header slot when Find is open without a formatting toolbar.
 pub(super) fn find_backing_h(v: V) -> f32 {
-    find_slot_h_for_width(super::editor::doc_width(v)) + if v.s.show_replace_row() { FIND_REPLACE_H } else { 0.0 }
+    find_slot_h_for_width(super::editor::doc_width(v))
+        + if v.s.show_replace_row() { FIND_REPLACE_H } else { 0.0 }
+        + if v.s.find_error().is_some() { FIND_ERR_H } else { 0.0 }
 }
 
 /// Full-width page-coloured top slot placed in flow above `doc-scroll` whenever Find is open
@@ -63,8 +66,9 @@ pub fn find_bar(v: V) -> El {
         return el();
     }
     let state = s.find_state();
+    let find_err = s.find_error();
     let (count, tone, steppers_enabled) = match state {
-        crate::reader::FindState::Empty => (String::new(), quiet.faint, false),
+        crate::reader::FindState::Empty | crate::reader::FindState::Invalid => (String::new(), quiet.faint, false),
         crate::reader::FindState::Pending => (String::new(), quiet.faint, true),
         crate::reader::FindState::NoMatches => ("No matches".to_string(), c.readable_err(), false),
         crate::reader::FindState::Matches(n) => (format!("{} / {n}", f.cur.min(n - 1) + 1), quiet.faint, true),
@@ -121,7 +125,7 @@ pub fn find_bar(v: V) -> El {
         .h(row_h)
         .pl(if is_source { 6.0 } else { 12.0 })
         .pr(6.0)
-        .gap(8.0)
+        .gap(6.0)
         .center_y();
     if is_source {
         let glyph = if show_replace { &CHEVRON_DOWN } else { &CHEVRON_RIGHT };
@@ -139,22 +143,20 @@ pub fn find_bar(v: V) -> El {
     };
     top_row = top_row
         .child(icon(&SEARCH, 14.0).color(quiet.faint))
-        .child(field);
-    if is_source {
-        top_row = top_row.child(
+        .child(field)
+        .child(
             row()
                 .gap(2.0)
                 .center_y()
                 .preserve_focus_on_press(true)
-                .child(opt_toggle("find-case", "Aa", "Match case", f.case_sensitive, |s, _| s.toggle_find_case()))
-                .child(opt_toggle("find-word", "W", "Whole word", f.whole_word, |s, _| s.toggle_find_word())),
-        );
-    }
-    top_row = top_row
+                .child(opt_toggle("find-case", "Aa", "Match case", f.case_sensitive, |s, tx| s.toggle_find_case(tx)))
+                .child(opt_toggle("find-word", "W", "Whole word", f.whole_word, |s, tx| s.toggle_find_word(tx)))
+                .child(opt_toggle("find-regex", ".*", "Use regular expression", f.regex, |s, tx| s.toggle_find_regex(tx))),
+        )
         .child(text(count).key("find-count").font(styles::control().features(styles::INTER_FEATURES_TNUM)).color(tone))
         .child(
             row()
-                .gap(8.0)
+                .gap(4.0)
                 .center_y()
                 .preserve_focus_on_press(true)
                 .child(button("find-prev", &CHEVRON_UP, tip("Previous match", "find.previous"), steppers_enabled, |s, tx| s.find_step(false, tx)))
@@ -162,6 +164,19 @@ pub fn find_bar(v: V) -> El {
                 .child(button("find-close", &CLOSE, tip("Close find", "find.close"), true, |s, tx| s.close_find(tx))),
         );
     let mut stack = col().w_full().h_full().child(top_row);
+    if let Some(err) = find_err {
+        stack = stack.child(
+            row()
+                .key("find-error-row")
+                .w_full()
+                .h(FIND_ERR_H)
+                .px(12.0)
+                .center_y()
+                .border_sides([1.0, 0.0, 0.0, 0.0], c.hairline_soft)
+                .border_layout()
+                .child(error_line(v.p, err).key("find-error")),
+        );
+    }
     if show_replace {
         let rep_btn = |key: &'static str, lbl: &'static str, run: fn(&mut App, &mut Tx)| {
             Button::outline(v.p, key, lbl)

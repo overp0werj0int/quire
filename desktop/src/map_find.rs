@@ -6,7 +6,7 @@ use rune::Tx;
 use crate::app::App;
 use crate::blocks::plain;
 use crate::map::{Body, Node, NodeKind, Tree};
-use crate::md::find_in;
+use crate::md::{FIND_MATCH_CAP, FindMatcher};
 
 /// A match on the map: its node, the card piece it is in (None for the node's label), and which
 /// match in that text it is.
@@ -28,8 +28,8 @@ pub fn label_text(n: &Node) -> Option<String> {
     }
 }
 
-/// Every match of `q` on map `t`, node by node in the note's order (RD-55).
-pub fn hits(t: &Tree, q: &str) -> Vec<Hit> {
+/// Every match of `matcher` on map `t`, node by node in the note's order, capped at `FIND_MATCH_CAP`.
+pub fn hits_with(t: &Tree, matcher: &FindMatcher) -> Vec<Hit> {
     let mut out = Vec::new();
     let mut pieces = Vec::new();
     for (i, n) in t.nodes.iter().enumerate() {
@@ -37,10 +37,20 @@ pub fn hits(t: &Tree, q: &str) -> Vec<Hit> {
             pieces.clear();
             crate::blocks::pieces_in(bl, &mut pieces);
             for (pid, text) in &pieces {
-                out.extend((0..find_in(text, q).len()).map(|k| Hit { node: i, pid: Some(*pid), k }));
+                for k in 0..matcher.find_ranges(text).len() {
+                    out.push(Hit { node: i, pid: Some(*pid), k });
+                    if out.len() >= FIND_MATCH_CAP {
+                        return out;
+                    }
+                }
             }
         } else if let Some(text) = label_text(n) {
-            out.extend((0..find_in(&text, q).len()).map(|k| Hit { node: i, pid: None, k }));
+            for k in 0..matcher.find_ranges(&text).len() {
+                out.push(Hit { node: i, pid: None, k });
+                if out.len() >= FIND_MATCH_CAP {
+                    return out;
+                }
+            }
         }
     }
     out
@@ -49,7 +59,10 @@ pub fn hits(t: &Tree, q: &str) -> Vec<Hit> {
 impl App {
     /// The find query's matches on the map shown.
     pub fn map_hits(&self) -> Vec<Hit> {
-        self.find_query().map_or_else(Vec::new, |q| hits(&self.map_tree(), q))
+        let Ok(Some(m)) = self.find_matcher() else {
+            return Vec::new();
+        };
+        hits_with(&self.map_tree(), &m)
     }
 
     /// Where a search starts: the first match at or after the selected node, else the first.

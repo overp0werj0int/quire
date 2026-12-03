@@ -129,6 +129,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "find-close",
     "find-case",
     "find-word",
+    "find-regex",
     "find-replace-toggle",
     "replace-one",
     "replace-all",

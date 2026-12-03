@@ -299,9 +299,16 @@ pub(super) fn canvas(v: V) -> El {
         }
     }
     let query = s.find_query();
-    let cur = query.and_then(|_| s.map_hits().get(s.reader.find.cur).copied());
+    let opts = s.find_opts();
+    let matcher = s.find_matcher().ok().flatten();
+    let cur = matcher.as_ref().and_then(|_| s.map_hits().get(s.reader.find.cur).copied());
     for &i in &nodes {
-        let found = query.map(|q| Found { q, cur: cur.filter(|h| h.node == i).map(|h| (h.pid, h.k)) });
+        let found = query.zip(matcher.as_ref()).map(|(q, m)| Found {
+            q,
+            opts,
+            matcher: m,
+            cur: cur.filter(|h| h.node == i).map(|h| (h.pid, h.k)),
+        });
         // Hover lights every element under the pointer, so a node under the add toolbar shows none.
         let covered = bar.and_then(|(_, r, _)| Some((r, l.at[i]?))).is_some_and(|([x, y, w, h], p)| {
             let [x0, y0, x1, y1] = p.rect();
@@ -742,10 +749,20 @@ fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
 #[allow(clippy::too_many_arguments)]
 /// The find query and, when the current match is in this node, where: (card piece or None
 /// for the label, match in it) (MAP-066).
-#[derive(Clone, Copy, Hash)]
+#[derive(Clone, Copy)]
 struct Found<'a> {
     q: &'a str,
+    opts: crate::md::FindOpts,
+    matcher: &'a std::rc::Rc<crate::md::FindMatcher>,
     cur: Option<(Option<usize>, usize)>,
+}
+
+impl Hash for Found<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.q.hash(state);
+        self.opts.hash(state);
+        self.cur.hash(state);
+    }
 }
 
 /// How node `i` draws, besides its place.
@@ -768,8 +785,19 @@ struct State<'a> {
 /// Find's highlights over a label's text (MAP-066): the find colour, the current match solid.
 fn label_marks(c: &Roles, text: &str, f: Found) -> Vec<TextHighlight> {
     let cur = f.cur.filter(|(pid, _)| pid.is_none()).map(|(_, k)| k);
-    let mark = |(k, r)| if Some(k) == cur { TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR) } else { TextHighlight::new(r, c.find) };
-    crate::md::find_in(text, f.q).into_iter().enumerate().map(mark).collect()
+    f.matcher
+        .find_ranges(text)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, r)| !r.is_empty())
+        .map(|(k, r)| {
+            if Some(k) == cur {
+                TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR)
+            } else {
+                TextHighlight::new(r, c.find)
+            }
+        })
+        .collect()
 }
 
 fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
@@ -849,7 +877,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     let grow = super::components::Highlight::scale_for(p.w, p.h, !selected || lite);
     let body = rune::memo(body_key.clone(), h.finish(), move || {
         let st = map_app::style(tier, b, cx.look.family, cx.look.mono);
-        let hl = found.map(|f| Hl::new(f.q, f.cur.and_then(|(pid, k)| Some((pid?, k)))));
+        let hl = found.map(|f| Hl::with_matcher(f.matcher.clone(), f.cur.and_then(|(pid, k)| Some((pid?, k)))));
         let cx = &Cx::map(cx.v, cx.look, hl.as_ref());
         let label_el = (!editing).then(|| {
             let shown = match &n.body {

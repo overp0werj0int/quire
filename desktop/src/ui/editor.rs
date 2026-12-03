@@ -622,7 +622,7 @@ fn doc_scroll(v: V) -> El {
         // Text fades out at the top, so the toolbar, and the find bar on its own row under it,
         // float on a clear band. The caret stays below them while you type.
         let mut below = if find_row(v) { find_top(v) + find_h(v) } else { toolbar_top(v) + toolbar_h(v) };
-        if v.s.show_replace_row() {
+        if v.s.show_replace_row() || v.s.find_error().is_some() {
             below = below.max(find_top(v) + find_h(v));
         }
         scroll = scroll.scroll_fade(ScrollFade::strength(below + 8.0).with_end(ScrollFade::strength(0.0)));
@@ -648,7 +648,7 @@ pub(super) fn top_band(v: V) -> f32 {
     }
     if find_row(v) {
         find_top(v) + find_h(v) + FIND_FADE_OUT
-    } else if v.s.show_replace_row() {
+    } else if v.s.show_replace_row() || v.s.find_error().is_some() {
         (toolbar_top(v) + toolbar_h(v) + 12.0).max(find_top(v) + find_h(v) + 12.0)
     } else {
         toolbar_top(v) + toolbar_h(v) + 12.0
@@ -694,6 +694,7 @@ fn toolbar_h(v: V) -> f32 {
 pub(super) fn find_h(v: V) -> f32 {
     let base = if narrow_find(v) { FIND_NARROW_H } else { super::reader::FIND_H };
     base + if v.s.show_replace_row() { super::reader::FIND_REPLACE_H } else { 0.0 }
+        + if v.s.find_error().is_some() { super::reader::FIND_ERR_H } else { 0.0 }
 }
 
 fn find_gap(v: V) -> f32 {
@@ -1204,7 +1205,7 @@ fn source(v: V, width: f32, room: f32) -> El {
                 focus,
                 s.wstate.top_line.map(|(l, _)| l),
                 s.find_query(),
-                s.find_query().map(|_| (s.reader.find.cur, s.reader.reveal.place_n())),
+                s.find_query().map(|_| (s.find_opts(), s.reader.find.cur, s.reader.reveal.place_n())),
             ),
         )
             .hash(&mut h);
@@ -1257,6 +1258,22 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
     if s.find_query().is_some() {
         let cur = s.reader.find.cur;
         for (k, r) in s.source_matches().into_iter().enumerate() {
+            if r.is_empty() {
+                if k == cur {
+                    let anchor = if r.start < doc.len() {
+                        Some(r.start..r.start + doc[r.start..].chars().next().map_or(1, char::len_utf8))
+                    } else {
+                        doc[..r.start].chars().next_back().map(|ch| r.start - ch.len_utf8()..r.start)
+                    };
+                    if let Some(ar) = anchor {
+                        if let Some(n) = s.reader.reveal.place_n() {
+                            marks.push(TextHighlight::new(ar.clone(), Color::TRANSPARENT).key(crate::reader::place_key(n)));
+                        }
+                        marks.push(TextHighlight::new(ar, Color::TRANSPARENT).key(crate::reader::FIND_CUR));
+                    }
+                }
+                continue;
+            }
             if k == cur && let Some(n) = s.reader.reveal.place_n() {
                 marks.push(TextHighlight::new(r.clone(), Color::TRANSPARENT).key(crate::reader::place_key(n)));
             }

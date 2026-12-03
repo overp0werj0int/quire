@@ -488,21 +488,17 @@ fn findstate_pending_empty_anchor_and_toast_centering() {
         for _ in 0..6 {
             rt.frame(DT);
         }
-        if mode == crate::app::Mode::Source {
-            assert_eq!(focused_key(&rt).as_deref(), Some("find-case"), "Source: empty Find Tab lands on find-case");
-            for want in ["find-word", "find-close"] {
-                rt.key(tab.clone());
-                for _ in 0..6 {
-                    rt.frame(DT);
-                }
-                assert_eq!(focused_key(&rt).as_deref(), Some(want), "Source: empty Find Tab advances to {want}");
+        assert_eq!(focused_key(&rt).as_deref(), Some("find-case"), "{mode:?}: empty Find Tab lands on find-case");
+        for want in ["find-word", "find-regex", "find-close"] {
+            rt.key(tab.clone());
+            for _ in 0..6 {
+                rt.frame(DT);
             }
-        } else {
-            assert_eq!(focused_key(&rt).as_deref(), Some("find-close"), "{mode:?}: empty Find Tab jumps to find-close");
+            assert_eq!(focused_key(&rt).as_deref(), Some(want), "{mode:?}: empty Find Tab advances to {want}");
         }
     }
 
-    // 2. Fast Tab during Preview's 40 ms debounce lands on find-prev, never shows "No matches",
+    // 2. Fast Tab during Preview's 40 ms debounce reaches find-prev, never shows "No matches",
     //    and stepping while pending flushes immediately.
     let (mut rt, _) = open(&dir, &md, crate::app::Mode::Preview);
     rt.on_key = Some(crate::keys::on_key);
@@ -512,12 +508,14 @@ fn findstate_pending_empty_anchor_and_toast_centering() {
         rt.frame(DT);
     }
     rt.key(KeyEvent { key: Key::Text("n".into()), mods: Mods::default() });
-    rt.frame(DT); // ~16.7 ms < 40 ms debounce
+    rt.frame(0.005); // 5 ms < 40 ms debounce
     let fc_pending = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("find-count")).and_then(|e| e.text).unwrap_or_default();
     assert!(fc_pending.is_empty(), "pending Preview query must not show premature No matches: {fc_pending:?}");
-    rt.key(tab.clone());
-    rt.frame(DT);
-    assert_eq!(focused_key(&rt).as_deref(), Some("find-prev"), "fast Tab during debounce must land on find-prev");
+    for want in ["find-case", "find-word", "find-regex", "find-prev"] {
+        rt.key(tab.clone());
+        rt.frame(0.005);
+        assert_eq!(focused_key(&rt).as_deref(), Some(want), "fast Tab during debounce must advance to {want}");
+    }
     // Pressing Enter while still pending flushes search immediately and stays on find-prev.
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     for _ in 0..4 {
@@ -1383,5 +1381,134 @@ fn wr_99_the_outline_slides() {
     }
     let done = rt.presented("outline").unwrap().0;
     assert!((done[0] - (end - 236.0)).abs() < 0.5, "it rests at the right: {done:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// P-MD-03: Regex (`.*`) toggle supports capture replacement (`$1`, `${name}`, `$$`) in single
+/// Replace and single-undo Replace All, respects `Aa`/`W`, renders inline `error_line` on invalid
+/// regex without clearing the query, handles zero-length regexes safely, and works across
+/// Source, Preview, Map, and Board.
+#[test]
+fn p_md_03_regex_find_replace_and_inline_error() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-regex-find-{}", std::process::id()));
+    let md = "---\nkanban-plugin: board\n---\n\n# Sprint\n\n## Todo\n\n- [ ] fix(ui): task 10\n- [ ] FEAT(sync): task 25\n- [ ] fix(ui_extra): task 99\n";
+    let (mut rt, _) = open(&dir, md, crate::app::Mode::Source);
+    rt.on_key = Some(crate::keys::on_key);
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    rt.update(|s, tx| s.writer_replace(tx));
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+
+    // 1. Invalid regex shows inline `find-error`, keeps query intact, disables steppers & replace.
+    rt.update(|s, tx| {
+        s.toggle_find_regex(tx);
+        s.reader.find.q = rune::TextEdit::new("(?P<bad");
+        s.find_changed(tx);
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let err_el = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("find-error")).expect("inline find-error renders");
+    assert!(err_el.text.as_deref().is_some_and(|t| t.starts_with("Invalid regex:")), "unexpected find-error text: {:?}", err_el.text);
+    for k in ["find-prev", "find-next", "replace-one", "replace-all"] {
+        let e = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(k)).unwrap_or_else(|| panic!("{k}"));
+        assert!(!e.focusable, "{k} must be disabled on invalid regex");
+    }
+    let mut kept_query = String::new();
+    rt.update_if(|s, _| {
+        kept_query = s.reader.find.q.text.clone();
+        false
+    });
+    assert_eq!(kept_query, "(?P<bad", "invalid regex must not clear the query");
+
+    // 2. Single Replace with named + numbered + literal-dollar captures, respecting Aa + W.
+    rt.update(|s, tx| {
+        s.reader.find.q = rune::TextEdit::new(r"(?P<kind>fix|feat)\((ui|sync)\)");
+        s.reader.find.replace = rune::TextEdit::new("[${kind}:$2] $$");
+        s.find_changed(tx);
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    assert!(rt.elements().into_iter().all(|e| e.key.as_deref() != Some("find-error") || e.exiting), "valid regex clears inline error");
+    let count = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("find-count")).and_then(|e| e.text).unwrap_or_default();
+    assert_eq!(count, "1 / 2");
+    rt.update(|s, tx| s.replace_one(tx));
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let mut text_after_one = String::new();
+    rt.update_if(|s, _| {
+        text_after_one = s.active_text().to_string();
+        false
+    });
+    assert!(text_after_one.contains("- [ ] [fix:ui] $: task 10"), "single replace expands captures: {text_after_one}");
+    assert!(text_after_one.contains("- [ ] FEAT(sync): task 25"), "second match untouched after single replace");
+
+    // 3. Replace All with numbered captures and single-step Undo.
+    let before_all = text_after_one.clone();
+    rt.update(|s, tx| {
+        s.reader.find.q = rune::TextEdit::new(r"task (\d+)");
+        s.reader.find.replace = rune::TextEdit::new("#$1");
+        s.find_changed(tx);
+        s.replace_all(tx);
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let mut text_after_all = String::new();
+    rt.update_if(|s, _| {
+        text_after_all = s.active_text().to_string();
+        false
+    });
+    assert!(text_after_all.contains(": #10") && text_after_all.contains(": #25") && text_after_all.contains(": #99"), "replace all expanded every match: {text_after_all}");
+    rt.update(|s, _| {
+        s.cur_edit().undo();
+        s.after_edit();
+    });
+    let mut text_after_undo = String::new();
+    rt.update_if(|s, _| {
+        text_after_undo = s.active_text().to_string();
+        false
+    });
+    assert_eq!(text_after_undo, before_all, "single undo reverts entire regex Replace All");
+
+    // 4. Zero-length regex `^` never hangs and replaces cleanly.
+    rt.update(|s, tx| {
+        s.reader.find.q = rune::TextEdit::new("^");
+        s.find_changed(tx);
+    });
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    let mut caret_hits = 0usize;
+    rt.update_if(|s, _| {
+        caret_hits = s.source_matches().len();
+        false
+    });
+    assert!(caret_hits >= 10, "multi-line ^ matches every line without hanging: {caret_hits}");
+
+    // 5. Regex search works in Preview, Map, and Board modes as well.
+    for mode in [crate::app::Mode::Preview, crate::app::Mode::Map, crate::app::Mode::Board] {
+        rt.update(|s, tx| {
+            s.show_mode(mode, tx);
+            s.open_find(tx);
+            s.reader.find.regex = true;
+            s.reader.find.q = rune::TextEdit::new(r"task \d+");
+            s.reader.find.searched = r"task \d+".to_string();
+            s.reader.find.due = None;
+        });
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let mut hits = 0usize;
+        rt.update_if(|s, _| {
+            hits = s.find_count();
+            false
+        });
+        assert_eq!(hits, 3, "{mode:?} regex find expected 3 matches, got {hits}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -3290,14 +3290,22 @@ impl App {
     /// Find matches on the board: column titles and all task cards (including folded subtasks) in
     /// note order (BRD-030).
     pub fn board_hits(&self) -> Vec<crate::map_find::Hit> {
-        let Some(q) = self.find_query() else { return Vec::new() };
+        let Ok(Some(matcher)) = self.find_matcher() else { return Vec::new() };
         let t = self.map_tree();
         let model = board::build(&t);
         let mut out = Vec::new();
         let mut visit = |i: usize| {
+            if out.len() >= crate::md::FIND_MATCH_CAP {
+                return;
+            }
             let n = &t.nodes[i];
             if let Some(text) = crate::map_find::label_text(n) {
-                out.extend((0..crate::md::find_in(&text, q).len()).map(|k| crate::map_find::Hit { node: i, pid: None, k }));
+                for k in 0..matcher.find_ranges(&text).len() {
+                    out.push(crate::map_find::Hit { node: i, pid: None, k });
+                    if out.len() >= crate::md::FIND_MATCH_CAP {
+                        break;
+                    }
+                }
             }
         };
         for col in &model.columns {

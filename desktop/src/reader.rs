@@ -99,7 +99,19 @@ impl Default for Reader {
     fn default() -> Self {
         Reader {
             wide: None,
-            find: Find { open: false, q: TextEdit::new(""), searched: String::new(), due: None, cur: 0, case_sensitive: false, whole_word: false, replace_open: false, replace: TextEdit::new("") },
+            find: Find {
+                open: false,
+                q: TextEdit::new(""),
+                searched: String::new(),
+                due: None,
+                cur: 0,
+                case_sensitive: false,
+                whole_word: false,
+                regex: false,
+                replace_open: false,
+                replace: TextEdit::new(""),
+                cache: RefCell::new(None),
+            },
             toast: None,
             copied: None,
             reloaded: None,
@@ -581,6 +593,8 @@ impl PageMap {
     }
 }
 
+type FindCache = (String, crate::md::FindOpts, Result<Rc<crate::md::FindMatcher>, String>);
+
 pub struct Find {
     pub open: bool,
     pub q: TextEdit,
@@ -590,20 +604,24 @@ pub struct Find {
     pub due: Option<f64>,
     /// The current match, an index into `blocks::find_all`.
     pub cur: usize,
-    /// Source-mode case-sensitive (`Aa`) and whole-word (`W`) toggles.
+    /// Case-sensitive (`Aa`), whole-word (`W`), and regular-expression (`.*`) toggles.
     pub case_sensitive: bool,
     pub whole_word: bool,
+    pub regex: bool,
     /// Whether the Source-mode Replace row is expanded inside the find bar (`Ctrl+H`).
     pub replace_open: bool,
     pub replace: TextEdit,
+    /// Cached compiled matcher for `(searched, opts)` so regexes compile once per change.
+    cache: RefCell<Option<FindCache>>,
 }
 
-/// Find bar result state, separating empty, debounced-pending, settled zero-match, and matched
-/// queries so fast Tab never skips valid Preview matches during debounce (`FINDSTATE`).
+/// Find bar result state, separating empty, debounced-pending, invalid-regex, settled zero-match,
+/// and matched queries so fast Tab never skips valid Preview matches during debounce (`FINDSTATE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindState {
     Empty,
     Pending,
+    Invalid,
     NoMatches,
     Matches(usize),
 }
@@ -1428,23 +1446,37 @@ impl App {
         };
         crate::page::find_slot_h_for_width(doc_w, crate::app::SIDEBAR_DOCK_W)
             + if self.show_replace_row() { crate::page::FIND_REPLACE_H } else { 0.0 }
+            + if self.find_error().is_some() { crate::page::FIND_ERR_H } else { 0.0 }
     }
 
-    /// Compensates `doc-scroll` by the in-flow `find_backing` height when Find opens or closes
-    /// while scrolled, keeping the visible reading line stationary (`FINDSTATE`). Leaves
-    /// unscrolled `offset == 0` untouched so the top heading stays cleanly below Find.
-    fn compensate_find_slot(&mut self, opening: bool, tx: &mut Tx) {
-        if !self.has_find_slot() {
+    /// Compensates `doc-scroll` by `delta` when the in-flow `find_backing` slot grows or shrinks
+    /// while scrolled (`FINDSTATE`). Leaves unscrolled `offset == 0` untouched.
+    pub(crate) fn adjust_find_slot(&mut self, delta: f32, tx: &mut Tx) {
+        if !self.has_find_slot() || delta.abs() < 0.01 {
             return;
         }
         let offset = self.reader.scroll.get()[0];
         if offset <= 0.5 {
             return;
         }
-        let h = self.find_slot_h();
-        let to = if opening { offset + h } else { (offset - h).max(0.0) };
+        let to = (offset + delta).max(0.0);
         self.reader.glide = None;
         tx.scroll_to_instant(SCROLL, 0.0, to);
+    }
+
+    fn sync_find_err_slot(&mut self, had_err: bool, tx: &mut Tx) {
+        let has_err = self.find_error().is_some();
+        if has_err != had_err {
+            let delta = if has_err { crate::page::FIND_ERR_H } else { -crate::page::FIND_ERR_H };
+            self.adjust_find_slot(delta, tx);
+        }
+    }
+
+    /// Compensates `doc-scroll` by the in-flow `find_backing` height when Find opens or closes
+    /// while scrolled, keeping the visible reading line stationary (`FINDSTATE`). Leaves
+    /// unscrolled `offset == 0` untouched so the top heading stays cleanly below Find.
+    fn compensate_find_slot(&mut self, opening: bool, h: f32, tx: &mut Tx) {
+        self.adjust_find_slot(if opening { h } else { -h }, tx);
     }
 
     /// Ctrl+F or `/` (RD-52): open the bar, or select its text when it is open.
@@ -1463,7 +1495,8 @@ impl App {
         let needs_search = !f.q.text.is_empty() && f.q.text != f.searched;
         tx.focus("find-input", false);
         if !was_open {
-            self.compensate_find_slot(true, tx);
+            let h = self.find_slot_h();
+            self.compensate_find_slot(true, h, tx);
         }
         if needs_search {
             self.find_changed(tx);
@@ -1486,8 +1519,9 @@ impl App {
     /// Closes find and clears its query. Its field goes away, so the note gets the keys.
     pub fn close_find(&mut self, tx: &mut Tx) {
         if self.reader.find.open {
+            let h = self.find_slot_h();
             self.drop_find();
-            self.compensate_find_slot(false, tx);
+            self.compensate_find_slot(false, h, tx);
             self.keys_to_note(tx);
         }
     }
@@ -1499,6 +1533,7 @@ impl App {
         if !self.reader.find.open {
             return false;
         }
+        let h = self.find_slot_h();
         if self.mode == crate::app::Mode::Source {
             let cur = self.source_matches().get(self.reader.find.cur).cloned();
             if let (Some(r), Some(e)) = (cur, self.cur_edit_opt())
@@ -1513,7 +1548,7 @@ impl App {
         f.replace_open = false;
         f.replace.focused = false;
         f.due = None;
-        self.compensate_find_slot(false, tx);
+        self.compensate_find_slot(false, h, tx);
         true
     }
 
@@ -1527,6 +1562,7 @@ impl App {
         f.cur = 0;
         f.replace_open = false;
         f.replace = TextEdit::new("");
+        *f.cache.borrow_mut() = None;
         self.reader.reveal.clear_find();
     }
 
@@ -1535,9 +1571,36 @@ impl App {
         self.reader.find.open && self.reader.find.replace_open && self.mode == Mode::Source && !self.active_locked()
     }
 
+    pub fn find_opts(&self) -> crate::md::FindOpts {
+        let f = &self.reader.find;
+        crate::md::FindOpts { case_sensitive: f.case_sensitive, whole_word: f.whole_word, regex: f.regex }
+    }
+
     pub fn find_query(&self) -> Option<&str> {
         let f = &self.reader.find;
         Some(f.searched.as_str()).filter(|q| f.open && !q.is_empty())
+    }
+
+    /// Compiled matcher for the active Find query and options, cached per `(query, opts)`.
+    pub fn find_matcher(&self) -> Result<Option<Rc<crate::md::FindMatcher>>, String> {
+        let Some(q) = self.find_query() else {
+            return Ok(None);
+        };
+        let opts = self.find_opts();
+        if let Some((cq, copts, res)) = self.reader.find.cache.borrow().as_ref()
+            && cq == q
+            && *copts == opts
+        {
+            return res.clone().map(Some);
+        }
+        let res = crate::md::FindMatcher::compile(q, opts).map(Rc::new);
+        *self.reader.find.cache.borrow_mut() = Some((q.to_string(), opts, res.clone()));
+        res.map(Some)
+    }
+
+    /// Inline regex compile error for the active Find query, if any.
+    pub fn find_error(&self) -> Option<String> {
+        self.find_matcher().err()
     }
 
     /// Whether a non-empty Find query is awaiting Preview debounce settlement (`FINDSTATE`).
@@ -1553,6 +1616,8 @@ impl App {
             FindState::Empty
         } else if self.find_pending() {
             FindState::Pending
+        } else if self.find_error().is_some() {
+            FindState::Invalid
         } else {
             match self.find_count() {
                 0 => FindState::NoMatches,
@@ -1597,15 +1662,56 @@ impl App {
 
     /// The matches of the find query in the open note.
     pub fn find_matches(&self) -> Vec<Match> {
-        self.find_query().map_or_else(Vec::new, |q| blocks::find_all(&self.doc(), q))
+        match self.find_matcher() {
+            Ok(Some(m)) => blocks::find_all_with(&self.doc(), &m),
+            _ => Vec::new(),
+        }
+    }
+
+    fn refresh_find_after_toggle(&mut self, had_err: bool, tx: &mut Tx) {
+        if !self.reader.find.open {
+            return;
+        }
+        self.reader.find.searched = self.reader.find.q.text.clone();
+        self.reader.find.due = None;
+        self.sync_find_err_slot(had_err, tx);
+        if self.find_query().is_none() {
+            return;
+        }
+        if self.mode == Mode::Source {
+            self.source_found();
+        } else {
+            self.reader.find.cur = self.find_start().1;
+            self.show_match(false, tx);
+        }
+    }
+
+    pub fn toggle_find_case(&mut self, tx: &mut Tx) {
+        let had_err = self.find_error().is_some();
+        self.reader.find.case_sensitive = !self.reader.find.case_sensitive;
+        self.refresh_find_after_toggle(had_err, tx);
+    }
+
+    pub fn toggle_find_word(&mut self, tx: &mut Tx) {
+        let had_err = self.find_error().is_some();
+        self.reader.find.whole_word = !self.reader.find.whole_word;
+        self.refresh_find_after_toggle(had_err, tx);
+    }
+
+    pub fn toggle_find_regex(&mut self, tx: &mut Tx) {
+        let had_err = self.find_error().is_some();
+        self.reader.find.regex = !self.reader.find.regex;
+        self.refresh_find_after_toggle(had_err, tx);
     }
 
     /// The query changed. The writer searches at once; the reader 40 ms after the last
     /// keystroke, or 120 ms in a note of over 400 blocks (RD-56).
     pub fn find_changed(&mut self, tx: &mut Tx) {
+        let had_err = self.find_error().is_some();
         if self.mode == crate::app::Mode::Source {
             self.reader.find.searched = self.reader.find.q.text.clone();
             self.reader.find.due = None;
+            self.sync_find_err_slot(had_err, tx);
             return self.source_found();
         }
         if self.reader.find.q.text.is_empty() {
@@ -1613,6 +1719,7 @@ impl App {
             self.reader.find.due = None;
             self.reader.find.cur = 0;
             self.reader.reveal.clear_find();
+            self.sync_find_err_slot(had_err, tx);
             return;
         }
         let wait = if self.doc().blocks.len() > 400 { 0.12 } else { 0.04 };
@@ -1624,6 +1731,7 @@ impl App {
     /// Runs a reader search whose wait is over: picks the first match from the top of the view
     /// (RD-57). Whether one ran.
     pub(crate) fn search_due(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let had_err = self.find_error().is_some();
         let f = &mut self.reader.find;
         match f.due {
             Some(due) if t >= due => f.due = None,
@@ -1634,6 +1742,7 @@ impl App {
             None => return false,
         }
         f.searched = f.q.text.clone();
+        self.sync_find_err_slot(had_err, tx);
         self.reader.find.cur = self.find_start().1;
         self.show_match(false, tx);
         true
@@ -1649,9 +1758,11 @@ impl App {
             return;
         }
         if self.find_pending() {
+            let had_err = self.find_error().is_some();
             let f = &mut self.reader.find;
             f.searched = f.q.text.clone();
             f.due = None;
+            self.sync_find_err_slot(had_err, tx);
             let (n, first) = self.find_start();
             self.reader.find.cur = if forward { first } else { step(first, n, false) };
             self.show_match(true, tx);
