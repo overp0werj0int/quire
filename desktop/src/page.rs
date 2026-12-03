@@ -59,54 +59,66 @@ pub fn quote_size(b: f32) -> f32 {
 }
 
 /// How tall a line of a top-level block's own text is, at body size `b`, as the reader draws
-/// it: a heading's, a code block's or a quote's, else a body line.
+/// it: a heading's, a code block's or a quote's, else a body line (at default 1.6 leading).
+#[allow(dead_code)]
 pub fn text_line(b: f32, kind: &crate::blocks::Kind) -> f32 {
+    text_line_with_lead(b, kind, 1.6)
+}
+
+/// Same as [`text_line`], parameterized by the active body leading (`P-MD-08`).
+pub fn text_line_with_lead(b: f32, kind: &crate::blocks::Kind, lead: f32) -> f32 {
     use crate::blocks::Kind;
     match kind {
         Kind::Heading { level, .. } => {
-            let (size, lead) = heading_type(b, *level);
-            line(size, lead)
+            let (size, h_lead) = heading_type(b, *level);
+            line(size, h_lead)
         }
         Kind::Code { .. } | Kind::Diff { .. } => line(code_size(b), 1.5),
-        Kind::Quote { .. } => line(quote_size(b), 1.6),
-        _ => line(b, 1.6),
+        Kind::Quote { .. } => line(quote_size(b), lead),
+        _ => line(b, lead),
     }
 }
 
 /// How tall the line containing find piece `pid` inside top-level `block` is at body size `b`.
 /// Walks nested containers (quotes, alerts, lists, footnotes, tables) so a heading or code block
 /// inside a quote centres by its own rendered line box rather than the outer quote's body line.
+#[allow(dead_code)]
 pub fn match_line(b: f32, block: &crate::blocks::Block, pid: usize) -> f32 {
-    match_line_in(b, block, pid, 0).unwrap_or_else(|| text_line(b, &block.kind))
+    match_line_with_lead(b, block, pid, 1.6)
 }
 
-fn match_line_in(b: f32, block: &crate::blocks::Block, pid: usize, container: u8) -> Option<f32> {
+/// Same as [`match_line`], parameterized by the active body leading (`P-MD-08`).
+pub fn match_line_with_lead(b: f32, block: &crate::blocks::Block, pid: usize, lead: f32) -> f32 {
+    match_line_in(b, block, pid, 0, lead).unwrap_or_else(|| text_line_with_lead(b, &block.kind, lead))
+}
+
+fn match_line_in(b: f32, block: &crate::blocks::Block, pid: usize, container: u8, lead: f32) -> Option<f32> {
     use crate::blocks::Kind;
     // container: 0 = body/alert, 1 = quote, 2 = footnote
     if block.pid == Some(pid) {
         return Some(match &block.kind {
             Kind::Heading { level, .. } => {
-                let (size, lead) = heading_type(b, *level);
-                line(size, lead)
+                let (size, h_lead) = heading_type(b, *level);
+                line(size, h_lead)
             }
             Kind::Code { .. } | Kind::Diff { .. } => line(code_size(b), 1.5),
-            _ if container == 2 => line(r(b * 0.88), 1.6),
-            _ if container == 1 => line(quote_size(b), 1.6),
-            _ => line(b, 1.6),
+            _ if container == 2 => line(r(b * 0.88), lead),
+            _ if container == 1 => line(quote_size(b), lead),
+            _ => line(b, lead),
         });
     }
     match &block.kind {
-        Kind::Quote { blocks } => blocks.iter().find_map(|c| match_line_in(b, c, pid, 1)),
-        Kind::Alert { blocks, .. } => blocks.iter().find_map(|c| match_line_in(b, c, pid, 0)),
+        Kind::Quote { blocks } => blocks.iter().find_map(|c| match_line_in(b, c, pid, 1, lead)),
+        Kind::Alert { blocks, .. } => blocks.iter().find_map(|c| match_line_in(b, c, pid, 0, lead)),
         Kind::Details { blocks, summary_pid, .. } => {
             if *summary_pid == Some(pid) {
-                Some(line(b, 1.6))
+                Some(line(b, lead))
             } else {
-                blocks.iter().find_map(|c| match_line_in(b, c, pid, 0))
+                blocks.iter().find_map(|c| match_line_in(b, c, pid, 0, lead))
             }
         }
-        Kind::List(l) => l.items.iter().flat_map(|it| &it.blocks).find_map(|c| match_line_in(b, c, pid, container)),
-        Kind::Footnotes { items } => items.iter().flat_map(|it| &it.blocks).find_map(|c| match_line_in(b, c, pid, 2)),
+        Kind::List(l) => l.items.iter().flat_map(|it| &it.blocks).find_map(|c| match_line_in(b, c, pid, container, lead)),
+        Kind::Footnotes { items } => items.iter().flat_map(|it| &it.blocks).find_map(|c| match_line_in(b, c, pid, 2, lead)),
         Kind::Table(t) => {
             if t.header_pids.contains(&pid) {
                 Some(line(r(b * 0.72), 1.35))
@@ -212,8 +224,14 @@ pub fn rk(k: &crate::blocks::Kind) -> Rk {
 
 /// The height the page's virtual list gives a row not yet laid out, at body size `b`: three
 /// body lines. The page map (`reader::PageMap`) counts the same.
+#[allow(dead_code)]
 pub fn row_estimate(b: f32) -> f32 {
-    r(b * 1.6) * 3.0
+    row_estimate_with_lead(b, 1.6)
+}
+
+/// Same as [`row_estimate`], parameterized by the active body leading (`P-MD-08`).
+pub fn row_estimate_with_lead(b: f32, lead: f32) -> f32 {
+    r(b * lead) * 3.0
 }
 
 /// The gap above each top-level block of the page, at body size `b`.
@@ -366,5 +384,16 @@ mod tests {
         // 300 natural, 130 minimum, 230 available: 100 of 170 slack is kept, floored as in omarky.
         assert_eq!(table_widths(&[100.0, 200.0], &[50.0, 80.0], 230.0, 150.0), (vec![79.0, 150.0], false));
         assert_eq!(table_widths(&[100.0, 200.0], &[50.0, 160.0], 100.0, 150.0), (vec![100.0, 160.0], true));
+    }
+
+    #[test]
+    fn line_height_steps_scale_preview_rows_and_preserve_default() {
+        use crate::store::LineHeight;
+        let compact = row_estimate_with_lead(14.0, LineHeight::Compact.preview_lead());
+        let default = row_estimate_with_lead(14.0, LineHeight::Default.preview_lead());
+        let relaxed = row_estimate_with_lead(14.0, LineHeight::Relaxed.preview_lead());
+        assert_eq!(default, row_estimate(14.0));
+        assert_eq!(line(14.0, LineHeight::Default.preview_lead()), 22.0);
+        assert!(compact < default && default < relaxed, "expected {compact} < {default} < {relaxed}");
     }
 }

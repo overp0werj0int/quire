@@ -10,6 +10,47 @@ fn yes() -> bool {
     true
 }
 
+/// Reading and writing line-height density (`P-MD-08`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineHeight {
+    Compact,
+    #[default]
+    Default,
+    Relaxed,
+}
+
+impl LineHeight {
+    #[cfg(test)]
+    pub const ALL: [LineHeight; 3] = [LineHeight::Compact, LineHeight::Default, LineHeight::Relaxed];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            LineHeight::Compact => "Compact",
+            LineHeight::Default => "Default",
+            LineHeight::Relaxed => "Relaxed",
+        }
+    }
+
+    /// Preview prose leading factor (`PAGE-11`: `1.6` at Default).
+    pub const fn preview_lead(self) -> f32 {
+        match self {
+            LineHeight::Compact => 1.4,
+            LineHeight::Default => 1.6,
+            LineHeight::Relaxed => 1.85,
+        }
+    }
+
+    /// Source editor line-height multiplier over the 1.3 em base (`WR-07`: `1.55` at Default).
+    pub const fn source_mult(self) -> f32 {
+        match self {
+            LineHeight::Compact => 1.35,
+            LineHeight::Default => 1.55,
+            LineHeight::Relaxed => 1.80,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -21,12 +62,14 @@ pub struct Settings {
     pub dark_theme: Option<String>,
     /// `#rrggbb`, or empty for the theme's own accent.
     pub accent: String,
-    /// The source-mode font, an id in `theme::EDITOR_FONTS`.
+    /// The source-mode font: an id in `theme::EDITOR_FONTS`, or `"system:<Family>"`.
     pub font: String,
     /// The body size in px, 9 to 32.
     pub size: u32,
+    /// Reading and writing line-height step (`Compact`, `Default`, `Relaxed`; `P-MD-08`).
+    pub line_height: LineHeight,
     pub width: String,
-    /// The preview's prose font, an id in `theme::PROSE_FONTS`.
+    /// The preview's prose font: an id in `theme::PROSE_FONTS`, or `"system:<Family>"`.
     pub preview_font: String,
     /// Code in both modes, an id in `theme::CODE_FONTS`.
     pub code_font: String,
@@ -63,6 +106,7 @@ impl Default for Settings {
             accent: String::new(),
             font: "quattro".into(),
             size: SIZE_DEFAULT,
+            line_height: LineHeight::Default,
             width: "readable".into(),
             preview_font: "quattro".into(),
             code_font: "ia-mono".into(),
@@ -494,5 +538,33 @@ mod tests {
         let json = serde_json::to_string(&custom).unwrap();
         let back: super::Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.trash_expiry_days, 14);
+    }
+
+    /// P-MD-08: `line_height` defaults to `Default` on legacy configs and all 3 steps plus
+    /// `"system:<Family>"` custom font values round-trip cleanly through JSON.
+    #[test]
+    fn line_height_and_system_fonts_default_and_roundtrip() {
+        use super::LineHeight;
+        let old: super::Settings = serde_json::from_str(r#"{"font":"plex"}"#).unwrap();
+        assert_eq!(old.line_height, LineHeight::Default);
+        assert_eq!(super::Settings::default().line_height, LineHeight::Default);
+        assert_eq!(LineHeight::Default.preview_lead(), 1.6);
+        assert_eq!(LineHeight::Default.source_mult(), 1.55);
+        assert!(LineHeight::Compact.preview_lead() < LineHeight::Default.preview_lead());
+        assert!(LineHeight::Default.preview_lead() < LineHeight::Relaxed.preview_lead());
+        assert!(LineHeight::Compact.source_mult() < LineHeight::Default.source_mult());
+        assert!(LineHeight::Default.source_mult() < LineHeight::Relaxed.source_mult());
+
+        for lh in LineHeight::ALL {
+            let mut custom = super::Settings::default();
+            custom.line_height = lh;
+            custom.preview_font = "system:Georgia".into();
+            custom.font = "system:Fira Code".into();
+            let json = serde_json::to_string(&custom).unwrap();
+            let back: super::Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.line_height, lh);
+            assert_eq!(back.preview_font, "system:Georgia");
+            assert_eq!(back.font, "system:Fira Code");
+        }
     }
 }

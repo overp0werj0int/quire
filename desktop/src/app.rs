@@ -148,6 +148,13 @@ pub enum Sec {
     Keys,
 }
 
+/// Which typeface slot is currently expanded in Settings' system font picker (`P-MD-08`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontSlot {
+    Preview,
+    Editor,
+}
+
 pub const SECS: [(Sec, &str); 6] = [
     (Sec::Appearance, "Appearance"),
     (Sec::Editor, "Editor"),
@@ -945,6 +952,14 @@ pub struct App {
     pub key_edit: Option<KeyEdit>,
     /// Live search filter in Settings → Shortcuts.
     pub keys_query: TextEdit,
+    /// True once off-thread system font discovery (`theme::system_fonts_loaded`) has completed (`P-MD-08`).
+    pub sys_fonts_ready: bool,
+    /// Expanded system font picker slot in Settings, if any.
+    pub sys_font_picker: Option<FontSlot>,
+    /// Live search filter in Settings' system font picker.
+    pub sys_font_query: TextEdit,
+    /// Whether Settings' system font picker filters to monospaced families only.
+    pub sys_font_mono_only: bool,
     /// Recently closed tabs in this folder, for `app.reopen-tab` (`Ctrl+Shift+T`).
     pub closed_tabs: Vec<String>,
     /// Back/forward navigation history within the open folder (`Alt+Left` / `Alt+Right`).
@@ -993,6 +1008,8 @@ struct SourcePrepareKey {
     vw_bits: u32,
     size: u32,
     font: String,
+    line_height: crate::store::LineHeight,
+    sys_fonts_ready: bool,
     wide: bool,
     left_vis: bool,
     right_vis: bool,
@@ -1205,6 +1222,10 @@ pub fn init() -> App {
         keymap: crate::keymap::Overrides::load(),
         key_edit: None,
         keys_query: TextEdit::new(""),
+        sys_fonts_ready: crate::theme::system_fonts_loaded().is_some(),
+        sys_font_picker: None,
+        sys_font_query: TextEdit::new(""),
+        sys_font_mono_only: false,
         closed_tabs: Vec::new(),
         nav_back: Vec::new(),
         nav_fwd: Vec::new(),
@@ -1616,6 +1637,10 @@ impl App {
         if self.theme_changed.as_ref().is_some_and(|f| f.swap(false, std::sync::atomic::Ordering::SeqCst)) {
             changed |= crate::theme::reload_omarchy();
         }
+        if !self.sys_fonts_ready && crate::theme::system_fonts_loaded().is_some() {
+            self.sys_fonts_ready = true;
+            changed = true;
+        }
         if let Ok(mut e) = self.writer.errors.lock()
             && let Some(m) = e.pop()
         {
@@ -1704,6 +1729,8 @@ impl App {
                     && s.vw_bits == vw_bits
                     && s.size == set.size
                     && s.font == set.font
+                    && s.line_height == set.line_height
+                    && s.sys_fonts_ready == self.sys_fonts_ready
                     && s.wide == wide
                     && s.left_vis == left_vis
                     && s.right_vis == right_vis
@@ -1727,6 +1754,8 @@ impl App {
                     vw_bits,
                     size: set.size,
                     font: set.font.clone(),
+                    line_height: set.line_height,
+                    sys_fonts_ready: self.sys_fonts_ready,
                     wide,
                     left_vis,
                     right_vis,
@@ -1755,6 +1784,34 @@ impl App {
         self.theme_changed = Some(crate::watch::watch_theme(w.clone()));
         self.waker = Some(w);
         self.watch_vault();
+        if crate::theme::is_system_font(&self.settings().font)
+            || crate::theme::is_system_font(&self.settings().preview_font)
+        {
+            self.ensure_system_fonts_loaded();
+        }
+    }
+
+    /// Triggers off-thread system font discovery if not yet complete, waking the UI via `waker`.
+    pub fn ensure_system_fonts_loaded(&mut self) {
+        if crate::theme::system_fonts_loaded().is_some() {
+            self.sys_fonts_ready = true;
+            return;
+        }
+        crate::theme::start_system_font_scan(self.waker.clone());
+    }
+
+    /// Toggles the inline system font picker in Settings for `slot` (`P-MD-08`).
+    pub fn toggle_system_font_picker(&mut self, slot: FontSlot, tx: &mut Tx) {
+        if self.sys_font_picker == Some(slot) {
+            self.sys_font_picker = None;
+            self.sys_font_query = TextEdit::new("");
+        } else {
+            self.sys_font_picker = Some(slot);
+            self.sys_font_query = TextEdit::new("");
+            self.sys_font_mono_only = false;
+            self.ensure_system_fonts_loaded();
+            tx.focus("sys-font-search", false);
+        }
     }
 
     fn watch_vault(&mut self) {
@@ -4211,6 +4268,9 @@ impl App {
 
     pub fn open_settings(&mut self, tx: &mut Tx) {
         self.set_slide = 0;
+        self.sys_font_picker = None;
+        self.sys_font_query = TextEdit::new("");
+        self.ensure_system_fonts_loaded();
         self.attachments.disarm_clean();
         self.invalidate_attachments();
         self.open_layer(crate::layer::Layer::Settings, tx);
@@ -4225,6 +4285,8 @@ impl App {
         self.set_gen += 1;
         self.set_sec = sec;
         self.key_edit = None;
+        self.sys_font_picker = None;
+        self.sys_font_query = TextEdit::new("");
         self.attachments.disarm_clean();
         if sec == Sec::Files {
             self.invalidate_attachments();

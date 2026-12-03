@@ -182,7 +182,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let colw = super::preview::column(v).width;
     let w = (v.vw - space::DIALOG_MARGIN_BOTH).min((colw + 2.0 * gutter + 2.0 * PAD_X).min(660.0)).max(360.0);
     let inner = (w - 2.0 * PAD_X).max(120.0);
-    let avg = crate::page::avg_char(theme::editor_font(&s.settings().font).family);
+    let avg = crate::page::avg_char(theme::resolve_editor_font(&s.settings().font).family);
     let measure = (inner - 2.0 * gutter).min(r(avg * e * 66.0)).max(0.0);
 
     let doc = s.doc();
@@ -616,7 +616,7 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
     let colw = super::preview::column(v).width;
     let w = (v.vw - space::DIALOG_MARGIN_BOTH).min(colw + 2.0 * gutter + 2.0 * PAD_X);
     let inner = w - 2.0 * PAD_X;
-    let avg = crate::page::avg_char(theme::editor_font(&s.settings().font).family);
+    let avg = crate::page::avg_char(theme::resolve_editor_font(&s.settings().font).family);
     let measure = (inner - 2.0 * gutter).min(r(avg * e * 66.0)).max(0.0);
     let ctx_w = (inner - gutter).min(colw).max(0.0);
     let ctx_h = r(b * 1.6 * 3.0);

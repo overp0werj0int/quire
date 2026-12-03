@@ -10,8 +10,9 @@ use super::components::{
 use super::layer::Card;
 use super::tokens::{radius, size, space};
 use super::{settings_mcp, settings_sync};
-use crate::app::{App, SECS, Sec};
+use crate::app::{App, FontSlot, SECS, Sec};
 use super::styles::{self, literal, note, sans};
+use crate::store::LineHeight;
 use crate::theme::{self, EDITOR_FONTS};
 
 /// Settings, a box in the middle of the window (`super::layer`).
@@ -193,7 +194,8 @@ pub fn block(v: V, key: &str, title: &str, desc: Option<&str>) -> El {
 fn appearance(v: V) -> El {
     let set = v.s.settings();
     let theme_seg = |id: &'static str, l: &str| seg(l, set.theme == id, move |s, _| s.set_theme(id));
-    let prose_id = theme::pick(&theme::PROSE_FONTS, &set.preview_font).id;
+    let prose_sys = theme::is_system_font(&set.preview_font);
+    let prose_id = if prose_sys { "" } else { theme::pick(&theme::PROSE_FONTS, &set.preview_font).id };
     let prev = |f: &theme::FontChoice| {
         let id = f.id;
         seg(f.label, prose_id == id, move |s, _| s.settings_mut().preview_font = id.into())
@@ -211,6 +213,7 @@ fn appearance(v: V) -> El {
         .child(theme_grid(v, true))
         .child(accent_block(v))
         .child(row_(v, "prev-font", "Preview typeface", Some("Used when reading a note in preview."), settings_seg(v, "prev-seg", theme::PROSE_FONTS.iter().map(prev).collect())))
+        .child(system_font_picker(v, FontSlot::Preview))
         .child(row_(
             v,
             "quiet-typing",
@@ -224,6 +227,151 @@ fn appearance(v: V) -> El {
                 }
             }),
         ))
+}
+
+/// Inline searchable system font picker for Preview or Source mode (`P-MD-08`).
+/// Built solely from canonical components (`Button`, `SearchField`, `segmented_sm`, `choice_pill`,
+/// `tag_badge`, `EmptyState`), populated from off-thread `theme::system_fonts_loaded()`.
+fn system_font_picker(v: V, slot: FontSlot) -> El {
+    const MAX_SHOWN: usize = 80;
+    let p = v.p;
+    let s = v.s;
+    let set = s.settings();
+    let (slot_key, title, current_id, bundled_fallback) = match slot {
+        FontSlot::Preview => ("prev-sys-font", "System preview font", set.preview_font.as_str(), "quattro"),
+        FontSlot::Editor => ("ed-sys-font", "System editor font", set.font.as_str(), "quattro"),
+    };
+    let expanded = s.sys_font_picker == Some(slot);
+    let requested = theme::system_font_name(current_id);
+    let resolved = match slot {
+        FontSlot::Preview => theme::resolve_prose_font(current_id),
+        FontSlot::Editor => theme::resolve_editor_font(current_id),
+    };
+    let desc = match requested {
+        Some(name) if resolved.is_system => format!("Using {name} (installed system font)."),
+        Some(name) if theme::system_fonts_loaded().is_none() => format!("Loading {name}…"),
+        Some(name) => format!("{name} is not installed on this device — falling back to {}.", resolved.label),
+        None => "Pick any font installed on this device instead of the bundled typeface.".to_string(),
+    };
+    let mut actions = row().gap(space::PX_6).center_y();
+    if requested.is_some() {
+        actions = actions.child(
+            Button::outline(p, format!("{slot_key}-reset"), "Use bundled")
+                .sm()
+                .on_press(move |s: &mut App, _| match slot {
+                    FontSlot::Preview => s.settings_mut().preview_font = bundled_fallback.into(),
+                    FontSlot::Editor => s.settings_mut().font = bundled_fallback.into(),
+                }),
+        );
+    }
+    actions = actions.child(
+        Button::outline(p, format!("{slot_key}-toggle"), if expanded { "Hide" } else { "Choose…" })
+            .sm()
+            .on_press(move |s: &mut App, tx| s.toggle_system_font_picker(slot, tx)),
+    );
+    if !expanded {
+        return row_(v, slot_key, title, Some(&desc), actions);
+    }
+
+    let mut content = col().key(format!("{slot_key}-panel")).w_full().gap(10.0).mt(12.0);
+    match theme::system_fonts_loaded() {
+        None => {
+            content = content.child(label("Loading installed system fonts…", styles::desc(), p.mute));
+        }
+        Some(all) if all.is_empty() => {
+            content = content.child(EmptyState::compact(p, format!("{slot_key}-none"), "No system fonts available.").el());
+        }
+        Some(all) => {
+            let query_empty = s.sys_font_query.text.is_empty();
+            let search = SearchField::framed(p, "sys-font-search-box", InputSize::Dialog, s.sys_font_query.focused)
+                .clearable(!query_empty, "sys-font-search-clear", "Clear font filter", |s: &mut App, tx: &mut Tx| {
+                    s.sys_font_query = rune::TextEdit::new("");
+                    s.sys_font_query.focused = true;
+                    tx.focus("sys-font-search", false);
+                })
+                .build(
+                    text_input(&s.sys_font_query, super::styles::field())
+                        .key("sys-font-search")
+                        .single_line()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .color(p.ink)
+                        .placeholder("Filter installed fonts…", super::styles::placeholder_ink(p))
+                        .caret(p.ink, p.sel)
+                        .label("Filter installed system fonts")
+                        .on_edit(|s: &mut App| &mut s.sys_font_query)
+                        .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                            if crate::keys::esc_again(ev, tx) {
+                                return true;
+                            }
+                            if ev.key == Key::Escape && !s.sys_font_query.text.is_empty() {
+                                s.sys_font_query = rune::TextEdit::new("");
+                                s.sys_font_query.focused = true;
+                                return true;
+                            }
+                            false
+                        }),
+                );
+            let mono_only = s.sys_font_mono_only;
+            let filter_seg = segmented_sm(
+                p,
+                "sys-font-kind",
+                "Filter system fonts by kind",
+                vec![
+                    seg("All", !mono_only, |s, _| s.sys_font_mono_only = false).key("sys-font-kind-all"),
+                    seg("Monospace", mono_only, |s, _| s.sys_font_mono_only = true).key("sys-font-kind-mono"),
+                ],
+            );
+            let controls = if stacked(v) {
+                col().w_full().gap(8.0).child(search).child(filter_seg.self_start())
+            } else {
+                row().w_full().gap(10.0).center_y().child(search.grow(1.0).min_w(0.0)).child(filter_seg)
+            };
+            content = content.child(controls);
+
+            let filtered = theme::filter_system_fonts(all, &s.sys_font_query.text, mono_only);
+            if filtered.is_empty() {
+                content = content.child(EmptyState::compact(p, "sys-font-empty", "No matching system fonts.").el());
+            } else {
+                let total = filtered.len();
+                let mut pills = row().key("sys-font-list").w_full().gap(8.0).flex_wrap().role("radiogroup").focus_group();
+                for f in filtered.iter().take(MAX_SHOWN) {
+                    let name = f.name;
+                    let on = requested.is_some_and(|req| req.eq_ignore_ascii_case(name));
+                    let mut pill = choice_pill(p, format!("sys-font-{slot_key}-{name}"), name, on, true, move |s: &mut App, _| {
+                        let id = theme::system_font_id(name);
+                        match slot {
+                            FontSlot::Preview => s.settings_mut().preview_font = id,
+                            FontSlot::Editor => s.settings_mut().font = id,
+                        }
+                    })
+                    .child(label(name, note(theme::system_font_family(name), 13.0, 19.5), if on { p.ink } else { p.ink2 }));
+                    if f.monospace {
+                        pill = pill.child(tag_badge(p, "mono"));
+                    }
+                    pills = pills.child(pill);
+                }
+                let list_box = col()
+                    .key("sys-font-scroll")
+                    .w_full()
+                    .max_h(210.0)
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .child(pills);
+                content = content.child(list_box);
+                if total > MAX_SHOWN {
+                    content = content.child(label(format!("Showing {MAX_SHOWN} of {total} fonts — type to filter."), styles::small(), p.mute));
+                }
+            }
+        }
+    }
+
+    let head = pair(
+        v,
+        &format!("{slot_key}-head"),
+        col().key("text").child(label(title, styles::row_title(), p.ink)).child(desc_text(v, &desc)),
+        actions,
+    );
+    col().key(slot_key).w_full().child(head).child(content.pb(8.0))
 }
 
 /// The themes for light or dark mode as cards, each with a small picture of its colours.
@@ -354,7 +502,8 @@ fn accent_block(v: V) -> El {
 fn editor(v: V) -> El {
     let p = v.p;
     let set = v.s.settings();
-    let editor_id = theme::editor_font(&set.font).id;
+    let editor_sys = theme::is_system_font(&set.font);
+    let editor_id = if editor_sys { "" } else { theme::editor_font(&set.font).id };
     const FONT_CARD_H: f32 = 98.0;
     let mut cards = col().key("font-cards").w_full().gap(10.0).mt(14.0).role("radiogroup").focus_group();
     // As many columns as fit cards wide enough for their sample line, up to three.
@@ -412,13 +561,29 @@ fn editor(v: V) -> El {
             s.set_text_size(n, tx);
         },
     );
+    let lh_cur = set.line_height;
+    let lh_opt = |step: LineHeight, key: &'static str| {
+        seg(step.label(), lh_cur == step, move |s, _| s.settings_mut().line_height = step).key(key)
+    };
+    let lh_ctl = segmented_sm(
+        p,
+        "set-line-height",
+        "Line height",
+        vec![
+            lh_opt(LineHeight::Compact, "set-line-height-compact"),
+            lh_opt(LineHeight::Default, "set-line-height-default"),
+            lh_opt(LineHeight::Relaxed, "set-line-height-relaxed"),
+        ],
+    );
     let width = |id: &'static str, l: &str| seg(l, set.width == id, move |s, _| s.settings_mut().width = id.into());
     let mut c = col()
         .key("editor-set")
         .w_full()
         .child(block(v, "font", "Editor font", Some("The font of a note in source mode.")).child(cards))
+        .child(system_font_picker(v, FontSlot::Editor))
         .child(row_(v, "code-font", "Code font", Some("Code blocks and inline code, in both modes."), settings_seg(v, "code-seg", theme::CODE_FONTS.iter().map(code).collect())))
         .child(row_(v, "size", "Font size", Some("The size of the note's text. Headings and code scale with it."), size_ctl))
+        .child(row_(v, "line-height", "Line height", Some("Vertical spacing between lines in preview and source mode."), lh_ctl))
         .child(row_(v, "width", "Line width", Some("Readable keeps lines to about 72 characters."), settings_seg(v, "width-seg", vec![width("readable", "Readable"), width("full", "Full width")])));
     type Get = fn(&crate::store::Settings) -> bool;
     type Set = fn(&mut crate::store::Settings);
@@ -848,5 +1013,64 @@ mod tests {
         let sb_rename = filter_sidebar_shortcuts(&shortcut_query_words("sidebar rename"));
         assert_eq!(sb_rename.len(), 1);
         assert_eq!(sb_rename[0].1, "Rename focused note in tree");
+    }
+
+    #[test]
+    fn settings_exposes_line_height_steps_and_system_font_picker() {
+        let mut rt = rune::Runtime::new(
+            crate::app::init(),
+            crate::ui::view,
+            (1200.0, 820.0),
+            rune::Env { system_dark: false, scale: 1.0 },
+        );
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_settings(tx);
+            s.set_settings_sec(Sec::Editor);
+        });
+        rt.frame(1.0 / 60.0);
+
+        let has_key = |rt: &rune::Runtime<App>, k: &str| {
+            rt.elements().iter().any(|e| e.key.as_deref() == Some(k) && !e.exiting)
+        };
+        let click_key = |rt: &mut rune::Runtime<App>, k: &str| {
+            let rect = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(k) && !e.exiting)
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("missing element key {k}"));
+            let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+
+        assert!(has_key(&rt, "set-line-height"), "Editor settings must mount set-line-height segmented_sm");
+        assert!(has_key(&rt, "set-line-height-compact"));
+        assert!(has_key(&rt, "set-line-height-default"));
+        assert!(has_key(&rt, "set-line-height-relaxed"));
+        assert_eq!(rt.state.settings().line_height, LineHeight::Default);
+
+        click_key(&mut rt, "set-line-height-relaxed");
+        assert_eq!(rt.state.settings().line_height, LineHeight::Relaxed);
+        click_key(&mut rt, "set-line-height-compact");
+        assert_eq!(rt.state.settings().line_height, LineHeight::Compact);
+        click_key(&mut rt, "set-line-height-default");
+        assert_eq!(rt.state.settings().line_height, LineHeight::Default);
+
+        // System font picker expands in Editor and Appearance without blocking UI
+        assert!(has_key(&rt, "ed-sys-font-toggle"));
+        click_key(&mut rt, "ed-sys-font-toggle");
+        assert_eq!(rt.state.sys_font_picker, Some(FontSlot::Editor));
+
+        rt.update(|s, _| s.set_settings_sec(Sec::Appearance));
+        rt.frame(1.0 / 60.0);
+        rt.update(|_, tx| tx.scroll_to_instant("set-scroll", 0.0, 9999.0));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.sys_font_picker, None);
+        assert!(has_key(&rt, "prev-sys-font-toggle"));
+        click_key(&mut rt, "prev-sys-font-toggle");
+        assert_eq!(rt.state.sys_font_picker, Some(FontSlot::Preview));
     }
 }

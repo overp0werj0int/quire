@@ -145,6 +145,151 @@ pub fn editor_font(id: &str) -> &'static FontChoice {
     pick(&EDITOR_FONTS, id)
 }
 
+/// Prefix used in `Settings::font` and `Settings::preview_font` when the user chooses an
+/// installed system typeface instead of a bundled font (`P-MD-08`).
+pub const SYSTEM_FONT_PREFIX: &str = "system:";
+
+/// An installed system font family discovered off the UI thread via Rune's platform font registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemFont {
+    pub name: &'static str,
+    pub monospace: bool,
+}
+
+/// A resolved prose or editor font (either bundled or verified installed system font).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedFont {
+    pub label: &'static str,
+    pub family: Family,
+    pub name: &'static str,
+    pub is_system: bool,
+}
+
+pub fn system_font_id(name: &str) -> String {
+    format!("{SYSTEM_FONT_PREFIX}{}", name.trim())
+}
+
+pub fn system_font_name(id: &str) -> Option<&str> {
+    id.strip_prefix(SYSTEM_FONT_PREFIX).map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub fn is_system_font(id: &str) -> bool {
+    system_font_name(id).is_some()
+}
+
+pub fn system_font_family(name: &'static str) -> Family {
+    Family::Named(name)
+}
+
+static SYSTEM_FONTS: OnceLock<Vec<SystemFont>> = OnceLock::new();
+static SYSTEM_FONT_SCAN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SYSTEM_FONT_WAKERS: std::sync::Mutex<Vec<rune::Waker>> = std::sync::Mutex::new(Vec::new());
+
+fn collect_system_fonts() -> Vec<SystemFont> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for fam in rune::text::installed_families() {
+        let name = fam.name();
+        let trimmed = name.trim();
+        if trimmed.is_empty()
+            || trimmed != name
+            || name.starts_with('.')
+            || name.contains(',')
+            || name.contains('"')
+            || name.chars().any(char::is_control)
+        {
+            continue;
+        }
+        if seen.insert(name.to_ascii_lowercase()) {
+            out.push(SystemFont { name, monospace: fam.monospace() });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()).then_with(|| a.name.cmp(b.name)));
+    out
+}
+
+/// Starts loading installed system font families on a background thread at most once per process,
+/// waking `waker` when the list is ready. Never blocks the UI thread (`P-MD-08`).
+pub fn start_system_font_scan(waker: Option<rune::Waker>) {
+    if SYSTEM_FONTS.get().is_some() {
+        if let Some(w) = waker {
+            w();
+        }
+        return;
+    }
+    if let Some(w) = waker {
+        let mut guard = SYSTEM_FONT_WAKERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.push(w);
+    }
+    if SYSTEM_FONT_SCAN_STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("quire-fonts".into()).spawn(|| {
+        let list = collect_system_fonts();
+        let _ = SYSTEM_FONTS.set(list);
+        let wakers = {
+            let mut guard = SYSTEM_FONT_WAKERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *guard)
+        };
+        for w in wakers {
+            w();
+        }
+    });
+    if spawned.is_err() {
+        SYSTEM_FONT_SCAN_STARTED.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Returns the loaded system font families once the background scan finishes, or `None` while
+/// unstarted or still scanning. Never blocks (`P-MD-08`).
+pub fn system_fonts_loaded() -> Option<&'static [SystemFont]> {
+    SYSTEM_FONTS.get().map(Vec::as_slice)
+}
+
+/// Filters `list` by multi-word case-insensitive query and optional monospace-only flag.
+pub fn filter_system_fonts(list: &[SystemFont], query: &str, mono_only: bool) -> Vec<SystemFont> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    list.iter()
+        .copied()
+        .filter(|f| !mono_only || f.monospace)
+        .filter(|f| {
+            if words.is_empty() {
+                return true;
+            }
+            let hay = f.name.to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect()
+}
+
+/// Resolves a stored font setting (`id`) against bundled `list` and an optional loaded system font
+/// slice, falling back gracefully to `list[0]` when a `"system:..."` font is empty, still loading,
+/// or no longer installed on this machine (`P-MD-08`).
+pub fn resolve_font_with(list: &'static [FontChoice], id: &str, installed: Option<&'static [SystemFont]>) -> ResolvedFont {
+    if let Some(req) = system_font_name(id) {
+        if let Some(fam) = installed.and_then(|all| all.iter().find(|f| f.name.eq_ignore_ascii_case(req))) {
+            return ResolvedFont {
+                label: fam.name,
+                family: Family::Named(fam.name),
+                name: fam.name,
+                is_system: true,
+            };
+        }
+        let d = &list[0];
+        return ResolvedFont { label: d.label, family: d.family, name: d.name, is_system: false };
+    }
+    let c = pick(list, id);
+    ResolvedFont { label: c.label, family: c.family, name: c.name, is_system: false }
+}
+
+pub fn resolve_prose_font(id: &str) -> ResolvedFont {
+    resolve_font_with(&PROSE_FONTS, id, system_fonts_loaded())
+}
+
+pub fn resolve_editor_font(id: &str) -> ResolvedFont {
+    resolve_font_with(&EDITOR_FONTS, id, system_fonts_loaded())
+}
+
 /// sRGB hex with a straight alpha, as CSS `rgba()` writes it.
 pub fn rgba(hex: &str, a: f32) -> Color {
     rune::color::hex(hex).unwrap_or(Color::BLACK).alpha(a)
@@ -413,23 +558,10 @@ pub fn parse_accent(s: &str) -> Option<Color> {
     rune::color::hex(&t)
 }
 
-/// `c` moved toward white on a dark background, or toward black on a light one, until text
-/// in it reads on `bg` (a contrast of at least `min`).
-fn readable(c: Color, bg: Color, dark: bool, min: f32) -> Color {
-    let toward = if dark { Color::WHITE } else { Color::BLACK };
-    let mut out = c;
-    let mut t = 0.0;
-    while contrast(out, bg) < min && t < 1.0 {
-        t += 0.05;
-        out = c.mix(toward, t);
-    }
-    out
-}
-
 /// A palette with another accent: links, tags, buttons, the selection and the soft fills.
 pub fn with_accent(base: &Pal, c: Color) -> Pal {
     let mut p = *base;
-    p.acc = readable(c, base.bg, base.dark, 3.0);
+    p.acc = crate::roles::Roles::readable_on(c, base.bg, 3.0);
     p.button = c;
     p.button_hover = c.mix(Color::BLACK, 0.14);
     p.soft = base.bg.mix(c, if base.dark { 0.2 } else { 0.12 });
@@ -577,5 +709,60 @@ mod font_tests {
         assert_eq!(pick(&CODE_FONTS, "").id, "ia-mono");
         assert_eq!(editor_font("plex").name, "IBM Plex Mono", "older choices stay selectable");
         assert_eq!(pick(&PROSE_FONTS, "serif").name, "Newsreader");
+    }
+
+    /// P-MD-08: system font ids resolve against installed families (case-insensitively) and fall
+    /// back gracefully to the slot's bundled default when empty, unloaded, or uninstalled.
+    #[test]
+    fn system_font_resolution_and_filtering() {
+        static SAMPLE: [SystemFont; 4] = [
+            SystemFont { name: "Fira Code", monospace: true },
+            SystemFont { name: "Georgia", monospace: false },
+            SystemFont { name: "JetBrains Mono", monospace: true },
+            SystemFont { name: "Literata", monospace: false },
+        ];
+
+        assert_eq!(system_font_id("Fira Code"), "system:Fira Code");
+        assert_eq!(system_font_name("system:Fira Code"), Some("Fira Code"));
+        assert_eq!(system_font_name("system:   "), None);
+        assert_eq!(system_font_name("quattro"), None);
+        assert!(is_system_font("system:Georgia"));
+        assert!(!is_system_font("serif"));
+
+        // Installed system font resolves cleanly (case-insensitive)
+        let r = resolve_font_with(&PROSE_FONTS, "system:georgia", Some(&SAMPLE));
+        assert!(r.is_system);
+        assert_eq!(r.name, "Georgia");
+        assert_eq!(r.family, Family::Named("Georgia"));
+
+        let ed = resolve_font_with(&EDITOR_FONTS, "system:Fira Code", Some(&SAMPLE));
+        assert!(ed.is_system);
+        assert_eq!(ed.name, "Fira Code");
+        assert_eq!(ed.family, Family::Named("Fira Code"));
+
+        // Uninstalled, unloaded, or empty system font falls back to bundled default
+        let missing = resolve_font_with(&PROSE_FONTS, "system:Uninstalled Font", Some(&SAMPLE));
+        assert!(!missing.is_system);
+        assert_eq!(missing.name, "iA Writer Quattro S");
+
+        let loading = resolve_font_with(&EDITOR_FONTS, "system:Fira Code", None);
+        assert!(!loading.is_system);
+        assert_eq!(loading.name, "iA Writer Quattro S");
+
+        let empty = resolve_font_with(&PROSE_FONTS, "system:", Some(&SAMPLE));
+        assert!(!empty.is_system);
+        assert_eq!(empty.name, "iA Writer Quattro S");
+
+        // Bundled ids keep working unchanged
+        let bundled = resolve_font_with(&PROSE_FONTS, "serif", Some(&SAMPLE));
+        assert!(!bundled.is_system);
+        assert_eq!(bundled.name, "Newsreader");
+
+        // Filtering by query and monospace flag
+        assert_eq!(filter_system_fonts(&SAMPLE, "", false).len(), 4);
+        assert_eq!(filter_system_fonts(&SAMPLE, "", true).iter().map(|f| f.name).collect::<Vec<_>>(), vec!["Fira Code", "JetBrains Mono"]);
+        assert_eq!(filter_system_fonts(&SAMPLE, "fira code", true).iter().map(|f| f.name).collect::<Vec<_>>(), vec!["Fira Code"]);
+        assert_eq!(filter_system_fonts(&SAMPLE, "lit", false).iter().map(|f| f.name).collect::<Vec<_>>(), vec!["Literata"]);
+        assert!(filter_system_fonts(&SAMPLE, "lit", true).is_empty());
     }
 }

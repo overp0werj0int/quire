@@ -25,6 +25,8 @@ use crate::theme;
 pub(super) struct Look {
     /// The body size `B` (PAGE-10).
     pub(super) b: f32,
+    /// Body prose leading (`PAGE-11`: 1.6 at Default, scaled by `Settings::line_height`).
+    pub(super) lead: f32,
     pub(super) family: Family,
     pub(super) mono: Family,
     /// The mono font's advance, in em.
@@ -97,7 +99,7 @@ impl Tone {
 /// The column the page sits in (PAGE-21 to PAGE-27). The editor lays the page out with it.
 pub fn column(v: V) -> page::Column {
     let set = v.s.settings();
-    let prose = theme::pick(&theme::PROSE_FONTS, &set.preview_font);
+    let prose = theme::resolve_prose_font(&set.preview_font);
     let left = if v.left_visible() { super::sidebar::DOCKED_W } else { 0.0 };
     let right = if v.right_visible() { super::OUTLINE_W } else { 0.0 };
     page::column(v.vw - left - right, set.size as f32, page::avg_char(prose.family), v.s.wide(), left - right)
@@ -360,6 +362,7 @@ pub(super) fn look_ui_at(v: V, width: f32) -> Look {
     let (mono_asc, mono_desc) = theme::metrics(mono);
     Look {
         b,
+        lead: 1.6,
         family: theme::SANS,
         mono,
         mono_w: page::avg_char(mono),
@@ -377,13 +380,14 @@ pub(super) fn look_ui_at(v: V, width: f32) -> Look {
 /// The page's look at the reader's size and column.
 pub(super) fn look(v: V) -> Look {
     let set = v.s.settings();
-    let prose = theme::pick(&theme::PROSE_FONTS, &set.preview_font);
+    let prose = theme::resolve_prose_font(&set.preview_font);
     let mono = theme::pick(&theme::CODE_FONTS, &set.code_font).family;
     let b = set.size as f32;
     let (asc, desc) = theme::metrics(prose.family);
     let (mono_asc, mono_desc) = theme::metrics(mono);
     Look {
         b,
+        lead: set.line_height.preview_lead(),
         family: prose.family,
         mono,
         mono_w: page::avg_char(mono),
@@ -436,7 +440,7 @@ pub fn preview(v: V) -> El {
             s.doc_hash(),
             s.active.as_deref(),
             s.vault.as_ref().map(|v| &v.path),
-            (set.size, &set.preview_font, &set.code_font),
+            (set.size, set.line_height, &set.preview_font, &set.code_font, s.sys_fonts_ready),
             v.p as *const crate::theme::Pal as usize,
             (col_geom.width.to_bits(), col_geom.gutter.to_bits(), doc_w.to_bits()),
             find.as_ref().map(|f| (s.find_query(), s.find_opts(), f.cur, f.place)),
@@ -452,7 +456,7 @@ pub fn preview(v: V) -> El {
     let find = Rc::new(find);
     let cached_gaps = s.reader.map.borrow().gaps();
     let gaps = if cached_gaps.len() == doc.blocks.len() { cached_gaps } else { Rc::new(page::gaps(look.b, &doc.blocks)) };
-    let estimate = page::row_estimate(look.b);
+    let estimate = page::row_estimate_with_lead(look.b, look.lead);
     let (p, dark, vw, vh, trailing) = (v.p, v.dark, v.vw, v.vh, v.trailing);
     // The rows read the blocks this view parsed: `App::doc` hashes the whole note to find its
     // cache, and the list asks every row's key when it is made.
@@ -521,7 +525,7 @@ pub fn preview(v: V) -> El {
                 }
                 rune::memo(key.clone(), row_ver, || {
                     let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true };
-                    let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
+                    let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
                     let fade = || rune::Curve::linear(0.12);
@@ -662,7 +666,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
     let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false };
-    let tone = Tone { color: look.c.dim, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
+    let tone = Tone { color: look.c.dim, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
 
@@ -673,7 +677,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
     let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false };
-    let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
+    let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
 
@@ -1586,9 +1590,9 @@ impl Cx<'_> {
         let c = &look.c;
         let b = look.b;
         let size = r(b * 0.88);
-        let lh = line(size, 1.6);
+        let lh = line(size, look.lead);
         let ns = r(size * 0.9);
-        let tone = Tone { color: c.dim, size, lead: 1.6, contained: true, quote_depth: 0 };
+        let tone = Tone { color: c.dim, size, lead: look.lead, contained: true, quote_depth: 0 };
         let mut out = col().w_full().gap(r(b * 0.55)).child(el().key("rule").w_full().h(r(b * 0.6)).child(el().w_frac(0.3).h(1.0).fill(c.hairline)));
         for f in items {
             let mut blocks = f.blocks.clone();

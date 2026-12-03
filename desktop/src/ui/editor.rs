@@ -1150,24 +1150,30 @@ fn cut_head(t: &str, w: f32, fits: &dyn Fn(&str, f32) -> bool) -> String {
     (1..chars.len()).map(|n| format!("…{}", chars[n..].iter().collect::<String>().trim_start())).find(|c| fits(c, w)).unwrap_or_else(|| "…".into())
 }
 
-/// The source font at size `E`. Each line is 155 percent of the iA fonts' natural 1.3 em
-/// (WR-07); a heading's span keeps that ratio at its own size.
+/// The source font at size `E`. Each line scales by `Settings::line_height` over the iA fonts'
+/// natural 1.3 em (`WR-07`: 155 percent at Default); a heading's span keeps that ratio at its own size.
 pub fn ed_style(v: V) -> TextStyle {
     let set = v.s.settings();
     let size = set.size as f32;
-    note(theme::editor_font(&set.font).family, size, line_h(size)).features("'liga' 0, 'clig' 0, 'calt' 0")
+    note(theme::resolve_editor_font(&set.font).family, size, line_h_for(size, set.line_height)).features("'liga' 0, 'clig' 0, 'calt' 0")
 }
 
-/// The source's line height at size `e` (WR-07).
+/// The source's line height at size `e` for a chosen `LineHeight` step (`WR-07`, `P-MD-08`).
+pub fn line_h_for(e: f32, lh: crate::store::LineHeight) -> f32 {
+    (e * 1.3 * lh.source_mult()).round()
+}
+
+/// The source's default line height at size `e` (WR-07).
+#[allow(dead_code)]
 pub fn line_h(e: f32) -> f32 {
-    (e * 1.3 * 1.55).round()
+    line_h_for(e, crate::store::LineHeight::Default)
 }
 
 /// The source column (WR-171, WR-172): the preview's rule with the source font's measure.
 pub fn source_column(v: V) -> crate::page::Column {
     let set = v.s.settings();
     let (left, right) = docked(v);
-    let avg = crate::page::avg_char(theme::editor_font(&set.font).family);
+    let avg = crate::page::avg_char(theme::resolve_editor_font(&set.font).family);
     crate::page::column(v.vw - left - right, set.size as f32, avg, v.s.wide(), left - right)
 }
 
@@ -1200,6 +1206,8 @@ fn source(v: V, width: f32, room: f32) -> El {
                 edit.map(|ed| (ed.anchor, ed.focus, ed.focused, ed.preedit())),
                 e.to_bits(),
                 &set.font,
+                set.line_height,
+                s.sys_fonts_ready,
                 set.spellcheck,
                 v.p as *const crate::theme::Pal as usize,
                 s.names_gen,

@@ -28,6 +28,67 @@ fn dec([r, g, b]: [f32; 3], a: f32) -> Color {
     Color { r: srgb_decode(r), g: srgb_decode(g), b: srgb_decode(b), a }
 }
 
+/// Linear sRGB (`Color`'s `.r`, `.g`, `.b`) to Björn Ottosson's OKLab `[L, a, b]`.
+pub fn linear_to_oklab(c: Color) -> [f32; 3] {
+    let l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    let m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    let s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    let l_ = l.cbrt();
+    let m_ = m.cbrt();
+    let s_ = s.cbrt();
+    [
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+    ]
+}
+
+/// OKLab `[L, a, b]` to linear sRGB `[r, g, b]` (unclamped).
+pub fn oklab_to_linear([l, a, b]: [f32; 3]) -> [f32; 3] {
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+    let l = l_ * l_ * l_;
+    let m = m_ * m_ * m_;
+    let s = s_ * s_ * s_;
+    [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    ]
+}
+
+fn in_srgb_gamut([r, g, b]: [f32; 3]) -> bool {
+    (0.0..=1.0).contains(&r) && (0.0..=1.0).contains(&g) && (0.0..=1.0).contains(&b)
+}
+
+/// Converts OKLab `(l, a, b)` to an in-gamut sRGB `Color`, keeping `l` and OKLab hue intact while
+/// bisecting chroma back to the sRGB gamut boundary only when needed (`P-MD-08`).
+fn oklab_gamut_clip(l: f32, a: f32, b: f32, alpha: f32) -> Color {
+    if l <= 0.0 {
+        return Color { r: 0.0, g: 0.0, b: 0.0, a: alpha };
+    }
+    if l >= 1.0 {
+        return Color { r: 1.0, g: 1.0, b: 1.0, a: alpha };
+    }
+    let rgb = oklab_to_linear([l, a, b]);
+    if in_srgb_gamut(rgb) {
+        return Color { r: rgb[0], g: rgb[1], b: rgb[2], a: alpha };
+    }
+    let mut lo = 0.0f32;
+    let mut hi = 1.0f32;
+    for _ in 0..16 {
+        let mid = (lo + hi) * 0.5;
+        if in_srgb_gamut(oklab_to_linear([l, a * mid, b * mid])) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let [r, g, b] = oklab_to_linear([l, a * lo, b * lo]);
+    Color { r: r.clamp(0.0, 1.0), g: g.clamp(0.0, 1.0), b: b.clamp(0.0, 1.0), a: alpha }
+}
+
 /// `a + (b - a) × t` per sRGB channel.
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let (x, y) = (enc(a), enc(b));
@@ -111,24 +172,44 @@ impl Roles {
         mix(self.bg, Color { a: 1.0, ..c }, c.a)
     }
 
-    /// `fg`, moved toward black on a light surface or white on a dark one only when needed so
-    /// it reaches at least `min` contrast against `bg` while preserving its hue (`CONTRAST4`).
+    /// `fg`, adjusted in OKLab lightness toward white on a dark surface or black on a light one
+    /// only when needed so it reaches at least `min` WCAG contrast against `bg` while preserving
+    /// OKLab hue and maximizing vivid sRGB chroma (`CONTRAST4`, `P-MD-08`).
     pub fn readable_on(fg: Color, bg: Color, min: f32) -> Color {
         if contrast(fg, bg) >= min {
             return fg;
         }
-        let toward = if contrast(Color::WHITE, bg) > contrast(Color::BLACK, bg) { Color::WHITE } else { Color::BLACK };
-        let mut lo = 0.0f32;
-        let mut hi = 1.0f32;
-        for _ in 0..16 {
-            let mid = (lo + hi) * 0.5;
-            if contrast(mix(fg, toward, mid), bg) >= min {
-                hi = mid;
-            } else {
-                lo = mid;
+        let [l0, a0, b0] = linear_to_oklab(fg);
+        let l0 = l0.clamp(0.0, 1.0);
+        let bg_lum = bg.luminance();
+        let lighter = contrast(Color::WHITE, bg) > contrast(Color::BLACK, bg);
+        if lighter {
+            let mut lo = l0;
+            let mut hi = 1.0f32;
+            for _ in 0..18 {
+                let mid = (lo + hi) * 0.5;
+                let cand = oklab_gamut_clip(mid, a0, b0, fg.a);
+                if cand.luminance() >= bg_lum && contrast(cand, bg) >= min {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
             }
+            oklab_gamut_clip(hi, a0, b0, fg.a)
+        } else {
+            let mut lo = 0.0f32;
+            let mut hi = l0;
+            for _ in 0..18 {
+                let mid = (lo + hi) * 0.5;
+                let cand = oklab_gamut_clip(mid, a0, b0, fg.a);
+                if cand.luminance() <= bg_lum && contrast(cand, bg) >= min {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            oklab_gamut_clip(lo, a0, b0, fg.a)
         }
-        mix(fg, toward, hi)
     }
 
     /// `self.dim`, nudged toward `self.text` only when needed so small markers on the page
@@ -649,6 +730,116 @@ mod tests {
             let sel_pill_bg = over(over(p.side, r.selected), p.ink.alpha(if p.dark { 0.14 } else { 0.10 }));
             let sel_pill_ink = Roles::readable_on(r.dim, sel_pill_bg, 5.0);
             assert!(contrast(quant(sel_pill_ink), quant(sel_pill_bg)) >= 4.8, "{id}: selected count_pill {:.2}:1", contrast(quant(sel_pill_ink), quant(sel_pill_bg)));
+        }
+    }
+
+    /// P-MD-08: linear sRGB <-> OKLab round-trips accurately across primaries, neutrals, and
+    /// theme accents.
+    #[test]
+    fn oklab_round_trip_accuracy() {
+        let samples = [
+            Color::BLACK,
+            Color::WHITE,
+            hex("#ff0000"),
+            hex("#00ff00"),
+            hex("#0000ff"),
+            hex("#7a4fba"),
+            hex("#268bd2"),
+            hex("#fe8019"),
+            hex("#b597e8"),
+            hex("#2aa198"),
+            hex("#808080"),
+        ];
+        for c in samples {
+            let lab = linear_to_oklab(c);
+            let [r, g, b] = oklab_to_linear(lab);
+            assert!(
+                (r - c.r).abs() < 1e-5 && (g - c.g).abs() < 1e-5 && (b - c.b).abs() < 1e-5,
+                "OKLab round-trip drift for {}: got [{r}, {g}, {b}] vs [{}, {}, {}]",
+                hx(c),
+                c.r,
+                c.g,
+                c.b
+            );
+        }
+        let black = linear_to_oklab(Color::BLACK);
+        let white = linear_to_oklab(Color::WHITE);
+        assert!(black[0].abs() < 1e-6 && black[1].abs() < 1e-6 && black[2].abs() < 1e-6);
+        assert!((white[0] - 1.0).abs() < 1e-5 && white[1].abs() < 1e-5 && white[2].abs() < 1e-5);
+    }
+
+    /// P-MD-08: OKLab contrast lifting preserves OKLab hue and stays significantly more vivid
+    /// (higher OKLab chroma) than legacy sRGB `mix` while still meeting exact WCAG ratios.
+    #[test]
+    fn oklab_readable_on_preserves_chroma_and_hue_over_srgb_mix() {
+        let chroma = |c: Color| {
+            let [_, a, b] = linear_to_oklab(c);
+            (a * a + b * b).sqrt()
+        };
+        let hue = |c: Color| {
+            let [_, a, b] = linear_to_oklab(c);
+            b.atan2(a)
+        };
+        let legacy_srgb_readable = |fg: Color, bg: Color, min: f32| {
+            let toward = if contrast(Color::WHITE, bg) > contrast(Color::BLACK, bg) { Color::WHITE } else { Color::BLACK };
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            for _ in 0..18 {
+                let mid = (lo + hi) * 0.5;
+                if contrast(mix(fg, toward, mid), bg) >= min { hi = mid; } else { lo = mid; }
+            }
+            mix(fg, toward, hi)
+        };
+
+        // Light and dark backgrounds paired with vivid accents that require lifting to reach 4.5:1.
+        let cases = [
+            ("solarized blue on light", hex("#268bd2"), hex("#fdf6e3"), 4.5),
+            ("solarized cyan on light", hex("#2aa198"), hex("#fdf6e3"), 4.5),
+            ("violet on dark ink", hex("#7a4fba"), hex("#1f1d1a"), 4.5),
+            ("deep blue on dark", hex("#2f6fdf"), hex("#1a1b26"), 4.5),
+            ("amber on light paper", hex("#c27c0e"), hex("#f8f5ef"), 4.5),
+            ("deep violet on black", hex("#4c2882"), hex("#000000"), 4.5),
+        ];
+        for (label, fg, bg, target) in cases {
+            let lifted = Roles::readable_on(fg, bg, target);
+            let legacy = legacy_srgb_readable(fg, bg, target);
+            assert!(contrast(lifted, bg) >= target, "{label}: lifted contrast {:.2} < {target}", contrast(lifted, bg));
+            assert!(
+                chroma(lifted) > chroma(legacy),
+                "{label}: OKLab chroma {:.4} ({}) should exceed sRGB mix chroma {:.4} ({})",
+                chroma(lifted),
+                hx(lifted),
+                chroma(legacy),
+                hx(legacy),
+            );
+            let dh = (hue(lifted) - hue(fg)).abs();
+            let dh = dh.min(std::f32::consts::TAU - dh);
+            assert!(dh < 0.03, "{label}: OKLab hue drifted by {dh:.4} rad");
+        }
+    }
+
+    /// P-MD-08: WCAG 4.5:1 text and 3.1:1 graphic contrast guarantees hold across all built-in
+    /// themes, picked accents, and Omarchy themes.
+    #[test]
+    fn oklab_readable_on_wcag_guarantees_across_all_themes_and_accents() {
+        let omarchy = omarchy_pal("background = \"#282828\"\nforeground = \"#d4be98\"\naccent = \"#7daea3\"").unwrap();
+        let mut pals: Vec<(&str, &Pal)> = crate::theme::THEMES.iter().map(|t| (t.id, theme_pal(t.id, t.dark))).collect();
+        pals.push(("omarchy", &omarchy));
+        for (id, p) in pals {
+            let r = Roles::new(p);
+            for c in [r.accent, r.green, r.red, r.yellow, r.blue, r.magenta, r.cyan, r.orange, r.dim] {
+                let text = Roles::readable_on(c, r.bg, 4.5);
+                let graphic = Roles::readable_on(c, r.bg, 3.1);
+                assert!(contrast(text, r.bg) >= 4.5, "{id}: 4.5 text contrast {:.2} for {}", contrast(text, r.bg), hx(c));
+                assert!(contrast(graphic, r.bg) >= 3.1, "{id}: 3.1 graphic contrast {:.2} for {}", contrast(graphic, r.bg), hx(c));
+            }
+            for &(acc_hex, acc_name) in crate::theme::ACCENTS {
+                if acc_hex.is_empty() {
+                    continue;
+                }
+                let acc = hex(acc_hex);
+                let lifted = Roles::readable_on(acc, r.bg, 4.5);
+                assert!(contrast(lifted, r.bg) >= 4.5, "{id} + {acc_name}: {:.2}", contrast(lifted, r.bg));
+            }
         }
     }
 }

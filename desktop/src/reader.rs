@@ -1487,7 +1487,7 @@ impl App {
         // roof inside `doc-scroll` is 0 (`FINDSTATE`, RD-104).
         drop(map);
         let roof = 0.0;
-        let line_h = crate::page::match_line(self.b(), b, hit.pid);
+        let line_h = crate::page::match_line_with_lead(self.b(), b, hit.pid, self.settings().line_height.preview_lead());
         let to = crate::reveal::match_to(vh, line_h, roof, band);
         let n = self.reader.reveal.begin_match(self.now.get(), false, true, line_h);
         tx.scroll_key_to(format!("{}/{}", self.row_key(&doc, i), place_key(n)), to);
@@ -1675,7 +1675,7 @@ impl App {
     pub fn block_menu_here(&mut self, tx: &mut Tx) {
         let Some(lines) = self.block_here(tx) else { return };
         let Some(i) = self.doc().blocks.iter().position(|b| b.lines.start == lines.start) else { return };
-        let at = self.reader.map.borrow().menu_at(i, self.reader.scroll.get()[0], self.b() * 1.6);
+        let at = self.reader.map.borrow().menu_at(i, self.reader.scroll.get()[0], self.b() * self.settings().line_height.preview_lead());
         if let Some(at) = at {
             self.open_menu(crate::layer::MenuOf::Block(lines.start), at, tx);
             // Opened from the keyboard, its first item shows marked, as the writer's does.
@@ -1842,7 +1842,7 @@ impl App {
         };
         let pal = self.palette(self.sys_dark.get());
         let set = self.settings();
-        let prose_font = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font).name;
+        let prose_font = crate::theme::resolve_prose_font(&set.preview_font).name;
         let code_font = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font).name;
         let vault_root = self.vault.as_ref().map(|v| v.path.as_path());
         let note_dir = crate::md::dir(path);
@@ -1893,7 +1893,7 @@ impl App {
         };
         let pal = self.palette(self.sys_dark.get());
         let set = self.settings();
-        let prose_font = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font).name;
+        let prose_font = crate::theme::resolve_prose_font(&set.preview_font).name;
         let code_font = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font).name;
         let vault_root = self.vault.as_ref().map(|v| v.path.as_path());
         let note_dir = crate::md::dir(&path);
@@ -1927,7 +1927,7 @@ impl App {
         };
         let pal = self.palette(self.sys_dark.get());
         let set = self.settings();
-        let prose_font = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font).name;
+        let prose_font = crate::theme::resolve_prose_font(&set.preview_font).name;
         let code_font = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font).name;
         let vault_root = self.vault.as_ref().map(|v| v.path.as_path());
         let note_dir = crate::md::dir(&path);

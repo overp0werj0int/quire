@@ -858,6 +858,8 @@ impl App {
             if matches!(open.layer, Layer::Settings) {
                 self.key_edit = None;
                 self.keys_query = rune::TextEdit::new("");
+                self.sys_font_picker = None;
+                self.sys_font_query = rune::TextEdit::new("");
                 self.attachments.disarm_clean();
             }
             if matches!(open.layer, Layer::Lock(_)) {
@@ -931,6 +933,8 @@ impl App {
             }
             self.key_edit = None;
             self.keys_query = rune::TextEdit::new("");
+            self.sys_font_picker = None;
+            self.sys_font_query = rune::TextEdit::new("");
             self.attachments.disarm_clean();
             if self.layers.iter().any(|o| matches!(o.layer, Layer::Lock(_))) {
                 self.cancel_lock_job();
