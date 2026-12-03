@@ -17,6 +17,7 @@ only.
 | `reference/omarky-0.7.0/shots` | omarky's own screenshots of the samples under the review themes: the parity target |
 | `TODO.md` | Work left for later passes |
 | `decisions.tsv` | The decision trail of the planning run |
+| `onyx-evaluation.md` | Audit of `kennethreitz/onyx` typography and Markdown linter ideas, with adopt, defer, and skip verdicts (`P-ENG-06`) |
 
 ## The decisions in one place
 
