@@ -1590,7 +1590,7 @@ impl App {
         self.open_card_sheet(n.id, lines, false, tx);
     }
 
-    /// `]`: every fold opens (MAP-058).
+    /// `}`: every fold opens (MAP-058).
     pub fn map_expand_all(&mut self, tx: &mut Tx) {
         let anchor = self.map_selected();
         let old_p = self.map_drawn().laid.at[anchor];
@@ -1603,7 +1603,7 @@ impl App {
         self.finish_anchored_fold(anchor, old_p, true, tx);
     }
 
-    /// `[`: folds every branch at depth 2 and below, or from depth 1 when those are folded
+    /// `{`: folds every branch at depth 2 and below, or from depth 1 when those are folded
     /// already (MAP-058; depths are 1-based, the root at 1).
     pub fn map_collapse_to_level(&mut self, tx: &mut Tx) {
         let t = self.map_tree();

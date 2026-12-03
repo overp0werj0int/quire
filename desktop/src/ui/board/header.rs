@@ -71,34 +71,23 @@ pub(super) fn board_header_el(
             .focus_stop()
             .on_press(|s: &mut App, tx| s.board_toggle_header_fold(tx))
             .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                let plain = ev.mods == rune::Mods::default();
-                let shift_only = ev.mods == (rune::Mods { shift: true, ..Default::default() });
-                if plain || shift_only {
-                    match &ev.key {
-                        rune::Key::Text(t) if t == "}" => {
-                            s.board_set_header_expanded(true);
-                            return true;
-                        }
-                        rune::Key::Text(t) if t == "{" => {
-                            s.board_set_header_expanded(false);
-                            return true;
-                        }
-                        _ => {}
-                    }
-                }
-                if !plain {
+                if ev.mods != rune::Mods::default() {
                     return false;
                 }
                 match &ev.key {
-                    rune::Key::Right => {
+                    rune::Key::Right | rune::Key::Text(_) if matches!(&ev.key, rune::Key::Right) || matches!(&ev.key, rune::Key::Text(t) if t == "]") => {
                         s.board_set_header_expanded(true);
                         true
                     }
-                    rune::Key::Left => {
+                    rune::Key::Left | rune::Key::Text(_) if matches!(&ev.key, rune::Key::Left) || matches!(&ev.key, rune::Key::Text(t) if t == "[") => {
                         s.board_set_header_expanded(false);
                         true
                     }
                     rune::Key::Up | rune::Key::Down | rune::Key::Enter => {
+                        s.board_toggle_header_fold(tx);
+                        true
+                    }
+                    rune::Key::Text(t) if t == "f" => {
                         s.board_toggle_header_fold(tx);
                         true
                     }

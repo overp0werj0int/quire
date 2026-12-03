@@ -272,6 +272,18 @@ Sprint scope notes that fold and unfold.
         false
     });
     assert!(!expanded, "Left arrow on Kanban header folds preamble");
+    send_key(&mut rt, Key::Text("]".into()), Mods::default());
+    rt.update_if(|s, _| {
+        expanded = s.board_header_expanded();
+        false
+    });
+    assert!(expanded, "`]` on Kanban header unfolds preamble");
+    send_key(&mut rt, Key::Text("[".into()), Mods::default());
+    rt.update_if(|s, _| {
+        expanded = s.board_header_expanded();
+        false
+    });
+    assert!(!expanded, "`[` on Kanban header folds preamble");
 
     // 2. Unfolded columns stop (`board-columns`): Down arrows stay strictly inside unfolded columns.
     send_key(&mut rt, Key::Tab, Mods::default());
@@ -976,6 +988,16 @@ kanban-plugin: board
     assert!(
         !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
         "Enter on focused fold button toggles #backend swimlane folded"
+    );
+    send_key(&mut rt, Key::Text("]".into()), Mods::default());
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "`]` on focused fold button expands #backend swimlane"
+    );
+    send_key(&mut rt, Key::Text("[".into()), Mods::default());
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-lane-row:tag:backend")),
+        "`[` on focused fold button collapses #backend swimlane"
     );
 
     // 5. Board Find matching a card in a folded swimlane automatically unfolds that lane.
