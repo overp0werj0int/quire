@@ -1400,6 +1400,10 @@ impl App {
 
     /// Ctrl+R: read the note from disk off the main thread, through the watcher's inbox (RD-18).
     pub fn read_from_disk(&mut self) {
+        if self.is_attachments_tab() {
+            self.invalidate_attachments();
+            return;
+        }
         let (Some(a), Some(v), Some(w)) = (self.active.clone(), &self.vault, &self.watcher) else { return };
         if self.dirty.contains(&a) {
             return;

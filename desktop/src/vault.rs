@@ -911,8 +911,10 @@ fn apply(op: &Op, trash: &mut Trash) -> std::io::Result<()> {
 pub(crate) fn trash_file(root: &Path, rel: &str) -> std::io::Result<PathBuf> {
     let src = root.join(rel);
     let name = rel.replace('/', " - ");
-    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), "md"), |(s, e)| (s, e));
-    let dst = free(&root.join(".trash"), &name, |n| format!("{stem} {n}.{ext}"))?;
+    let dst = match name.rsplit_once('.') {
+        Some((stem, ext)) => free(&root.join(".trash"), &name, |n| format!("{stem} {n}.{ext}"))?,
+        None => free(&root.join(".trash"), &name, |n| format!("{name} {n}"))?,
+    };
     std::fs::rename(&src, &dst)?;
     if let Some(tn) = dst.file_name().map(|n| n.to_string_lossy().into_owned()) {
         record_trash_meta(root, &tn, rel);

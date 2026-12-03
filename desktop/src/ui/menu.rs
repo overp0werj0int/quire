@@ -257,7 +257,7 @@ fn move_to_entries(v: V, note_path: &str, key_prefix: &str) -> Vec<Entry> {
     folders.insert(String::new());
     if let Some(vault) = &v.s.vault {
         for f in &vault.folders {
-            if !f.is_empty() {
+            if !f.is_empty() && f != crate::images::ATTACHMENTS && !f.starts_with(&format!("{}/", crate::images::ATTACHMENTS)) {
                 folders.insert(f.clone());
             }
         }
@@ -360,6 +360,7 @@ fn tab_menu(v: V, t: &crate::app::Shelved, _at: (f32, f32)) -> Vec<Entry> {
     }));
     let lock_items = match t {
         crate::app::Shelved::Tab(p) => lock_menu_items(v, p),
+        crate::app::Shelved::Attachments => Vec::new(),
         crate::app::Shelved::File(f) => {
             if v.s.note_path().as_deref() == Some(f.as_path())
                 && let Some(a) = v.s.active.as_deref()
@@ -400,6 +401,20 @@ fn tab_menu(v: V, t: &crate::app::Shelved, _at: (f32, f32)) -> Vec<Entry> {
 /// The tree's menu: grouped into create, organise/lock, and destructive actions.
 fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
     match on.clone() {
+        MenuOn::Folder(f) if f == crate::images::ATTACHMENTS => vec![
+            entry(Item {
+                key: Some("menu-open-gallery"),
+                ..item(&icons::IMAGE, "Open gallery", Box::new(|s, tx| s.open_attachments(tx)))
+            }),
+            entry(Item {
+                key: Some("menu-copy-attachments-path"),
+                ..item(
+                    &icons::COPY,
+                    "Copy path",
+                    Box::new(|s, tx| s.copy_shelved_path(&crate::app::Shelved::Attachments, tx)),
+                )
+            }),
+        ],
         MenuOn::Folder(f) => {
             let (f2, f3, f4) = (f.clone(), f.clone(), f.clone());
             vec![

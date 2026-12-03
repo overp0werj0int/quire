@@ -544,7 +544,7 @@ impl App {
 
     /// The writer's editing keys act: in the edit sheet, or on an open note in source mode.
     pub(crate) fn writing(&self) -> bool {
-        self.sheet_editing() || (self.mode == Mode::Source && self.active.as_deref().is_some_and(|a| !self.note_locked(a)))
+        self.sheet_editing() || (self.mode == Mode::Source && self.has_active_note() && !self.active_locked())
     }
 
     /// The editor the editing keys change: the edit sheet's while it is open (SHEET-035), else

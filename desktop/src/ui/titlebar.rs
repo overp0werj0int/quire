@@ -109,21 +109,27 @@ fn bar(v: V) -> El {
     // (`FINDMODEL`), so the drawer edge never slices the note path mid-character.
     if v.has_doc() && !v.left_over() {
         title = title.child(super::editor::crumb(v));
+    } else if v.is_attachments() && !v.left_over() {
+        title = title.child(super::attachments::crumb(v));
     }
 
-    let right = actions(
-        v,
-        row()
-            .key("right-zone")
-            .h(BAR_H)
-            .pl(6.0)
-            .pr(8.0)
-            .gap(4.0)
-            .center_y()
-            .role("toolbar")
-            .label("View controls")
-            .focus_group(),
-    );
+    let right = if v.is_attachments() {
+        super::attachments::bar_tools(v)
+    } else {
+        actions(
+            v,
+            row()
+                .key("right-zone")
+                .h(BAR_H)
+                .pl(6.0)
+                .pr(8.0)
+                .gap(4.0)
+                .center_y()
+                .role("toolbar")
+                .label("View controls")
+                .focus_group(),
+        )
+    };
     let slide = super::tokens::motion::drawer_spring();
 
     // A press on the bar's buttons, or a drag of the window by it, leaves the keyboard where

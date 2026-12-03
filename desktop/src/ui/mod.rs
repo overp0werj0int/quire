@@ -1,6 +1,7 @@
 //! The window's view.
 
 pub(crate) mod editor;
+mod attachments;
 mod board;
 pub mod components;
 mod focus;
@@ -73,6 +74,9 @@ impl V<'_> {
     }
     pub fn has_doc(&self) -> bool {
         self.is_vault() && self.s.active.as_ref().is_some_and(|a| self.s.files().contains_key(a))
+    }
+    pub fn is_attachments(&self) -> bool {
+        self.is_vault() && self.s.is_attachments_tab()
     }
     pub fn focus(&self) -> bool {
         self.is_vault() && self.s.focus && self.has_doc()
@@ -333,22 +337,22 @@ fn drawer(v: V, source: tokens::motion::InputSource) -> Option<layer::Card> {
 
 /// The reader is on screen: a note open in preview, not locked.
 pub(crate) fn reading(s: &App) -> bool {
-    s.screen == Screen::Vault && s.mode == crate::app::Mode::Preview && s.active.as_deref().is_some_and(|a| !s.note_locked(a))
+    s.screen == Screen::Vault && s.mode == crate::app::Mode::Preview && s.has_active_note() && !s.active_locked()
 }
 
 /// The map is on screen: a note open in map mode, not locked.
 pub(crate) fn mapping(s: &App) -> bool {
-    s.screen == Screen::Vault && s.mode == crate::app::Mode::Map && s.active.as_deref().is_some_and(|a| !s.note_locked(a))
+    s.screen == Screen::Vault && s.mode == crate::app::Mode::Map && s.has_active_note() && !s.active_locked()
 }
 
 /// The board is on screen: a note open in board mode, not locked.
 pub(crate) fn boarding(s: &App) -> bool {
-    s.screen == Screen::Vault && s.mode == crate::app::Mode::Board && s.active.as_deref().is_some_and(|a| !s.note_locked(a))
+    s.screen == Screen::Vault && s.mode == crate::app::Mode::Board && s.has_active_note() && !s.active_locked()
 }
 
 /// The writer is on screen: a note open in source mode, not locked.
 pub(crate) fn writing(s: &App) -> bool {
-    s.screen == Screen::Vault && s.mode == crate::app::Mode::Source && s.active.as_deref().is_some_and(|a| !s.note_locked(a))
+    s.screen == Screen::Vault && s.mode == crate::app::Mode::Source && s.has_active_note() && !s.active_locked()
 }
 
 /// What the page map (`reader::PageMap`) takes from the view: whether the page shows, each

@@ -75,9 +75,12 @@ pub fn body(v: V) -> El {
     // Wrap `doc-scroll` and its viewport-aligned overlays (`fade-top`, `fade-foot`, `thumb`) in
     // one container strictly below `find_backing` so `thumb`'s `live_rect` shares `doc-scroll`'s
     // `[0, 0]` origin whether or not Find is open (`THUMBFIX`).
+    let attachments = v.is_attachments();
     let mapping = v.has_doc() && super::mapping(v.s);
     let boarding = v.has_doc() && super::boarding(v.s);
-    let page = if mapping {
+    let page = if attachments {
+        super::attachments::gallery(v)
+    } else if mapping {
         super::map::canvas(v)
     } else if boarding {
         super::board::board(v)

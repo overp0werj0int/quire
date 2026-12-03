@@ -2577,13 +2577,21 @@ impl App {
 
     /// Steps the open lightbox gallery forward (`+1`) or backward (`-1`), wrapping around.
     pub fn lightbox_step(&mut self, delta: isize) {
-        let Some(open) = self.layers.last_mut() else { return };
-        let crate::layer::Layer::Lightbox(lb) = &mut open.layer else { return };
-        if lb.images.len() <= 1 {
-            return;
+        let next_src = {
+            let Some(open) = self.layers.last_mut() else { return };
+            let crate::layer::Layer::Lightbox(lb) = &mut open.layer else { return };
+            if lb.images.len() <= 1 {
+                return;
+            }
+            let n = lb.images.len() as isize;
+            lb.index = (lb.index as isize + delta).rem_euclid(n) as usize;
+            lb.lines.is_empty().then(|| lb.current().src.clone())
+        };
+        if let Some(rel) = next_src
+            && self.is_attachments_tab()
+        {
+            self.attachments.selected = Some(rel);
         }
-        let n = lb.images.len() as isize;
-        lb.index = (lb.index as isize + delta).rem_euclid(n) as usize;
     }
 
     /// The lightbox on node `i`'s image, or on image `k` of its gallery; false when it has none.

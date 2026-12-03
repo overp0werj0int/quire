@@ -48,6 +48,9 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
     let stack: &[Ctx] = if stop.is_some() && !crate::focus::chord(ev) { &[Ctx::Global] } else { page_stack(s) };
     let field = tx.focused().is_some_and(crate::focus::field);
     let writing = s.writing_note();
+    if vault && s.is_attachments_tab() && stop.is_none() && !field && s.attachments_key(ev, tx) {
+        return true;
+    }
     // The Menu key or Shift+F10 on the note: the page's block menu, as Rune opens a focused
     // control's (a sidebar row's, say).
     if vault && s.mode == crate::app::Mode::Preview && crate::focus::on_note(tx) && menu_key(ev) {
@@ -413,7 +416,7 @@ fn layer_stack(kind: Kind) -> (&'static [Ctx], &'static [Ctx]) {
 
 /// The contexts a key goes through with no layer open, top first (KEY-02).
 pub(crate) fn page_stack(s: &App) -> &'static [Ctx] {
-    if s.screen != Screen::Vault {
+    if s.screen != Screen::Vault || s.is_attachments_tab() {
         &[Ctx::Global]
     } else if s.mode == crate::app::Mode::Preview {
         &[Ctx::Reader, Ctx::Global]

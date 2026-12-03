@@ -174,11 +174,21 @@ pub struct Sel {
     pub force_source: bool,
 }
 
-/// A tab of the Open shelf: a note of the open folder, by its path, or in Note mode a note
-/// opened as a file.
+/// Kind of active workspace tab (`P-ATT-01`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TabKind {
+    /// A Markdown note in the open vault.
+    Note(String),
+    /// The live Attachments Gallery Tab for `attachments/`.
+    Attachments,
+}
+
+/// A tab of the Open shelf: a note of the open folder, the vault's Attachments Gallery Tab,
+/// or in Note mode a note opened as a file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shelved {
     Tab(String),
+    Attachments,
     File(PathBuf),
 }
 
@@ -187,6 +197,7 @@ impl Shelved {
     pub fn key(&self) -> String {
         match self {
             Shelved::Tab(p) => crate::folders::row_key("tab", p),
+            Shelved::Attachments => "tab:attachments".to_string(),
             Shelved::File(f) => crate::folders::row_key("note", &f.to_string_lossy()),
         }
     }
@@ -738,6 +749,8 @@ pub struct App {
     pub renaming_folder: Option<crate::folders::RenameFolder>,
     pub sync: crate::sync::app::SyncState,
     pub images: crate::images::Images,
+    /// Attachments Gallery Tab state and cached folder/backlink inventory (`P-ATT-01`).
+    pub attachments: crate::attachments::AttachmentsState,
     /// Files are dragged over the note.
     pub drop_over: bool,
     /// The Settings switch whose target the pointer is in, by key (`components::switch`).
@@ -1018,6 +1031,7 @@ pub fn init() -> App {
         renaming_folder: None,
         sync: Default::default(),
         images: Default::default(),
+        attachments: Default::default(),
         drop_over: false,
         hover_switch: None,
         unlocked: HashMap::new(),
@@ -1570,10 +1584,15 @@ impl App {
             Ok(mut b) => std::mem::take(&mut *b),
             Err(_) => return false,
         };
-        if c.changed.is_empty() && c.removed.is_empty() {
+        if c.changed.is_empty() && c.removed.is_empty() && !c.attachments_changed {
             return false;
         }
         let mut any = false;
+        if c.attachments_changed {
+            self.invalidate_attachments();
+            self.images.forget_index();
+            any = true;
+        }
         let mut names_changed = false;
         for (rel, text) in c.changed {
             let rev = vault::content_rev(&text);
@@ -2206,10 +2225,11 @@ impl App {
         self.toast("Copied path", tx);
     }
 
-    /// Copies the full on-disk path of an Open shelf tab (folder or single-file note).
+    /// Copies the full on-disk path of an Open shelf tab (folder, Attachments gallery, or single-file note).
     pub fn copy_shelved_path(&mut self, t: &Shelved, tx: &mut Tx) {
         let path = match t {
             Shelved::Tab(p) => self.vault.as_ref().map(|v| v.path.join(p)),
+            Shelved::Attachments => self.vault.as_ref().map(|v| v.path.join(crate::images::ATTACHMENTS)),
             Shelved::File(f) => Some(f.clone()),
         };
         let Some(path) = path else { return };
@@ -2228,6 +2248,19 @@ impl App {
                     self.open_file(p, None, tx);
                 }
                 let others: Vec<String> = self.tabs.iter().filter(|t| t.as_str() != p.as_str()).cloned().collect();
+                for o in others {
+                    self.close_tab(&o);
+                }
+            }
+            Shelved::Attachments => {
+                let att = crate::attachments::ATTACHMENTS_TAB;
+                if !self.tabs.iter().any(|t| t == att) {
+                    return;
+                }
+                if self.active.as_deref() != Some(att) {
+                    self.open_attachments(tx);
+                }
+                let others: Vec<String> = self.tabs.iter().filter(|t| t.as_str() != att).cloned().collect();
                 for o in others {
                     self.close_tab(&o);
                 }
@@ -2361,13 +2394,16 @@ impl App {
                 Session { active: only.first().cloned(), tabs: only, ..Default::default() }
             }
         };
-        self.tabs = ses.tabs.into_iter().filter(|p| v.files().contains_key(p)).collect();
-        self.active = ses.active.filter(|a| v.files().contains_key(a)).or_else(|| self.tabs.first().cloned());
+        let has_att = v.scope == Scope::Folder && v.path.join(crate::images::ATTACHMENTS).is_dir();
+        let tab_ok = |p: &String| v.files().contains_key(p) || (has_att && p == crate::attachments::ATTACHMENTS_TAB);
+        self.tabs = ses.tabs.into_iter().filter(tab_ok).collect();
+        self.active = ses.active.filter(tab_ok).or_else(|| self.tabs.first().cloned());
         self.tab_slide = 0;
         self.recent = ses.recent.into_iter().filter(|p| v.files().contains_key(p)).collect();
         if self.recent.is_empty() {
-            self.recent = self.tabs.clone();
+            self.recent = self.tabs.iter().filter(|p| v.files().contains_key(*p)).cloned().collect();
         }
+        self.attachments.reset();
         self.expanded = ses.expanded.into_iter().collect();
         self.board.expanded.clear();
         self.reader.fm_expanded.clear();
@@ -2694,7 +2730,7 @@ impl App {
         }
     }
 
-    fn bump_tab(&mut self, dir: i8) {
+    pub(crate) fn bump_tab(&mut self, dir: i8) {
         self.tab_gen = self.tab_gen.wrapping_add(1);
         self.tab_slide = dir;
         self.mode_swapped = false;
@@ -2717,6 +2753,7 @@ impl App {
             self.conflict_diff = None;
             if !self.nav_jumping
                 && let Some(prev) = from.as_ref()
+                && self.files().contains_key(prev)
                 && self.nav_back.last() != Some(prev)
             {
                 self.nav_back.push(prev.clone());
@@ -2815,6 +2852,10 @@ impl App {
             return;
         }
         while let Some(p) = self.closed_tabs.pop() {
+            if p == crate::attachments::ATTACHMENTS_TAB && self.has_attachments_folder() && !self.tabs.contains(&p) {
+                self.open_attachments(tx);
+                return;
+            }
             if self.files().contains_key(&p) && !self.tabs.contains(&p) {
                 self.open_file(&p, None, tx);
                 return;
@@ -2833,13 +2874,24 @@ impl App {
         self.start_rename(tx);
     }
 
-    /// The Open shelf's tabs in their order: in Folder mode the tabs whose notes exist, in Note
-    /// mode the notes opened as files.
+    /// The Open shelf's tabs in their order: in Folder mode the tabs whose notes exist (plus the
+    /// live Attachments Gallery Tab when open), in Note mode the notes opened as files.
     pub fn shelf(&self) -> Vec<Shelved> {
         if self.note_mode() {
             return self.notes.iter().cloned().map(Shelved::File).collect();
         }
-        self.tabs.iter().filter(|t| self.files().contains_key(*t)).cloned().map(Shelved::Tab).collect()
+        self.tabs
+            .iter()
+            .filter_map(|t| {
+                if t == crate::attachments::ATTACHMENTS_TAB {
+                    Some(Shelved::Attachments)
+                } else if self.files().contains_key(t) {
+                    Some(Shelved::Tab(t.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     /// The shelf's active tab.
@@ -2847,13 +2899,22 @@ impl App {
         if self.note_mode() {
             return self.note_path().map(Shelved::File);
         }
-        self.active.clone().filter(|a| self.tabs.contains(a)).map(Shelved::Tab)
+        let a = self.active.as_ref()?;
+        if !self.tabs.contains(a) {
+            return None;
+        }
+        if a == crate::attachments::ATTACHMENTS_TAB {
+            Some(Shelved::Attachments)
+        } else {
+            Some(Shelved::Tab(a.clone()))
+        }
     }
 
     /// Closes a tab of the shelf (SB-20).
     pub fn close_shelved(&mut self, t: &Shelved) {
         match t {
             Shelved::Tab(p) => self.close_tab(p),
+            Shelved::Attachments => self.close_tab(crate::attachments::ATTACHMENTS_TAB),
             Shelved::File(f) => self.close_note(f),
         }
     }
@@ -2863,6 +2924,7 @@ impl App {
         if self.shelved().as_ref() != Some(t) {
             match t {
                 Shelved::Tab(p) => self.open_file(p, None, tx),
+                Shelved::Attachments => self.open_attachments(tx),
                 Shelved::File(f) => {
                     self.open_note(f);
                 }
@@ -2897,8 +2959,15 @@ impl App {
     pub fn move_shelved(&mut self, from: usize, to: usize) {
         let shelf = self.shelf();
         let (Some(a), Some(b)) = (shelf.get(from), shelf.get(to)) else { return };
-        match (a, b) {
-            (Shelved::Tab(a), Shelved::Tab(b)) => {
+        fn tab_id(s: &Shelved) -> Option<&str> {
+            match s {
+                Shelved::Tab(p) => Some(p.as_str()),
+                Shelved::Attachments => Some(crate::attachments::ATTACHMENTS_TAB),
+                Shelved::File(_) => None,
+            }
+        }
+        match (tab_id(a), tab_id(b)) {
+            (Some(a), Some(b)) => {
                 let at = |p: &str| self.tabs.iter().position(|t| t == p);
                 if let (Some(i), Some(j)) = (at(a), at(b)) {
                     crate::sidebar::move_tab(&mut self.tabs, i, j);
@@ -3177,6 +3246,8 @@ impl App {
                     }
                     self.trash_entries = entries;
                     self.rebuild_names();
+                    self.invalidate_attachments();
+                    self.images.forget_index();
                     let stay_open = !self.trash_entries.is_empty() && self.layer_is(crate::layer::Kind::Trash);
                     if !stay_open {
                         if self.layer_is(crate::layer::Kind::Trash) {
@@ -3394,7 +3465,7 @@ impl App {
     }
 
     pub(crate) fn show_mode_inner(&mut self, to: Mode, record: bool, tx: &mut Tx) {
-        if self.active.is_none() || self.mode == to {
+        if !self.has_active_note() || self.mode == to {
             return;
         }
         if to == Mode::Board && !self.active_is_kanban() {

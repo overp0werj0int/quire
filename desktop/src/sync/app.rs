@@ -347,6 +347,7 @@ impl App {
         }
         if had_images {
             self.images.forget_index();
+            self.invalidate_attachments();
         }
         for f in out.mkdirs {
             if let Some(v) = &mut self.vault

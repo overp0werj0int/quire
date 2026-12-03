@@ -130,13 +130,23 @@ pub fn lock_name(unlocked: bool) -> &'static str {
 }
 
 pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
-    let has = s.active.is_some();
+    let has = s.has_active_note();
+    let has_tab = s.active.is_some();
     let mut v = vec![
         cmd("New note", "app.new-note", CmdIcon::FilePlus, &["create", "add", "blank", "document", "file"], |s, tx| s.new_note(None, tx)),
         cmd("New folder", "", CmdIcon::FolderPlus, &["create", "directory", "mkdir"], |s, tx| s.start_new_folder("", tx)),
         cmd("Open today's journal entry", "", CmdIcon::Calendar, &["daily", "diary", "today", "log"], |s, tx| s.open_today(tx)),
         cmd("Open quick switcher", "app.quick-switcher", CmdIcon::FileText, &["files", "jump", "goto", "find note"], |s, tx| s.quick_open(tx)),
     ];
+    if !s.note_mode() && s.has_attachments_folder() {
+        v.push(cmd(
+            "Open attachments gallery",
+            "",
+            CmdIcon::Image,
+            &["attachments", "gallery", "images", "media", "assets", "files"],
+            |s, tx| s.open_attachments(tx),
+        ));
+    }
     if has {
         for m in [Mode::Source, Mode::Preview, Mode::Map, Mode::Board] {
             if m == Mode::Board && !s.active_is_kanban() {
@@ -184,9 +194,12 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
             }
         }));
         v.push(cmd_destructive("Delete note", "", CmdIcon::Trash, &["remove", "trash", "rm"], |s, _| s.delete_note()));
-        v.push(cmd("Close tab", "app.close-tab", CmdIcon::Close, &["dismiss", "exit tab"], |s, _| {
+    }
+    if has_tab {
+        v.push(cmd("Close tab", "app.close-tab", CmdIcon::Close, &["dismiss", "exit tab"], |s, tx| {
             if let Some(a) = s.active.clone() {
                 s.close_tab(&a);
+                s.keys_to_note(tx);
             }
         }));
     }
@@ -214,10 +227,10 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     if has && s.mode == Mode::Board && !s.active_locked() {
         v.push(cmd("Add board column", "", CmdIcon::Plus, &["new column", "kanban column", "list"], |s, tx| s.board_start_add_column(tx)));
     }
-    if s.active.is_some() {
+    if has {
         v.push(cmd(INSERT_IMAGE, "app.insert-image", CmdIcon::Image, &["picture", "photo", "attach", "media"], |s, tx| s.pick_image(tx)));
     }
-    if let Some(a) = s.active.as_deref() {
+    if let Some(a) = has.then(|| s.active.as_deref()).flatten() {
         if s.note_unlocked(a) {
             v.push(cmd(lock_name(true), "note.lock", CmdIcon::Lock, &["encrypt", "relock", "seal", "protect"], |s, tx| {
                 s.relock();

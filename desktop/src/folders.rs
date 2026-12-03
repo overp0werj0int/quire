@@ -50,6 +50,29 @@ pub struct Deleted {
     pub(crate) overwrite: Option<(String, Option<String>)>,
     /// Optional note move recorded for one-click Undo.
     pub(crate) moved: Option<MovedNote>,
+    /// Optional attachment item moved to `.trash/` from the Gallery Tab, for optimistic Undo.
+    pub(crate) attachment: Option<crate::attachments::AttachmentItem>,
+}
+
+impl Deleted {
+    /// Builds an Undo toast record for a deleted attachment file moved to `.trash/`.
+    pub(crate) fn for_attachment(item: crate::attachments::AttachmentItem, at: f64) -> Self {
+        Self {
+            name: item.name.clone(),
+            custom_msg: None,
+            at,
+            rel: item.rel.clone(),
+            folder: false,
+            notes: Vec::new(),
+            folders: Vec::new(),
+            tabs: Vec::new(),
+            active: None,
+            expanded: Vec::new(),
+            overwrite: None,
+            moved: None,
+            attachment: Some(item),
+        }
+    }
 }
 
 /// What the tree's menu was opened on.
@@ -505,6 +528,7 @@ impl App {
             expanded: Vec::new(),
             overwrite: None,
             moved: Some(MovedNote { from: from.to_string(), to: to.clone(), rewritten: rewritten_prev }),
+            attachment: None,
         });
         self.rebuild_names_pub();
         self.persist_later();
@@ -535,7 +559,11 @@ impl App {
                     tx.element_at(x, y, |s: &mut App, picked, _| {
                         let target = picked.and_then(|p| folder_at(p.path()));
                         if let Some(dn) = &mut s.dragging {
-                            dn.target = target.filter(|f| *f != md::dir(&dn.path));
+                            dn.target = target.filter(|f| {
+                                *f != md::dir(&dn.path)
+                                    && *f != crate::images::ATTACHMENTS
+                                    && !f.starts_with(&format!("{}/", crate::images::ATTACHMENTS))
+                            });
                         }
                     });
                 }
@@ -648,6 +676,7 @@ impl App {
             expanded: self.expanded.iter().filter(|e| inside(e)).cloned().collect(),
             overwrite: None,
             moved: None,
+            attachment: None,
         }
     }
 
@@ -704,6 +733,21 @@ impl App {
             return;
         }
         let Some(v) = &mut self.vault else { return };
+        if let Some(att) = d.attachment {
+            if v.path.join(&att.rel).exists() {
+                self.notice = Some(format!("Could not put back {}: something else has its name", d.name));
+                return;
+            }
+            let root = v.path.clone();
+            let vid = v.id();
+            self.writer.send(Op::Restore { root, rel: att.rel.clone() });
+            self.attachments.optimistic_restore(vid, &att);
+            self.attachments.selected = Some(att.rel);
+            self.images.forget_index();
+            self.refresh_trash();
+            self.sync_after_save();
+            return;
+        }
         if d.notes.iter().any(|(p, _, _)| v.files().contains_key(p)) || (d.folder && v.folders.contains(&d.rel)) {
             self.notice = Some(format!("Could not put back {}: something else has its name", d.name));
             return;

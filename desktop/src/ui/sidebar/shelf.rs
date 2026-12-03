@@ -11,7 +11,7 @@ use rune::{Anim, Color, Cursor, El, Key, KeyEvent, Live, Mods, Phase, PointerBut
 use super::super::V;
 use super::super::lists;
 use super::super::styles::nav;
-use super::super::icons::{CHEVRON_DOWN, CLOSE};
+use super::super::icons::{CHEVRON_DOWN, CLOSE, IMAGE};
 use super::super::components::{IconButton, IconButtonSize, active_bar, name_tip, note_status_icons};
 use super::super::tokens::{Elevation, Zone};
 use super::parts::{GAP, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
@@ -65,6 +65,7 @@ pub(super) fn count(v: V) -> usize {
 fn tab_base(t: &Shelved) -> String {
     match t {
         Shelved::Tab(p) => md::base(p).to_lowercase(),
+        Shelved::Attachments => "attachments".to_string(),
         Shelved::File(f) => f
             .file_name()
             .map_or_else(String::new, |n| md::base(&n.to_string_lossy()).to_lowercase()),
@@ -87,6 +88,7 @@ fn needs_folder_caption(t: &Shelved, dup_counts: &HashMap<String, usize>) -> boo
     let dup = dup_counts.get(&tab_base(t)).copied().unwrap_or(0) > 1;
     match t {
         Shelved::Tab(p) => !md::dir(p).is_empty() || dup,
+        Shelved::Attachments => false,
         Shelved::File(_) => true,
     }
 }
@@ -200,6 +202,11 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
             let folder = if dir.is_empty() { s.vault.as_ref().map_or_else(String::new, |v| v.name.clone()) } else { dir.to_string() };
             (md::base(p).to_string(), folder, p.clone())
         }
+        Shelved::Attachments => (
+            "attachments/".to_string(),
+            s.vault.as_ref().map_or_else(String::new, |v| v.name.clone()),
+            "attachments/".to_string(),
+        ),
         Shelved::File(f) => {
             let name = f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let folder = f.parent().map_or_else(String::new, crate::store::tilde);
@@ -227,7 +234,14 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
     };
     let title_text = text(title.clone()).font(nav(ROW_TEXT, on).lh(TAB_TITLE_LH)).color(if on { c.text } else { c.dim }).truncate().help_when_truncated(name_tip(&tip));
     let status_path = conflict_path.as_deref().or_else(|| lock_state.as_ref().map(|(p, _)| p.as_str()));
-    let title_el = if let Some(sp) = status_path {
+    let title_el = if matches!(t, Shelved::Attachments) {
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(icon(&IMAGE, 13.0).color(if on { c.text } else { c.dim }))
+            .child(title_text.shrink().min_w(0.0))
+    } else if let Some(sp) = status_path {
         row()
             .w_full()
             .gap(4.0)
@@ -239,6 +253,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
     };
     let chev_id = match t {
         Shelved::Tab(p) => p.clone(),
+        Shelved::Attachments => "attachments".to_string(),
         Shelved::File(f) => f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
     };
     let show_sec = on && sections > 0;
@@ -326,6 +341,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         }
         match &press_t {
             Shelved::Tab(p) => s.open_file(p, None, tx),
+            Shelved::Attachments => s.open_attachments(tx),
             Shelved::File(f) => {
                 s.open_note(f);
             }

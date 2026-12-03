@@ -7,7 +7,7 @@ use super::super::V;
 use super::super::lists::{self, Branch};
 use super::super::panel;
 use super::super::styles::{medium, nav};
-use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, PLUS};
+use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, IMAGE, PLUS};
 use super::super::components::{
     Button, EmptyState, IconButton, IconButtonSize, active_bar, input_focus_ring, label, name_tip, note_status_icons,
     popup_frame,
@@ -44,6 +44,7 @@ pub(super) fn tree(v: V) -> El {
             &vault.folders,
             &s.expanded,
             s.active.as_deref(),
+            s.attachments.scan_gen,
             v.p as *const crate::theme::Pal as usize,
             &s.settings().panel_font,
         )
@@ -108,7 +109,25 @@ fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut 
     }
     let parent = (!n.path.is_empty()).then(|| row_key("dir", &n.path));
     for f in &n.folders {
-        let open = s.expanded.contains(&f.path);
+        let is_att = f.path == crate::images::ATTACHMENTS;
+        let open = !is_att && s.expanded.contains(&f.path);
+        if is_att {
+            let on = s.is_attachments_tab();
+            let menu_path = f.path.clone();
+            let att_count = s.attachments_inventory().items.len();
+            let r = lists::opener(attachments_folder_row(v, f, depth, on, att_count), v.p, on, |s: &mut App, tx| {
+                s.open_attachments(tx);
+            });
+            rows.push((
+                depth,
+                ancestors.clone(),
+                on,
+                r.on_secondary_press(move |s: &mut App, at, tx| {
+                    s.open_menu(MenuOf::Tree(MenuOn::Folder(menu_path.clone())), (at.x, at.y), tx)
+                }),
+            ));
+            continue;
+        }
         if let Some(rf) = s.renaming_folder.as_ref().filter(|rf| rf.path == f.path) {
             rows.push((depth, ancestors.clone(), false, rename_folder_row(v, depth, open, &rf.edit)));
         } else {
@@ -257,6 +276,38 @@ fn count_or_add(v: V, f: &Folder) -> El {
     let count_lbl = if f.count > 0 { f.count.to_string() } else { String::new() };
     let count = text(count_lbl).key("count").font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_COUNT)).color(c.faint).group_opacity(1.0, 0.0);
     row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count).child(add)
+}
+
+/// The `attachments/` folder row in the vault tree: opens the live Gallery Tab (`TabKind::Attachments`)
+/// instead of expanding a flat list of opaque filenames, showing an image glyph and live asset count.
+fn attachments_folder_row(v: V, f: &Folder, depth: usize, on: bool, att_count: usize) -> El {
+    let c = Roles::panel(v.p);
+    let key = row_key("dir", &f.path);
+    let mut r = shade(v, &key)
+        .pr(BUTTON_END)
+        .gap(4.0)
+        .role("treeitem")
+        .label(f.name().to_string());
+    if on {
+        r = r.child(active_bar("active-tree-bar", v.p.acc, 6.0));
+    }
+    let head = row()
+        .key("head")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .center_y()
+        .clip_rounded(0.0)
+        .child(el().w(lead(depth) - INSET))
+        .child(icon(&IMAGE, ICON).key("folder-attachments").color(if on { c.text } else { c.dim }))
+        .child(name(f.name(), &f.path, if on { nav(ROW_TEXT, true) } else { medium(ROW_TEXT) }, c.text).ml(ICON_GAP));
+    let count_lbl = if att_count > 0 { att_count.to_string() } else { String::new() };
+    let count = text(count_lbl)
+        .key("count")
+        .font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_COUNT))
+        .color(c.faint);
+    r.child(head).child(row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count))
 }
 
 /// A note's row: its name, where a folder's icon starts at its level, in Text. The active

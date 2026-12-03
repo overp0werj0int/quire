@@ -44,6 +44,9 @@ pub struct Images {
     /// Handles of the files the preview shows, by path and file time. The cache frees an image
     /// when its last handle drops, so these keep a loading image alive between frames.
     files: std::cell::RefCell<HashMap<(PathBuf, u128), rune::Image>>,
+    /// Async thumbnail handles for the Attachments Gallery Tab (320 pt max decode width), keyed
+    /// by `(path, modified_ns)` so rendering tiles performs zero `fs::metadata` syscalls.
+    thumbs: std::cell::RefCell<HashMap<(PathBuf, u128), rune::Image>>,
     /// How many kept images had loaded at the last poll.
     done: std::cell::Cell<usize>,
     /// Counts what changes the pictures the reader page shows: a load, or the folder's image
@@ -69,15 +72,32 @@ impl Images {
         Some(files.entry((path.to_path_buf(), t)).or_insert_with(|| cache.file(path, 1200.0, crate::theme::scale())).clone())
     }
 
+    /// An attachment thumbnail decoded asynchronously at gallery tile resolution (`320 pt` max),
+    /// keyed by `(path, modified_ns)` so grid frames avoid per-tile filesystem metadata calls.
+    pub fn thumb(&self, path: &Path, modified_ns: u128) -> Option<rune::Image> {
+        let cache = self.cache.as_ref()?;
+        let mut thumbs = self.thumbs.borrow_mut();
+        if thumbs.len() > 256 {
+            thumbs.clear();
+        }
+        Some(
+            thumbs
+                .entry((path.to_path_buf(), modified_ns))
+                .or_insert_with(|| cache.file(path, 320.0, crate::theme::scale()))
+                .clone(),
+        )
+    }
+
     /// True when an image loaded since the last call, so the view runs again with its size.
     pub fn poll(&self) -> bool {
         let local = self.files.borrow().values().filter(|i| i.is_ready()).count();
+        let thumbs = self.thumbs.borrow().values().filter(|i| i.is_ready()).count();
         let remote = if self.remote_any.load(std::sync::atomic::Ordering::Relaxed) {
             self.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().filter(|r| !matches!(r, Remote::Loading)).count()
         } else {
             0
         };
-        let n = local + remote;
+        let n = local + thumbs + remote;
         let changed = n != self.done.get();
         self.done.set(n);
         if changed {
@@ -214,7 +234,7 @@ impl App {
     /// are copied into `attachments/` first. False when none of the files is an image.
     pub fn insert_images(&mut self, paths: &[PathBuf], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
-        if self.active.is_none() {
+        if !self.has_active_note() {
             self.notice = Some("Open a note first, then add the image to it.".into());
             return false;
         }
@@ -250,6 +270,7 @@ impl App {
                         self.notice = Some(format!("Could not copy {name}: {e}"));
                         continue;
                     }
+                    self.ensure_attachments_folder_listed();
                     format!("{ATTACHMENTS}/{name}")
                 }
             };
@@ -261,7 +282,7 @@ impl App {
     /// Saves pasted PNG bytes into `attachments/` and links them at the caret.
     pub fn paste_image(&mut self, png: &[u8], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
-        if self.active.is_none() {
+        if !self.has_active_note() {
             return false;
         }
         if self.active.as_deref().is_some_and(|a| self.note_locked(a)) {
@@ -280,6 +301,7 @@ impl App {
             self.notice = Some(format!("Could not save the pasted image: {e}"));
             return false;
         }
+        self.ensure_attachments_folder_listed();
         self.link_images(&[format!("{ATTACHMENTS}/{name}")], tx)
     }
 
@@ -315,7 +337,7 @@ impl App {
 
     /// Asks for an image file, then links it in the active note.
     pub fn pick_image(&mut self, tx: &mut Tx) {
-        if self.active.is_none() {
+        if !self.has_active_note() {
             return;
         }
         let options = FileDialogOptions { title: "Insert an image".into(), directory: Some(crate::store::documents_dir()), ..Default::default() }.filter("Images", &md::IMAGE_EXT);

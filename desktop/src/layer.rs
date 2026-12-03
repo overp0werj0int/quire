@@ -783,7 +783,7 @@ impl App {
 
     /// The note is open in the writer.
     pub(crate) fn writing_note(&self) -> bool {
-        self.screen == Screen::Vault && self.mode == Mode::Source && self.active.as_deref().is_some_and(|a| !self.note_locked(a))
+        self.screen == Screen::Vault && self.mode == Mode::Source && self.has_active_note() && !self.active_locked()
     }
 
     /// The keyboard goes back to the note: to the editor in the writer, else to the reader's

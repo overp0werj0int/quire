@@ -56,7 +56,8 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
     let b = look.b;
     let esc_lbl = keymap::label_of("Esc");
 
-    let total_btns = if multi { 5 } else { 3 };
+    let has_edit = !lb.lines.is_empty();
+    let total_btns = if multi { 4 } else { 2 } + usize::from(has_edit);
     let mut header = row()
         .key("lightbox-header")
         .w_full()
@@ -122,11 +123,15 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
     }
     let open_btn = mini_button(v.p, "lightbox-open", &icons::EXTERNAL, "Open externally", None)
         .control(|s: &mut App, tx| s.lightbox_open(tx));
-    let edit_btn = mini_button(v.p, "lightbox-edit", &icons::PENCIL, "Edit Markdown", None)
-        .control(|s: &mut App, tx| s.lightbox_edit(tx));
+    card = card.action(open_btn);
+    if has_edit {
+        let edit_btn = mini_button(v.p, "lightbox-edit", &icons::PENCIL, "Edit Markdown", None)
+            .control(|s: &mut App, tx| s.lightbox_edit(tx));
+        card = card.action(edit_btn);
+    }
     let close_btn = mini_button(v.p, "lightbox-close", &icons::CLOSE, "Close", None)
         .control(|s: &mut App, tx| s.close_layer(tx));
 
-    let card = card.action(open_btn).action(edit_btn).close(close_btn).build(header, body, footer);
+    let card = card.close(close_btn).build(header, body, footer);
     Card { el: card, plane: Some(rune::col().center()) }
 }
