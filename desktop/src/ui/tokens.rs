@@ -180,6 +180,12 @@ pub mod motion {
     pub const ZEN_EDGE_LEAVE_GRACE_SECS: f64 = 0.16;
     /// Post-keystroke suppression window blocking Zen edge opens while typing (600 ms, `P-ZEN-01`).
     pub const ZEN_TYPING_LOCK_SECS: f64 = 0.60;
+    /// Hover dwell before a Preview footnote/wikilink bloom card opens (120 ms, `P-PRV-05`).
+    #[allow(dead_code)]
+    pub const BLOOM_DWELL_SECS: f64 = crate::reader::BLOOM_DWELL_SECS;
+    /// Exit grace after leaving both marker and bloom card (160 ms, `P-PRV-05`).
+    #[allow(dead_code)]
+    pub const BLOOM_LEAVE_GRACE_SECS: f64 = crate::reader::BLOOM_LEAVE_GRACE_SECS;
 
     pub fn hover_fade() -> Anim {
         Curve::linear(HOVER_FADE).into()
@@ -334,6 +340,17 @@ pub mod motion {
         } else {
             tab_spring().into()
         }
+    }
+
+    /// Anchored scale + fade transition for Preview footnote and wikilink bloom cards (`P-PRV-05`,
+    /// `P-MOT-01`): keyboard (`Space`) opens and reduced-motion frames resolve to
+    /// `Transition::none()`, while pointer hover blooms smoothly out of the anchored corner.
+    pub fn bloom_transition(source: InputSource, flipped_left: bool, flipped_up: bool) -> Transition {
+        if source.is_keyboard() || crate::motion::reduced() {
+            return Transition::none();
+        }
+        let anchor = rune::Vec2::new(if flipped_left { 1.0 } else { 0.0 }, if flipped_up { 1.0 } else { 0.0 });
+        Transition::scale_anchor(0.94, anchor).springs(SpringPair::new(tilt_spring(), modal_spring()))
     }
 }
 
@@ -871,12 +888,19 @@ mod tests {
         );
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::from(ts));
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Keyboard), Anim::INSTANT);
+        assert_eq!(motion::bloom_transition(motion::InputSource::Keyboard, false, false), Transition::none());
+        assert!((motion::BLOOM_DWELL_SECS - 0.12).abs() < 1e-6);
+        assert!((motion::BLOOM_LEAVE_GRACE_SECS - 0.16).abs() < 1e-6);
+        let bloom_ptr = motion::bloom_transition(motion::InputSource::Pointer, true, false);
+        assert_eq!(bloom_ptr.insertion.anchor, rune::Vec2::new(1.0, 0.0));
+        assert!((bloom_ptr.insertion.scale - 0.94).abs() < 1e-4);
 
         crate::motion::set(true);
         assert_eq!(motion::modal_fade(motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide(motion::Travel::Left, ds, false, motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide_pair(motion::Travel::Right, ts, motion::InputSource::Pointer), (Transition::none(), Transition::none()));
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::INSTANT);
+        assert_eq!(motion::bloom_transition(motion::InputSource::Pointer, false, false), Transition::none());
         crate::motion::set(was_reduced);
     }
 

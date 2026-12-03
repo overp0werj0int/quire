@@ -1364,6 +1364,7 @@ impl App {
         let now = Instant::now();
         let mut changed = false;
         changed |= self.poll_zen_hover(t, tx);
+        changed |= self.poll_bloom(t, tx);
         changed |= self.apply_outside_changes();
         changed |= self.poll_write_conflicts();
         if self.save_at.is_some_and(|due| t >= due) {

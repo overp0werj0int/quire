@@ -80,6 +80,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("table-copy:", Pane::Note),
     ("table-expand:", Pane::Note),
     ("page-img:", Pane::Note),
+    ("bloom-", Pane::Note),
     ("board-lane-fold:", Pane::Note),
     ("att-", Pane::Note),
     ("outline-filter", Pane::Outline),
@@ -246,7 +247,7 @@ impl App {
         }
         Some(match ev.key {
             Key::Escape => {
-                if !self.esc_takes_notice() {
+                if !self.esc_takes_notice() && !self.dismiss_bloom(tx) {
                     self.dismiss_zen_edge(tx);
                     self.keys_to_note(tx);
                 }

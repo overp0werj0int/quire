@@ -33,6 +33,308 @@ pub const TOAST: f64 = 1.6;
 pub const COPIED: f64 = 1.4;
 /// The "reloaded" mark: fade in, hold, fade out (RD-33).
 pub const RELOADED: f64 = 0.12 + 1.1 + 0.5;
+/// Hover dwell before a footnote or wikilink bloom card opens (`120 ms`, `P-PRV-05`).
+pub const BLOOM_DWELL_SECS: f64 = 0.12;
+/// Exit grace after leaving both marker and bloom card so crossing prose never flickers (`160 ms`, `P-PRV-05`).
+pub const BLOOM_LEAVE_GRACE_SECS: f64 = 0.16;
+/// Maximum excerpt length shown inside a bloom card.
+const BLOOM_EXCERPT_CHARS: usize = 240;
+
+/// Target of an in-place Preview hover/Space bloom card (`P-PRV-05`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BloomTarget {
+    /// A footnote citation `[^1]` in the active note, identified by its anchor (e.g. `"fn-1"`).
+    Footnote(String),
+    /// A `[[wikilink]]` (with optional `#Heading`), storing the trimmed target string.
+    Wiki(String),
+}
+
+impl BloomTarget {
+    /// Parses a Preview rich-text link id into a bloomable target (`anchor:fn-...` or `wiki:...`).
+    pub fn from_link_id(id: &str) -> Option<Self> {
+        if let Some(an) = id.strip_prefix("anchor:") {
+            an.starts_with("fn-").then(|| Self::Footnote(an.to_string()))
+        } else if let Some(target) = id.strip_prefix("wiki:") {
+            let trimmed = target.trim();
+            (!trimmed.is_empty()).then(|| Self::Wiki(trimmed.to_string()))
+        } else {
+            None
+        }
+    }
+
+    pub fn link_id(&self) -> String {
+        match self {
+            Self::Footnote(an) => format!("anchor:{an}"),
+            Self::Wiki(t) => format!("wiki:{t}"),
+        }
+    }
+}
+
+/// Resolved content rendered inside an open bloom card (`P-PRV-05`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BloomContent {
+    Footnote {
+        number: usize,
+        label: String,
+        excerpt: String,
+        anchor: String,
+    },
+    Wiki {
+        title: String,
+        heading: Option<String>,
+        excerpt: String,
+        target: String,
+    },
+    Locked {
+        title: String,
+        target: String,
+    },
+    Missing {
+        title: String,
+        target: String,
+    },
+}
+
+/// Active open bloom card anchor and opening modality.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenBloom {
+    pub target: BloomTarget,
+    /// Marker's drawn window rect `[x, y, w, h]`.
+    pub rect: [f32; 4],
+    pub source: crate::motion::InputSource,
+}
+
+/// Pure, unit-testable state machine governing Preview hover and `Space` bloom cards (`P-PRV-05`):
+/// - `120 ms` hover dwell before opening
+/// - `160 ms` exit grace after leaving both the marker and the open card
+/// - Instant keyboard open/toggle via `Space` and instant `Esc` dismissal (`P-MOT-01`)
+/// - Immediate close on scroll, mode/note/layer switch, text edit, or focus leaving a Space bloom
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bloom {
+    pub open: Option<OpenBloom>,
+    pub hovered_link: Option<(BloomTarget, [f32; 4])>,
+    pub over_card: bool,
+    pub dwell: Option<(BloomTarget, [f32; 4], f64)>,
+    pub leave_since: Option<f64>,
+    pub suppressed: Option<BloomTarget>,
+    pub scroll_y: Option<f32>,
+    pub context_note: Option<(String, Option<u64>)>,
+    /// Set by `rich.on_key` on unmodified `Space` over a bloomable link and consumed synchronously
+    /// by `on_link` in the same event so `Tx::link_rect()` anchors the keyboard bloom.
+    pub(crate) pending_space: bool,
+}
+
+impl Bloom {
+    const EPS: f64 = 1e-6;
+    const WAKE_PAD: f64 = 0.005;
+
+    /// Closes any open bloom and clears pending timers immediately. Returns `true` if one closed.
+    pub fn close_immediate(&mut self) -> bool {
+        self.dwell = None;
+        self.leave_since = None;
+        self.over_card = false;
+        self.scroll_y = None;
+        self.context_note = None;
+        self.pending_space = false;
+        self.open.take().is_some()
+    }
+
+    /// Resets all bloom state (leaving Preview or opening a blocking layer).
+    pub fn reset(&mut self) -> bool {
+        let was_open = self.open.is_some();
+        *self = Self::default();
+        was_open
+    }
+
+    /// Handles pointer enter/switch/leave on a Preview bloomable link. Returns a wake delay in
+    /// seconds when a dwell or leave-grace timer was armed.
+    pub fn on_link_hover(
+        &mut self,
+        next: Option<(BloomTarget, [f32; 4])>,
+        pressing: bool,
+        now: f64,
+        blocked: bool,
+    ) -> Option<f64> {
+        match next {
+            Some((target, rect)) => {
+                if pressing || blocked {
+                    self.hovered_link = None;
+                    self.dwell = None;
+                    return None;
+                }
+                self.hovered_link = Some((target.clone(), rect));
+                if self.suppressed.as_ref() == Some(&target) {
+                    return None;
+                }
+                self.suppressed = None;
+                if let Some(open) = &mut self.open {
+                    if open.target == target {
+                        open.rect = rect;
+                        self.leave_since = None;
+                        self.dwell = None;
+                        return None;
+                    }
+                    self.dwell = Some((target, rect, now));
+                    self.leave_since = None;
+                    return Some(BLOOM_DWELL_SECS + Self::WAKE_PAD);
+                }
+                self.dwell = Some((target, rect, now));
+                Some(BLOOM_DWELL_SECS + Self::WAKE_PAD)
+            }
+            None => {
+                self.hovered_link = None;
+                self.suppressed = None;
+                self.dwell = None;
+                if let Some(open) = &self.open
+                    && open.source == crate::motion::InputSource::Pointer
+                    && !self.over_card
+                    && self.leave_since.is_none()
+                {
+                    self.leave_since = Some(now);
+                    return Some(BLOOM_LEAVE_GRACE_SECS + Self::WAKE_PAD);
+                }
+                None
+            }
+        }
+    }
+
+    /// Handles pointer enter/leave on the open bloom card itself.
+    pub fn on_card_hover(&mut self, inside: bool, now: f64) -> Option<f64> {
+        self.over_card = inside;
+        if inside {
+            self.leave_since = None;
+            return None;
+        }
+        if let Some(open) = &self.open
+            && open.source == crate::motion::InputSource::Pointer
+            && !self.hovered_link.as_ref().is_some_and(|(t, _)| *t == open.target)
+            && self.leave_since.is_none()
+        {
+            self.leave_since = Some(now);
+            return Some(BLOOM_LEAVE_GRACE_SECS + Self::WAKE_PAD);
+        }
+        None
+    }
+
+    /// Toggles a keyboard-triggered (`Space`) bloom on `target` at `rect`. Returns `(changed, closed)`.
+    pub fn toggle_keyboard(
+        &mut self,
+        target: BloomTarget,
+        rect: [f32; 4],
+        scroll_y: f32,
+        ctx_note: Option<(String, Option<u64>)>,
+    ) -> (bool, bool) {
+        self.dwell = None;
+        self.leave_since = None;
+        self.suppressed = None;
+        self.pending_space = false;
+        if self.open.as_ref().is_some_and(|o| o.target == target) {
+            self.open = None;
+            self.over_card = false;
+            self.scroll_y = None;
+            self.context_note = None;
+            return (true, true);
+        }
+        self.open = Some(OpenBloom { target, rect, source: crate::motion::InputSource::Keyboard });
+        self.over_card = false;
+        self.scroll_y = Some(scroll_y);
+        self.context_note = ctx_note;
+        (true, false)
+    }
+
+    /// Dismisses an open bloom via `Esc`, suppressing immediate hover re-open on the same marker
+    /// until the pointer leaves it. Returns `true` if a bloom was open.
+    pub fn dismiss_escape(&mut self) -> bool {
+        self.dwell = None;
+        self.leave_since = None;
+        self.over_card = false;
+        self.scroll_y = None;
+        self.context_note = None;
+        self.pending_space = false;
+        if let Some(open) = self.open.take() {
+            if self.hovered_link.as_ref().is_some_and(|(t, _)| *t == open.target) {
+                self.suppressed = Some(open.target);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Advances dwell/leave timers and closes stale blooms on scroll, mode/note/layer change, or
+    /// focus leaving a keyboard-opened bloom. Returns `(changed, instant_exit, wake_in_secs)`.
+    pub fn poll(
+        &mut self,
+        now: f64,
+        active_reading: bool,
+        blocked: bool,
+        scroll_y: f32,
+        ctx_note: Option<(String, Option<u64>)>,
+        focused: Option<&str>,
+    ) -> (bool, bool, Option<f64>) {
+        self.pending_space = false;
+        if !active_reading || blocked {
+            let changed = self.reset();
+            return (changed, changed, None);
+        }
+        if self.open.is_some() {
+            let scrolled = self.scroll_y.is_some_and(|sy| (sy - scroll_y).abs() > 0.5);
+            let note_changed = self.context_note != ctx_note;
+            if scrolled || note_changed {
+                let changed = self.close_immediate();
+                return (changed, changed, None);
+            }
+        }
+        if let Some(open) = &self.open
+            && open.source == crate::motion::InputSource::Keyboard
+        {
+            let link_id = open.target.link_id();
+            let kept = focused.is_some_and(|f| f == link_id || f.starts_with("bloom-"));
+            if !kept {
+                let changed = self.close_immediate();
+                return (changed, changed, None);
+            }
+        }
+        if let Some((target, rect, since)) = self.dwell.clone() {
+            let elapsed = now - since;
+            if elapsed + Self::EPS >= BLOOM_DWELL_SECS {
+                self.open = Some(OpenBloom { target, rect, source: crate::motion::InputSource::Pointer });
+                self.dwell = None;
+                self.leave_since = None;
+                self.scroll_y = Some(scroll_y);
+                self.context_note = ctx_note;
+                return (true, false, None);
+            }
+            return (false, false, Some((BLOOM_DWELL_SECS - elapsed).max(0.0) + Self::WAKE_PAD));
+        }
+        if let Some(since) = self.leave_since {
+            if self.open.as_ref().is_none_or(|o| o.source != crate::motion::InputSource::Pointer) || self.over_card {
+                self.leave_since = None;
+                return (false, false, None);
+            }
+            let elapsed = now - since;
+            if elapsed + Self::EPS >= BLOOM_LEAVE_GRACE_SECS {
+                self.open = None;
+                self.leave_since = None;
+                self.scroll_y = None;
+                self.context_note = None;
+                return (true, false, None);
+            }
+            return (false, false, Some((BLOOM_LEAVE_GRACE_SECS - elapsed).max(0.0) + Self::WAKE_PAD));
+        }
+        (false, false, None)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct BloomCacheKey {
+    target: BloomTarget,
+    active: Option<String>,
+    doc_ver: Option<u64>,
+    names_gen: u64,
+    resolved_path: Option<String>,
+    resolved_ver: u64,
+    resolved_locked: bool,
+}
 
 pub struct Reader {
     /// The W toggle, for this session only; None follows the width setting (RD-51).
@@ -46,6 +348,10 @@ pub struct Reader {
     pub reloaded: Option<f64>,
     /// The first source line of the top-level block under the pointer (RD-100).
     pub hover: Option<usize>,
+    /// In-place hover / `Space` bloom card state for footnotes and wikilinks (`P-PRV-05`).
+    pub bloom: Bloom,
+    /// Cached resolved excerpt for the active bloom target so frames avoid re-parsing target notes.
+    bloom_cache: RefCell<Option<(BloomCacheKey, Option<BloomContent>)>>,
     /// The block menu a right-click opened (RD-68): where, and its block's first line.
     /// Where the page's blocks sit, from the last view. Shared with the scroll handler, which
     /// draws the reading progress from it without running the view (VER-32).
@@ -116,6 +422,8 @@ impl Default for Reader {
             copied: None,
             reloaded: None,
             hover: None,
+            bloom: Bloom::default(),
+            bloom_cache: RefCell::new(None),
             map: Rc::default(),
             scroll: Live::new([0.0; 4]),
             help_scroll: Rc::new(std::cell::Cell::new(HelpScroll::default())),
@@ -856,6 +1164,7 @@ impl App {
 
     /// A key scroll by `dy`, gliding from where the last one is heading (RD-20 to RD-22).
     pub fn scroll_by(&mut self, dy: f32, tx: &mut Tx) {
+        self.close_bloom_instant();
         let [offset, max, ..] = self.reader.scroll.get();
         let now = self.now.get();
         let to = (glide_from(offset, self.reader.glide, now) + dy).clamp(0.0, max.max(0.0));
@@ -888,6 +1197,7 @@ impl App {
     }
 
     fn travel_inner(&mut self, to: f32, live_only: bool, tx: &mut Tx) {
+        self.close_bloom_instant();
         let [offset, max, vh, _] = self.reader.scroll.get();
         let to = to.clamp(0.0, max.max(0.0));
         self.reader.glide = None;
@@ -966,18 +1276,25 @@ impl App {
             secs.get(pos + 1).copied()
         };
         let Some(next_line) = target else { return false };
-        // If a visible table sits between the current section and the target section, let Rune's
-        // native Tab walk into the table's keyboard-focusable mini_bar instead of skipping past it.
+        // If a visible table or bloomable link (footnote citation or wikilink) sits between the
+        // current section and the target section (or inside the current heading when stepping
+        // forward), let Rune's native Tab walk into it instead of skipping past it.
         let (lo, hi) = if back { (next_line, cur_line) } else { (cur_line, next_line) };
         let doc = self.doc();
         let folds = self.page_folds();
-        let has_table_between = doc.blocks.iter().enumerate().any(|(i, bl)| {
-            folds.hidden.get(i) != Some(&true)
-                && matches!(bl.kind, blocks::Kind::Table(_))
-                && bl.lines.start > lo
-                && bl.lines.start < hi
+        let has_stop_between = doc.blocks.iter().enumerate().any(|(i, bl)| {
+            if folds.hidden.get(i) == Some(&true) {
+                return false;
+            }
+            if bl.lines.start > lo && bl.lines.start < hi {
+                matches!(bl.kind, blocks::Kind::Table(_)) || block_has_bloom_link(bl)
+            } else if !back && bl.lines.start == cur_line {
+                block_has_bloom_link(bl)
+            } else {
+                false
+            }
         });
-        if has_table_between {
+        if has_stop_between {
             return false;
         }
         let key = format!("preview-sec:{next_line}");
@@ -1000,6 +1317,7 @@ impl App {
     /// may not be, so the trip starts from the map's estimate and lands again once the row lays
     /// out (`App::row_laid_out`): a long trip's cut is placed again a frame later, by the row.
     pub(crate) fn land(&mut self, i: usize, travel: bool, tx: &mut Tx) {
+        self.close_bloom_instant();
         self.unfold_to_block(i);
         let doc = self.doc();
         let Some(b) = doc.blocks.get(i) else { return };
@@ -1509,6 +1827,7 @@ impl App {
         }
         // Find and a drawer never share the page.
         self.close_layers(tx);
+        self.close_bloom_instant();
         let was_open = self.reader.find.open;
         let f = &mut self.reader.find;
         f.open = true;
@@ -1839,10 +2158,13 @@ impl App {
         true
     }
 
-    /// Esc in the reader (RD-85): dismiss the notice, else close find, else clear the
-    /// selection, else Quire's Esc.
+    /// Esc in the reader (RD-85): dismiss the notice, else close an open bloom card (keeping focus
+    /// on its link), else close find, else clear the selection, else Quire's Esc.
     pub fn reader_escape(&mut self, tx: &mut Tx) -> bool {
         if self.dismiss_notice() {
+            return true;
+        }
+        if self.dismiss_bloom(tx) {
             return true;
         }
         if self.reader.find.open {
@@ -1856,6 +2178,204 @@ impl App {
         self.escape(tx)
     }
 
+    // ---------- Footnote & wikilink bloom cards (P-PRV-05) ----------
+
+    fn bloom_context_note(&self) -> Option<(String, Option<u64>)> {
+        self.active.clone().map(|a| (a, self.doc_hash()))
+    }
+
+    /// Pointer enter/switch/leave on a Preview link (`ui::preview`).
+    pub fn bloom_link_hover(&mut self, id: Option<&str>, rect: Option<[f32; 4]>, tx: &mut Tx) {
+        let active_reading = self.screen == crate::app::Screen::Vault
+            && self.mode == Mode::Preview
+            && self.has_active_note()
+            && !self.active_locked();
+        let blocked = !active_reading || self.layer().is_some();
+        let next = id.and_then(BloomTarget::from_link_id).zip(rect);
+        if let Some(secs) = self.reader.bloom.on_link_hover(next, tx.pressing(), self.now.get(), blocked) {
+            tx.wake_after(std::time::Duration::from_secs_f64(secs));
+        }
+        tx.live_only();
+    }
+
+    /// Pointer enter/leave on the open bloom card (`ui::preview`).
+    pub fn bloom_card_hover(&mut self, inside: bool, tx: &mut Tx) {
+        if let Some(secs) = self.reader.bloom.on_card_hover(inside, self.now.get()) {
+            tx.wake_after(std::time::Duration::from_secs_f64(secs));
+        }
+        tx.live_only();
+    }
+
+    /// Toggles a keyboard (`Space`) bloom card on a focused `[^1]` superscript or `[[wikilink]]`.
+    pub fn bloom_toggle_keyboard(&mut self, target: BloomTarget, rect: [f32; 4]) {
+        if self.bloom_content(&target).is_none() {
+            return;
+        }
+        let scroll_y = self.reader.scroll.get()[0];
+        let ctx = self.bloom_context_note();
+        let (_, closed) = self.reader.bloom.toggle_keyboard(target, rect, scroll_y, ctx);
+        if closed {
+            self.layer_swap = true;
+            self.layer_swap_shown.set(false);
+        }
+    }
+
+    /// Dismisses any open bloom card via `Esc` instantaneously without losing focus on the link.
+    pub fn dismiss_bloom(&mut self, tx: &mut Tx) -> bool {
+        if !self.reader.bloom.dismiss_escape() {
+            return false;
+        }
+        self.layer_swap = true;
+        self.layer_swap_shown.set(false);
+        if tx.focused().is_some_and(|f| f.starts_with("bloom-")) {
+            self.keys_to_note(tx);
+        }
+        true
+    }
+
+    /// Closes any open bloom card instantaneously (used on scroll, mode/note/layer switch, click
+    /// outside, and navigation).
+    pub fn close_bloom_instant(&mut self) -> bool {
+        if !self.reader.bloom.close_immediate() {
+            return false;
+        }
+        self.layer_swap = true;
+        self.layer_swap_shown.set(false);
+        true
+    }
+
+    /// Activates the open bloom card's header title / external arrow: jumps to the footnote
+    /// definition or opens the linked note.
+    pub fn bloom_activate(&mut self, tx: &mut Tx) {
+        let Some(open) = self.reader.bloom.open.clone() else { return };
+        self.close_bloom_instant();
+        match open.target {
+            BloomTarget::Footnote(anchor) => self.go_anchor(&anchor, tx),
+            BloomTarget::Wiki(target) => self.open_link(&target, tx),
+        }
+    }
+
+    /// Advances the bloom hover/focus timer state machine from `App::poll`.
+    pub(crate) fn poll_bloom(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let active_reading = self.screen == crate::app::Screen::Vault
+            && self.mode == Mode::Preview
+            && self.has_active_note()
+            && !self.active_locked();
+        let blocked = self.layer().is_some();
+        let scroll_y = self.reader.scroll.get()[0];
+        let ctx = self.bloom_context_note();
+        let focused = tx.focused();
+        let (changed, instant_exit, wake) = self.reader.bloom.poll(t, active_reading, blocked, scroll_y, ctx, focused);
+        if instant_exit {
+            self.layer_swap = true;
+            self.layer_swap_shown.set(false);
+        }
+        if let Some(secs) = wake {
+            tx.wake_after(std::time::Duration::from_secs_f64(secs));
+        }
+        // If dwell just opened a target whose content cannot resolve (e.g. deleted footnote), close it.
+        if changed
+            && let Some(open) = self.reader.bloom.open.as_ref()
+            && self.bloom_content(&open.target).is_none()
+        {
+            self.reader.bloom.close_immediate();
+            return false;
+        }
+        changed
+    }
+
+    /// Resolves and caches the display content for `target`. Never reads or exposes plaintext of a
+    /// sealed locked target note.
+    pub fn bloom_content(&self, target: &BloomTarget) -> Option<BloomContent> {
+        let (resolved_path, resolved_ver, resolved_locked) = match target {
+            BloomTarget::Footnote(_) => (None, 0, false),
+            BloomTarget::Wiki(raw) => {
+                let (name, _) = crate::md::wiki_parts(raw);
+                let rel = if name.is_empty() {
+                    self.active.clone()
+                } else {
+                    self.names.resolve(&name).map(str::to_string)
+                };
+                match rel {
+                    Some(p) => {
+                        let locked = self.note_locked(&p);
+                        let ver = self
+                            .unlocked
+                            .get(&p)
+                            .map(|u| u.ver)
+                            .or_else(|| self.vault.as_ref().map(|v| v.ver(&p)))
+                            .unwrap_or(0);
+                        (Some(p), ver, locked)
+                    }
+                    None => (None, 0, false),
+                }
+            }
+        };
+        let key = BloomCacheKey {
+            target: target.clone(),
+            active: self.active.clone(),
+            doc_ver: self.doc_hash(),
+            names_gen: self.names_gen,
+            resolved_path: resolved_path.clone(),
+            resolved_ver,
+            resolved_locked,
+        };
+        if let Some((cached_key, cached_val)) = self.reader.bloom_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return cached_val.clone();
+        }
+        let val = self.resolve_bloom_content_uncached(target, resolved_path.as_deref(), resolved_locked);
+        *self.reader.bloom_cache.borrow_mut() = Some((key, val.clone()));
+        val
+    }
+
+    fn resolve_bloom_content_uncached(
+        &self,
+        target: &BloomTarget,
+        resolved_path: Option<&str>,
+        resolved_locked: bool,
+    ) -> Option<BloomContent> {
+        match target {
+            BloomTarget::Footnote(anchor) => {
+                let doc = self.doc();
+                let fn_item = doc.blocks.iter().find_map(|b| match &b.kind {
+                    blocks::Kind::Footnotes { items } => items.iter().find(|f| f.anchor == *anchor),
+                    _ => None,
+                })?;
+                let excerpt = extract_blocks_excerpt(&fn_item.blocks, BLOOM_EXCERPT_CHARS);
+                Some(BloomContent::Footnote {
+                    number: fn_item.number,
+                    label: fn_item.label.clone(),
+                    excerpt,
+                    anchor: fn_item.anchor.clone(),
+                })
+            }
+            BloomTarget::Wiki(raw) => {
+                let (name, frag) = crate::md::wiki_parts(raw);
+                let Some(rel) = resolved_path else {
+                    let title = if name.is_empty() { raw.clone() } else { name };
+                    return Some(BloomContent::Missing { title, target: raw.clone() });
+                };
+                let title = crate::md::base(rel).to_string();
+                if resolved_locked {
+                    return Some(BloomContent::Locked { title, target: raw.clone() });
+                }
+                let Some(text) = self.note_text(rel) else {
+                    return Some(BloomContent::Locked { title, target: raw.clone() });
+                };
+                let (heading, excerpt) = if self.active.as_deref() == Some(rel) {
+                    let doc = self.doc();
+                    extract_doc_excerpt(&doc, frag.as_deref(), BLOOM_EXCERPT_CHARS)
+                } else {
+                    let doc = blocks::build(text);
+                    extract_doc_excerpt(&doc, frag.as_deref(), BLOOM_EXCERPT_CHARS)
+                };
+                Some(BloomContent::Wiki { title, heading, excerpt, target: raw.clone() })
+            }
+        }
+    }
+
     // ---------- Tabs and links ----------
 
     /// Keeps the reading position of the note being left and gives the one being shown its
@@ -1865,6 +2385,7 @@ impl App {
             self.reader.positions.insert(f.to_string(), self.reader.scroll.get()[0]);
         }
         self.close_find(tx);
+        self.close_bloom_instant();
         self.reader.hover = None;
         self.reader.glide = None;
         self.reader.row_keys = None;
@@ -2431,6 +2952,169 @@ pub(crate) fn markdown_to_html(md: &str) -> String {
     out
 }
 
+/// Whether `bl` (or any nested block inside it) contains a footnote citation or wikilink that can
+/// receive keyboard focus and bloom on `Space` (`P-PRV-05`).
+fn block_has_bloom_link(bl: &blocks::Block) -> bool {
+    let runs_have = |runs: &[blocks::Run]| {
+        runs.iter().any(|r| {
+            matches!(r.link, Some(blocks::Link::Wiki(_)))
+                || (r.note && matches!(r.link, Some(blocks::Link::Anchor(_))))
+        })
+    };
+    match &bl.kind {
+        blocks::Kind::Heading { runs, .. } | blocks::Kind::Paragraph { runs } => runs_have(runs),
+        blocks::Kind::List(l) => l.items.iter().any(|it| it.blocks.iter().any(block_has_bloom_link)),
+        blocks::Kind::Quote { blocks: bs } | blocks::Kind::Alert { blocks: bs, .. } => bs.iter().any(block_has_bloom_link),
+        blocks::Kind::Table(t) => t.header.iter().any(|c| runs_have(c)) || t.rows.iter().any(|rw| rw.iter().any(|c| runs_have(c))),
+        _ => false,
+    }
+}
+
+/// Extracts clean, word-trimmed plain prose from `blocks` up to `max_chars` characters (`P-PRV-05`).
+pub(crate) fn extract_blocks_excerpt(blocks: &[blocks::Block], max_chars: usize) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    collect_excerpt_parts(blocks, max_chars + 32, &mut parts, &mut total);
+    let joined = parts.join("\n");
+    truncate_words(&joined, max_chars)
+}
+
+/// Extracts clean prose from a whole parsed document or a specific `#Heading` section (`P-PRV-05`).
+/// Returns `(matched_heading_title, excerpt)`.
+pub(crate) fn extract_doc_excerpt(doc: &Doc, heading: Option<&str>, max_chars: usize) -> (Option<String>, String) {
+    if let Some(raw_frag) = heading {
+        let decoded = crate::md::percent_decode(raw_frag);
+        let want_slug = blocks::slugify(&decoded);
+        let found = doc.blocks.iter().enumerate().find_map(|(idx, bl)| match &bl.kind {
+            blocks::Kind::Heading { level, text, slug, .. }
+                if *slug == decoded
+                    || *slug == want_slug
+                    || text.eq_ignore_ascii_case(decoded.trim()) =>
+            {
+                Some((idx, *level, text.clone()))
+            }
+            _ => None,
+        });
+        if let Some((idx, level, heading_text)) = found {
+            let mut end = doc.blocks.len();
+            for (j, bl) in doc.blocks.iter().enumerate().skip(idx + 1) {
+                match &bl.kind {
+                    blocks::Kind::Heading { level: l, .. } if *l <= level => {
+                        end = j;
+                        break;
+                    }
+                    blocks::Kind::Footnotes { .. } => {
+                        end = j;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let excerpt = extract_blocks_excerpt(&doc.blocks[idx + 1..end], max_chars);
+            return (Some(heading_text), excerpt);
+        }
+        // Fallback: heading not found, show top of note while preserving requested fragment label.
+        let (_, excerpt) = extract_doc_excerpt(doc, None, max_chars);
+        return (Some(decoded), excerpt);
+    }
+
+    // Whole note: skip leading front matter, and skip a leading H1 title when body blocks follow so
+    // the card header title is not duplicated in the excerpt.
+    let mut start = 0usize;
+    while start < doc.blocks.len() && matches!(doc.blocks[start].kind, blocks::Kind::FrontMatter { .. }) {
+        start += 1;
+    }
+    let body_start = if doc.blocks.get(start).is_some_and(|b| matches!(b.kind, blocks::Kind::Heading { level: 1, .. }))
+        && doc.blocks[start + 1..]
+            .iter()
+            .any(|b| !matches!(b.kind, blocks::Kind::Footnotes { .. } | blocks::Kind::Rule))
+    {
+        start + 1
+    } else {
+        start
+    };
+    let slice: Vec<&blocks::Block> = doc.blocks[body_start..]
+        .iter()
+        .take_while(|b| !matches!(b.kind, blocks::Kind::Footnotes { .. }))
+        .collect();
+    let owned: Vec<blocks::Block> = slice.into_iter().cloned().collect();
+    let excerpt = extract_blocks_excerpt(&owned, max_chars);
+    (None, excerpt)
+}
+
+fn collect_excerpt_parts(blocks: &[blocks::Block], budget: usize, out: &mut Vec<String>, total: &mut usize) {
+    for bl in blocks {
+        if *total >= budget {
+            break;
+        }
+        match &bl.kind {
+            blocks::Kind::Paragraph { runs } => push_excerpt_line(&blocks::plain(runs), out, total),
+            blocks::Kind::Heading { text, .. } => push_excerpt_line(text, out, total),
+            blocks::Kind::List(l) => {
+                for it in &l.items {
+                    if *total >= budget {
+                        break;
+                    }
+                    let mut sub = Vec::new();
+                    let mut sub_len = 0;
+                    collect_excerpt_parts(&it.blocks, budget.saturating_sub(*total), &mut sub, &mut sub_len);
+                    let line = sub.join(" ");
+                    if !line.is_empty() {
+                        push_excerpt_line(&format!("• {line}"), out, total);
+                    }
+                }
+            }
+            blocks::Kind::Quote { blocks: bs } | blocks::Kind::Alert { blocks: bs, .. } => {
+                collect_excerpt_parts(bs, budget, out, total);
+            }
+            blocks::Kind::Code { text, .. } | blocks::Kind::Diff { text, .. } => {
+                if let Some(first) = text.lines().find(|l| !l.trim().is_empty()) {
+                    push_excerpt_line(first, out, total);
+                }
+            }
+            blocks::Kind::Table(t) => {
+                let cols: Vec<String> = t.header.iter().map(|c| blocks::plain(c).trim().to_string()).filter(|s| !s.is_empty()).collect();
+                if !cols.is_empty() {
+                    push_excerpt_line(&cols.join(" · "), out, total);
+                }
+            }
+            blocks::Kind::Image { img, .. } if !img.alt.trim().is_empty() => {
+                push_excerpt_line(&img.alt, out, total);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_excerpt_line(raw: &str, out: &mut Vec<String>, total: &mut usize) {
+    let clean: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return;
+    }
+    *total += clean.chars().count() + 1;
+    out.push(clean);
+}
+
+fn truncate_words(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let mut end_byte = 0;
+    let mut last_space = None;
+    for (n, (idx, ch)) in trimmed.char_indices().enumerate() {
+        if n >= max_chars {
+            break;
+        }
+        if ch.is_whitespace() {
+            last_space = Some(idx);
+        }
+        end_byte = idx + ch.len_utf8();
+    }
+    let cut = last_space.filter(|&i| i > end_byte / 2).unwrap_or(end_byte);
+    format!("{}…", trimmed[..cut].trim_end())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2655,5 +3339,162 @@ mod tests {
         assert_eq!(rec3.keys[1], keys1[1], "block 1 keeps its own key");
         assert!(rec3.keys[2].starts_with("pb-"), "inserted block key keeps pb- prefix for selection");
         assert_eq!(rec3.keys.iter().collect::<HashSet<_>>().len(), 3, "zero duplicate keys after text reuse");
+    }
+
+    #[test]
+    fn bloom_state_machine_dwell_grace_escape_space_and_invalidation() {
+        use crate::motion::InputSource;
+
+        let mut b = Bloom::default();
+        let fn1 = BloomTarget::Footnote("fn-1".into());
+        let wiki = BloomTarget::Wiki("Design".into());
+        let r1 = [200.0, 120.0, 10.0, 14.0];
+        let r2 = [320.0, 160.0, 56.0, 18.0];
+        let ctx = Some(("Note.md".to_string(), Some(1)));
+
+        // 1. Crossing prose (< 120 ms) never opens or flickers.
+        assert!(b.on_link_hover(Some((fn1.clone(), r1)), false, 1.0, false).is_some());
+        let (changed, _, wake) = b.poll(1.08, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_none() && wake.is_some());
+        b.on_link_hover(None, false, 1.09, false);
+        let (changed, _, _) = b.poll(1.30, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_none(), "leaving before 120 ms cancels dwell cleanly");
+
+        // 2. Holding mouse button while dragging text blocks hover bloom.
+        assert!(b.on_link_hover(Some((fn1.clone(), r1)), true, 2.0, false).is_none());
+        let (changed, _, _) = b.poll(2.20, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_none());
+
+        // 3. Hovering >= 120 ms opens the pointer bloom card.
+        b.on_link_hover(Some((fn1.clone(), r1)), false, 3.0, false);
+        let (changed, _, _) = b.poll(3.11, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_none());
+        let (changed, instant, _) = b.poll(3.125, true, false, 0.0, ctx.clone(), None);
+        assert!(changed && !instant);
+        assert_eq!(b.open, Some(OpenBloom { target: fn1.clone(), rect: r1, source: InputSource::Pointer }));
+
+        // 4. Leaving marker starts 160 ms exit grace; entering card cancels it.
+        assert!(b.on_link_hover(None, false, 3.20, false).is_some());
+        let (changed, _, _) = b.poll(3.30, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_some(), "still inside 160 ms grace");
+        assert!(b.on_card_hover(true, 3.31).is_none());
+        let (changed, _, _) = b.poll(3.80, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_some(), "hovering card keeps bloom open indefinitely");
+
+        // 5. Leaving card closes after 160 ms exit grace.
+        assert!(b.on_card_hover(false, 4.00).is_some());
+        let (changed, _, _) = b.poll(4.15, true, false, 0.0, ctx.clone(), None);
+        assert!(!changed && b.open.is_some());
+        let (changed, instant, _) = b.poll(4.165, true, false, 0.0, ctx.clone(), None);
+        assert!(changed && !instant && b.open.is_none());
+
+        // 6. Esc dismisses and suppresses re-open until pointer leaves marker.
+        b.on_link_hover(Some((fn1.clone(), r1)), false, 5.0, false);
+        b.poll(5.13, true, false, 0.0, ctx.clone(), None);
+        assert!(b.open.is_some());
+        assert!(b.dismiss_escape());
+        assert!(b.open.is_none());
+        assert!(b.on_link_hover(Some((fn1.clone(), r1)), false, 5.20, false).is_none());
+        b.poll(5.50, true, false, 0.0, ctx.clone(), None);
+        assert!(b.open.is_none(), "Esc suppresses re-open while pointer stays on same marker");
+        b.on_link_hover(None, false, 5.60, false);
+        assert!(b.on_link_hover(Some((fn1.clone(), r1)), false, 5.70, false).is_some(), "leaving clears suppression");
+
+        // 7. Space opens immediately with Keyboard source and toggles closed on second Space.
+        let (changed, closed) = b.toggle_keyboard(wiki.clone(), r2, 40.0, ctx.clone());
+        assert!(changed && !closed);
+        assert_eq!(b.open, Some(OpenBloom { target: wiki.clone(), rect: r2, source: InputSource::Keyboard }));
+        // Focus staying on the wikilink keeps it open; moving focus away closes immediately.
+        let (changed, _, _) = b.poll(6.0, true, false, 40.0, ctx.clone(), Some("wiki:Design"));
+        assert!(!changed && b.open.is_some());
+        // Scrolling closes immediately.
+        let (changed, instant, _) = b.poll(6.05, true, false, 64.0, ctx.clone(), Some("wiki:Design"));
+        assert!(changed && instant && b.open.is_none(), "scrolling closes open bloom immediately");
+
+        // 8. Opening a layer or leaving Preview closes immediately.
+        b.toggle_keyboard(wiki.clone(), r2, 40.0, ctx.clone());
+        let (changed, instant, _) = b.poll(6.2, true, true, 40.0, ctx.clone(), Some("wiki:Design"));
+        assert!(changed && instant && b.open.is_none(), "opening a layer closes bloom immediately");
+        b.toggle_keyboard(wiki.clone(), r2, 40.0, ctx.clone());
+        let (changed, instant, _) = b.poll(6.3, false, false, 40.0, ctx.clone(), Some("wiki:Design"));
+        assert!(changed && instant && b.open.is_none(), "leaving Preview closes bloom immediately");
+        b.toggle_keyboard(wiki.clone(), r2, 40.0, ctx.clone());
+        let (changed, closed) = b.toggle_keyboard(wiki, r2, 40.0, ctx);
+        assert!(changed && closed && b.open.is_none(), "second Space toggles closed");
+    }
+
+    #[test]
+    fn bloom_excerpts_handle_footnotes_headings_missing_and_never_leak_locked_notes() {
+        let dir = std::env::temp_dir().join(format!("quire-bloom-excerpts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("Main.md"),
+            "# Main\n\nClaim with footnote[^1] and links [[Guide]], [[Guide#Typography]], [[Secret]], [[Missing]].\n\n[^1]: First footnote **details** for readers.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Guide.md"),
+            "---\ntags: [ref]\n---\n\n# Guide\n\nLead overview paragraph for the guide.\n\n## Typography\n\nMeasure stays around 68 characters for comfortable scanning.\n\n## Next\n\nOther section.\n",
+        )
+        .unwrap();
+        let sealed = "%QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 600000 AAAAAAAAAAAAAAAAAAAAAA==\n\nThis note is locked with a password. Open it in Quire to read it.\n\nVE9QIFNFQ1JFVCBQTEFJTlRFWFQ=\n";
+        std::fs::write(dir.join("Secret.md"), sealed).unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Main.md", None, tx);
+            s.mode = crate::app::Mode::Preview;
+        });
+
+        let fn_c = rt.state.bloom_content(&BloomTarget::Footnote("fn-1".into())).expect("footnote bloom");
+        assert_eq!(
+            fn_c,
+            BloomContent::Footnote {
+                number: 1,
+                label: "1".into(),
+                excerpt: "First footnote details for readers.".into(),
+                anchor: "fn-1".into(),
+            }
+        );
+
+        let wiki_c = rt.state.bloom_content(&BloomTarget::Wiki("Guide".into())).expect("wiki bloom");
+        assert_eq!(
+            wiki_c,
+            BloomContent::Wiki {
+                title: "Guide".into(),
+                heading: None,
+                excerpt: "Lead overview paragraph for the guide.\nTypography\nMeasure stays around 68 characters for comfortable scanning.\nNext\nOther section.".into(),
+                target: "Guide".into(),
+            }
+        );
+
+        let heading_c = rt.state.bloom_content(&BloomTarget::Wiki("Guide#Typography".into())).expect("heading bloom");
+        assert_eq!(
+            heading_c,
+            BloomContent::Wiki {
+                title: "Guide".into(),
+                heading: Some("Typography".into()),
+                excerpt: "Measure stays around 68 characters for comfortable scanning.".into(),
+                target: "Guide#Typography".into(),
+            }
+        );
+
+        let locked_c = rt.state.bloom_content(&BloomTarget::Wiki("Secret".into())).expect("locked bloom");
+        assert_eq!(
+            locked_c,
+            BloomContent::Locked { title: "Secret".into(), target: "Secret".into() },
+            "sealed locked note must never expose plaintext or ciphertext in bloom card"
+        );
+
+        let missing_c = rt.state.bloom_content(&BloomTarget::Wiki("Missing".into())).expect("missing bloom");
+        assert_eq!(
+            missing_c,
+            BloomContent::Missing { title: "Missing".into(), target: "Missing".into() }
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

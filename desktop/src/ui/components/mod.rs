@@ -46,8 +46,8 @@ pub use choice::{CheckboxSize, checkbox_box, checkbox_box_sized, checkbox_contro
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
 #[allow(unused_imports)]
 pub use dialog::{
-    POPUP_SCROLL_FADE, POPUP_VIEWPORT_MARGIN, SCROLL_FADE, bar_edge, dialog_frame, dialog_plane, faded, faded_h,
-    popup_frame, popup_max_h, popup_scroll,
+    BLOOM_MARGIN, BLOOM_MAX_W, BLOOM_PAD, BloomPlacement, POPUP_SCROLL_FADE, POPUP_VIEWPORT_MARGIN, SCROLL_FADE,
+    bar_edge, bloom_pos, dialog_frame, dialog_plane, faded, faded_h, popup_frame, popup_max_h, popup_scroll,
 };
 #[allow(unused_imports)]
 pub use diff_view::{DiffLineKind, DiffRow, DiffView, diff_line_colors};

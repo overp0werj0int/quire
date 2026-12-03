@@ -115,6 +115,9 @@ pub(super) struct Rich {
     chips: Vec<(usize, usize, Color)>,
     /// Visual padding spaces around inline-code chips that copying skips.
     uncopied: Vec<std::ops::Range<usize>>,
+    /// Main Preview page rich text wires hover and `Space` bloom handlers for footnotes and
+    /// wikilinks (`P-PRV-05`).
+    bloom: bool,
 }
 
 impl Rich {
@@ -182,7 +185,7 @@ impl Rich {
                     let color = c.readable_link();
                     let sup = if run.note { Span { size: Some(r(cx.look.b * 0.7)), sup: true, ..base } } else { base };
                     self.push(&run.t, Span { color: Some(color), ..sup });
-                    if cx.doc.is_none() {
+                    if cx.doc.is_none() || (run.note && cx.anchor_line(an).is_some()) {
                         self.links.push((a..self.text.len(), format!("anchor:{an}"), color));
                     } else if let Some(l) = cx.anchor_line(an) {
                         self.links.push((a..self.text.len(), format!("line:{l}"), color));
@@ -234,6 +237,8 @@ impl Rich {
             e = e.uncopied(r);
         }
         e = e.text_highlights(self.marks).span_rings(self.chips.into_iter().map(|(a, b, c)| (a, b, c, 1.0)));
+        let has_bloom_link = self.bloom
+            && self.links.iter().any(|(_, id, _)| crate::reader::BloomTarget::from_link_id(id).is_some());
         for (range, id, color) in self.links {
             // Links underline only under the pointer (PAGE-73).
             e = e.link(rune::Link::new(range, id).hover(LinkPaint::new().underline(color)));
@@ -241,11 +246,45 @@ impl Rich {
         if let Some(bg) = sel {
             e = e.selectable(true).selection_color(bg);
         }
-        e.on_link(on_link)
+        let mut e = e.on_link(on_link);
+        if has_bloom_link {
+            e = e
+                .on_link_hover(|s: &mut App, id, rect, tx| s.bloom_link_hover(id, rect, tx))
+                .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    let space = ev.key == rune::Key::Text(" ".into())
+                        && ev.mods == rune::Mods::default()
+                        && !tx.key_repeat();
+                    if space
+                        && s.mode == crate::app::Mode::Preview
+                        && s.layer().is_none()
+                        && !s.active_locked()
+                        && tx.focused().and_then(crate::reader::BloomTarget::from_link_id).is_some()
+                    {
+                        s.reader.bloom.pending_space = true;
+                    } else {
+                        s.reader.bloom.pending_space = false;
+                    }
+                    false
+                });
+        }
+        e
     }
 }
 
 fn on_link(s: &mut App, id: &str, tx: &mut Tx) {
+    let by_space = std::mem::take(&mut s.reader.bloom.pending_space);
+    if by_space
+        && tx.by_keys()
+        && s.mode == crate::app::Mode::Preview
+        && s.layer().is_none()
+        && !s.active_locked()
+        && let Some(target) = crate::reader::BloomTarget::from_link_id(id)
+        && let Some(rect) = tx.link_rect()
+    {
+        s.bloom_toggle_keyboard(target, rect);
+        return;
+    }
+    s.close_bloom_instant();
     if let Some(t) = id.strip_prefix("wiki:") {
         s.open_link(t, tx);
     } else if let Some(l) = id.strip_prefix("line:").and_then(|l| l.parse().ok()) {
@@ -501,7 +540,7 @@ pub fn preview(v: V) -> El {
                                                 true
                                             }
                                             rune::Key::Escape => {
-                                                if !s.esc_takes_notice() {
+                                                if !s.esc_takes_notice() && !s.dismiss_bloom(tx) {
                                                     s.keys_to_note(tx);
                                                 }
                                                 true
@@ -652,7 +691,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn rich(&self, runs: &[Run], tone: Tone) -> Rich {
-        let mut r = Rich::default();
+        let mut r = Rich { bloom: self.page_chrome, ..Rich::default() };
         r.runs(runs, self, tone);
         r
     }
@@ -1375,6 +1414,164 @@ fn tag_line(cx: &Cx, runs: &[Run], tone: Tone) -> El {
     out
 }
 
+/// In-place hover / `Space` bloom card for Preview footnote citations `[^1]` and `[[wikilink]]`s
+/// (`P-PRV-05`). Reuses canonical `popup_frame` (`12 pt` padding, `max_w = 360 pt`), `TagBadge`,
+/// `Button`, `IconButton`, and `tokens::motion::bloom_transition`.
+pub fn bloom_card(v: V) -> Option<El> {
+    use super::components::{
+        BLOOM_MAX_W, BLOOM_PAD, Button, IconButton, IconButtonSize, TagBadge, TagTone, bloom_pos, popup_frame,
+    };
+    use super::tokens::{Zone, motion, radius, size, space};
+    use crate::reader::BloomContent;
+
+    if !super::reading(v.s) || v.s.layer().is_some() {
+        return None;
+    }
+    let open = v.s.reader.bloom.open.as_ref()?;
+    let content = v.s.bloom_content(&open.target)?;
+    let look = look(v);
+    let c = &look.c;
+    let p = v.p;
+
+    let is_footnote = matches!(content, BloomContent::Footnote { .. });
+    let excerpt_size = r(look.b * 0.92).clamp(12.0, 16.0);
+    let base_prose = look.prose(excerpt_size, 1.55);
+
+    let (title_text, action_tip, excerpt_text, excerpt_style, excerpt_color, rule_color, badge_num, lead_icon) = match &content {
+        BloomContent::Footnote { number, label, excerpt, .. } => {
+            let title = if !label.is_empty() && *label != number.to_string() {
+                format!("Footnote {number} · {label}")
+            } else {
+                format!("Footnote {number}")
+            };
+            let body = if excerpt.is_empty() { "Empty footnote".to_string() } else { excerpt.clone() };
+            let st = if excerpt.is_empty() { base_prose.italic() } else { base_prose };
+            let ink = if excerpt.is_empty() { c.readable_dim() } else { c.text };
+            (title, format!("Jump to footnote {number}"), body, st, ink, mix(c.accent, c.bg, 0.35), Some(*number), None)
+        }
+        BloomContent::Wiki { title, heading, excerpt, .. } => {
+            let full_title = match heading {
+                Some(h) if !h.is_empty() => format!("{title} · #{h}"),
+                _ => title.clone(),
+            };
+            let empty = excerpt.is_empty();
+            let body = if empty {
+                if heading.is_some() { "Empty section".to_string() } else { "Empty note".to_string() }
+            } else {
+                excerpt.clone()
+            };
+            let st = if empty { base_prose.italic() } else { base_prose };
+            let ink = if empty { c.readable_dim() } else { c.text };
+            (full_title, format!("Open {title}"), body, st, ink, mix(c.accent, c.bg, 0.35), None, Some(&icons::WIKI))
+        }
+        BloomContent::Locked { title, .. } => (
+            title.clone(),
+            format!("Open locked note {title}"),
+            "Locked note".to_string(),
+            base_prose.italic(),
+            c.readable_dim(),
+            c.hairline,
+            None,
+            Some(&icons::LOCK),
+        ),
+        BloomContent::Missing { title, .. } => (
+            title.clone(),
+            format!("Create note {title}"),
+            "Note not created yet — click to create".to_string(),
+            base_prose.italic(),
+            c.readable_dim(),
+            c.hairline,
+            None,
+            Some(&icons::FILE_PLUS),
+        ),
+    };
+
+    // Measure natural card dimensions (clamped to max_w = 360 pt) so `bloom_pos` flips leftward
+    // near the right viewport edge and upward near the bottom viewport edge cleanly.
+    let head_w = 2.0 * BLOOM_PAD
+        + rune::text::measure(&title_text, &[], super::styles::control(), None).0.ceil()
+        + size::CONTROL_BAR
+        + 48.0;
+    let body_w = 2.0 * BLOOM_PAD
+        + 2.0
+        + space::PX_8
+        + rune::text::measure(&excerpt_text, &[], excerpt_style, None).0.ceil();
+    let card_w = head_w.max(body_w).clamp(220.0, BLOOM_MAX_W);
+    let inner_text_w = (card_w - 2.0 * BLOOM_PAD - 2.0 - space::PX_8).max(80.0);
+    let body_h = rune::text::measure(&excerpt_text, &[], excerpt_style, Some(inner_text_w))
+        .1
+        .max(excerpt_style.line_px());
+    let card_h = (2.0 * BLOOM_PAD + size::CONTROL_BAR + space::PX_8 + body_h + 2.0).ceil();
+
+    let place = bloom_pos(open.rect, card_w, card_h, v.vw, v.vh, is_footnote);
+
+    let mut head = row().key("bloom-head").w_full().center_y().gap(space::GAP_TIGHT);
+    if let Some(n) = badge_num {
+        let badge = super::focus::stop(
+            TagBadge::new(p, n.to_string())
+                .key("bloom-badge")
+                .tone(TagTone::Accent)
+                .aria_label(action_tip.clone())
+                .help(action_tip.clone())
+                .on_press("button", |s: &mut App, tx| s.bloom_activate(tx)),
+        );
+        head = head.child(badge);
+    }
+    let mut title_btn = Button::ghost(p, "bloom-title", title_text)
+        .sm()
+        .truncate()
+        .zone(Zone::Page)
+        .aria_label(action_tip.clone())
+        .help(action_tip.clone())
+        .focus_stop();
+    if let Some(ic) = lead_icon {
+        let ic_color = if matches!(content, BloomContent::Wiki { .. }) { c.readable_link() } else { c.readable_dim() };
+        title_btn = title_btn.leading(icon(ic, 13.0).color(ic_color));
+    }
+    let open_btn = IconButton::new(p, "bloom-open", &icons::EXTERNAL, action_tip)
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Page)
+        .tint(c.faint, c.text)
+        .focus_stop()
+        .on_press(|s: &mut App, tx| s.bloom_activate(tx));
+    head = head
+        .child(title_btn.on_press(|s: &mut App, tx| s.bloom_activate(tx)).shrink().min_w(0.0))
+        .child(el().grow(1.0).min_w(0.0))
+        .child(open_btn);
+
+    let excerpt_body = row()
+        .key("bloom-body")
+        .w_full()
+        .items_stretch()
+        .gap(space::PX_8)
+        .child(el().key("bloom-rule").w(2.0).radius(1.0).fill(rule_color))
+        .child(
+            text(excerpt_text)
+                .key("bloom-excerpt")
+                .font(excerpt_style)
+                .color(excerpt_color)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+
+    let card = popup_frame(el(), p)
+        .key("bloom-card")
+        .pin(Some(place.x), Some(place.y), None, None)
+        .w(place.w)
+        .max_w(BLOOM_MAX_W)
+        .padding(BLOOM_PAD)
+        .radius(radius::FIELD)
+        .paint_order(45)
+        .role("region")
+        .label("Preview card")
+        .transition(motion::bloom_transition(open.source, place.flipped_left, place.flipped_up))
+        .on_hover_change(|s: &mut App, inside, tx| s.bloom_card_hover(inside, tx))
+        .child(col().w_full().gap(space::PX_8).child(head).child(excerpt_body));
+
+    Some(card)
+}
+
 #[cfg(test)]
 mod tests {
     use rune::{Color, Cx, El, Env, Runtime, Span, TextStyle, rich};
@@ -1572,5 +1769,191 @@ Body paragraph.
             .find(|e| !e.exiting && e.key.as_deref() == Some("fm-toggle"))
             .expect("first tab toggle");
         assert_eq!(a_toggle.expanded, Some(true), "returning to first tab preserves expanded state");
+    }
+
+    #[test]
+    fn footnote_and_wikilink_bloom_cards_hover_space_escape_flip_and_navigate() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-prv-05-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut filler = String::new();
+        for i in 1..=35 {
+            filler.push_str(&format!("Paragraph {i} fills reading room so jumping to the footnote scrolls the page.\n\n"));
+        }
+        let main_md = format!(
+            "# Research Note\n\n\
+             Read the claim[^1] and check [[Reference#Details]], [[Secret]], and [[Missing]].\n\n\
+             {filler}\
+             [^1]: Primary source citation explaining the exact measurement.\n"
+        );
+        let ref_md = "# Reference\n\nGeneral intro.\n\n## Details\n\nExact typography rules live in this section.\n";
+        let secret_md = "%QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 600000 AAAAAAAAAAAAAAAAAAAAAA==\n\nThis note is locked with a password. Open it in Quire to read it.\n\nU1VQRVIgU0VDUkVUIENPTlRFTlQ=\n";
+
+        let (mut rt, _) = crate::bench::open(&dir, &main_md, crate::app::Mode::Preview);
+        let notes_dir = dir.join("notes");
+        std::fs::write(notes_dir.join("Reference.md"), ref_md).unwrap();
+        std::fs::write(notes_dir.join("Secret.md"), secret_md).unwrap();
+        rt.on_key = Some(crate::keys::on_key);
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        rt.set_full_keyboard_access(true);
+        rt.update(|s, tx| {
+            s.open_vault(notes_dir.clone(), tx);
+            s.open_file("note.md", None, tx);
+            s.mode = crate::app::Mode::Preview;
+        });
+
+        let dt = 1.0 / 60.0;
+        let step = |rt: &mut Runtime<crate::app::App>, frames: usize| {
+            for _ in 0..frames {
+                rt.frame(dt);
+            }
+        };
+        step(&mut rt, 12);
+
+        // 1. Hover footnote [^1]: < 120 ms does not open; >= 120 ms blooms with anchored badge & 2 pt rule.
+        let (fx, fy) = rt.find("anchor:fn-1").expect("footnote citation link");
+        rt.pointer_move(fx, fy);
+        step(&mut rt, 4); // ~67 ms < 120 ms
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("bloom-card")),
+            "bloom must stay closed before 120 ms dwell"
+        );
+        step(&mut rt, 6); // ~167 ms >= 120 ms
+        let els = rt.elements();
+        let card = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("bloom-card")).expect("footnote bloom-card");
+        assert!(card.rect[2] <= 360.5, "bloom card respects max_w = 360 pt: {:?}", card.rect);
+        let badge = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("bloom-badge")).expect("anchored footnote badge");
+        assert!((badge.rect[0] - (card.rect[0] + 12.0)).abs() <= 1.5, "badge sits at top-left inside 12 pt padding");
+        let rule = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("bloom-rule")).expect("2 pt quote rule");
+        assert!((rule.rect[2] - 2.0).abs() <= 0.2, "left quote rule must be 2 pt wide, got {}", rule.rect[2]);
+        let excerpt = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("bloom-excerpt")).expect("bloom excerpt");
+        assert_eq!(excerpt.text.as_deref(), Some("Primary source citation explaining the exact measurement."));
+
+        // 2. Exit grace: moving off card keeps it open for 160 ms, then closes after 160 ms.
+        rt.pointer_move(20.0, 20.0);
+        step(&mut rt, 5); // ~83 ms < 160 ms
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("bloom-card")),
+            "bloom stays open during 160 ms exit grace"
+        );
+        step(&mut rt, 12); // > 160 ms + settle
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("bloom-card")),
+            "bloom closes after 160 ms exit grace"
+        );
+
+        // 3. Re-hover footnote and click external arrow to jump to footnote definition at bottom.
+        rt.pointer_move(fx, fy);
+        step(&mut rt, 10);
+        let open_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("bloom-open"))
+            .expect("bloom external arrow");
+        let r = open_btn.rect;
+        rt.pointer_move(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_down(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_up(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        step(&mut rt, 24);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("bloom-card")),
+            "clicking external arrow closes bloom card"
+        );
+        let mut scroll_y = 0.0f32;
+        rt.update_if(|s, _| {
+            scroll_y = s.reader.scroll.get()[0];
+            false
+        });
+        assert!(scroll_y > 100.0, "clicking footnote bloom external arrow jumps down to footnotes (scroll_y={scroll_y})");
+
+        // Scroll back to top and test Space focus bloom + Esc preserving link focus on [[Reference#Details]].
+        rt.update(|s, tx| s.scroll_top(tx));
+        step(&mut rt, 24);
+        let mut focused_wiki = false;
+        for _ in 0..30 {
+            rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+            step(&mut rt, 2);
+            let mut cur = None;
+            rt.update_if(|_, tx| {
+                cur = tx.focused().map(str::to_string);
+                false
+            });
+            if cur.as_deref() == Some("wiki:Reference#Details") {
+                focused_wiki = true;
+                break;
+            }
+        }
+        assert!(focused_wiki, "Tab in Preview must reach focused wikilink [[Reference#Details]]");
+
+        // Press Space: instant bloom with #Details section excerpt, focus stays on link.
+        rt.key(rune::KeyEvent { key: rune::Key::Text(" ".into()), mods: rune::Mods::default() });
+        step(&mut rt, 2);
+        let els_wiki = rt.elements();
+        let wiki_excerpt = els_wiki
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("bloom-excerpt"))
+            .expect("Space opens wikilink bloom immediately");
+        assert_eq!(wiki_excerpt.text.as_deref(), Some("Exact typography rules live in this section."));
+
+        // Press Esc: closes bloom instantaneously WITHOUT losing focus on the wikilink.
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        step(&mut rt, 2);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("bloom-card")),
+            "Esc closes Space bloom immediately"
+        );
+        let mut focused_after_esc = None;
+        rt.update_if(|_, tx| {
+            focused_after_esc = tx.focused().map(str::to_string);
+            false
+        });
+        assert_eq!(
+            focused_after_esc.as_deref(),
+            Some("wiki:Reference#Details"),
+            "Esc must close bloom without losing focus on the wikilink"
+        );
+
+        // 4. Locked target note [[Secret]] shows quiet "Locked note" and NEVER exposes plaintext.
+        let (sx, sy) = rt.find("wiki:Secret").expect("locked wikilink");
+        rt.pointer_move(sx, sy);
+        step(&mut rt, 10);
+        let secret_excerpt = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("bloom-excerpt"))
+            .expect("locked note bloom");
+        assert_eq!(secret_excerpt.text.as_deref(), Some("Locked note"));
+        assert!(!secret_excerpt.text.as_deref().unwrap_or("").contains("SUPER SECRET"));
+
+        // 5. Missing wikilink [[Missing]] shows creation placeholder.
+        let (mx, my) = rt.find("wiki:Missing").expect("missing wikilink");
+        rt.pointer_move(mx, my);
+        step(&mut rt, 10);
+        let missing_excerpt = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("bloom-excerpt"))
+            .expect("missing note bloom");
+        assert_eq!(missing_excerpt.text.as_deref(), Some("Note not created yet — click to create"));
+
+        // 6. Clicking wikilink bloom title opens [[Reference#Details]].
+        rt.pointer_move(20.0, 20.0);
+        step(&mut rt, 14);
+        let (rx, ry) = rt.find("wiki:Reference#Details").expect("reference wikilink");
+        rt.pointer_move(rx, ry);
+        step(&mut rt, 10);
+        let title_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("bloom-title"))
+            .expect("bloom-title button");
+        let tr = title_btn.rect;
+        rt.pointer_move(tr[0] + tr[2] / 2.0, tr[1] + tr[3] / 2.0);
+        rt.pointer_down(tr[0] + tr[2] / 2.0, tr[1] + tr[3] / 2.0);
+        rt.pointer_up(tr[0] + tr[2] / 2.0, tr[1] + tr[3] / 2.0);
+        step(&mut rt, 12);
+        assert_eq!(rt.state.active.as_deref(), Some("Reference.md"), "clicking bloom title opens linked note");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

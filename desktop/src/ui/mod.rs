@@ -236,7 +236,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
     let focus = v.focus();
     let win_bg = if v.is_vault() && !focus { p.side } else { p.bg };
-    let mut root = col().key("root").w_full().h_full().fill(win_bg).on_background_press(|s: &mut App| s.touch_activity());
+    let mut root = col().key("root").w_full().h_full().fill(win_bg).on_background_press(|s: &mut App| {
+        s.touch_activity();
+        s.close_bloom_instant();
+    });
     if focus {
         root = root
             .on_any_press(|s: &mut App, _, _, tx| s.zen_pointer_press(tx))
@@ -289,6 +292,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         root = root.child(reader::notice(v, n));
     }
     root = root.children(reader::find_placed(v)).children(reader::caret_reveal(v));
+    root = root.children(preview::bloom_card(v));
     root = root.children(layer::layers(v));
     if s.layer_swap {
         s.layer_swap_shown.set(true);

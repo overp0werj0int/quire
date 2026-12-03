@@ -19,6 +19,62 @@ pub const SCROLL_FADE: f32 = space::SCROLL_FADE_DIALOG;
 pub const POPUP_VIEWPORT_MARGIN: f32 = space::PX_32;
 /// Native `El::scroll_fade` edge strength for tall scrolling popups and menus (`P-MOT-02`).
 pub const POPUP_SCROLL_FADE: f32 = space::SCROLL_FADE_PANEL;
+/// Maximum width of an in-place citation/wikilink bloom card (`360 pt`, `P-PRV-05`).
+pub const BLOOM_MAX_W: f32 = 360.0;
+/// Internal padding of a bloom card (`12 pt`, `P-PRV-05`).
+pub const BLOOM_PAD: f32 = space::PX_12;
+/// Minimum viewport clearance kept around a bloom card (`12 pt`).
+pub const BLOOM_MARGIN: f32 = space::PX_12;
+
+/// Window placement and flip flags for an anchored bloom card (`P-PRV-05`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BloomPlacement {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub flipped_left: bool,
+    pub flipped_up: bool,
+}
+
+/// Computes window coordinates for a `popup_frame` bloom card of size `(card_w, card_h)` blooming
+/// out of `marker` (`[x, y, w, h]` in window points) inside a `(vw, vh)` viewport (`P-PRV-05`).
+///
+/// When `overlap_marker` is `true` (footnote citations `[^1]`), the top-left padded content starts
+/// directly at the marker box so the footnote badge stays anchored at top-left. When `false`
+/// (wikilinks `[[Note]]`), the card opens directly below the marker with a `4 pt` gap. Near the
+/// right viewport edge, the card flips leftward so its trailing edge anchors to the marker; near
+/// the bottom viewport edge, it flips upward.
+pub fn bloom_pos(
+    marker: [f32; 4],
+    card_w: f32,
+    card_h: f32,
+    vw: f32,
+    vh: f32,
+    overlap_marker: bool,
+) -> BloomPlacement {
+    let [mx, my, mw, mh] = marker;
+    let w = card_w.min(BLOOM_MAX_W).min((vw - 2.0 * BLOOM_MARGIN).max(120.0));
+    let max_x = (vw - BLOOM_MARGIN - w).max(BLOOM_MARGIN);
+    let right_x = if overlap_marker { mx - BLOOM_PAD } else { mx };
+    let (x, flipped_left) = if right_x + w <= vw - BLOOM_MARGIN {
+        (right_x.clamp(BLOOM_MARGIN, max_x), false)
+    } else {
+        let left_x = if overlap_marker { mx + mw + BLOOM_PAD - w } else { mx + mw - w };
+        (left_x.clamp(BLOOM_MARGIN, max_x), true)
+    };
+
+    let gap = space::PX_4;
+    let max_y = (vh - BLOOM_MARGIN - card_h).max(BLOOM_MARGIN);
+    let below_y = if overlap_marker { my - BLOOM_PAD } else { my + mh + gap };
+    let (y, flipped_up) = if below_y + card_h <= vh - BLOOM_MARGIN {
+        (below_y.clamp(BLOOM_MARGIN, max_y), false)
+    } else {
+        let above_y = if overlap_marker { my + mh + BLOOM_PAD - card_h } else { my - gap - card_h };
+        (above_y.clamp(BLOOM_MARGIN, max_y), true)
+    };
+
+    BloomPlacement { x, y, w, flipped_left, flipped_up }
+}
 
 /// Maximum height of a floating popup or menu inside a viewport of height `vh` (`vh - 32`).
 pub fn popup_max_h(vh: f32) -> f32 {
@@ -120,5 +176,29 @@ mod tests {
             let old = c.bg.mix(ring.alpha(1.0), ring.a);
             assert!(contrast(edge, c.bg) >= contrast(old, c.bg) * 0.9, "{}: edge visibility regressed", t.id);
         }
+    }
+
+    #[test]
+    fn bloom_pos_anchors_top_left_and_flips_near_viewport_edges() {
+        // Footnote in middle of viewport: badge inside 12 pt padding stays anchored at marker (mx, my).
+        let fn_mid = bloom_pos([420.0, 200.0, 8.0, 14.0], 340.0, 100.0, 1280.0, 800.0, true);
+        assert!(!fn_mid.flipped_left && !fn_mid.flipped_up);
+        assert_eq!((fn_mid.x, fn_mid.y, fn_mid.w), (420.0 - BLOOM_PAD, 200.0 - BLOOM_PAD, 340.0));
+
+        // Footnote near right edge flips leftward and stays within viewport margin.
+        let fn_right = bloom_pos([1120.0, 200.0, 8.0, 14.0], 420.0, 100.0, 1280.0, 800.0, true);
+        assert!(fn_right.flipped_left && !fn_right.flipped_up);
+        assert_eq!(fn_right.w, BLOOM_MAX_W, "clamped to max_w = 360 pt");
+        assert!(fn_right.x + fn_right.w <= 1280.0 - BLOOM_MARGIN + 0.01);
+        assert!(fn_right.x < 1120.0);
+
+        // Wikilink below marker normally, flipping upward near bottom edge.
+        let wiki_mid = bloom_pos([300.0, 200.0, 60.0, 20.0], 320.0, 110.0, 1280.0, 800.0, false);
+        assert!(!wiki_mid.flipped_left && !wiki_mid.flipped_up);
+        assert_eq!((wiki_mid.x, wiki_mid.y), (300.0, 224.0));
+
+        let wiki_bot = bloom_pos([300.0, 740.0, 60.0, 20.0], 320.0, 110.0, 1280.0, 800.0, false);
+        assert!(wiki_bot.flipped_up);
+        assert!(wiki_bot.y + 110.0 <= 740.0);
     }
 }
