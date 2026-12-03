@@ -267,9 +267,10 @@ fn actions(v: V, mut r: El) -> El {
     // 2. Mode switches (middle section: Source, Preview, Map, and Board on kanban notes).
     // Uses `segmented_toolbar` (`role("group")` + `role("switch")`, not `radiogroup` / `radio`)
     // so Left/Right arrow navigation inside `right-zone` moves the highlight without auto-switching
-    // modes; pointer clicks glide the raised indicator + clipped active-ink sweep on
-    // `TAB_SLIDE_SPRING`, keyboard switches snap instantaneously (`P-MOT-04`, `P-MOT-01`), and
-    // locked notes disable inactive modes with an explanatory `disabled_reason` tooltip.
+    // modes; sits flush as outlined bar toggle buttons (no sunken track) matching sibling bar
+    // toggles, gliding the outlined indicator + clipped active-ink sweep on `TAB_SLIDE_SPRING` for
+    // pointer clicks, snapping instantaneously on keyboard switches (`P-MOT-04`, `P-MOT-01`), and
+    // disabling inactive modes on locked notes with an explanatory `disabled_reason` tooltip.
     let locked = s.active_locked();
     let is_kanban = s.active_is_kanban();
     let mut mode_segs = Vec::with_capacity(4);

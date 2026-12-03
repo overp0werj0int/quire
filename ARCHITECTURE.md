@@ -76,7 +76,8 @@ placing new Map tabs synchronously (`App::place_due`) so tab switches never flas
 or double-expose text. In-tab mode switches (`Source`, `Preview`, `Map`, `Board`) keep the same
 `tab-page` key and play the `WR-109` 160 ms fade (`ui::swap`), while recording their input
 modality (`App::mode_source`, `P-MOT-04`) so the titlebar's segmented mode switcher
-(`ui::components::segmented_toolbar`) glides its raised indicator and clipped active-ink sweep on
+(`ui::components::segmented_toolbar`) sits flush on the bar as outlined toggle buttons (no sunken
+track) and glides its outlined active indicator and clipped active-ink sweep on
 `motion::TAB_SLIDE_SPRING` for pointer clicks, snaps instantaneously for keyboard mode switches
 (`P-MOT-01`) and reduced motion, and disables inactive modes on locked notes with a
 `disabled_reason` tooltip.

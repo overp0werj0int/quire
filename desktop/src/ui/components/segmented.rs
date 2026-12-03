@@ -1,11 +1,14 @@
-//! Unified raised segmented control (`SZ-06`, `LK-01`, `LK-14`, `P-MOT-04`).
+//! Unified segmented controls (`SZ-06`, `LK-01`, `LK-14`, `P-MOT-04`).
 //!
 //! Locked to 2 sizes maximum (`SegmentedSize::Sm` 24 pt for compact headers/toolbars such as
 //! titlebar mode switchers, Help mode tabs, and Attachments filters; `SegmentedSize::Md` 28 pt
-//! for Settings). All callers share the raised active pill (`p.bg` + `Elevation::Segment`) on a
-//! tinted track (`p.side`) with a clipped active-ink sweep that glides smoothly on pointer clicks
-//! (`motion::TAB_SLIDE_SPRING`) and snaps instantaneously on keyboard switches (`P-MOT-01`) or
-//! reduced motion.
+//! for Settings). Standalone `segmented` / `segmented_sm` / `settings_seg` groups use a raised
+//! active pill (`p.bg` + `Elevation::Segment`) on a tinted track (`p.side`), while toolbar mode
+//! groups (`segmented_toolbar`) sit flush on the bar with an outlined active toggle surface
+//! (`p.hover` over `p.bg` + `1 pt p.line` border, no sunken track) matching sibling `bar_toggle`
+//! buttons. Both variants share the clipped active-ink sweep that glides smoothly on pointer
+//! clicks (`motion::TAB_SLIDE_SPRING`) and snaps instantaneously on keyboard switches (`P-MOT-01`)
+//! or reduced motion.
 
 use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, el, icon, row};
 
@@ -130,7 +133,8 @@ enum SegBehavior {
     RadioGroup,
     /// Toolbar `role="group"` whose items participate in the parent toolbar's `focus_group()`
     /// as `role="switch"` buttons (Left/Right navigate without auto-switching; Enter/Space/click
-    /// activates), with an inert concentric `-PAD_TRACK` backdrop track preserving outer spacing.
+    /// activates), sitting flush on the bar with no sunken track and an outlined active surface
+    /// matching sibling `bar_toggle` buttons.
     ToolbarGroup,
 }
 
@@ -233,14 +237,7 @@ fn build_segmented(
             .h(h)
             .gap(gap)
             .center_y()
-            .role("group")
-            .child(
-                el().key(format!("{key}-track"))
-                    .pin(Some(-space::PAD_TRACK), Some(-space::PAD_TRACK), Some(-space::PAD_TRACK), Some(-space::PAD_TRACK))
-                    .radius(radius::FIELD)
-                    .fill(track)
-                    .inert(),
-            ),
+            .role("group"),
     };
     if let Some(lbl) = aria_label {
         r = r.label(lbl);
@@ -390,19 +387,37 @@ fn build_segmented(
             .inert()
             .child(sweep_row);
 
-        let indicator = Elevation::Segment.apply(
-            el().key(format!("{key}-indicator"))
-                .pin(Some(track_pad + active_x), Some(track_pad), None, None)
-                .size(active_w, h)
-                .radius(radius::CONTROL)
-                .fill(p.bg)
-                .paint_order(1)
-                .frame_motion(pill_anim)
-                .inert()
-                .child(sweep_clip),
-            p,
-            1.0,
-        );
+        let indicator = match behavior {
+            SegBehavior::RadioGroup => Elevation::Segment.apply(
+                el().key(format!("{key}-indicator"))
+                    .pin(Some(track_pad + active_x), Some(track_pad), None, None)
+                    .size(active_w, h)
+                    .radius(radius::CONTROL)
+                    .fill(p.bg)
+                    .paint_order(1)
+                    .frame_motion(pill_anim)
+                    .inert()
+                    .child(sweep_clip),
+                p,
+                1.0,
+            ),
+            SegBehavior::ToolbarGroup => {
+                // Outlined bar toggle surface matching sibling `IconButton` `ToggleKind::Switch(true)`
+                // (`p.hover` composited over `p.bg` + `1 pt p.line` border, no sunken track or shadow),
+                // kept opaque so the base rest-ink glyph never bleeds beneath the active-ink sweep.
+                let active_fill = p.bg.mix(p.hover.alpha(1.0), p.hover.a);
+                el().key(format!("{key}-indicator"))
+                    .pin(Some(track_pad + active_x), Some(track_pad), None, None)
+                    .size(active_w, h)
+                    .radius(radius::CONTROL)
+                    .fill(active_fill)
+                    .border(1.0, p.line)
+                    .paint_order(1)
+                    .frame_motion(pill_anim)
+                    .inert()
+                    .child(sweep_clip)
+            }
+        };
         r = r.child(indicator);
     }
 
@@ -451,9 +466,10 @@ pub fn segmented_sm(p: &Pal, key: &str, aria_label: &str, segs: Vec<Seg>) -> El 
 }
 
 /// Compact toolbar mode switcher (`SegmentedSize::Sm`, 24 pt icon buttons) participating in the
-/// parent toolbar's `focus_group()` (`role="group"` + `role="switch"`), gliding the raised
-/// indicator + clipped active-ink sweep on pointer clicks (`TAB_SLIDE_SPRING`) and snapping
-/// instantaneously on keyboard mode switches (`source == InputSource::Keyboard`).
+/// parent toolbar's `focus_group()` (`role="group"` + `role="switch"`), sitting flush on the bar
+/// (outlined active toggle surface matching sibling `bar_toggle` buttons, no sunken track) while
+/// gliding the indicator + clipped active-ink sweep on pointer clicks (`TAB_SLIDE_SPRING`) and
+/// snapping instantaneously on keyboard mode switches (`source == InputSource::Keyboard`).
 pub fn segmented_toolbar(
     p: &Pal,
     key: &str,
@@ -529,6 +545,10 @@ mod tests {
         let r_src = el_rect(&rt, "mode-source");
         let r_prev = el_rect(&rt, "mode-preview");
         let r_map = el_rect(&rt, "mode-map");
+        assert!(
+            rt.presented("modes-track").is_none(),
+            "toolbar mode group must sit flush as outlined bar buttons with no sunken track",
+        );
         let ind_start = el_rect(&rt, "modes-indicator");
         assert!(
             (ind_start[0] - r_src[0]).abs() < 0.5 && (ind_start[2] - r_src[2]).abs() < 0.5,
