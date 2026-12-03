@@ -115,6 +115,7 @@ fn core_controllers_and_sync_have_no_ui_inversions() {
         "sync/app.rs",
         "lock_app.rs",
         "layer.rs",
+        "layout.rs",
         "keys.rs",
         "commands.rs",
         "focus.rs",

@@ -1504,7 +1504,6 @@ impl App {
             self.conflict_diff = None;
             self.cancel_unlock_job();
             self.hide_find(tx);
-            self.focus = false;
             let dir = match (old_idx, new_idx) {
                 (Some(a), Some(b)) if b < a => -1,
                 (Some(_), _) => 1,
@@ -2939,6 +2938,75 @@ mod tests {
         assert!(offset > 50.0, "wheel scroll must move attachments-scroll vertically, got offset={offset} max={max}");
         let thumb_rect = rt.state.reader.thumb.get();
         assert!(thumb_rect[3] > 0.0, "floating scroll thumb must size to gallery scroll state: {thumb_rect:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gallery_supports_zen_mode_via_unified_layout_pipeline() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-att-zen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("notes");
+        let att_dir = vault.join("attachments");
+        std::fs::create_dir_all(&att_dir).unwrap();
+        std::fs::write(att_dir.join("sample.txt"), "hello").unwrap();
+        std::fs::write(vault.join("Home.md"), "# Home\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_attachments(tx);
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Normal topbar exposes layout tools + global Zen & Inspector buttons through one pipeline.
+        let els = rt.elements();
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-filter-btn") && !e.exiting));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-sort-btn") && !e.exiting));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("toggle-right") && !e.exiting));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("modes") || e.exiting), "single-layout target omits layout switcher");
+        let zen_btn = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("focus") && !e.exiting)
+            .expect("Zen button in Attachments topbar");
+
+        // Clicking Zen enters Zen mode: hides sidebar & inspector, shows floating zen-actions pill.
+        rt.pointer_move(zen_btn.rect[0] + 10.0, zen_btn.rect[1] + 10.0);
+        rt.pointer_down(zen_btn.rect[0] + 10.0, zen_btn.rect[1] + 10.0);
+        rt.pointer_up(zen_btn.rect[0] + 10.0, zen_btn.rect[1] + 10.0);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.focus, "Attachments tab entered Zen mode");
+        let zen_els = rt.elements();
+        assert!(zen_els.iter().any(|e| e.key.as_deref() == Some("zen-actions") && !e.exiting), "Zen floating pill mounted");
+        assert!(zen_els.iter().any(|e| e.key.as_deref() == Some("att-filter-btn") && !e.exiting), "Zen pill retains Filter button");
+        assert!(zen_els.iter().any(|e| e.key.as_deref() == Some("att-sort-btn") && !e.exiting), "Zen pill retains Sort button");
+        assert!(zen_els.iter().all(|e| e.key.as_deref() != Some("outline") || e.exiting), "Inspector hidden in Zen mode");
+        let hint = zen_els
+            .iter()
+            .find(|e| !e.exiting && e.path.contains("/focus-hint/") && e.text.is_some())
+            .and_then(|e| e.text.as_deref());
+        assert_eq!(hint, Some("Esc to leave zen mode"), "Attachments Zen hint omits word count");
+
+        // Pressing Esc leaves Zen mode cleanly.
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.focus, "Esc exits Zen mode on Attachments tab");
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("outline") && !e.exiting), "Inspector returns after leaving Zen");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

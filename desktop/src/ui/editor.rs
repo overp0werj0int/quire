@@ -73,19 +73,22 @@ pub fn body(v: V) -> El {
             .live_opacity(shown)
     };
     // Wrap `doc-scroll` and its viewport-aligned overlays (`fade-top`, `fade-foot`, `thumb`) in
-    // one container strictly below `find_backing` so `thumb`'s `live_rect` shares `doc-scroll`'s
+    // one container strictly below `find_backing` so `thumb`'s `live_rect` shares the viewport's
     // `[0, 0]` origin whether or not Find is open (`THUMBFIX`).
-    let attachments = v.is_attachments();
+    let layout = v.layout();
+    let spec = layout.map(crate::layout::Layout::spec);
     let mapping = v.has_doc() && super::mapping(v.s);
-    let boarding = v.has_doc() && super::boarding(v.s);
-    let page = if attachments {
-        super::attachments::gallery(v)
-    } else if mapping {
-        super::map::canvas(v)
-    } else if boarding {
-        super::board::board(v)
-    } else {
-        doc_scroll(v)
+    let page = match layout {
+        Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) => {
+            super::attachments::gallery(v)
+        }
+        Some(crate::layout::Layout::File(crate::app::Mode::Map)) if !v.s.active_locked() => {
+            super::map::canvas(v)
+        }
+        Some(crate::layout::Layout::File(crate::app::Mode::Board)) if !v.s.active_locked() => {
+            super::board::board(v)
+        }
+        _ => doc_scroll(v),
     };
     let (tab_enter, tab_exit) = super::tab_transition(v.s.tab_slide);
     let tab_page = col()
@@ -115,19 +118,17 @@ pub fn body(v: V) -> El {
         .w_full()
         .child_exit(rune::Transition::none())
         .child(stage);
-    if reading {
-        // The reader has the writer's fades in zen mode, where no bar sits over the page.
-        if focus {
+    if spec.is_some_and(|sp| sp.surface == crate::layout::SurfaceKind::Page) && !(layout.is_some_and(crate::layout::Layout::is_file) && v.s.active_locked()) {
+        if writer {
+            // While the toolbar shows, its own fade does the top.
+            if !shows_toolbar(v) {
+                view = view.child(fade_top());
+            }
+            view = view.child(fade_foot());
+        } else if focus {
+            // Page-surface layouts (Preview, Attachments, future Journal) gain subtle edge fades in Zen mode.
             view = view.child(fade_top()).child(fade_foot());
         }
-        view = view.child(scroll_thumb());
-    } else if writer {
-        // While the toolbar shows, its own fade does the top.
-        if !shows_toolbar(v) {
-            view = view.child(fade_top());
-        }
-        view = view.child(fade_foot()).child(scroll_thumb());
-    } else if attachments {
         view = view.child(scroll_thumb());
     }
     // In zen mode the progress bar runs along the window's top edge (`ui::view`).
@@ -142,9 +143,9 @@ pub fn body(v: V) -> El {
         .children(has_find_slot.then(|| super::reader::find_backing(v)))
         .child(view);
     if reading || writer {
-        main_area = main_area.children(progress).child(super::reader::find_bar(v)).children(ac_popover(v));
-    } else if mapping || boarding {
-        // Over the canvas/board, which needs no slot: matches centre or scroll clear of the bar.
+        main_area = main_area.children(progress).children(ac_popover(v));
+    }
+    if spec.is_some_and(|sp| sp.supports_find) && !(layout.is_some_and(crate::layout::Layout::is_file) && v.s.active_locked()) {
         main_area = main_area.child(super::reader::find_bar(v));
     }
     let toast = if let Some(d) = &v.s.deleted {

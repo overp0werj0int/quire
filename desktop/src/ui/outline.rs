@@ -163,8 +163,34 @@ fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Optio
         .child(sf.build(field).grow(1.0).min_w(0.0))
 }
 
+/// Shared outer shell for every layout's right Outline / Inspector panel (`PANEL_W`, `c.wash`,
+/// left hairline border, `panel_scroll`, and aligned bottom footer band).
+fn outline_shell(v: V, top_bar: Option<El>, body: El, footers: Vec<El>) -> El {
+    let c = Roles::panel(v.p);
+    let scroll = panel_scroll("outline-scroll", body).grow(1.0);
+    let mut pane = super::focus::pane(col(), crate::focus::Pane::Outline)
+        .key("outline")
+        .w(PANEL_W)
+        .h_full()
+        .min_h(0.0)
+        .fill(c.wash)
+        .border_sides([0.0, 0.0, 0.0, 1.0], v.p.line)
+        .border_layout();
+    if let Some(top) = top_bar {
+        pane = pane.child(top);
+    }
+    pane = pane.child(scroll);
+    for foot in footers {
+        pane = pane.child(foot);
+    }
+    pane
+}
+
 pub fn outline(v: V) -> El {
-    if v.is_attachments() {
+    if matches!(
+        v.layout(),
+        Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments))
+    ) {
         return attachments_inspector(v);
     }
     use std::hash::{Hash, Hasher};
@@ -504,19 +530,11 @@ pub fn outline(v: V) -> El {
     if back.is_empty() {
         list = list.child(text("No notes link here yet.").font(styles::nav(panel::BODY_SMALL, false)).color(c.faint).pl(panel::TEXT_X));
     }
-    let scroll = panel_scroll("outline-scroll", list).grow(1.0);
-    super::focus::pane(col(), crate::focus::Pane::Outline)
-        .key("outline")
-        .w(PANEL_W)
-        .h_full()
-        .min_h(0.0)
-        .fill(c.wash)
-        .border_sides([0.0, 0.0, 0.0, 1.0], v.p.line)
-        .border_layout()
-        .child(filter_bar(v, boarding, first_key, first_line))
-        .child(scroll)
-        .child(counts(v))
-        .children(footer(v, line_col))
+    let mut footers = vec![counts(v)];
+    if let Some(f) = footer(v, line_col) {
+        footers.push(f);
+    }
+    outline_shell(v, Some(filter_bar(v, boarding, first_key, first_line)), list, footers)
 }
 
 /// Right `236 pt` inspector panel shown when the Attachments Gallery Tab is active (`P-ATT-02`):
@@ -656,17 +674,7 @@ fn attachments_inspector(v: V) -> El {
             .key("att-summary"),
         );
 
-    let scroll = panel_scroll("outline-scroll", body).grow(1.0);
-    super::focus::pane(col(), crate::focus::Pane::Outline)
-        .key("outline")
-        .w(PANEL_W)
-        .h_full()
-        .min_h(0.0)
-        .fill(c.wash)
-        .border_sides([0.0, 0.0, 0.0, 1.0], v.p.line)
-        .border_layout()
-        .child(scroll)
-        .child(foot)
+    outline_shell(v, None, body, vec![foot])
 }
 
 /// The word count and reading time, left-aligned under the outline's list at the same inset as

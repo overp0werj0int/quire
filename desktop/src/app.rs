@@ -68,7 +68,7 @@ impl Default for GalleryState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Source,
     Preview,
@@ -2986,7 +2986,7 @@ impl App {
         if self.active_locked() {
             tx.focus(crate::focus::UNLOCK_PASS, false);
             self.want_editor_focus = !self.laid_out.get();
-        } else if self.active.is_some() && self.mode == Mode::Source {
+        } else if self.active_layout() == Some(crate::layout::Layout::File(Mode::Source)) {
             tx.focus("editor", false);
             self.want_editor_focus = !self.laid_out.get();
         }
@@ -4172,7 +4172,7 @@ impl App {
     }
 
     pub fn toggle_focus(&mut self, tx: &mut Tx) {
-        if self.active.is_none() {
+        if !self.layout_supports_zen() {
             return;
         }
         self.focus = !self.focus;
@@ -4182,7 +4182,11 @@ impl App {
         if !self.quiet_typing_enabled() {
             self.quiet_typing.wake(false);
         }
-        self.focus_editor(tx);
+        if self.active_layout() == Some(crate::layout::Layout::File(Mode::Source)) {
+            self.focus_editor(tx);
+        } else {
+            self.keys_to_note(tx);
+        }
     }
 
     /// The sidebar button and keys: the docked sidebar's setting, or in a narrow window the

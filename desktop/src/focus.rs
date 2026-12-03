@@ -347,15 +347,21 @@ impl App {
     pub(crate) fn docked(&self) -> (bool, bool) {
         let w = self.view_w.get();
         let vault = self.screen == Screen::Vault;
-        let doc = vault && self.active.as_ref().is_some_and(|a| self.files().contains_key(a));
-        let att = vault && self.is_attachments_tab();
-        let zen = vault && self.focus && doc;
+        let layout = self.active_layout();
+        let zen = vault && self.focus && layout.is_some_and(|l| l.spec().supports_zen);
         let left = vault && self.persist.left_open && !zen && w >= crate::app::SIDEBAR_DOCK_W;
         let right = vault
             && !zen
             && w >= crate::app::OUTLINE_DOCK_W
-            && ((doc && self.persist.right_open)
-                || (att && self.attachments.inspector_open && self.attachments_selected_item().is_some_and(|i| !i.backlinks.is_empty())));
+            && layout.is_some_and(|l| {
+                self.layout_right_open(l)
+                    && match l {
+                        crate::layout::Layout::File(_) => true,
+                        crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments) => {
+                            self.attachments_selected_item().is_some_and(|i| !i.backlinks.is_empty())
+                        }
+                    }
+            });
         (left, right)
     }
 
@@ -410,7 +416,10 @@ impl App {
     /// row; on a note, the heading being read or written (or active Kanban column in Board mode),
     /// else the first visible row, else the filter field.
     fn outline_stop(&self) -> String {
-        if self.is_attachments_tab() {
+        if matches!(
+            self.active_layout(),
+            Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments))
+        ) {
             return "insp-bl-0".into();
         }
         let doc = self.active_text();

@@ -12,6 +12,7 @@ use super::icons::{
 use super::components::{DOTS_W, dots, label};
 use crate::app::{App, Mode};
 use crate::layer::Kind;
+use crate::layout::{FolderLayout, Layout};
 use super::styles::sans;
 
 /// The title bar's height: omarky's header, 40 points.
@@ -67,11 +68,7 @@ pub(super) const CORNER_W: f32 = CORNER_PL + DOTS_W + CORNER_GAP + BUTTON + 8.0;
 /// sidebar comes and goes. Its icons centre on the bar's middle.
 pub fn corner(v: V) -> El {
     let p = v.p;
-    let sidebar_action = match v.s.mode {
-        Mode::Map => "map.toggle-sidebar",
-        Mode::Preview => "reader.toggle-sidebar",
-        Mode::Source | Mode::Board => "app.toggle-sidebar",
-    };
+    let sidebar_action = v.layout().map_or("app.toggle-sidebar", Layout::sidebar_action);
     let sidebar_tip = v.s.keymap.tip(crate::commands::sidebar_name(v.s), sidebar_action);
     super::quiet_chrome(
         row()
@@ -110,29 +107,27 @@ fn bar(v: V) -> El {
     let mut title = row().key("title").grow(1.0).min_w(0.0).h(BAR_H).pl(if left_visible { 20.0 } else { 6.0 }).pr(8.0).center_y().clip_rounded(0.0);
     // Hide the crumb while the narrow overlay sidebar drawer covers the left half of the bar
     // (`FINDMODEL`), so the drawer edge never slices the note path mid-character.
-    if v.has_doc() && !v.left_over() {
-        title = title.child(super::editor::crumb(v));
-    } else if v.is_attachments() && !v.left_over() {
-        title = title.child(super::attachments::crumb(v));
+    if !v.left_over() {
+        match v.layout() {
+            Some(Layout::File(_)) => title = title.child(super::editor::crumb(v)),
+            Some(Layout::Folder(FolderLayout::Attachments)) => title = title.child(super::attachments::crumb(v)),
+            None => {}
+        }
     }
 
-    let right = if v.is_attachments() {
-        super::attachments::bar_tools(v)
-    } else {
-        actions(
-            v,
-            row()
-                .key("right-zone")
-                .h(BAR_H)
-                .pl(6.0)
-                .pr(8.0)
-                .gap(4.0)
-                .center_y()
-                .role("toolbar")
-                .label("View controls")
-                .focus_group(),
-        )
-    };
+    let right = actions(
+        v,
+        row()
+            .key("right-zone")
+            .h(BAR_H)
+            .pl(6.0)
+            .pr(8.0)
+            .gap(4.0)
+            .center_y()
+            .role("toolbar")
+            .label("View controls")
+            .focus_group(),
+    );
     let slide = super::tokens::motion::drawer_spring();
 
     // A press on the bar's buttons, or a drag of the window by it, leaves the keyboard where
@@ -153,24 +148,64 @@ fn bar(v: V) -> El {
     )
 }
 
-/// The bar's buttons for the shown note, split into three sections separated by hairlines:
-/// `[mode-specific tools] | [mode switches] | [global all-mode actions (Find, Help, Zen, Outline)]`.
-/// Keeping mode switches and global actions on the right means none of them moves when the mode
-/// changes. In zen mode (the floating pill) the outline toggle is left out and the zen button
-/// shows as on.
+/// Builds Section 2 (the layout switcher) when the active target supports switching between two
+/// or more layouts (e.g. File layouts: Source, Preview, Map, and Board on kanban notes). Targets
+/// with a single layout (such as `FolderLayout::Attachments` today) return `None` cleanly.
+fn layout_switcher(v: V, layout: Layout) -> Option<El> {
+    let p = v.p;
+    let s = v.s;
+    let tip = |name: &str, id: &str| s.keymap.tip(name, id);
+    match layout {
+        Layout::File(active_mode) => {
+            let locked = s.active_locked();
+            let is_kanban = s.active_is_kanban();
+            let mut mode_segs = Vec::with_capacity(4);
+            for (m, key, glyph, name) in [
+                (Mode::Source, "mode-source", &CODE, "Source"),
+                (Mode::Preview, "mode-preview", &EYE, "Preview"),
+                (Mode::Map, "mode-map", &MAP, "Map"),
+                (Mode::Board, "mode-board", &KANBAN, "Board"),
+            ] {
+                if m == Mode::Board && !is_kanban {
+                    continue;
+                }
+                let on = active_mode == m;
+                let help = if on {
+                    name.to_string()
+                } else {
+                    tip(crate::commands::show_name(m), crate::commands::mode_action(m))
+                };
+                let disabled_reason = (locked && !on).then_some("Unlock note to switch mode");
+                mode_segs.push(
+                    seg_icon(glyph, on, act(crate::commands::show(m)))
+                        .key(key)
+                        .help(help)
+                        .disabled_reason(disabled_reason),
+                );
+            }
+            (mode_segs.len() >= 2).then(|| segmented_toolbar(p, "modes", "Mode", mode_segs, s.mode_source))
+        }
+        Layout::Folder(FolderLayout::Attachments) => None,
+    }
+}
+
+/// The bar's buttons for any active [`Layout`], split into three uniform sections separated by
+/// hairlines: `[1. layout-specific tools] | [2. layout switcher (when >=2)] | [3. global actions]`.
+/// Shared verbatim by the docked title bar and Zen mode's floating pill (`focus_bar`).
 fn actions(v: V, mut r: El) -> El {
     let p = v.p;
     let s = v.s;
     let zen = v.focus();
     let tip = |name: &str, id: &str| s.keymap.tip(name, id);
-    if !v.has_doc() {
+    let Some(layout) = v.layout() else {
         return r;
-    }
+    };
+    let spec = layout.spec();
 
-    // 1. Mode-specific buttons (left section).
-    let mut has_mode_tools = false;
-    match s.mode {
-        Mode::Preview => {
+    // 1. Layout-specific tools (left section).
+    let mut has_layout_tools = false;
+    match layout {
+        Layout::File(Mode::Preview) => {
             if s.active_locked() {
                 r = r.child(bar_button_disabled(p, "copy-all", &COPY, "Unlock note to copy"));
             } else {
@@ -181,9 +216,9 @@ fn actions(v: V, mut r: El) -> El {
             let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };
             let help = tip(name, "reader.toggle-wide");
             r = r.child(bar_toggle(p, "wide", glyph, &help, wide, act(|s, _| s.toggle_wide())));
-            has_mode_tools = true;
+            has_layout_tools = true;
         }
-        Mode::Map => {
+        Layout::File(Mode::Map) => {
             if s.active_locked() {
                 r = r.child(bar_button_disabled(p, "map-layout", &LAYOUT_RIGHT, "Unlock the note to change its layout"));
             } else {
@@ -194,9 +229,9 @@ fn actions(v: V, mut r: El) -> El {
                 let help = tip("Fit the map", "map.fit");
                 r = r.child(bar_button(p, "map-fit", &FIT, &help, act(|s, tx| s.map_fit(tx))));
             }
-            has_mode_tools = true;
+            has_layout_tools = true;
         }
-        Mode::Board => {
+        Layout::File(Mode::Board) => {
             if !s.active_locked() {
                 r = r.child(bar_button(
                     p,
@@ -205,7 +240,7 @@ fn actions(v: V, mut r: El) -> El {
                     "Add column",
                     act(|s, tx| s.board_start_add_column(tx)),
                 ));
-                has_mode_tools = true;
+                has_layout_tools = true;
                 let (t, model) = s.board_model();
                 let (_, total) = model.stats(&t);
                 if total > 0 {
@@ -246,7 +281,7 @@ fn actions(v: V, mut r: El) -> El {
                 }
             }
         }
-        Mode::Source => {
+        Layout::File(Mode::Source) => {
             let set = s.settings();
             let name = if set.paragraph_focus { "Turn off paragraph focus" } else { "Turn on paragraph focus" };
             let help = tip(name, "writer.paragraph-focus");
@@ -256,77 +291,47 @@ fn actions(v: V, mut r: El) -> El {
             r = r.child(bar_toggle(p, "typewriter", &TYPEWRITER, &help, set.typewriter_scroll, act(|s, tx| s.toggle_typewriter(tx))));
             let help = tip("Use next font", "writer.next-font");
             r = r.child(bar_button(p, "next-font", &FONT, &help, act(|s, tx| s.next_font(tx))));
-            has_mode_tools = true;
+            has_layout_tools = true;
+        }
+        Layout::Folder(FolderLayout::Attachments) => {
+            r = super::attachments::layout_tools(v, r);
+            has_layout_tools = true;
         }
     }
 
-    if has_mode_tools {
+    // 2. Layout switcher (middle section, only when the active target has >= 2 layouts).
+    let switcher = layout_switcher(v, layout);
+    if has_layout_tools {
         r = r.child(super::components::bar_sep(p, "bar-sep", 16.0));
     }
+    if let Some(sw) = switcher {
+        r = r.child(sw).child(super::components::bar_sep(p, "bar-sep-global", 16.0));
+    }
 
-    // 2. Mode switches (middle section: Source, Preview, Map, and Board on kanban notes).
-    // Uses `segmented_toolbar` (`role("group")` + `role("switch")`, not `radiogroup` / `radio`)
-    // so Left/Right arrow navigation inside `right-zone` moves the highlight without auto-switching
-    // modes; sits flush as outlined bar toggle buttons (no sunken track) matching sibling bar
-    // toggles, gliding the outlined indicator + clipped active-ink sweep on `TAB_SLIDE_SPRING` for
-    // pointer clicks, snapping instantaneously on keyboard switches (`P-MOT-04`, `P-MOT-01`), and
-    // disabling inactive modes on locked notes with an explanatory `disabled_reason` tooltip.
-    let locked = s.active_locked();
-    let is_kanban = s.active_is_kanban();
-    let mut mode_segs = Vec::with_capacity(4);
-    for (m, key, glyph, name) in [
-        (Mode::Source, "mode-source", &CODE, "Source"),
-        (Mode::Preview, "mode-preview", &EYE, "Preview"),
-        (Mode::Map, "mode-map", &MAP, "Map"),
-        (Mode::Board, "mode-board", &KANBAN, "Board"),
-    ] {
-        if m == Mode::Board && !is_kanban {
-            continue;
+    // 3. Global all-layout actions (right section: Find, Help, Zen, Outline/Inspector).
+    if spec.supports_find {
+        if layout.is_file() && s.active_locked() {
+            r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
+        } else if let Some(find_action) = layout.find_action() {
+            let find = tip("Find in note", find_action);
+            r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
         }
-        let on = s.mode == m;
-        let help = if on { name.to_string() } else { tip(crate::commands::show_name(m), crate::commands::mode_action(m)) };
-        let disabled_reason = (locked && !on).then_some("Unlock note to switch mode");
-        mode_segs.push(
-            seg_icon(glyph, on, act(crate::commands::show(m)))
-                .key(key)
-                .help(help)
-                .disabled_reason(disabled_reason),
-        );
     }
-    r = r.child(segmented_toolbar(p, "modes", "Mode", mode_segs, s.mode_source));
-    r = r.child(super::components::bar_sep(p, "bar-sep-global", 16.0));
-
-    // 3. Global all-mode actions (right section: Find, Help, Zen, Outline).
-    if s.active_locked() {
-        r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
-    } else {
-        let find_action = match s.mode {
-            Mode::Preview => "reader.find",
-            Mode::Map => "map.find",
-            Mode::Board => "board.find",
-            Mode::Source => "writer.find",
-        };
-        let find = tip("Find in note", find_action);
-        r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
+    if spec.supports_help
+        && let Some(help_action) = layout.help_action()
+    {
+        let help = tip("Show shortcuts", help_action);
+        r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
     }
-    let help_action = match s.mode {
-        Mode::Preview => "reader.help",
-        Mode::Map => "map.help",
-        Mode::Board => "board.help",
-        Mode::Source => "app.help",
-    };
-    let help = tip("Show shortcuts", help_action);
-    r = r.child(bar_button(p, "help", &HELP, &help, act(|s, tx| s.toggle_help(tx))));
-    let help = tip(crate::commands::zen_name(s), if zen { "app.escape" } else { "app.focus-mode" });
-    r = r.child(bar_toggle(p, "focus", &FOCUS, &help, zen, act(|s, tx| s.toggle_focus(tx))));
+    if spec.supports_zen {
+        let help = tip(crate::commands::zen_name(s), if zen { "app.escape" } else { "app.focus-mode" });
+        r = r.child(bar_toggle(p, "focus", &FOCUS, &help, zen, act(|s, tx| s.toggle_focus(tx))));
+    }
     if !zen {
-        let outline_action = match s.mode {
-            Mode::Map => "map.toggle-outline",
-            Mode::Preview => "reader.toggle-outline",
-            Mode::Source | Mode::Board => "app.toggle-outline",
-        };
-        let outline = tip(crate::commands::outline_name(s), outline_action);
-        r = r.child(bar_toggle(p, "toggle-right", &SIDEBAR_RIGHT, &outline, v.right_visible() || v.right_over(), |s: &mut App, tx| s.toggle_right(tx)));
+        let open = v.right_visible() || v.right_over();
+        let name = if open { spec.outline_hide_tip } else { spec.outline_show_tip };
+        let outline = tip(name, layout.outline_action());
+        r = r.child(bar_toggle(p, "toggle-right", &SIDEBAR_RIGHT, &outline, open, |s: &mut App, tx| s.toggle_right(tx)));
     }
     r
 }
@@ -339,7 +344,7 @@ const PILL_ROOM: f32 = 11.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
 /// nothing covers it; the window dots and a button to leave show under the pointer.
 fn focus_bar(v: V) -> El {
     let p = v.p;
-    let show_words = !matches!(v.s.mode, crate::app::Mode::Map | crate::app::Mode::Board);
+    let show_words = v.layout().is_some_and(|l| l.spec().zen_word_count);
     let wc = v.s.word_count().words;
     let count = format!("{} {}", super::editor::group(wc), if wc == 1 { "word" } else { "words" });
     // The hint stays 16 pt clear of the pill and the dots, which show under the pointer. It is

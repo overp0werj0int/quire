@@ -29,6 +29,7 @@ mod images;
 mod keymap;
 mod keys;
 mod layer;
+mod layout;
 pub(crate) use quire_core::lock;
 mod lock_app;
 pub(crate) use quire_core::map;

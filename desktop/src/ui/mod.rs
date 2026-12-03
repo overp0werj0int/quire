@@ -84,14 +84,14 @@ impl V<'_> {
     pub fn is_vault(&self) -> bool {
         self.s.screen == Screen::Vault
     }
-    pub fn has_doc(&self) -> bool {
-        self.is_vault() && self.s.active.as_ref().is_some_and(|a| self.s.files().contains_key(a))
+    pub fn layout(&self) -> Option<crate::layout::Layout> {
+        self.s.active_layout()
     }
-    pub fn is_attachments(&self) -> bool {
-        self.is_vault() && self.s.is_attachments_tab()
+    pub fn has_doc(&self) -> bool {
+        matches!(self.layout(), Some(crate::layout::Layout::File(_)))
     }
     pub fn focus(&self) -> bool {
-        self.is_vault() && self.s.focus && self.has_doc()
+        self.is_vault() && self.s.focus && self.s.layout_supports_zen()
     }
     pub fn left_visible(&self) -> bool {
         self.is_vault() && self.s.persist.left_open && !self.focus() && self.vw >= crate::app::SIDEBAR_DOCK_W
@@ -100,20 +100,17 @@ impl V<'_> {
     pub fn left_over(&self) -> bool {
         self.is_vault() && self.s.drawer() == Some(crate::app::Drawer::Sidebar) && !self.focus() && self.vw < crate::app::SIDEBAR_DOCK_W
     }
-    /// The outline (or attachment inspector on the Gallery Tab) docked beside the page, which makes room for it.
+    /// The right Outline / Inspector panel docked beside the active layout.
     pub fn right_visible(&self) -> bool {
-        self.is_vault()
-            && !self.focus()
-            && self.vw >= crate::app::OUTLINE_DOCK_W
-            && ((self.has_doc() && self.s.persist.right_open)
-                || (self.is_attachments() && self.s.attachments.inspector_open))
+        self.layout().is_some_and(|l| {
+            !self.focus() && self.vw >= crate::app::OUTLINE_DOCK_W && self.s.layout_right_open(l)
+        })
     }
-    /// The outline (or attachment inspector) over the page's right edge, in a window too narrow to dock it.
+    /// The right Outline / Inspector panel as an overlay drawer in a narrow window.
     pub fn right_over(&self) -> bool {
-        self.is_vault()
+        self.layout().is_some()
             && self.s.drawer() == Some(crate::app::Drawer::Outline)
             && !self.focus()
-            && (self.has_doc() || self.is_attachments())
             && self.vw < crate::app::OUTLINE_DOCK_W
     }
 }
@@ -379,7 +376,7 @@ fn drawer(v: V, source: tokens::motion::InputSource) -> Option<layer::Card> {
         (panel, tokens::motion::Travel::Right)
     } else if v.right_over() {
         // Under the title bar and the page's top border, where the docked outline sits.
-        let lbl = if v.is_attachments() { "Inspector" } else { "Outline" };
+        let lbl = v.layout().map_or("Outline", |l| l.spec().outline_label);
         let panel = el().key("outline-over").pin(None, Some(titlebar::BAR_H + 1.0), Some(0.0), Some(0.0)).fill(v.p.bg).box_shadow(shadow(-6.0)).label(lbl).child(outline::outline(v));
         (panel, tokens::motion::Travel::Left)
     } else {

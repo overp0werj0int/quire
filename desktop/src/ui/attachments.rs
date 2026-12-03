@@ -16,9 +16,9 @@ use rune::{Cursor, El, Live, ScrollSpec, Transition, col, el, icon, row, text};
 use super::V;
 use super::components::{
     Button, ButtonVariant, EmptyState, Highlight, IconButton, IconButtonSize, TagBadge, TagTone,
-    ToggleKind, bar_sep,
+    ToggleKind,
 };
-use super::icons::{CIRCLE_DASHED, FILE_TEXT, FUNNEL, IMAGE, SIDEBAR_RIGHT, SORT};
+use super::icons::{CIRCLE_DASHED, FILE_TEXT, FUNNEL, IMAGE, SORT};
 use super::styles::{INTER_FEATURES_TNUM, control, control_medium, sans, scale, weight};
 use super::tokens::{motion, radius, space};
 use crate::app::App;
@@ -69,10 +69,9 @@ pub(super) fn crumb(v: V) -> El {
         )
 }
 
-/// Top bar controls for the Attachments layout:
-/// `[Filter dropdown, Sort dropdown] | [Inspector toggle]` — matching the outlined `IconButton`
-/// toolbar rhythm used by Preview, Source, Map, and Board.
-pub(super) fn bar_tools(v: V) -> El {
+/// Layout-specific Section 1 tools for the Attachments layout (`[Filter dropdown, Sort dropdown]`),
+/// appended into the shared `titlebar::actions` 3-section bar and Zen floating pill.
+pub(super) fn layout_tools(v: V, r: El) -> El {
     let p = v.p;
     let s = v.s;
     let filter_open = s.menu().is_some_and(|m| matches!(m.of, MenuOf::AttachmentFilter));
@@ -126,31 +125,7 @@ pub(super) fn bar_tools(v: V) -> El {
         })
         .drawn_rect_into(&sort_rect);
 
-    let insp_open = v.right_visible() || v.right_over();
-    let insp_tip = if insp_open { "Hide inspector" } else { "Show inspector" };
-    let toggle_right = IconButton::new(p, "toggle-right", &SIDEBAR_RIGHT, insp_tip)
-        .size(IconButtonSize::Sm)
-        .toggle(ToggleKind::Switch(insp_open))
-        .focus_stop()
-        .keeps_text_selection()
-        .no_window_drag()
-        .on_press(|s: &mut App, tx| s.toggle_right(tx));
-
-    row()
-        .key("right-zone")
-        .h(super::titlebar::BAR_H)
-        .pl(space::PX_6)
-        .pr(space::PX_8)
-        .gap(space::PX_4)
-        .center_y()
-        .no_window_drag()
-        .role("toolbar")
-        .label("Attachments gallery controls")
-        .focus_group()
-        .child(filter_btn)
-        .child(sort_btn)
-        .child(bar_sep(p, "att-bar-sep-insp", 16.0))
-        .child(toggle_right)
+    r.child(filter_btn).child(sort_btn)
 }
 
 /// Main Gallery Tab body: responsive scrollable thumbnail grid (`col` viewport with native throw

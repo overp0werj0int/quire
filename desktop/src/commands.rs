@@ -123,7 +123,14 @@ pub fn sidebar_name(s: &App) -> &'static str {
 }
 
 pub fn outline_name(s: &App) -> &'static str {
-    if s.outline_open() { "Hide outline" } else { "Show outline" }
+    let open = s.outline_open();
+    match s.active_layout() {
+        Some(l) => {
+            let sp = l.spec();
+            if open { sp.outline_hide_tip } else { sp.outline_show_tip }
+        }
+        None => if open { "Hide outline" } else { "Show outline" },
+    }
 }
 
 pub const INSERT_IMAGE: &str = "Insert image…";
@@ -181,7 +188,7 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
             v.push(cmd("Find and replace", "writer.replace", CmdIcon::Search, &["substitute", "search and replace"], |s, tx| s.writer_replace(tx)));
         }
     }
-    if has {
+    if s.layout_supports_zen() {
         v.push(cmd(zen_name(s), "app.focus-mode", CmdIcon::Focus, &["focus", "distraction free", "fullscreen", "minimal"], |s, tx| s.toggle_focus(tx)));
     }
     v.push(cmd(sidebar_name(s), "app.toggle-sidebar", CmdIcon::SidebarLeft, &["left panel", "navigation", "explorer", "drawer"], |s, tx| s.toggle_left(tx)));
