@@ -1834,6 +1834,7 @@ impl App {
         let n = f.q.text.len();
         f.q.set_selection(0, n);
         f.q.focused = true;
+        f.replace.focused = false;
         let needs_search = !f.q.text.is_empty() && f.q.text != f.searched;
         tx.focus("find-input", false);
         if !was_open {

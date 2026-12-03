@@ -710,12 +710,18 @@ impl App {
         }
     }
 
-    /// Ctrl+F in the writer: the editor's selection becomes the query (WR-115).
+    /// Ctrl+F in the writer: the editor's selection becomes the query when opening Find from
+    /// outside the Find bar (WR-115); pressing Ctrl+F while already inside Find selects the
+    /// existing query for instant overwrite (`P-PAL-04`).
     pub fn writer_find(&mut self, tx: &mut Tx) {
         if self.active.is_none() || self.active_locked() {
             return;
         }
-        if let Some(e) = self.cur_edit_opt() {
+        let in_find = self.reader.find.open
+            && tx.focused().is_some_and(|k| k == "find-input" || k == "replace-input" || k.starts_with("find-"));
+        if !in_find
+            && let Some(e) = self.cur_edit_opt()
+        {
             let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
             let sel = e.text[a..b].to_string();
             if !sel.is_empty() && !sel.contains('\n') {
@@ -739,6 +745,9 @@ impl App {
 
     /// Ctrl+G, F3 and Shift+F3, or Enter in the bar (WR-119, WR-120).
     pub fn source_step(&mut self, forward: bool, tx: &mut Tx) {
+        if self.reader.find.open && self.reader.find.q.text.is_empty() {
+            return;
+        }
         if self.find_query().is_none() {
             self.writer_find(tx);
             return;

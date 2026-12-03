@@ -108,7 +108,7 @@ pub fn find_bar(v: V) -> El {
         .paint_order(40)
         .on_key(|s: &mut App, ev: &KeyEvent, tx| {
             if matches!(ev.key, Key::Escape) && !ev.mods.logo {
-                if s.notice.take().is_none() {
+                if !s.esc_takes_notice() {
                     s.close_find(tx);
                 }
                 return true;
@@ -197,8 +197,8 @@ pub fn find_bar(v: V) -> El {
             .caret(c.text, c.selection)
             .on_edit(|s: &mut App| &mut s.reader.find.replace)
             .on_input_key(|s: &mut App, ev: &KeyEvent, tx| {
-                if matches!(ev.key, Key::Escape) {
-                    if s.notice.take().is_none() {
+                if matches!(ev.key, Key::Escape) && !ev.mods.logo {
+                    if !s.esc_takes_notice() {
                         s.close_find(tx);
                     }
                     return true;
@@ -241,8 +241,8 @@ pub fn find_bar(v: V) -> El {
 /// dismisses the notice first, as on the page (RD-85, WR-77). Esc with a modifier does the
 /// same, since the field gives up the keyboard on any Esc.
 fn on_find_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if matches!(ev.key, Key::Escape) {
-        if s.notice.take().is_none() {
+    if matches!(ev.key, Key::Escape) && !ev.mods.logo {
+        if !s.esc_takes_notice() {
             s.close_find(tx);
         }
         return true;

@@ -17,7 +17,7 @@ use rune::{El, col, el, icon, row, text, text_input};
 use super::V;
 use super::panel;
 use super::styles::{medium, nav};
-use super::icons::{CHEVRON_DOWN, GEAR, PLUS, TAG, TRASH};
+use super::icons::{CHEVRON_DOWN, CIRCLE_DASHED, GEAR, PLUS, TAG, TRASH};
 use super::components::{Button, ButtonVariant, IconButton, IconButtonSize, InputSize, SearchField, ToggleKind, panel_scroll, status_dot};
 use super::tokens::Zone;
 use crate::app::App;
@@ -210,13 +210,27 @@ fn search_field(v: V) -> El {
         .label("Search notes")
         .help(s.keymap.tip("Search notes", "app.search-notes"))
         .on_edit(|s: &mut App| &mut s.query)
-        // Down or Up moves into the results above the search bar, and Enter chooses the filled
-        // row, the first (SB-66); with no match Enter does nothing (SB-69). Esc goes by
-        // `App::search_escape`, then gives the note the keys, which the field would otherwise
-        // drop; in the drawer that Esc is the drawer's, as from a row (SB-92). Esc with Shift,
-        // Ctrl or Alt goes round again as Esc (`keys::esc_again`).
+        .on_input_change(|s: &mut App, tx| s.search_query_changed(tx))
+        // Down or Up moves into the results above the search bar, Enter chooses the filled row
+        // (the first, SB-66), Ctrl+Enter opens it in a new tab while keeping search focus
+        // (P-PAL-04), and with no match Enter does nothing (SB-69). Esc goes by
+        // `App::search_escape` (step 1 clears non-empty query), then `App::leave_search` (step 2
+        // returns to the note and collapses an auto-opened docked sidebar); in the drawer that Esc
+        // is the drawer's, as from a row (SB-92). Esc with Shift, Ctrl or Alt goes round again as
+        // Esc (`keys::esc_again`).
         .on_input_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
             if crate::keys::esc_again(ev, tx) {
+                return true;
+            }
+            if ev.key == rune::Key::Enter
+                && (ev.mods.cmd || ev.mods.ctrl)
+                && !ev.mods.alt
+                && !ev.mods.shift
+                && !ev.mods.logo
+            {
+                if let Some(k) = &first {
+                    s.choose_result_new_tab(k, "search", false, tx);
+                }
                 return true;
             }
             if ev.mods != rune::Mods::default() {
@@ -224,14 +238,18 @@ fn search_field(v: V) -> El {
             }
             match (&ev.key, &first, &last) {
                 (rune::Key::Escape, _, _) if s.search_escape(tx) => {}
-                (rune::Key::Escape, _, _) if s.layer().is_none() => s.keys_to_note(tx),
+                (rune::Key::Escape, _, _) if s.layer().is_none() => s.leave_search(tx),
                 (rune::Key::Down, Some(k), _) => {
                     s.res_focus = Some(k.clone());
+                    s.query.focused = false;
                     tx.focus(k.clone(), true);
+                    tx.scroll_into_view(k.clone());
                 }
                 (rune::Key::Up, _, Some(k)) => {
                     s.res_focus = Some(k.clone());
+                    s.query.focused = false;
                     tx.focus(k.clone(), true);
+                    tx.scroll_into_view(k.clone());
                 }
                 (rune::Key::Enter, Some(k), _) => s.choose_result(k, tx),
                 (rune::Key::Enter, None, _) => {}
@@ -243,10 +261,16 @@ fn search_field(v: V) -> El {
         .zone(Zone::Panel)
         .fill(c.shelf)
         .clearable(!s.query.text.is_empty(), "search-clear", "Clear search", |s: &mut App, tx| {
-            s.query = rune::TextEdit::new("");
-            s.query.focused = true;
-            tx.focus("search", false);
+            s.clear_search_query(tx);
         });
+    if s.search_spinner.visible() {
+        sf = sf.leading(
+            icon(&CIRCLE_DASHED, 13.0)
+                .key("search-spinner")
+                .color(c.faint)
+                .rotate(s.search_spinner.angle(crate::motion::reduced())),
+        );
+    }
     if s.query.text.is_empty() && !s.query.focused {
         let hint = s.keymap.label("app.search-notes");
         if !hint.is_empty() {
@@ -351,4 +375,301 @@ fn foot(v: V) -> El {
         .children(trash)
         .child(middle)
         .child(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    use crate::app::{App, Mode};
+
+    const DT: f64 = 1.0 / 60.0;
+
+    fn cmd(shift: bool) -> Mods {
+        Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), shift, ..Mods::default() }
+    }
+
+    fn settle(rt: &mut Runtime<App>) {
+        for _ in 0..8 {
+            rt.frame(DT);
+        }
+    }
+
+    fn focused_key(rt: &mut Runtime<App>) -> Option<String> {
+        let mut out = None;
+        rt.update_if(|_, tx| {
+            out = tx.focused().map(str::to_string);
+            false
+        });
+        out
+    }
+
+    fn open_vault(tag: &str, mode: Mode, left_open: bool) -> (Runtime<App>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "quire-pal04-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let notes = dir.join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        // SAFETY: callers hold `crate::scroll_tests::ENV`.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+        std::fs::write(notes.join("Home.md"), "# Home\n\nIntro line.\n\nAlpha one and alpha two and alpha three.\n").unwrap();
+        std::fs::write(notes.join("Alpha.md"), "# Alpha\n\nShared signal keyword here.\n").unwrap();
+        std::fs::write(notes.join("Beta.md"), "# Beta\n\nShared signal keyword here too.\n").unwrap();
+        std::fs::write(notes.join("Gamma.md"), "# Gamma\n\nUnrelated body.\n").unwrap();
+
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.set_full_keyboard_access(true);
+        let d = notes;
+        rt.update(move |s, tx| {
+            s.open_vault(d, tx);
+            s.open_file("Home.md", None, tx);
+            s.mode = mode;
+            s.persist.left_open = left_open;
+            s.keys_to_note(tx);
+        });
+        settle(&mut rt);
+        (rt, dir)
+    }
+
+    fn type_str(rt: &mut Runtime<App>, text: &str) {
+        for ch in text.chars() {
+            rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
+            rt.frame(DT);
+        }
+        settle(rt);
+    }
+
+    /// P-PAL-04: Full Sidebar Search keyboard roundtrip (Ctrl+Shift+F auto-open & overwrite,
+    /// Down/Up between input and rows, Ctrl+Enter rapid multi-open keeping search focus, Esc
+    /// step 1 clear + Esc step 2 return to note and collapse auto-opened sidebar, zero spinner
+    /// flash on fast vault, delayed spinner past 200 ms).
+    #[test]
+    fn sidebar_search_keyboard_flow_and_delayed_spinner() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rt, dir) = open_vault("sb-flow", Mode::Source, false);
+
+        assert!(!rt.state.persist.left_open, "sidebar starts collapsed");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("editor"));
+
+        // 1. Ctrl+Shift+F opens collapsed docked sidebar, focuses search, and marks auto-open.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        assert!(rt.state.persist.left_open, "Ctrl+Shift+F opens collapsed sidebar");
+        assert!(rt.state.search_opened_sidebar, "tracks that Ctrl+Shift+F auto-opened sidebar");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("search"));
+
+        // 2. Type query on fast vault -> results show, zero spinner flash.
+        type_str(&mut rt, "Alpha");
+        assert_eq!(rt.state.query.text, "Alpha");
+        assert!(rt.find("search-spinner").is_none(), "fast vault never flashes search-spinner");
+
+        // 3. Ctrl+Shift+F again selects existing query text for instant overwrite.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        assert_eq!((rt.state.query.anchor, rt.state.query.focus), (0, 5), "Ctrl+Shift+F selects existing query");
+        type_str(&mut rt, "signal");
+        assert_eq!(rt.state.query.text, "signal", "typing immediately overwrites selected query");
+        assert!(rt.state.search_opened_sidebar, "re-invoking Ctrl+Shift+F preserves auto-open flag");
+
+        // 4. Down enters results at row 0 (Alpha.md); Up on row 0 returns cleanly to search input.
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("res-text:Alpha.md"));
+        assert_eq!(rt.state.res_focus.as_deref(), Some("res-text:Alpha.md"));
+        assert!(!rt.state.query.focused, "input focus drops cleanly when entering results");
+
+        rt.key(KeyEvent { key: Key::Up, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("search"), "Up from row 0 returns to search input");
+        assert!(rt.state.query.focused, "search input reports focused immediately");
+        assert_eq!(rt.state.res_focus, None);
+
+        // 5. Down -> Ctrl+Enter opens Alpha.md in a new tab while keeping focus on row 0;
+        //    Down -> Ctrl+Enter opens Beta.md in a new tab while keeping focus on row 1.
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        settle(&mut rt);
+        rt.key(KeyEvent { key: Key::Enter, mods: cmd(false) });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("res-text:Alpha.md"), "Ctrl+Enter keeps focus on search row");
+        assert!(rt.state.tabs.contains(&"Home.md".to_string()));
+        assert!(rt.state.tabs.contains(&"Alpha.md".to_string()));
+        assert!(rt.state.search_opened_sidebar, "Ctrl+Enter preserves auto-opened sidebar state");
+
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("res-text:Beta.md"));
+        rt.key(KeyEvent { key: Key::Enter, mods: cmd(false) });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("res-text:Beta.md"), "rapid multi-open keeps search focus");
+        assert!(rt.state.tabs.contains(&"Beta.md".to_string()));
+
+        // 6. Esc step 1 from result row clears query and returns focus to search (sidebar stays open).
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert!(rt.state.query.text.is_empty(), "Esc step 1 clears query");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("search"));
+        assert!(rt.state.persist.left_open, "sidebar stays open after Esc step 1");
+        assert!(rt.state.search_opened_sidebar);
+
+        // 7. Esc step 2 from empty search returns focus directly to active note AND collapses auto-opened sidebar.
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("editor"), "Esc step 2 returns focus directly to active note");
+        assert!(!rt.state.persist.left_open, "Esc step 2 collapses auto-opened sidebar");
+        assert!(!rt.state.search_opened_sidebar);
+
+        // 8. When sidebar was ALREADY open, Esc step 2 returns focus to note WITHOUT collapsing sidebar.
+        rt.update(|s, tx| {
+            s.persist.left_open = true;
+            s.keys_to_note(tx);
+        });
+        settle(&mut rt);
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        assert!(!rt.state.search_opened_sidebar, "already-open sidebar is not marked auto-opened");
+        type_str(&mut rt, "Gamma");
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("editor"));
+        assert!(rt.state.persist.left_open, "pre-existing open sidebar stays open after Esc step 2");
+
+        // 9. Enter from search input or row opens note and moves focus directly to the note.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        type_str(&mut rt, "Gamma");
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(rt.state.active.as_deref(), Some("Gamma.md"));
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("editor"), "Enter moves focus to the opened note");
+
+        // 10. Delayed spinner appears ONLY once a pending search exceeds 200 ms, then clears on finish.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        rt.update(|s, _| {
+            let now = s.now.get();
+            s.search_spinner.start(now);
+        });
+        // Advance 120 ms (< 200 ms): spinner must NOT appear.
+        for _ in 0..7 {
+            rt.frame(DT);
+        }
+        assert!(rt.find("search-spinner").is_none(), "spinner stays hidden below 200 ms");
+        // Advance another 150 ms (> 200 ms total): spinner appears inside search-box.
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        assert!(rt.find("search-spinner").is_some(), "spinner appears once pending exceeds 200 ms");
+        rt.update(|s, _| {
+            s.search_spinner.finish();
+        });
+        settle(&mut rt);
+        assert!(rt.find("search-spinner").is_none(), "spinner clears immediately when search finishes");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-PAL-04: Ctrl+Enter in a narrow sidebar drawer keeps the drawer open and search focused
+    /// for rapid multi-open.
+    #[test]
+    fn sidebar_drawer_ctrl_enter_keeps_drawer_and_search_focus() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rt, dir) = open_vault("drawer-ctrl-enter", Mode::Preview, false);
+        rt.set_viewport((640.0, 480.0), 1.0);
+        settle(&mut rt);
+
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("search"));
+        type_str(&mut rt, "signal");
+        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("res-text:Alpha.md"));
+
+        rt.key(KeyEvent { key: Key::Enter, mods: cmd(false) });
+        settle(&mut rt);
+        assert!(rt.state.drawer().is_some(), "narrow sidebar drawer stays open on Ctrl+Enter");
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("res-text:Alpha.md"));
+        assert!(rt.state.tabs.contains(&"Alpha.md".to_string()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-PAL-04: Note Find keyboard flow in Preview and Source: Ctrl+F selects existing query for
+    /// instant overwrite (including from replace-input in Source), Enter/Shift+Enter steps matches,
+    /// and Esc returns cleanly to the note.
+    #[test]
+    fn note_find_keyboard_flow_overwrite_step_and_escape() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rt, dir) = open_vault("note-find", Mode::Preview, false);
+
+        // Preview: Ctrl+F -> type "alpha" -> Enter steps forward -> Shift+Enter steps back.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(false) });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("find-input"));
+        type_str(&mut rt, "alpha");
+        assert_eq!(rt.state.find_count(), 3);
+        let cur0 = rt.state.reader.find.cur;
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        settle(&mut rt);
+        let cur1 = rt.state.reader.find.cur;
+        assert_eq!(cur1, (cur0 + 1) % 3, "Enter steps forward to next match");
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+        settle(&mut rt);
+        assert_eq!(rt.state.reader.find.cur, cur0, "Shift+Enter steps back to previous match");
+
+        // Ctrl+F selects existing find query for instant overwrite.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(false) });
+        settle(&mut rt);
+        assert_eq!((rt.state.reader.find.q.anchor, rt.state.reader.find.q.focus), (0, 5));
+        type_str(&mut rt, "Intro");
+        assert_eq!(rt.state.reader.find.q.text, "Intro", "typing overwrites selected find query");
+
+        // Esc closes Find and returns focus directly to Preview note anchor.
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert!(!rt.state.reader.find.open);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some(crate::focus::NOTE));
+
+        // Source mode: Ctrl+F from replace-input selects existing Find query without clobbering it.
+        rt.update(|s, tx| {
+            s.mode = Mode::Source;
+            s.keys_to_note(tx);
+        });
+        settle(&mut rt);
+        rt.key(KeyEvent { key: Key::Command('h'), mods: cmd(false) });
+        settle(&mut rt);
+        type_str(&mut rt, "alpha");
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        settle(&mut rt);
+        // Move to replace-input, then modify find query via Ctrl+F -> must keep "alpha" selected.
+        rt.key(KeyEvent { key: Key::Command('h'), mods: cmd(false) });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("replace-input"));
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(false) });
+        settle(&mut rt);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("find-input"));
+        assert!(!rt.state.reader.find.replace.focused);
+        assert_eq!((rt.state.reader.find.q.anchor, rt.state.reader.find.q.focus), (0, 5));
+        type_str(&mut rt, "Intro");
+        assert_eq!(rt.state.reader.find.q.text, "Intro");
+
+        // Esc closes Find and returns focus directly to editor.
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert!(!rt.state.reader.find.open);
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("editor"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

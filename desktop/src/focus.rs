@@ -247,6 +247,9 @@ impl App {
         }
         Some(match ev.key {
             Key::Escape => {
+                if tx.focused().is_some_and(|k| k == "search-clear" || k == "empty-clear-search") && self.search_escape(tx) {
+                    return Some(true);
+                }
                 if !self.esc_takes_notice() && !self.dismiss_bloom(tx) {
                     self.dismiss_zen_edge(tx);
                     self.keys_to_note(tx);

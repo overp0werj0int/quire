@@ -32,6 +32,7 @@ pub(super) fn results(v: V, r: &Results) -> El {
         &r.query,
         &s.res_focus,
         &s.tabs,
+        s.search_pending(),
         v.p as *const _ as usize,
         &s.settings().panel_font,
     );
@@ -43,6 +44,9 @@ fn list(v: V, r: &Results) -> El {
     let c = Roles::panel(v.p);
     let mut out = lists::list(col().key("results").w_full().gap(GAP), "list");
     let Some(first) = r.first() else {
+        if v.s.search_pending() {
+            return out;
+        }
         let is_tag_only = r.query.trim() == "#";
         let title = if is_tag_only { "No tags yet" } else { "No matches" };
         let sub = if is_tag_only {
@@ -55,9 +59,7 @@ fn list(v: V, r: &Results) -> El {
             .zone(Zone::Panel)
             .focus_stop()
             .on_press(|s: &mut App, tx| {
-                s.query = rune::TextEdit::new("");
-                s.res_focus = None;
-                tx.focus("search", false);
+                s.clear_search_query(tx);
             });
         return out.child(
             EmptyState::new(v.p, "empty-search", title)
@@ -139,6 +141,15 @@ fn choose(v: V, el: El, key: String, on: bool, idx: usize, keys: std::rc::Rc<Vec
         if crate::keys::esc_again(ev, tx) {
             return true;
         }
+        if ev.key == rune::Key::Enter
+            && (ev.mods.cmd || ev.mods.ctrl)
+            && !ev.mods.alt
+            && !ev.mods.shift
+            && !ev.mods.logo
+        {
+            s.choose_result_new_tab(&key, &key, true, tx);
+            return true;
+        }
         if ev.mods != rune::Mods::default() {
             return false;
         }
@@ -157,6 +168,7 @@ fn choose(v: V, el: El, key: String, on: bool, idx: usize, keys: std::rc::Rc<Vec
             }
             rune::Key::Up if idx == 0 => {
                 s.res_focus = None;
+                s.query.focused = true;
                 tx.focus("search", false);
                 true
             }

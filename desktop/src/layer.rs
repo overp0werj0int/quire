@@ -692,6 +692,9 @@ impl App {
         self.layer_swap_shown.set(false);
         // A drag in the tree or on the board under it ends: its ghost would outlive the press.
         self.dragging = None;
+        if !matches!(layer, Layer::Drawer(Drawer::Sidebar)) {
+            self.search_opened_sidebar = false;
+        }
         self.zen_hover.clear_active();
         self.reader.bloom.reset();
         self.board_cancel_hold();
@@ -851,6 +854,17 @@ impl App {
     pub fn row_deleted(&mut self, tx: &mut Tx) {
         self.close_drawer(tx);
         self.keys_to_note(tx);
+    }
+
+    /// Refreshes the page-context snapshot of any open Sidebar drawer so `Ctrl+Enter`
+    /// multi-open from search keeps the drawer open instead of closing it as stale (`P-PAL-04`).
+    pub(crate) fn refresh_sidebar_drawer_context(&mut self) {
+        let now = self.context();
+        for open in &mut self.layers {
+            if matches!(open.layer, Layer::Drawer(Drawer::Sidebar)) {
+                open.over = now.clone();
+            }
+        }
     }
 
     /// Closes a drawer that is open, with no hand-back: the caller gives the keyboard on.

@@ -15,6 +15,123 @@ use std::rc::Rc;
 use crate::md;
 use crate::vault::Vault;
 
+/// Delay before showing the sidebar search busy indicator (`200 ms`, `P-PAL-04`).
+/// Fast searches finish well below this threshold and never flash a spinner.
+pub const SPINNER_DELAY_SECS: f64 = 0.20;
+/// Note-count threshold above which a cold unindexed sidebar search runs off the UI thread
+/// so the UI stays responsive and the `200 ms` delayed spinner can appear if needed.
+pub const LARGE_VAULT_NOTES: usize = 2000;
+/// Total-byte threshold above which a cold unindexed sidebar search runs off the UI thread.
+pub const LARGE_VAULT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Pure, unit-testable state machine for the `200 ms` delayed sidebar search spinner (`P-PAL-04`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchSpinner {
+    pending_since: Option<f64>,
+    visible: bool,
+    elapsed: f64,
+}
+
+impl SearchSpinner {
+    const EPS: f64 = 1e-6;
+    const WAKE_PAD: f64 = 0.005;
+    const FRAME_STEP: f64 = 1.0 / 30.0;
+
+    /// Marks a search as in-flight starting at `now`. The spinner stays hidden until
+    /// `SPINNER_DELAY_SECS` (`200 ms`) elapse without completion.
+    pub fn start(&mut self, now: f64) -> f64 {
+        if self.pending_since.is_none() {
+            self.pending_since = Some(now);
+            self.visible = false;
+            self.elapsed = 0.0;
+        }
+        SPINNER_DELAY_SECS + Self::WAKE_PAD
+    }
+
+    /// Completes or cancels the pending search. Returns `true` if the spinner was visible.
+    pub fn finish(&mut self) -> bool {
+        let was_visible = self.visible;
+        self.pending_since = None;
+        self.visible = false;
+        self.elapsed = 0.0;
+        was_visible
+    }
+
+    /// Advances the spinner clock to `now`. Returns `(needs_redraw, wake_in_secs)`.
+    pub fn poll(&mut self, now: f64, reduced_motion: bool) -> (bool, Option<f64>) {
+        let Some(since) = self.pending_since else {
+            let changed = std::mem::take(&mut self.visible);
+            self.elapsed = 0.0;
+            return (changed, None);
+        };
+        let dt = (now - since).max(0.0);
+        self.elapsed = dt;
+        if dt + Self::EPS >= SPINNER_DELAY_SECS {
+            let was_visible = self.visible;
+            self.visible = true;
+            if reduced_motion {
+                (!was_visible, None)
+            } else {
+                (true, Some(Self::FRAME_STEP))
+            }
+        } else {
+            self.visible = false;
+            (false, Some((SPINNER_DELAY_SECS - dt).max(0.005) + Self::WAKE_PAD))
+        }
+    }
+
+    pub fn pending(&self) -> bool {
+        self.pending_since.is_some()
+    }
+
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Current spinner rotation angle in radians (`0.0` when reduced motion is active).
+    pub fn angle(&self, reduced_motion: bool) -> f32 {
+        if !self.visible || reduced_motion {
+            return 0.0;
+        }
+        let spin_t = (self.elapsed - SPINNER_DELAY_SECS).max(0.0);
+        ((spin_t * 1.25).fract() * std::f64::consts::TAU) as f32
+    }
+}
+
+/// Off-thread cold-index and search job for large vaults (`P-PAL-04`).
+pub struct SearchJob {
+    pub seq: u64,
+    pub key: (u64, u64),
+    pub query: String,
+    rx: std::sync::mpsc::Receiver<(Index, Results)>,
+}
+
+impl SearchJob {
+    pub fn spawn(seq: u64, vault: &Vault, query: String, waker: Option<rune::Waker>) -> Self {
+        let key = (vault.id(), vault.writes());
+        let snapshot: Vec<(String, String, u64)> = vault
+            .files()
+            .iter()
+            .map(|(p, t)| (p.clone(), t.clone(), vault.ver(p)))
+            .collect();
+        let q = query.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("quire-search".into()).spawn(move || {
+            let mut idx = Index::from_entries(key, snapshot);
+            let res = idx.search(&q, From::All);
+            let _ = tx.send((idx, res));
+            if let Some(w) = waker {
+                w();
+            }
+        });
+        Self { seq, key, query, rx }
+    }
+
+    pub fn try_recv(&self) -> Option<(Index, Results)> {
+        self.rx.try_recv().ok()
+    }
+}
+
 /// A note's text in lower case, for matching.
 enum Lowered {
     /// Lowering kept every character's length, so byte offsets are the note's own.
@@ -107,7 +224,7 @@ fn lower(text: &str) -> Lowered {
 
 /// Every note of one vault, lowered, and its tags with their note counts.
 #[derive(Default)]
-struct Index {
+pub struct Index {
     /// The vault it was read from (`Vault::id`) and that vault's `writes` then.
     read: (u64, u64),
     notes: BTreeMap<String, Entry>,
@@ -129,6 +246,24 @@ enum From<'a> {
 }
 
 impl Index {
+    fn from_entries(read: (u64, u64), entries: Vec<(String, String, u64)>) -> Self {
+        let mut idx = Index { read, ..Index::default() };
+        for (p, t, ver) in entries {
+            idx.notes.insert(p.clone(), Entry::new(&p, &t, ver));
+            idx.lowered += 1;
+        }
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in idx.notes.values() {
+            for t in &e.tags {
+                *counts.entry(t).or_default() += 1;
+            }
+        }
+        let mut tags: Vec<(String, usize)> = counts.into_iter().map(|(t, n)| (t.to_string(), n)).collect();
+        tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        idx.tags = tags;
+        idx
+    }
+
     /// Catches up with `vault`: a note gone is dropped, and a note new or written since is
     /// lowered again. Whether anything changed.
     fn sync(&mut self, vault: &Vault) -> bool {
@@ -592,6 +727,35 @@ impl Cache {
         tags
     }
 
+    /// Whether the exact trimmed query `q` on `vault`'s current write counter is already cached.
+    pub fn is_cached(&self, vault: &Vault, q: &str) -> bool {
+        let q = q.trim();
+        let now = (vault.id(), vault.writes());
+        self.last.as_ref().is_some_and(|(at, r)| *at == now && r.query == q)
+    }
+
+    /// Whether `vault` is cold (unindexed) and large enough to warrant an off-thread search job.
+    pub fn is_large_cold(&self, vault: &Vault) -> bool {
+        let now = (vault.id(), vault.writes());
+        if self.index.read == now {
+            return false;
+        }
+        let files = vault.files();
+        files.len() >= LARGE_VAULT_NOTES || files.values().map(String::len).sum::<usize>() >= LARGE_VAULT_BYTES
+    }
+
+    /// Returns the most recent cached results for `vault` (if any) without triggering a scan.
+    pub fn last_for(&self, vault: &Vault) -> Option<Rc<Results>> {
+        let id = vault.id();
+        self.last.as_ref().filter(|(at, _)| at.0 == id).map(|(_, r)| r.clone())
+    }
+
+    /// Adopts an off-thread `SearchJob`'s warmed index and results into the cache.
+    pub fn adopt(&mut self, key: (u64, u64), index: Index, results: Results) {
+        self.index = index;
+        self.last = Some((key, Rc::new(results)));
+    }
+
     /// The results for `q` in `vault`. The same query on unchanged notes gives the last
     /// results back with no scan.
     pub fn results(&mut self, vault: &Vault, q: &str) -> Rc<Results> {
@@ -835,5 +999,49 @@ mod tests {
         assert_eq!((r.text[0].first.line, r.text[0].first.col), (0, 10));
         let r = Cache::default().results(&v, "stanbul");
         assert_eq!((r.text[0].first.line, r.text[0].first.col, r.text[0].first.pos), (1, 0, 15));
+    }
+
+    /// P-PAL-04: the search spinner stays completely hidden below 200 ms (zero flash on fast
+    /// vaults), reveals once 200 ms elapse while still pending, rotates smoothly unless reduced
+    /// motion is enabled, and clears immediately on finish.
+    #[test]
+    fn delayed_spinner_never_flashes_below_200ms_and_shows_after() {
+        let mut sp = SearchSpinner::default();
+        assert!(!sp.pending() && !sp.visible());
+        assert_eq!(sp.poll(0.0, false), (false, None));
+
+        // Fast search: starts at t = 1.0, polled at 1.05 and 1.199, finishes at 1.199 -> zero flash.
+        let wake = sp.start(1.0);
+        assert!(wake >= SPINNER_DELAY_SECS);
+        assert!(sp.pending() && !sp.visible());
+        assert_eq!(sp.poll(1.05, false).0, false);
+        assert!(!sp.visible());
+        assert_eq!(sp.poll(1.199, false).0, false);
+        assert!(!sp.visible());
+        assert!(!sp.finish(), "finishing before 200 ms reports no spinner was ever shown");
+        assert!(!sp.pending() && !sp.visible());
+
+        // Slow large-vault search: stays hidden at 190 ms, shows at 200 ms, rotates at 320 ms.
+        sp.start(2.0);
+        let (changed_early, wake_early) = sp.poll(2.19, false);
+        assert!(!changed_early && !sp.visible());
+        assert!(wake_early.is_some());
+
+        let (changed_due, wake_due) = sp.poll(2.20, false);
+        assert!(changed_due && sp.visible(), "spinner appears at 200 ms");
+        assert!(wake_due.is_some());
+        let a0 = sp.angle(false);
+        let (changed_spin, _) = sp.poll(2.35, false);
+        assert!(changed_spin && sp.visible());
+        assert!(sp.angle(false) > a0, "spinner rotates past 200 ms");
+        assert_eq!(sp.angle(true), 0.0, "reduced motion keeps spinner static");
+
+        // Reduced motion stops continuous animation ticks once visible.
+        let (rm_redraw, rm_wake) = sp.poll(2.40, true);
+        assert!(!rm_redraw && rm_wake.is_none());
+
+        // Finishing clears immediately and reports a visual change.
+        assert!(sp.finish());
+        assert!(!sp.pending() && !sp.visible());
     }
 }

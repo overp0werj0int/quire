@@ -654,6 +654,16 @@ pub struct App {
     /// The result row that has the keyboard, by its key, as the last frame saw it: the row
     /// the list fills (SB-65).
     pub res_focus: Option<String>,
+    /// True when `Ctrl+Shift+F` auto-opened a collapsed docked sidebar so Esc step 2 collapses
+    /// it back (`P-PAL-04`). Cleared whenever the user manually toggles the sidebar or interacts
+    /// outside search.
+    pub search_opened_sidebar: bool,
+    /// `200 ms` delayed spinner state machine for slow large-vault searches (`P-PAL-04`).
+    pub search_spinner: crate::search::SearchSpinner,
+    /// In-flight off-thread cold search job for large vaults.
+    search_job: Option<crate::search::SearchJob>,
+    /// Monotonic sequence number for `search_job`, bumped on spawn/cancel so stale replies drop.
+    search_job_seq: u64,
     /// Last focused element key observed by `poll`, so same-frame follow-up polls don't
     /// clobber a `res_focus` set by a handler whose `tx.focus` has not yet latched.
     last_focused: Option<String>,
@@ -979,6 +989,10 @@ pub fn init() -> App {
         search: Default::default(),
         tree: Default::default(),
         res_focus: None,
+        search_opened_sidebar: false,
+        search_spinner: crate::search::SearchSpinner::default(),
+        search_job: None,
+        search_job_seq: 0,
         last_focused: None,
         layers: Vec::new(),
         handed: None,
@@ -1414,9 +1428,15 @@ impl App {
             }
         }
         self.poll_prepare(t, tx);
+        changed |= self.poll_search(t, tx);
         changed |= self.search_due(t, tx);
         let focused_now = tx.focused();
         if focused_now != self.last_focused.as_deref() {
+            let prev_was_search = self.last_focused.as_deref().is_some_and(Self::is_search_focus_key);
+            let now_is_search = focused_now.is_some_and(Self::is_search_focus_key);
+            if prev_was_search && !now_is_search {
+                self.search_opened_sidebar = false;
+            }
             self.last_focused = focused_now.map(str::to_string);
             if let Some(k) = self.last_focused.as_deref() {
                 if k.starts_with("res-") {
@@ -2459,6 +2479,9 @@ impl App {
         self.screen = Screen::Vault;
         self.creating = None;
         self.query = TextEdit::new("");
+        self.res_focus = None;
+        self.search_opened_sidebar = false;
+        self.reset_search_busy();
         self.layers.clear();
         self.renaming = None;
         self.ensure_edit();
@@ -2518,6 +2541,8 @@ impl App {
         self.flush_notes();
         self.store_session();
         self.screen = Screen::Welcome;
+        self.search_opened_sidebar = false;
+        self.reset_search_busy();
         self.layers.clear();
         self.focus = false;
         self.renaming = None;
@@ -2748,6 +2773,7 @@ impl App {
         if self.files().get(path).is_none() {
             return;
         }
+        self.search_opened_sidebar = false;
         let old_idx = self.active.as_ref().and_then(|a| self.tabs.iter().position(|t| t == a));
         if !self.tabs.iter().any(|t| t == path) {
             self.tabs.push(path.to_string());
@@ -3654,6 +3680,7 @@ impl App {
     /// The sidebar button and keys: the docked sidebar's setting, or in a narrow window the
     /// sidebar's drawer.
     pub fn toggle_left(&mut self, tx: &mut Tx) {
+        self.search_opened_sidebar = false;
         if self.view_w.get() >= SIDEBAR_DOCK_W {
             self.persist.left_open = !self.persist.left_open;
             self.persist_later();
@@ -3780,11 +3807,104 @@ impl App {
         }
     }
 
+    fn is_search_focus_key(k: &str) -> bool {
+        k == "search" || k == "search-clear" || k == "empty-clear-search" || k.starts_with("res-")
+    }
+
+    /// Cancels any in-flight large-vault search job and clears the delayed search spinner.
+    pub(crate) fn reset_search_busy(&mut self) {
+        self.search_job = None;
+        self.search_job_seq = self.search_job_seq.wrapping_add(1);
+        self.search_spinner.finish();
+    }
+
+    /// Whether a large-vault background search is currently pending.
+    pub fn search_pending(&self) -> bool {
+        self.search_job.is_some() || self.search_spinner.pending()
+    }
+
+    /// Polls any in-flight large-vault background search job and advances the `200 ms` delayed
+    /// search spinner (`P-PAL-04`).
+    fn poll_search(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(job) = &self.search_job
+            && let Some((idx, res)) = job.try_recv()
+        {
+            let key = job.key;
+            let seq = job.seq;
+            self.search_job = None;
+            if seq == self.search_job_seq
+                && self.vault.as_ref().is_some_and(|v| (v.id(), v.writes()) == key)
+            {
+                self.search.borrow_mut().adopt(key, idx, res);
+            }
+            self.search_spinner.finish();
+            changed = true;
+        }
+        let (spin_changed, wake_in) = self.search_spinner.poll(t, crate::motion::reduced());
+        changed |= spin_changed;
+        if let Some(secs) = wake_in {
+            tx.wake_after(std::time::Duration::from_secs_f64(secs));
+        }
+        changed
+    }
+
+    /// Called whenever the Sidebar Search query text changes: resets result selection and kicks
+    /// off an off-thread search job (with `200 ms` delayed spinner) only on cold large vaults.
+    pub fn search_query_changed(&mut self, tx: &mut Tx) {
+        self.res_focus = None;
+        let q = self.query.text.trim().to_string();
+        if q.is_empty() || self.note_mode() {
+            self.reset_search_busy();
+            return;
+        }
+        let Some(v) = self.vault.as_ref() else {
+            self.reset_search_busy();
+            return;
+        };
+        let (cached, large_cold, key) = {
+            let cache = self.search.borrow();
+            (cache.is_cached(v, &q), cache.is_large_cold(v), (v.id(), v.writes()))
+        };
+        if cached {
+            self.reset_search_busy();
+            return;
+        }
+        if large_cold {
+            if self.search_job.as_ref().is_some_and(|j| j.key == key && j.query == q) {
+                return;
+            }
+            self.search_job_seq = self.search_job_seq.wrapping_add(1);
+            let job = crate::search::SearchJob::spawn(self.search_job_seq, v, q, self.waker.clone());
+            self.search_job = Some(job);
+            let wake = self.search_spinner.start(self.now.get());
+            tx.wake_after(std::time::Duration::from_secs_f64(wake));
+        } else {
+            self.reset_search_busy();
+        }
+    }
+
+    /// Clears the Sidebar Search query and keeps focus cleanly in `"search"`.
+    pub fn clear_search_query(&mut self, tx: &mut Tx) {
+        self.query = TextEdit::new("");
+        self.res_focus = None;
+        self.reset_search_busy();
+        self.query.focused = true;
+        tx.focus("search", false);
+    }
+
     pub fn open_search(&mut self, tx: &mut Tx) {
         if self.note_mode() {
             return;
         }
+        let docked = self.view_w.get() >= SIDEBAR_DOCK_W;
+        if docked && !self.persist.left_open {
+            self.search_opened_sidebar = true;
+        }
         self.show_left(tx);
+        self.res_focus = None;
+        self.reader.find.q.focused = false;
+        self.reader.find.replace.focused = false;
         let n = self.query.text.len();
         self.query.set_selection(0, n);
         self.query.focused = true;
@@ -3801,6 +3921,19 @@ impl App {
     pub fn results(&self) -> Option<std::rc::Rc<crate::search::Results>> {
         let q = self.query.text.trim();
         let v = self.vault.as_ref().filter(|_| !q.is_empty() && !self.note_mode())?;
+        if let Some(job) = &self.search_job
+            && job.key == (v.id(), v.writes())
+            && job.query == q
+        {
+            let cache = self.search.borrow();
+            if cache.is_cached(v, q) {
+                drop(cache);
+                return Some(self.search.borrow_mut().results(v, q));
+            }
+            return Some(cache.last_for(v).unwrap_or_else(|| {
+                std::rc::Rc::new(crate::search::Results { query: q.to_string(), ..Default::default() })
+            }));
+        }
         Some(self.search.borrow_mut().results(v, q))
     }
 
@@ -3856,7 +3989,9 @@ impl App {
             let first = self.results().and_then(|r| r.tagged.first().map(|p| Row::Tagged(p).key()));
             if let Some(k) = first.filter(|_| tx.by_keys()) {
                 self.query.focused = false;
-                tx.focus(k, true);
+                self.res_focus = Some(k.clone());
+                tx.focus(k.clone(), true);
+                tx.scroll_into_view(k);
             }
             return;
         }
@@ -3864,9 +3999,46 @@ impl App {
             Row::Text(h) => Some((h.first.pos, h.first.line)),
             _ => None,
         };
-        self.open_result(row.note().unwrap_or_default(), at, tx);
+        let path = row.note().unwrap_or_default().to_string();
+        self.search_opened_sidebar = false;
+        self.res_focus = None;
+        self.query.focused = false;
+        self.open_result(&path, at, tx);
         self.close_drawer(tx);
         self.keys_to_note(tx);
+    }
+
+    /// `Ctrl+Enter` on a search result or in the search field (`P-PAL-04`): opens the matched
+    /// note in a tab while keeping keyboard focus in Sidebar Search (and keeping a narrow sidebar
+    /// drawer open) for rapid multi-open.
+    pub fn choose_result_new_tab(&mut self, key: &str, keep_focus: &str, focus_ring: bool, tx: &mut Tx) {
+        use crate::search::Row;
+        let Some(r) = self.results() else { return };
+        let Some(row) = r.rows().find(|row| row.key() == key) else { return };
+        if let Row::Tag(tag, _) = row {
+            self.search_tag(tag, tx);
+            return;
+        }
+        let at = match row {
+            Row::Text(h) => Some((h.first.pos, h.first.line)),
+            _ => None,
+        };
+        let path = row.note().unwrap_or_default().to_string();
+        let kept_auto = self.search_opened_sidebar;
+        self.open_result(&path, at, tx);
+        self.search_opened_sidebar = kept_auto;
+        self.want_editor_focus = false;
+        self.refresh_sidebar_drawer_context();
+        if keep_focus == "search" {
+            self.res_focus = None;
+            self.query.focused = true;
+            tx.focus("search", false);
+        } else {
+            self.res_focus = Some(keep_focus.to_string());
+            self.query.focused = false;
+            tx.focus(keep_focus.to_string(), focus_ring);
+            tx.scroll_into_view(keep_focus.to_string());
+        }
     }
 
     /// Esc in Outline filter or rows (`P-SIDE-02`): a showing notice goes first; then a non-empty
@@ -3962,7 +4134,7 @@ impl App {
     /// Esc in search, from the field or a result (SB-89, SB-90, SB-92, SB-93): a showing
     /// notice goes first; then a query clears, and the keyboard is in the field with its ring,
     /// docked or in the drawer. False when the field was empty already, for the caller's own
-    /// Esc: the note takes the keyboard, or the drawer closes.
+    /// Esc: the note takes the keyboard (`leave_search`), or the drawer closes.
     pub fn search_escape(&mut self, tx: &mut Tx) -> bool {
         if self.esc_takes_notice() {
             return true;
@@ -3971,9 +4143,26 @@ impl App {
             return false;
         }
         self.query = TextEdit::new("");
+        self.res_focus = None;
+        self.reset_search_busy();
         self.query.focused = true;
         tx.focus("search", true);
         true
+    }
+
+    /// Esc step 2 from an empty docked search field (`P-PAL-04`): returns focus directly to
+    /// the active note pane and collapses the docked sidebar if `Ctrl+Shift+F` auto-opened it.
+    pub fn leave_search(&mut self, tx: &mut Tx) {
+        self.res_focus = None;
+        self.query.focused = false;
+        self.reset_search_busy();
+        if self.search_opened_sidebar {
+            self.search_opened_sidebar = false;
+            if self.view_w.get() >= SIDEBAR_DOCK_W {
+                self.persist.left_open = false;
+            }
+        }
+        self.keys_to_note(tx);
     }
 
     /// The footer's tags button (SB-74, SB-75): every tag, as the search for "#", with the
@@ -3982,6 +4171,8 @@ impl App {
     pub fn toggle_tags(&mut self, tx: &mut Tx) {
         if self.query.text.trim_start().starts_with('#') {
             self.query = TextEdit::new("");
+            self.res_focus = None;
+            self.reset_search_busy();
             if tx.focused().is_some_and(|k| k.starts_with("res-")) {
                 self.query.focused = true;
                 tx.focus("search", true);
@@ -3989,6 +4180,8 @@ impl App {
             return;
         }
         self.query = TextEdit::new("#");
+        self.res_focus = None;
+        self.reset_search_busy();
         self.query.set_selection(1, 1);
         self.query.focused = true;
         tx.focus("search", false);
@@ -4000,6 +4193,8 @@ impl App {
         }
         self.show_left(tx);
         self.query = TextEdit::new(format!("#{tag}"));
+        self.res_focus = None;
+        self.reset_search_busy();
         let n = self.query.text.len();
         self.query.set_selection(n, n);
         self.query.focused = true;

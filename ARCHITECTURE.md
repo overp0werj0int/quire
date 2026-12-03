@@ -409,11 +409,16 @@ or the outline. A test checks that every focusable element in the panes is in it
   letters move the map's selection. Without it Rune hands the lost focus to the next control in the old
   tree. In the reader that was a paragraph with links, focused with no link in it, which ate
   Space and Enter. A search result's row is the exception: it returns focus to the search
-  field (SB-72). Closing find, Esc in the empty docked search field and closing the shown
-  tab call `App::keys_to_note` themselves, so the writer has the keys after each. In
-  search, from the field or a result, Esc goes by `App::search_escape`: a showing notice
-  first, then a query clears and the field has the keyboard, docked or in the drawer; only
-  then does Esc leave. In the drawer, Esc in the empty search field is the drawer's, as from
+  field (SB-72). Closing find, Esc in the empty docked search field (`App::leave_search`, which
+  also collapses the docked sidebar when `Ctrl+Shift+F` auto-opened it via
+  `App::search_opened_sidebar`) and closing the shown tab call `App::keys_to_note` themselves, so
+  the writer has the keys after each. In search, from the field, clear buttons or a result, Esc
+  goes by `App::search_escape`: a showing notice first, then a query clears and the field has the
+  keyboard, docked or in the drawer; only then does Esc leave. `Ctrl+Enter` in the search field or
+  on a result row (`App::choose_result_new_tab`) opens the matched note in a tab while keeping
+  search focus (and keeping a narrow sidebar drawer open) for rapid multi-open; cold large-vault
+  searches run off-thread (`search::SearchJob`) with a `200 ms` delayed spinner
+  (`search::SearchSpinner`, zero flash on fast vaults). In the drawer, Esc in the empty search field is the drawer's, as from
   a row: the drawer closes and hands focus back. Esc with Shift, Ctrl or Alt is Esc everywhere (MODESC2):
   `keys::esc_again` sends it round again as plain Esc, from the window's keys
   (`keys::on_key`, before any layer or stop sees it), the lists' own key handler and the
