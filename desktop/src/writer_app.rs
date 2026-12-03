@@ -647,6 +647,9 @@ impl App {
     pub fn toggle_paragraph_focus(&mut self, tx: &mut Tx) {
         let on = !self.settings().paragraph_focus;
         self.settings_mut().paragraph_focus = on;
+        if !self.quiet_typing_enabled() {
+            self.wake_quiet_typing(false);
+        }
         self.toast(if on { "Focus on" } else { "Focus off" }, tx);
     }
 
@@ -691,6 +694,9 @@ impl App {
             return true;
         }
         if self.dismiss_selection_bar(tx) {
+            return true;
+        }
+        if self.wake_quiet_typing(true) {
             return true;
         }
         if self.active.is_some() {

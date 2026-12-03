@@ -73,20 +73,23 @@ pub fn corner(v: V) -> El {
         Mode::Source | Mode::Board => "app.toggle-sidebar",
     };
     let sidebar_tip = v.s.keymap.tip(crate::commands::sidebar_name(v.s), sidebar_action);
-    row()
-        .key("left-zone")
-        .pin(Some(0.0), Some(0.0), None, None)
-        .w(CORNER_W)
-        .paint_order(37)
-        .h(BAR_H)
-        .pl(CORNER_PL)
-        .pr(8.0)
-        .gap(CORNER_GAP)
-        .center_y()
-        .window_drag()
-        .preserve_focus_on_press(true)
-        .children((DOTS_W > 0.0).then(|| dots(p)))
-        .child(bar_toggle(p, "toggle-left", &SIDEBAR_LEFT, &sidebar_tip, v.left_visible() || v.left_over(), |s: &mut App, tx| s.toggle_left(tx)).no_window_drag())
+    super::quiet_chrome(
+        row()
+            .key("left-zone")
+            .pin(Some(0.0), Some(0.0), None, None)
+            .w(CORNER_W)
+            .paint_order(37)
+            .h(BAR_H)
+            .pl(CORNER_PL)
+            .pr(8.0)
+            .gap(CORNER_GAP)
+            .center_y()
+            .window_drag()
+            .preserve_focus_on_press(true)
+            .children((DOTS_W > 0.0).then(|| dots(p)))
+            .child(bar_toggle(p, "toggle-left", &SIDEBAR_LEFT, &sidebar_tip, v.left_visible() || v.left_over(), |s: &mut App, tx| s.toggle_left(tx)).no_window_drag()),
+        v,
+    )
 }
 
 /// The room under the corner, at the sidebar's top or the title bar's start.
@@ -134,17 +137,20 @@ fn bar(v: V) -> El {
 
     // A press on the bar's buttons, or a drag of the window by it, leaves the keyboard where
     // it was: the caret stays in the note. The rename field still takes focus.
-    row()
-        .key("titlebar")
-        .h(BAR_H)
-        .w_full()
-        .window_drag()
-        .preserve_focus_on_press(true)
-        .paint_order(3)
-        .child(corner_room().w(if left_visible { 0.0 } else { CORNER_W }).motion(slide))
-        .child(title)
-        .child(right)
-        .child(el().w(v.trailing))
+    super::quiet_chrome(
+        row()
+            .key("titlebar")
+            .h(BAR_H)
+            .w_full()
+            .window_drag()
+            .preserve_focus_on_press(true)
+            .paint_order(3)
+            .child(corner_room().w(if left_visible { 0.0 } else { CORNER_W }).motion(slide))
+            .child(title)
+            .child(right)
+            .child(el().w(v.trailing)),
+        v,
+    )
 }
 
 /// The bar's buttons for the shown note, split into three sections separated by hairlines:
@@ -355,16 +361,19 @@ fn focus_bar(v: V) -> El {
     } else {
         (if w <= v.vw - left - right { full } else { fallback }, left)
     };
-    let hint = row()
-        .key("focus-hint")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .pl(left)
-        .pr(right)
-        .justify_center()
-        .center_y()
-        .inert()
-        .child(label(words, sans(12.0, 400.0), p.mute));
-    let pill_shown = if v.s.zen_edge_open().is_some() { 0.0 } else { 1.0 };
+    let hint = super::quiet_chrome(
+        row()
+            .key("focus-hint")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pl(left)
+            .pr(right)
+            .justify_center()
+            .center_y()
+            .inert()
+            .child(label(words, sans(12.0, 400.0), p.mute)),
+        v,
+    );
+    let pill_shown = if v.s.chrome_receded() || v.s.zen_edge_open().is_some() { 0.0 } else { 1.0 };
     let inner = row()
         .key("focus-inner")
         .h(BAR_H)

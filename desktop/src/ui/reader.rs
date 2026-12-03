@@ -758,7 +758,10 @@ pub(super) fn notice(v: V, msg: &str) -> El {
 /// stays visible when narrow Find is open (`FINDPOLISH`).
 pub fn progress(v: V) -> El {
     let c = Roles::new(v.p);
-    el().key("progress").pin(Some(0.0), Some(0.0), None, None).h(2.0).w(0.0).fill(c.accent).paint_order(38).live_rect(&v.s.reader.bar)
+    super::quiet_chrome(
+        el().key("progress").pin(Some(0.0), Some(0.0), None, None).h(2.0).w(0.0).fill(c.accent).paint_order(38).live_rect(&v.s.reader.bar),
+        v,
+    )
 }
 
 /// The width the "reloaded" mark takes, its 8 px of margin included.

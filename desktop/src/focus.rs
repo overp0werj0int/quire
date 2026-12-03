@@ -324,8 +324,14 @@ impl App {
         let to = panes[if back { (here + n - 1) % n } else { (here + 1) % n }];
         match to {
             Pane::Note => self.keys_to_note(tx),
-            Pane::Sidebar => tx.focus(self.sidebar_stop(), true),
-            Pane::Outline => tx.focus(self.outline_stop(), true),
+            Pane::Sidebar => {
+                self.wake_quiet_typing(true);
+                tx.focus(self.sidebar_stop(), true);
+            }
+            Pane::Outline => {
+                self.wake_quiet_typing(true);
+                tx.focus(self.outline_stop(), true);
+            }
         }
     }
 

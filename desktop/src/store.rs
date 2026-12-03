@@ -34,6 +34,9 @@ pub struct Settings {
     pub continue_lists: bool,
     /// Lines outside the paragraph being written fade (WR-79).
     pub paragraph_focus: bool,
+    /// Dim non-focused chrome and hints to 0% opacity after 800 ms of active typing in zen mode
+    /// or paragraph focus (`P-ZEN-04`).
+    pub quiet_while_typing: bool,
     /// The caret line stays at the middle of the view (WR-85).
     pub typewriter_scroll: bool,
     /// The formatting toolbar above the note, in source mode.
@@ -64,6 +67,7 @@ impl Default for Settings {
             spellcheck: false,
             continue_lists: true,
             paragraph_focus: false,
+            quiet_while_typing: true,
             typewriter_scroll: false,
             toolbar: true,
             update_links: true,
@@ -443,5 +447,19 @@ mod tests {
         let back: super::Session = serde_json::from_str(&json).unwrap();
         assert_eq!(back.pinned, vec!["Board.md", "Docs/Index.md"]);
         assert_eq!(back.sort, NoteSort::Modified);
+    }
+
+    /// P-ZEN-04: `quiet_while_typing` defaults to `true` for legacy configs and persists cleanly.
+    #[test]
+    fn quiet_while_typing_defaults_true_and_roundtrips() {
+        let old: super::Settings = serde_json::from_str(r#"{"font":"plex"}"#).unwrap();
+        assert!(old.quiet_while_typing, "missing quiet_while_typing defaults to true");
+        assert!(super::Settings::default().quiet_while_typing);
+
+        let mut custom = old;
+        custom.quiet_while_typing = false;
+        let json = serde_json::to_string(&custom).unwrap();
+        let back: super::Settings = serde_json::from_str(&json).unwrap();
+        assert!(!back.quiet_while_typing);
     }
 }

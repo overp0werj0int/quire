@@ -173,7 +173,7 @@ pub fn body(v: V) -> El {
     let t = super::tokens::motion::slide_reversible(super::tokens::motion::Travel::Left, ds, false);
     if v.right_visible() {
         // Docked, its slot closes as it leaves.
-        inner = inner.child(outline::outline(v).transition(t.hold_layout()));
+        inner = inner.child(super::quiet_chrome(outline::outline(v), v).transition(t.hold_layout()));
     }
     sheet = sheet.child(inner);
     row().key("body").grow(1.0).min_h(0.0).w_full().child(sheet)
@@ -833,48 +833,51 @@ fn toolbar(v: V) -> El {
             .inert()
             .stuck_reveal(8.0)
     });
-    super::focus::stop(row())
-        .key("toolbar")
-        .self_start()
-        .h(tb_h)
-        .mb(if compact_toolbar(v) { 12.0 } else { 64.0 - TOOLBAR_TOP - TOOLBAR_H })
-        // The first icon lines up with the text: 4 points of padding, then the 6 points from
-        // a button's edge to its icon (or with `FIND_NARROW_X` while stacked above narrow Find).
-        .ml(tb_ml)
-        .px(4.0)
-        .gap(2.0)
-        .center_y()
-        .sticky_top(tb_top)
-        // A press between the buttons stays on the toolbar. The column under it would move
-        // the caret to the end of the note.
-        .on_press(|_: &mut App| {})
-        .role("toolbar")
-        .label("Formatting")
-        // One Tab stop, Left and Right inside it (FOCUS). A click on a button leaves the
-        // keyboard in the note, so the format applies where the caret is. Tab goes on into the
-        // note with the caret where it was.
-        .focus_group()
-        .on_key(|s: &mut App, ev: &KeyEvent, tx| s.tab_into_note(crate::focus::Pane::Note, ev, tx))
-        .keeps_text_selection()
-        .children(band)
-        .child(back)
-        .child(toggle("fmt-bold", &BOLD, tip("Bold", "writer.bold"), Fmt::Bold, active.bold))
-        .child(toggle("fmt-italic", &ITALIC, tip("Italic", "writer.italic"), Fmt::Italic, active.italic))
-        .child(toggle("fmt-strike", &STRIKE, tip("Strikethrough", "writer.strikethrough"), Fmt::Strike, active.strike))
-        .child(toggle("fmt-heading", &HEADING, "Heading".to_string(), Fmt::Heading, active.heading))
-        .child(sep("sep-1"))
-        .child(btn("fmt-link", &LINK, tip("Insert link", "writer.link"), Fmt::Link))
-        .child(btn("fmt-wiki", &WIKI, tip("Insert note link", "writer.wiki-link"), Fmt::Wiki))
-        .child(sep("sep-2"))
-        .child(toggle("fmt-bullets", &BULLETS, tip("Bulleted list", "writer.bulleted-list"), Fmt::Bullet, active.bullet))
-        .child(toggle("fmt-numbers", &NUMBERS, tip("Numbered list", "writer.numbered-list"), Fmt::Number, active.number))
-        .child(toggle("fmt-task", &TASK, tip("Task", "writer.task-list"), Fmt::Task, active.task))
-        .child(toggle("fmt-quote", &QUOTE, tip("Quote", "writer.blockquote"), Fmt::Quote, active.quote))
-        .child(toggle("fmt-code", &CODE, tip("Inline code", "writer.inline-code"), Fmt::Code, active.code))
-        .child(sep("sep-3"))
-        .child(IconButton::new(p, "fmt-image", &IMAGE, tip(crate::commands::INSERT_IMAGE, "app.insert-image")).size(IconButtonSize::Md).on_press(|s: &mut App, tx| s.pick_image(tx)))
-        .child(sep("sep-4"))
-        .child(lock_button(v))
+    super::quiet_chrome(
+        super::focus::stop(row())
+            .key("toolbar")
+            .self_start()
+            .h(tb_h)
+            .mb(if compact_toolbar(v) { 12.0 } else { 64.0 - TOOLBAR_TOP - TOOLBAR_H })
+            // The first icon lines up with the text: 4 points of padding, then the 6 points from
+            // a button's edge to its icon (or with `FIND_NARROW_X` while stacked above narrow Find).
+            .ml(tb_ml)
+            .px(4.0)
+            .gap(2.0)
+            .center_y()
+            .sticky_top(tb_top)
+            // A press between the buttons stays on the toolbar. The column under it would move
+            // the caret to the end of the note.
+            .on_press(|_: &mut App| {})
+            .role("toolbar")
+            .label("Formatting")
+            // One Tab stop, Left and Right inside it (FOCUS). A click on a button leaves the
+            // keyboard in the note, so the format applies where the caret is. Tab goes on into the
+            // note with the caret where it was.
+            .focus_group()
+            .on_key(|s: &mut App, ev: &KeyEvent, tx| s.tab_into_note(crate::focus::Pane::Note, ev, tx))
+            .keeps_text_selection()
+            .children(band)
+            .child(back)
+            .child(toggle("fmt-bold", &BOLD, tip("Bold", "writer.bold"), Fmt::Bold, active.bold))
+            .child(toggle("fmt-italic", &ITALIC, tip("Italic", "writer.italic"), Fmt::Italic, active.italic))
+            .child(toggle("fmt-strike", &STRIKE, tip("Strikethrough", "writer.strikethrough"), Fmt::Strike, active.strike))
+            .child(toggle("fmt-heading", &HEADING, "Heading".to_string(), Fmt::Heading, active.heading))
+            .child(sep("sep-1"))
+            .child(btn("fmt-link", &LINK, tip("Insert link", "writer.link"), Fmt::Link))
+            .child(btn("fmt-wiki", &WIKI, tip("Insert note link", "writer.wiki-link"), Fmt::Wiki))
+            .child(sep("sep-2"))
+            .child(toggle("fmt-bullets", &BULLETS, tip("Bulleted list", "writer.bulleted-list"), Fmt::Bullet, active.bullet))
+            .child(toggle("fmt-numbers", &NUMBERS, tip("Numbered list", "writer.numbered-list"), Fmt::Number, active.number))
+            .child(toggle("fmt-task", &TASK, tip("Task", "writer.task-list"), Fmt::Task, active.task))
+            .child(toggle("fmt-quote", &QUOTE, tip("Quote", "writer.blockquote"), Fmt::Quote, active.quote))
+            .child(toggle("fmt-code", &CODE, tip("Inline code", "writer.inline-code"), Fmt::Code, active.code))
+            .child(sep("sep-3"))
+            .child(IconButton::new(p, "fmt-image", &IMAGE, tip(crate::commands::INSERT_IMAGE, "app.insert-image")).size(IconButtonSize::Md).on_press(|s: &mut App, tx| s.pick_image(tx)))
+            .child(sep("sep-4"))
+            .child(lock_button(v)),
+        v,
+    )
 }
 
 /// The note's folder and name, in the title bar; a click on the name renames it.
@@ -1300,9 +1303,20 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
             s.editor_accessed = true;
             s.cur_edit()
         })
-        .on_input_change(|s: &mut App, _: &mut Tx| {
+        .on_input_change(|s: &mut App, tx: &mut Tx| {
             s.after_edit();
             s.ac_after_edit();
+            s.quiet_record_typing(tx);
+        })
+        .on_focus_change(|s: &mut App, focused, _| {
+            if !focused {
+                s.wake_quiet_typing(false);
+            }
+        })
+        .on_window_focus(|s: &mut App, focused, _| {
+            if !focused {
+                s.wake_quiet_typing(false);
+            }
         })
         .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
         .on_input_key(on_editor_key);
@@ -1512,6 +1526,13 @@ pub(super) fn ac_popover_for(v: V, target: crate::writer::AcTarget, fallback: Op
     )
 }
 
+fn is_typing_key(ev: &KeyEvent) -> bool {
+    if crate::focus::chord(ev) {
+        return false;
+    }
+    matches!(ev.key, Key::Text(_) | Key::Enter | Key::Backspace | Key::Delete | Key::Tab)
+}
+
 fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A caret move that follows a key is not a click (see `App::check_link_click`), and
     // typewriter scrolling follows keyboard caret moves (`App::poll_writer`).
@@ -1519,6 +1540,9 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.wstate.follow = true;
     if !matches!(ev.key, Key::Escape) && !crate::focus::chord(ev) {
         s.zen_record_keystroke();
+    }
+    if is_typing_key(ev) {
+        s.quiet_record_typing(tx);
     }
     // The field would keep Escape, so the writer's Esc order runs here (WR-77), for Esc with
     // a modifier too: the field gives up the keyboard on any Esc.

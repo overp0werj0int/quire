@@ -357,6 +357,16 @@ spring motion.
   `24 × 24` `mini_button`s) anchored `6 pt` above selection start via `components::selection_bar_pos`
   (flipping below near the top edge), hide automatically while any Zen edge panel, modal layer,
   bloom card, or autocomplete popover is open, and dismiss on click outside, typing, or `Esc`.
+- Opacity-only chrome recession while typing (`QuietTyping`, `App::quiet_typing`,
+  `App::poll_quiet_typing`, `P-ZEN-04`) is controlled by `Settings::quiet_while_typing` in
+  Settings → Appearance (default on in Zen mode and Paragraph Focus): after `800 ms` of active
+  typing (`QUIET_TYPING_DELAY_SECS`), `ui::quiet_chrome` fades non-focused chrome and hints
+  (`focus-hint`, `zen-actions` hover reveal, `titlebar`, `left-zone`, `toolbar`, docked `sidebar`,
+  docked `outline`, and `progress`) strictly via opacity to `0%` without collapsing layout bounds.
+  It wakes on deliberate pointer movement (`> 12 px` cumulative Euclidean travel,
+  `QUIET_TYPING_WAKE_PX`, filtering resting-hand jitter), input blur, keyboard pane/search/rename
+  jumps, layer opens, or `Esc` (instant wake via `Anim::INSTANT`, `P-MOT-01`, staying in Source
+  on the first press), and swaps without fade lag under reduced motion (`motion::quiet_chrome_anim`).
 - The menus (`ui::menu`, backed by `ui::components::menu` and `ui::components::dialog`) are Rune
   `menu` focus groups. Up and Down move and wrap, a letter jumps to its item, and Enter or Space
   picks one. Checkable/radio rows (`menuitemcheckbox` / `menuitemradio`) reserve a fixed `16 pt`

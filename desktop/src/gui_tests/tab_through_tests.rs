@@ -1893,6 +1893,240 @@ fn zen_edge_typing_lock_button_held_mutual_exclusion_focus_and_instant_esc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// P-ZEN-04: Opacity-only chrome recession after 800 ms of active typing in Zen and Paragraph
+/// Focus, zero layout jump, >12 px cumulative pointer wake, input blur & Esc wake, Settings
+/// Appearance toggle, and zero-lag swap under reduced motion.
+#[test]
+fn zen_quiet_chrome_recession_layout_stability_wake_and_reduced_motion() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-zen-quiet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let vault = dir.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("Alpha.md"), "# Alpha\n\nBody text.\n").unwrap();
+    unsafe {
+        std::env::set_var("HOME", &dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+    }
+
+    let rect_of = |rt: &Runtime<crate::app::App>, key: &str| -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing element {key}"))
+            .rect
+    };
+    let op_of = |rt: &Runtime<crate::app::App>, key: &str| -> f32 {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing element {key}"))
+            .opacity
+    };
+    let assert_rect_eq = |a: [f32; 4], b: [f32; 4], msg: &str| {
+        for i in 0..4 {
+            assert!((a[i] - b[i]).abs() < 0.01, "{msg}: {a:?} != {b:?}");
+        }
+    };
+
+    let app = crate::app::init();
+    let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    rt.on_key = Some(crate::keys::on_key);
+    rt.poll = Some(|s, t, tx| s.poll(t, tx));
+    rt.update_if(|s, tx| {
+        s.open_vault(vault.clone(), tx);
+        s.open_file("Alpha.md", None, tx);
+        s.show_mode(Mode::Source, tx);
+        let n = s.active_text().len();
+        s.cur_edit().set_selection(n, n);
+        s.toggle_focus(tx);
+        true
+    });
+    settle(&mut rt);
+    rt.pointer_move(640.0, 400.0);
+    rt.frame(DT);
+
+    // 1. Before typing: focus-hint and progress are fully visible.
+    assert!(op_of(&rt, "focus-hint") > 0.99);
+    assert!(op_of(&rt, "progress") > 0.99);
+    let hint_r0 = rect_of(&rt, "focus-hint");
+    let bar_r0 = rect_of(&rt, "titlebar");
+    let ed_r0 = rect_of(&rt, "editor");
+
+    // 2. Type actively: still visible before 800 ms, fades to 0% after 800 ms with zero layout jump.
+    rt.key(KeyEvent { key: Key::Text("a".into()), mods: Mods::default() });
+    for _ in 0..35 {
+        rt.frame(DT); // ~583 ms < 800 ms
+    }
+    assert!(!rt.state.chrome_receded(), "must stay awake before 800 ms");
+    assert!(op_of(&rt, "focus-hint") > 0.99);
+
+    rt.key(KeyEvent { key: Key::Text("b".into()), mods: Mods::default() });
+    for _ in 0..45 {
+        rt.frame(DT); // past 800 ms + spring settle
+    }
+    assert!(rt.state.chrome_receded(), "chrome recedes after 800 ms of active typing");
+    assert!(op_of(&rt, "focus-hint") < 0.01, "focus-hint fades to 0%: {}", op_of(&rt, "focus-hint"));
+    assert!(op_of(&rt, "progress") < 0.01, "progress fades to 0%: {}", op_of(&rt, "progress"));
+    assert_rect_eq(rect_of(&rt, "focus-hint"), hint_r0, "focus-hint rect unchanged");
+    assert_rect_eq(rect_of(&rt, "titlebar"), bar_r0, "titlebar rect unchanged");
+    assert_rect_eq(rect_of(&rt, "editor"), ed_r0, "editor rect unchanged");
+
+    // 3. Resting-hand jitter <= 12 px stays receded; crossing > 12 px wakes cleanly.
+    rt.pointer_move(645.0, 400.0); // +5 px
+    rt.frame(DT);
+    rt.pointer_move(645.0, 406.0); // +6 px = 11 px <= 12 px
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.chrome_receded(), "11 px jitter stays receded");
+    assert!(op_of(&rt, "focus-hint") < 0.01);
+
+    rt.pointer_move(649.0, 406.0); // +4 px = 15 px > 12 px
+    for _ in 0..45 {
+        rt.frame(DT);
+    }
+    assert!(!rt.state.chrome_receded(), "> 12 px pointer move wakes chrome");
+    assert!(op_of(&rt, "focus-hint") > 0.99, "focus-hint wakes back to 100%: {}", op_of(&rt, "focus-hint"));
+
+    // 4. Esc wakes receded chrome instantaneously while staying in Zen Source; second Esc goes to Preview.
+    rt.key(KeyEvent { key: Key::Text("c".into()), mods: Mods::default() });
+    for _ in 0..80 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.chrome_receded());
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(DT);
+    assert!(!rt.state.chrome_receded(), "Esc wakes receded chrome");
+    assert!(rt.state.focus && rt.state.mode == Mode::Source, "first Esc stays in Zen Source");
+    assert!(op_of(&rt, "focus-hint") > 0.99, "Esc wake snaps instantaneously with no fade lag: {}", op_of(&rt, "focus-hint"));
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.focus && rt.state.mode == Mode::Preview, "second Esc exits Source to Preview");
+
+    // 5. Paragraph Focus outside Zen mode dims top & side chrome strictly via opacity with zero layout jump,
+    //    and wakes on input blur.
+    rt.update_if(|s, tx| {
+        s.toggle_focus(tx); // leave Zen
+        s.persist.left_open = true;
+        s.persist.right_open = true;
+        s.settings_mut().paragraph_focus = true;
+        s.show_mode(Mode::Source, tx);
+        let n = s.active_text().len();
+        s.cur_edit().set_selection(n, n);
+        s.focus_editor(tx);
+        true
+    });
+    for _ in 0..45 {
+        rt.frame(DT);
+    }
+    let pf_bar0 = rect_of(&rt, "titlebar");
+    let pf_tb0 = rect_of(&rt, "toolbar");
+    let pf_side0 = rect_of(&rt, "sidebar");
+    let pf_out0 = rect_of(&rt, "outline");
+    let pf_ed0 = rect_of(&rt, "editor");
+
+    rt.key(KeyEvent { key: Key::Text("d".into()), mods: Mods::default() });
+    for _ in 0..85 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.chrome_receded(), "Paragraph Focus recedes chrome after 800 ms");
+    for key in ["titlebar", "left-zone", "toolbar", "sidebar", "outline", "progress"] {
+        assert!(op_of(&rt, key) < 0.01, "Paragraph Focus dims {key} to 0%: {}", op_of(&rt, key));
+    }
+    assert_rect_eq(rect_of(&rt, "titlebar"), pf_bar0, "titlebar rect unchanged in Paragraph Focus");
+    assert_rect_eq(rect_of(&rt, "toolbar"), pf_tb0, "toolbar rect unchanged in Paragraph Focus");
+    assert_rect_eq(rect_of(&rt, "sidebar"), pf_side0, "sidebar rect unchanged in Paragraph Focus");
+    assert_rect_eq(rect_of(&rt, "outline"), pf_out0, "outline rect unchanged in Paragraph Focus");
+    assert_rect_eq(rect_of(&rt, "editor"), pf_ed0, "editor rect unchanged in Paragraph Focus");
+
+    // Input blur wakes chrome cleanly.
+    rt.update_if(|_, tx| {
+        tx.blur();
+        true
+    });
+    for _ in 0..45 {
+        rt.frame(DT);
+    }
+    assert!(!rt.state.chrome_receded(), "input blur wakes receded chrome");
+    assert!(op_of(&rt, "titlebar") > 0.99 && op_of(&rt, "sidebar") > 0.99);
+
+    // Keyboard jump (`Ctrl+Shift+F` / open_search) from dimmed editor wakes chrome and focuses search.
+    rt.update_if(|s, tx| {
+        s.focus_editor(tx);
+        true
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("g".into()), mods: Mods::default() });
+    for _ in 0..85 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.chrome_receded());
+    rt.update_if(|s, tx| {
+        s.open_search(tx);
+        true
+    });
+    rt.frame(DT);
+    assert!(!rt.state.chrome_receded(), "open_search wakes receded chrome");
+    assert_eq!(focused(&rt).as_deref(), Some("search"), "search takes focus even when sidebar was receded");
+    assert!(op_of(&rt, "sidebar") > 0.99);
+
+    // 6. Reduced motion swaps opacity cleanly in a single frame with zero fade lag.
+    rt.set_system_reduced_motion(true);
+    rt.update_if(|s, tx| {
+        s.focus_editor(tx);
+        true
+    });
+    settle(&mut rt);
+    rt.pointer_move(640.0, 400.0);
+    rt.frame(DT);
+    rt.key(KeyEvent { key: Key::Text("e".into()), mods: Mods::default() });
+    // Advance just past 800 ms (50 frames @ 16.67 ms = 833 ms) — opacity must already be exact 0.0, not mid-fade.
+    for _ in 0..50 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.chrome_receded());
+    assert_eq!(op_of(&rt, "titlebar"), 0.0, "reduced motion dims to 0.0 immediately with zero fade lag");
+    // Deliberate pointer move > 12 px wakes to exact 1.0 on the very next frame.
+    rt.pointer_move(660.0, 400.0);
+    rt.frame(DT);
+    assert!(!rt.state.chrome_receded());
+    assert_eq!(op_of(&rt, "titlebar"), 1.0, "reduced motion wakes to 1.0 immediately with zero fade lag");
+    rt.set_system_reduced_motion(false);
+
+    // 7. Settings -> Appearance toggle disables chrome recession cleanly.
+    rt.update_if(|s, tx| {
+        s.open_settings(tx);
+        tx.scroll_into_view_in("set-scroll", "quiet-typing-switch");
+        true
+    });
+    settle(&mut rt);
+    let sw = rect_of(&rt, "quiet-typing-switch");
+    rt.pointer_move(sw[0] + sw[2] / 2.0, sw[1] + sw[3] / 2.0);
+    rt.pointer_down(sw[0] + sw[2] / 2.0, sw[1] + sw[3] / 2.0);
+    rt.pointer_up(sw[0] + sw[2] / 2.0, sw[1] + sw[3] / 2.0);
+    settle(&mut rt);
+    assert!(!rt.state.settings().quiet_while_typing, "Settings -> Appearance switch toggles quiet_while_typing off");
+    rt.update_if(|s, tx| {
+        s.close_layer(tx);
+        s.focus_editor(tx);
+        true
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Text("f".into()), mods: Mods::default() });
+    for _ in 0..85 {
+        rt.frame(DT);
+    }
+    assert!(!rt.state.chrome_receded(), "disabled toggle never dims chrome");
+    assert!(op_of(&rt, "titlebar") > 0.99 && op_of(&rt, "toolbar") > 0.99);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn board_tag_picker_multiselect_tab_complete_split_sections_and_apply() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());

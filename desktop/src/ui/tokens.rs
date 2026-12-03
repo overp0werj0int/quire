@@ -180,6 +180,10 @@ pub mod motion {
     pub const ZEN_EDGE_LEAVE_GRACE_SECS: f64 = 0.16;
     /// Post-keystroke suppression window blocking Zen edge opens while typing (600 ms, `P-ZEN-01`).
     pub const ZEN_TYPING_LOCK_SECS: f64 = 0.60;
+    /// Active typing duration before non-focused chrome fades to `0%` opacity (800 ms, `P-ZEN-04`).
+    pub const QUIET_TYPING_DELAY_SECS: f64 = 0.80;
+    /// Cumulative pointer travel in points required to wake receded chrome (`> 12 px`, `P-ZEN-04`).
+    pub const QUIET_TYPING_WAKE_PX: f32 = 12.0;
     /// Hover dwell before a Preview footnote/wikilink bloom card opens (120 ms, `P-PRV-05`).
     #[allow(dead_code)]
     pub const BLOOM_DWELL_SECS: f64 = crate::reader::BLOOM_DWELL_SECS;
@@ -339,6 +343,17 @@ pub mod motion {
             Anim::INSTANT
         } else {
             tab_spring().into()
+        }
+    }
+
+    /// Opacity-only animation for chrome recession while typing (`P-ZEN-04`):
+    /// smooth `zen_spring()` (250 ms) under normal motion, `Anim::INSTANT` under reduced motion
+    /// or keyboard (`Esc`) wake (`P-MOT-01`).
+    pub fn quiet_chrome_anim(instant: bool) -> Anim {
+        if instant || crate::motion::reduced() {
+            Anim::INSTANT
+        } else {
+            zen_spring().into()
         }
     }
 
@@ -888,6 +903,10 @@ mod tests {
         );
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::from(ts));
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Keyboard), Anim::INSTANT);
+        assert!((motion::QUIET_TYPING_DELAY_SECS - 0.80).abs() < 1e-6);
+        assert!((motion::QUIET_TYPING_WAKE_PX - 12.0).abs() < 1e-6);
+        assert_eq!(motion::quiet_chrome_anim(false), Anim::from(motion::zen_spring()));
+        assert_eq!(motion::quiet_chrome_anim(true), Anim::INSTANT);
         assert_eq!(motion::bloom_transition(motion::InputSource::Keyboard, false, false), Transition::none());
         assert!((motion::BLOOM_DWELL_SECS - 0.12).abs() < 1e-6);
         assert!((motion::BLOOM_LEAVE_GRACE_SECS - 0.16).abs() < 1e-6);
@@ -900,6 +919,7 @@ mod tests {
         assert_eq!(motion::overlay_slide(motion::Travel::Left, ds, false, motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide_pair(motion::Travel::Right, ts, motion::InputSource::Pointer), (Transition::none(), Transition::none()));
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::INSTANT);
+        assert_eq!(motion::quiet_chrome_anim(false), Anim::INSTANT);
         assert_eq!(motion::bloom_transition(motion::InputSource::Pointer, false, false), Transition::none());
         crate::motion::set(was_reduced);
     }

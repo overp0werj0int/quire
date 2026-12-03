@@ -634,6 +634,119 @@ impl ZenHover {
     }
 }
 
+/// Finite state machine governing opacity-only chrome recession while typing (`P-ZEN-04`):
+/// - Arms when typing begins in an eligible context (Zen mode or Paragraph Focus with
+///   `settings.quiet_while_typing` enabled, editor focused, no modal/menu layer open).
+/// - After `800 ms` (`QUIET_TYPING_DELAY_SECS`), sets `receded = true` so non-focused chrome
+///   and hints fade strictly via opacity (`0%`) with zero layout jump.
+/// - Wakes on deliberate pointer movement (`> 12 px` cumulative Euclidean travel, filtering
+///   resting-hand jitter), input blur, `Esc` (instant wake per `P-MOT-01`), or leaving an
+///   eligible writing context.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuietTyping {
+    /// Timestamp when the current active typing session began (cleared on wake).
+    pub started_at: Option<f64>,
+    /// Whether non-focused chrome is currently dimmed to `0%` opacity.
+    pub receded: bool,
+    /// Last observed window pointer position for cumulative travel tracking.
+    pub last_pointer: Option<(f32, f32)>,
+    /// Cumulative pointer travel (points) accumulated while armed or receded.
+    pub travel: f32,
+    /// When true, the most recent wake came from `Esc` and snaps opacity instantaneously
+    /// (`Anim::INSTANT`, `P-MOT-01`).
+    pub instant_wake: bool,
+}
+
+impl QuietTyping {
+    const EPS: f64 = 1e-6;
+    const WAKE_PAD: f64 = 0.005;
+
+    pub fn is_receded(&self) -> bool {
+        self.receded
+    }
+
+    /// Records a typing keystroke at `now`. Arms the `800 ms` timer if not yet armed or receded,
+    /// returning the wake delay in seconds when a new timer starts.
+    pub fn on_typing(&mut self, now: f64) -> Option<f64> {
+        self.instant_wake = false;
+        if self.receded {
+            return None;
+        }
+        if self.started_at.is_none() {
+            self.started_at = Some(now);
+            self.travel = 0.0;
+            return Some(crate::ui::tokens::motion::QUIET_TYPING_DELAY_SECS + Self::WAKE_PAD);
+        }
+        None
+    }
+
+    /// Anchors `last_pointer` on a pointer press so subsequent movement deltas measure accurately.
+    pub fn seed_pointer(&mut self, pos: (f32, f32)) {
+        self.last_pointer = Some(pos);
+    }
+
+    /// Observes pointer movement at window coordinates `pos`. Accumulates Euclidean travel while
+    /// armed or receded and wakes once cumulative travel strictly exceeds `12 px`.
+    /// Returns `true` if receded chrome woke up (requiring a view rebuild).
+    pub fn on_pointer_move(&mut self, pos: (f32, f32)) -> bool {
+        let prev = self.last_pointer.replace(pos);
+        if !self.receded && self.started_at.is_none() {
+            self.travel = 0.0;
+            return false;
+        }
+        if let Some((px, py)) = prev {
+            let dx = pos.0 - px;
+            let dy = pos.1 - py;
+            self.travel += (dx * dx + dy * dy).sqrt();
+        }
+        if self.travel > crate::ui::tokens::motion::QUIET_TYPING_WAKE_PX {
+            return self.wake(false);
+        }
+        false
+    }
+
+    /// Wakes receded chrome and cancels any pending recession timer. Preserves `last_pointer` so
+    /// subsequent pointer deltas remain anchored. Returns `true` if `receded` changed from `true`
+    /// to `false`.
+    pub fn wake(&mut self, instant: bool) -> bool {
+        let was_receded = self.receded;
+        if !was_receded && self.started_at.is_none() {
+            return false;
+        }
+        self.started_at = None;
+        self.receded = false;
+        self.travel = 0.0;
+        self.instant_wake = instant && was_receded;
+        was_receded
+    }
+
+    /// Advances the `800 ms` active-typing timer on each frame poll. Returns `(changed, wake_in)`.
+    pub fn poll(&mut self, now: f64, eligible: bool) -> (bool, Option<f64>) {
+        if !eligible {
+            if self.receded || self.started_at.is_some() {
+                return (self.wake(false), None);
+            }
+            return (false, None);
+        }
+        if self.receded {
+            return (false, None);
+        }
+        let Some(since) = self.started_at else {
+            return (false, None);
+        };
+        let elapsed = (now - since).max(0.0);
+        let delay = crate::ui::tokens::motion::QUIET_TYPING_DELAY_SECS;
+        if elapsed + Self::EPS >= delay {
+            self.receded = true;
+            self.travel = 0.0;
+            self.instant_wake = false;
+            return (true, None);
+        }
+        let rem = (delay - elapsed).max(Self::WAKE_PAD);
+        (false, Some(rem))
+    }
+}
+
 pub struct App {
     pub screen: Screen,
     pub persist: Persist,
@@ -693,6 +806,8 @@ pub struct App {
     pub focus: bool,
     /// Hardened Zen-mode edge hover state machine (`P-ZEN-01`).
     pub zen_hover: ZenHover,
+    /// Opacity-only chrome recession while typing state machine (`P-ZEN-04`).
+    pub quiet_typing: QuietTyping,
     pub renaming: Option<TextEdit>,
     pub creating: Option<TextEdit>,
     /// One editor per open note, so each keeps its caret and undo history.
@@ -1013,6 +1128,7 @@ pub fn init() -> App {
         set_slide: 0,
         focus: false,
         zen_hover: ZenHover::default(),
+        quiet_typing: QuietTyping::default(),
         renaming: None,
         creating: None,
         edits: HashMap::new(),
@@ -1390,6 +1506,7 @@ impl App {
         let now = Instant::now();
         let mut changed = false;
         changed |= self.poll_zen_hover(t, tx);
+        changed |= self.poll_quiet_typing(t, tx);
         changed |= self.poll_bloom(t, tx);
         changed |= self.poll_selection_bar(tx);
         changed |= self.apply_outside_changes();
@@ -3431,6 +3548,7 @@ impl App {
         e.set_selection(0, n);
         e.focused = true;
         self.renaming = Some(e);
+        self.wake_quiet_typing(true);
         self.field_opened(crate::layer::Field::NoteName);
         tx.focus("rename", false);
     }
@@ -3608,26 +3726,88 @@ impl App {
         }
     }
 
-    /// Passive pointer button-down observer in Zen mode: cancels pending edge dwell (`P-ZEN-01`).
-    pub fn zen_pointer_press(&mut self, tx: &mut Tx) {
-        self.zen_hover.on_press();
+    /// Whether opacity-only chrome recession while typing is active for the current mode and
+    /// settings (`P-ZEN-04`): default on in Zen mode and Paragraph Focus when
+    /// `settings.quiet_while_typing` is enabled.
+    pub fn quiet_typing_enabled(&self) -> bool {
+        self.settings().quiet_while_typing && (self.focus || self.settings().paragraph_focus)
+    }
+
+    /// Whether non-focused chrome and hints are currently dimmed to `0%` opacity (`P-ZEN-04`).
+    pub fn chrome_receded(&self) -> bool {
+        self.quiet_typing.is_receded()
+            && self.quiet_typing_enabled()
+            && self.writing_note()
+            && self.layer().is_none()
+            && self.zen_edge_open().is_none()
+    }
+
+    /// Target opacity (`0.0` when receded, `1.0` otherwise) for non-focused chrome (`P-ZEN-04`).
+    pub fn chrome_opacity(&self) -> f32 {
+        if self.chrome_receded() { 0.0 } else { 1.0 }
+    }
+
+    /// Records active typing in Source mode to arm the `800 ms` chrome recession timer (`P-ZEN-04`).
+    pub fn quiet_record_typing(&mut self, tx: &mut Tx) {
+        if !self.quiet_typing_enabled() || !self.writing_note() || self.layer().is_some() {
+            return;
+        }
+        if let Some(wake) = self.quiet_typing.on_typing(self.now.get()) {
+            tx.wake_after(Duration::from_secs_f64(wake));
+        }
+    }
+
+    /// Wakes receded chrome and cancels any pending recession timer (`P-ZEN-04`).
+    /// Returns `true` if chrome was receded and woke up.
+    pub fn wake_quiet_typing(&mut self, instant: bool) -> bool {
+        self.quiet_typing.wake(instant)
+    }
+
+    fn poll_quiet_typing(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let eligible = self.quiet_typing_enabled()
+            && self.writing_note()
+            && self.layer().is_none()
+            && self.zen_edge_open().is_none()
+            && tx.focused() == Some("editor");
+        let (changed, wake) = self.quiet_typing.poll(t, eligible);
+        if let Some(secs) = wake {
+            tx.wake_after(Duration::from_secs_f64(secs));
+        }
+        changed
+    }
+
+    /// Passive pointer button-down observer in Zen / quiet-typing modes (`P-ZEN-01`, `P-ZEN-04`).
+    pub fn zen_pointer_press(&mut self, x: f32, y: f32, tx: &mut Tx) {
+        if self.focus {
+            self.zen_hover.on_press();
+        }
+        self.quiet_typing.seed_pointer((x, y));
         tx.live_only();
     }
 
-    /// Passive pointer move observer in Zen mode: tracks mouse-button state and window coordinates
-    /// without triggering view rebuilds (`P-ZEN-01`).
+    /// Passive pointer move observer in Zen / quiet-typing modes: tracks Zen edge hover and
+    /// `> 12 px` cumulative pointer travel to wake receded chrome without unnecessary view
+    /// rebuilds (`P-ZEN-01`, `P-ZEN-04`).
     pub fn zen_pointer_move(&mut self, x: f32, y: f32, pressing: bool, tx: &mut Tx) {
-        let now = self.now.get();
-        let blocked = !self.focus || self.layer().is_some();
-        let has_left = !self.shelf().is_empty();
-        let (vw, vh) = (self.view_w.get(), self.view_h.get());
-        if let Some(wake) = self.zen_hover.on_pointer_move((x, y), pressing, now, vw, vh, blocked, |edge| match edge {
-            ZenEdge::Left => has_left,
-            ZenEdge::Right => false,
-        }) {
-            tx.wake_after(Duration::from_secs_f64(wake));
+        let mut needs_view = false;
+        if self.focus {
+            let now = self.now.get();
+            let blocked = self.layer().is_some();
+            let has_left = !self.shelf().is_empty();
+            let (vw, vh) = (self.view_w.get(), self.view_h.get());
+            if let Some(wake) = self.zen_hover.on_pointer_move((x, y), pressing, now, vw, vh, blocked, |edge| match edge {
+                ZenEdge::Left => has_left,
+                ZenEdge::Right => false,
+            }) {
+                tx.wake_after(Duration::from_secs_f64(wake));
+            }
         }
-        tx.live_only();
+        if self.quiet_typing_enabled() || self.quiet_typing.is_receded() {
+            needs_view |= self.quiet_typing.on_pointer_move((x, y));
+        }
+        if !needs_view {
+            tx.live_only();
+        }
     }
 
     /// Pointer enter/leave on a `14 pt` Zen edge hot band (`P-ZEN-01`).
@@ -3710,6 +3890,9 @@ impl App {
         if !self.focus {
             self.zen_hover.reset();
         }
+        if !self.quiet_typing_enabled() {
+            self.quiet_typing.wake(false);
+        }
         self.focus_editor(tx);
     }
 
@@ -3733,6 +3916,7 @@ impl App {
     /// Shows the sidebar for search, a tag or a new folder: docked, or as the drawer.
     pub(crate) fn show_left(&mut self, tx: &mut Tx) {
         self.focus = false;
+        self.wake_quiet_typing(true);
         if self.view_w.get() >= SIDEBAR_DOCK_W {
             self.persist.left_open = true;
         } else if self.drawer() != Some(Drawer::Sidebar) {
@@ -4267,6 +4451,7 @@ impl App {
         self.reset_search_busy();
         self.query.set_selection(1, 1);
         self.query.focused = true;
+        self.wake_quiet_typing(true);
         tx.focus("search", false);
     }
 
@@ -4711,5 +4896,89 @@ mod zen_hover_tests {
         assert!(point_in_zen_band(ZenEdge::Right, (1276.0, 150.0), 1280.0, 800.0));
         assert!(!point_in_zen_band(ZenEdge::Left, (15.0, 150.0), 1280.0, 800.0));
         assert!(!point_in_zen_band(ZenEdge::Left, (4.0, 500.0), 1280.0, 800.0));
+    }
+}
+
+#[cfg(test)]
+mod quiet_typing_tests {
+    use super::QuietTyping;
+
+    #[test]
+    fn recedes_only_after_800ms_of_active_typing() {
+        let mut q = QuietTyping::default();
+        assert!(!q.is_receded());
+        let wake = q.on_typing(1.0);
+        assert!(wake.is_some());
+        assert!(!q.is_receded());
+
+        // Continuous typing keeps original 800 ms deadline without pushing it back.
+        assert!(q.on_typing(1.30).is_none());
+        let (changed, rem) = q.poll(1.799, true);
+        assert!(!changed && !q.is_receded() && rem.is_some());
+
+        let (changed, rem) = q.poll(1.80, true);
+        assert!(changed && q.is_receded() && rem.is_none());
+
+        // Further typing while receded causes no redundant rebuilds.
+        assert!(q.on_typing(1.90).is_none());
+        let (changed, rem) = q.poll(2.00, true);
+        assert!(!changed && q.is_receded() && rem.is_none());
+    }
+
+    #[test]
+    fn pointer_jitter_under_12px_stays_receded_and_over_12px_wakes() {
+        let mut q = QuietTyping::default();
+        q.seed_pointer((500.0, 400.0));
+        q.on_typing(1.0);
+        let (changed, _) = q.poll(1.80, true);
+        assert!(changed && q.is_receded());
+
+        // Small resting-hand jitter totaling exactly 12.0 px stays receded.
+        assert!(!q.on_pointer_move((504.0, 400.0))); // +4 -> 4
+        assert!(!q.on_pointer_move((504.0, 405.0))); // +5 -> 9
+        assert!(!q.on_pointer_move((501.0, 405.0))); // +3 -> 12.0 exact
+        assert!(q.is_receded());
+
+        // Crossing > 12.0 px wakes cleanly.
+        assert!(q.on_pointer_move((501.0, 406.0))); // +1 -> 13.0 > 12.0
+        assert!(!q.is_receded());
+        assert!(!q.instant_wake);
+        assert_eq!(q.started_at, None);
+    }
+
+    #[test]
+    fn deliberate_pointer_move_before_800ms_cancels_pending_recession() {
+        let mut q = QuietTyping::default();
+        q.seed_pointer((200.0, 200.0));
+        q.on_typing(1.0);
+        // Move 15 px at t = 1.4 before 800 ms elapses: cancels pending recession without waking.
+        assert!(!q.on_pointer_move((215.0, 200.0)));
+        assert_eq!(q.started_at, None);
+        let (changed, rem) = q.poll(2.0, true);
+        assert!(!changed && !q.is_receded() && rem.is_none());
+    }
+
+    #[test]
+    fn wakes_on_blur_esc_and_ineligible_context_and_resets_instant_flag() {
+        let mut q = QuietTyping::default();
+        q.on_typing(1.0);
+        assert!(q.poll(1.80, true).0 && q.is_receded());
+
+        // Esc wakes immediately with `instant_wake = true`.
+        assert!(q.wake(true));
+        assert!(!q.is_receded());
+        assert!(q.instant_wake);
+        // Redundant wake (e.g. follow-up blur callback) when already awake is a no-op and preserves instant_wake.
+        assert!(!q.wake(false));
+        assert!(q.instant_wake);
+
+        // Typing again clears instant_wake and re-arms cleanly.
+        q.on_typing(3.0);
+        assert!(!q.instant_wake);
+        assert!(q.poll(3.80, true).0 && q.is_receded());
+
+        // Blur / mode switch / layer open (`eligible = false`) wakes smoothly.
+        let (changed, rem) = q.poll(3.90, false);
+        assert!(changed && !q.is_receded() && !q.instant_wake && rem.is_none());
     }
 }

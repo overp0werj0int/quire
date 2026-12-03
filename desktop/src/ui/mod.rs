@@ -135,6 +135,12 @@ pub(crate) fn swap() -> rune::Transition {
     t
 }
 
+/// Applies opacity-only chrome recession while typing (`P-ZEN-04`) without altering layout bounds.
+pub(super) fn quiet_chrome(el: El, v: V) -> El {
+    el.opacity(v.s.chrome_opacity())
+        .opacity_motion(tokens::motion::quiet_chrome_anim(v.s.quiet_typing.instant_wake))
+}
+
 /// The opacity a swapped-in element starts at.
 pub(crate) const SWAP_FROM: f32 = 0.4;
 
@@ -272,9 +278,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         s.touch_activity();
         s.close_bloom_instant();
     });
-    if focus {
+    if focus || s.quiet_typing_enabled() || s.quiet_typing.is_receded() {
         root = root
-            .on_any_press(|s: &mut App, _, _, tx| s.zen_pointer_press(tx))
+            .on_any_press(|s: &mut App, _, ev, tx| s.zen_pointer_press(ev.window_x, ev.window_y, tx))
             .on_pointer_move_local(|s: &mut App, ev, tx| s.zen_pointer_move(ev.window_x, ev.window_y, ev.pressing, tx));
     }
     if s.map_editable() {
@@ -299,7 +305,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             // mode's bar spans the window from the frame it shows, so its pill never rides the
             // page's widening as the sidebar goes.
             let slide = tokens::motion::drawer_spring();
-            let side = v.left_visible().then(|| sidebar::sidebar(v).transition(tokens::motion::slide_reversible(tokens::motion::Travel::Right, slide, false)));
+            let side = v.left_visible().then(|| {
+                quiet_chrome(sidebar::sidebar(v), v)
+                    .transition(tokens::motion::slide_reversible(tokens::motion::Travel::Right, slide, false))
+            });
             let bar = if focus { el().key("titlebar-room").h(titlebar::BAR_H) } else { titlebar::titlebar(v) };
             let main = col().key("main").grow(1.0).min_w(0.0).h_full().motion(slide).child(bar).child(editor::body(v));
             let frame = row().key("frame").w_full().h_full().children(side).child(main);

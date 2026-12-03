@@ -211,6 +211,19 @@ fn appearance(v: V) -> El {
         .child(theme_grid(v, true))
         .child(accent_block(v))
         .child(row_(v, "prev-font", "Preview typeface", Some("Used when reading a note in preview."), settings_seg(v, "prev-seg", theme::PROSE_FONTS.iter().map(prev).collect())))
+        .child(row_(
+            v,
+            "quiet-typing",
+            "Quiet chrome while typing",
+            Some("Fade surrounding chrome and hints while typing in zen mode or paragraph focus."),
+            switch(v, "quiet-typing-switch", set.quiet_while_typing, "Quiet chrome while typing", |s, _| {
+                let on = s.settings().quiet_while_typing;
+                s.settings_mut().quiet_while_typing = !on;
+                if !s.quiet_typing_enabled() {
+                    s.wake_quiet_typing(false);
+                }
+            }),
+        ))
 }
 
 /// The themes for light or dark mode as cards, each with a small picture of its colours.
