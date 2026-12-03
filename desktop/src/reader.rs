@@ -37,8 +37,43 @@ pub const RELOADED: f64 = 0.12 + 1.1 + 0.5;
 pub const BLOOM_DWELL_SECS: f64 = 0.12;
 /// Exit grace after leaving both marker and bloom card so crossing prose never flickers (`160 ms`, `P-PRV-05`).
 pub const BLOOM_LEAVE_GRACE_SECS: f64 = 0.16;
+/// Minimum trimmed character count required to reveal the selection mini-bar (`P-ZEN-03`).
+pub const MIN_SELECTION_CHARS: usize = 3;
 /// Maximum excerpt length shown inside a bloom card.
 const BLOOM_EXCERPT_CHARS: usize = 240;
+
+/// Active surface for the selection-anchored floating mini-bar (`P-ZEN-03`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelBarMode {
+    Preview,
+    ZenSource,
+}
+
+/// State for the selection-anchored floating mini-bar in Preview and Zen Source (`P-ZEN-03`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionBar {
+    /// True when Preview holds a completed (non-dragging) selection of `>= 3` trimmed chars.
+    pub preview_ready: bool,
+    /// Preview mini-bar was dismissed for the current selection (until selection changes).
+    pub preview_dismissed: bool,
+    /// Source Zen selection `(active_path, lo, hi, text_hash)` dismissed via `Esc` until it changes.
+    pub dismissed_source: Option<(String, usize, usize, u64)>,
+    /// True while any pointer button is held down (`tx.pressing()`), keeping Source Zen hidden during drags.
+    pub pressing: bool,
+    /// True while any text input holds focus (`tx.focused().is_some_and(focus::is_text_input)`).
+    pub input_focused: bool,
+    /// True while `"editor"` itself holds keyboard focus (`tx.focused() == Some("editor")`).
+    pub editor_focused: bool,
+    /// Forces a view rebuild on the next poll even if the triggering key handler called `tx.live_only()`.
+    pub dirty: bool,
+}
+
+impl SelectionBar {
+    pub fn clear_preview(&mut self) {
+        self.preview_ready = false;
+        self.preview_dismissed = false;
+    }
+}
 
 /// Target of an in-place Preview hover/Space bloom card (`P-PRV-05`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -350,6 +385,8 @@ pub struct Reader {
     pub hover: Option<usize>,
     /// In-place hover / `Space` bloom card state for footnotes and wikilinks (`P-PRV-05`).
     pub bloom: Bloom,
+    /// Selection-anchored floating mini-bar state for Preview and Zen Source (`P-ZEN-03`).
+    pub sel_bar: SelectionBar,
     /// Cached resolved excerpt for the active bloom target so frames avoid re-parsing target notes.
     bloom_cache: RefCell<Option<(BloomCacheKey, Option<BloomContent>)>>,
     /// The block menu a right-click opened (RD-68): where, and its block's first line.
@@ -423,6 +460,7 @@ impl Default for Reader {
             reloaded: None,
             hover: None,
             bloom: Bloom::default(),
+            sel_bar: SelectionBar::default(),
             bloom_cache: RefCell::new(None),
             map: Rc::default(),
             scroll: Live::new([0.0; 4]),
@@ -2160,7 +2198,8 @@ impl App {
     }
 
     /// Esc in the reader (RD-85): dismiss the notice, else close an open bloom card (keeping focus
-    /// on its link), else close find, else clear the selection, else Quire's Esc.
+    /// on its link), else close find, else dismiss any open Zen edge panel, else clear the
+    /// selection (and dismiss any selection mini-bar), else Quire's Esc.
     pub fn reader_escape(&mut self, tx: &mut Tx) -> bool {
         if self.dismiss_notice() {
             return true;
@@ -2172,11 +2211,274 @@ impl App {
             self.close_find(tx);
             return true;
         }
+        if self.dismiss_zen_edge(tx) {
+            return true;
+        }
         if tx.text_selection().is_some() {
+            let had_bar = self.selection_bar_mode() == Some(SelBarMode::Preview);
             tx.clear_text_selection();
+            self.reader.sel_bar.clear_preview();
+            if had_bar {
+                self.layer_swap = true;
+                self.layer_swap_shown.set(false);
+            }
             return true;
         }
         self.escape(tx)
+    }
+
+    // ---------- Selection-anchored floating mini-bar (P-ZEN-03) ----------
+
+    /// Signature of the active Source Zen selection when eligible (`>= 3` trimmed chars inside
+    /// focused `"editor"` with no IME preedit).
+    fn source_selection_sig(&self) -> Option<(String, usize, usize, u64)> {
+        if self.screen != crate::app::Screen::Vault
+            || self.mode != Mode::Source
+            || !self.focus
+            || !self.has_active_note()
+            || self.active_locked()
+        {
+            return None;
+        }
+        let active = self.active.as_ref()?;
+        let edit = self.edits.get(active)?;
+        if !self.reader.sel_bar.editor_focused || !edit.focused || edit.preedit().is_some() {
+            return None;
+        }
+        if edit.selected().trim().chars().count() < MIN_SELECTION_CHARS {
+            return None;
+        }
+        let (lo, hi) = edit.range();
+        Some((active.clone(), lo, hi, self.active_text_key().hash_val()))
+    }
+
+    /// Which selection mini-bar (Preview or Zen Source) should currently be visible, enforcing
+    /// minimum length (`>= 3` chars), note-body scoping, and automatic hiding while any Zen edge
+    /// panel, modal/menu layer, bloom card, autocomplete popover, or pointer drag is active.
+    pub fn selection_bar_mode(&self) -> Option<SelBarMode> {
+        if self.screen != crate::app::Screen::Vault || !self.has_active_note() || self.active_locked() {
+            return None;
+        }
+        if !self.layers.is_empty() || self.zen_hover.is_open() || self.zen_edge_open().is_some() {
+            return None;
+        }
+        if self.reader.bloom.open.is_some() || self.ac_active() || self.reader.sel_bar.pressing {
+            return None;
+        }
+        match self.mode {
+            Mode::Preview => {
+                if self.reader.sel_bar.preview_ready
+                    && !self.reader.sel_bar.preview_dismissed
+                    && !self.reader.sel_bar.input_focused
+                {
+                    Some(SelBarMode::Preview)
+                } else {
+                    None
+                }
+            }
+            Mode::Source if self.focus => {
+                let sig = self.source_selection_sig()?;
+                if self.reader.sel_bar.dismissed_source.as_ref() == Some(&sig) {
+                    None
+                } else {
+                    Some(SelBarMode::ZenSource)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Observes selectable text selection changes inside Preview's note body (`col().key("preview")`).
+    pub fn on_preview_selection_change(&mut self, ch: &rune::SelectionChange, tx: &mut Tx) {
+        if ch.dragging() {
+            let was = self.reader.sel_bar.preview_ready;
+            self.reader.sel_bar.preview_ready = false;
+            self.reader.sel_bar.preview_dismissed = false;
+            if !was {
+                tx.live_only();
+            }
+            return;
+        }
+        let ready = ch
+            .selection()
+            .is_some_and(|sel| sel.text().trim().chars().count() >= MIN_SELECTION_CHARS);
+        let changed = self.reader.sel_bar.preview_ready != ready || (ready && self.reader.sel_bar.preview_dismissed);
+        self.reader.sel_bar.preview_ready = ready;
+        self.reader.sel_bar.preview_dismissed = false;
+        if !changed {
+            tx.live_only();
+        }
+    }
+
+    /// Synchronizes pointer-press and input-focus guards for the selection mini-bar before each frame.
+    pub(crate) fn poll_selection_bar(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = std::mem::take(&mut self.reader.sel_bar.dirty);
+        let pressing = tx.pressing();
+        if self.reader.sel_bar.pressing != pressing {
+            self.reader.sel_bar.pressing = pressing;
+            if self.reader.sel_bar.preview_ready || self.source_selection_sig().is_some() {
+                changed = true;
+            }
+        }
+        let input_focused = tx.focused().is_some_and(crate::focus::is_text_input);
+        if self.reader.sel_bar.input_focused != input_focused {
+            self.reader.sel_bar.input_focused = input_focused;
+            if self.reader.sel_bar.preview_ready {
+                changed = true;
+            }
+        }
+        let editor_focused = tx.focused() == Some("editor");
+        if self.reader.sel_bar.editor_focused != editor_focused {
+            self.reader.sel_bar.editor_focused = editor_focused;
+            if self.mode == Mode::Source && self.focus {
+                changed = true;
+            }
+        }
+        if self.mode != Mode::Preview && (self.reader.sel_bar.preview_ready || self.reader.sel_bar.preview_dismissed) {
+            self.reader.sel_bar.clear_preview();
+            changed = true;
+        } else if self.mode == Mode::Preview && self.reader.sel_bar.preview_ready && tx.text_selection().is_none() {
+            self.reader.sel_bar.clear_preview();
+            changed = true;
+        }
+        if let Some(d) = &self.reader.sel_bar.dismissed_source
+            && self.source_selection_sig().as_ref() != Some(d)
+        {
+            self.reader.sel_bar.dismissed_source = None;
+        }
+        changed
+    }
+
+    /// Dismisses a visible selection mini-bar instantaneously (`Esc` or stop escape, `P-MOT-01`).
+    pub fn dismiss_selection_bar(&mut self, tx: &mut Tx) -> bool {
+        match self.selection_bar_mode() {
+            Some(SelBarMode::Preview) => {
+                tx.clear_text_selection();
+                self.reader.sel_bar.clear_preview();
+                self.layer_swap = true;
+                self.layer_swap_shown.set(false);
+                true
+            }
+            Some(SelBarMode::ZenSource) => {
+                self.reader.sel_bar.dismissed_source = self.source_selection_sig();
+                self.layer_swap = true;
+                self.layer_swap_shown.set(false);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Dismisses the Preview selection mini-bar when a typing key or background click arrives.
+    pub fn dismiss_selection_bar_quiet(&mut self) {
+        if self.reader.sel_bar.preview_ready && !self.reader.sel_bar.preview_dismissed {
+            self.reader.sel_bar.preview_dismissed = true;
+            self.reader.sel_bar.dirty = true;
+            self.layer_swap = true;
+            self.layer_swap_shown.set(false);
+        }
+    }
+
+    /// Preview mini-bar action: copy the Markdown source corresponding to the current selection.
+    pub fn sel_copy_markdown(&mut self, tx: &mut Tx) {
+        let Some(sel) = tx.text_selection() else { return };
+        let selected = sel.text().to_string();
+        if selected.trim().chars().count() < MIN_SELECTION_CHARS {
+            return;
+        }
+        let doc = self.doc();
+        let span = self.selected_block_span(&doc, tx);
+        let hint = sel.texts().first().map_or(0, |t| t.range().start);
+        let (md, _) = selection_markdown(self.active_text(), &doc, span, &selected, hint);
+        tx.copy(md);
+        tx.clear_text_selection();
+        self.reader.sel_bar.clear_preview();
+        self.toast("Copied Markdown", tx);
+    }
+
+    /// Preview mini-bar action: copy the current selection prefixed with `> ` on each line.
+    pub fn sel_copy_quote(&mut self, tx: &mut Tx) {
+        let Some(sel) = tx.text_selection() else { return };
+        let selected = sel.text().to_string();
+        if selected.trim().chars().count() < MIN_SELECTION_CHARS {
+            return;
+        }
+        let doc = self.doc();
+        let span = self.selected_block_span(&doc, tx);
+        let hint = sel.texts().first().map_or(0, |t| t.range().start);
+        let (md, _) = selection_markdown(self.active_text(), &doc, span, &selected, hint);
+        tx.copy(quote_markdown(&md));
+        tx.clear_text_selection();
+        self.reader.sel_bar.clear_preview();
+        self.toast("Copied quote", tx);
+    }
+
+    /// Preview mini-bar action: wrap (or unwrap) the matched text in `==...==` as one undo step.
+    /// Guarded when the active note is locked.
+    pub fn sel_highlight(&mut self, tx: &mut Tx) {
+        if !self.has_active_note() || self.active_locked() {
+            return;
+        }
+        let Some(active) = self.active.clone() else { return };
+        let Some(sel) = tx.text_selection() else { return };
+        let selected = sel.text().to_string();
+        if selected.trim().chars().count() < MIN_SELECTION_CHARS {
+            return;
+        }
+        let doc = self.doc();
+        let span = self.selected_block_span(&doc, tx);
+        if let Some((first, last)) = span {
+            if first != last {
+                self.toast("Select text within one block to highlight", tx);
+                return;
+            }
+            if let Some(b) = doc.blocks.get(first)
+                && matches!(
+                    b.kind,
+                    blocks::Kind::Code { .. }
+                        | blocks::Kind::Diff { .. }
+                        | blocks::Kind::Html { .. }
+                        | blocks::Kind::FrontMatter { .. }
+                        | blocks::Kind::Rule
+                        | blocks::Kind::Image { .. }
+                        | blocks::Kind::Gallery { .. }
+                )
+            {
+                self.toast("Can't highlight inside this block", tx);
+                return;
+            }
+        }
+        let hint = sel.texts().first().map_or(0, |t| t.range().start);
+        let (_, range) = selection_markdown(self.active_text(), &doc, span, &selected, hint);
+        let Some((splice_r, replacement, added)) = range.and_then(|r| highlight_splice(self.active_text(), r)) else {
+            self.toast("Couldn't highlight selection", tx);
+            return;
+        };
+        self.splice_note(&active, splice_r, &replacement);
+        tx.clear_text_selection();
+        self.reader.sel_bar.clear_preview();
+        self.toast(if added { "Highlighted" } else { "Removed highlight" }, tx);
+    }
+
+    /// Preview mini-bar action: append `- [ ] <selected text>` cleanly as one undo step.
+    /// Guarded when the active note is locked.
+    pub fn sel_new_task(&mut self, tx: &mut Tx) {
+        if !self.has_active_note() || self.active_locked() {
+            return;
+        }
+        let Some(active) = self.active.clone() else { return };
+        let Some(sel) = tx.text_selection() else { return };
+        let selected = sel.text().to_string();
+        if selected.trim().chars().count() < MIN_SELECTION_CHARS {
+            return;
+        }
+        let Some((splice_r, replacement)) = append_task_splice(self.active_text(), &selected) else {
+            return;
+        };
+        self.splice_note(&active, splice_r, &replacement);
+        tx.clear_text_selection();
+        self.reader.sel_bar.clear_preview();
+        self.toast("Added task", tx);
     }
 
     // ---------- Footnote & wikilink bloom cards (P-PRV-05) ----------
@@ -3116,6 +3418,433 @@ fn truncate_words(s: &str, max_chars: usize) -> String {
     format!("{}…", trimmed[..cut].trim_end())
 }
 
+// ---------- Preview selection-bar text/source helpers (P-ZEN-03) ----------
+
+/// Prefixes each line of `text` with `> ` (using bare `>` on empty lines) for `Copy quote`.
+pub fn quote_markdown(text: &str) -> String {
+    text.lines()
+        .map(|line| if line.is_empty() { ">".to_string() } else { format!("> {line}") })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Computes a single-step splice that wraps (or unwraps) `src[range]` in `==...==`.
+/// Trims outer whitespace inward so both `==` marks always touch non-whitespace (`blocks.rs`),
+/// and refuses empty or multi-block (`\n\n`) ranges. Returns `(splice_range, replacement, added)`.
+pub fn highlight_splice(src: &str, range: std::ops::Range<usize>) -> Option<(std::ops::Range<usize>, String, bool)> {
+    let mut start = range.start.min(src.len());
+    let mut end = range.end.min(src.len());
+    if start >= end || !src.is_char_boundary(start) || !src.is_char_boundary(end) {
+        return None;
+    }
+    let slice = &src[start..end];
+    let lead = slice.len() - slice.trim_start().len();
+    let trail = slice.len() - slice.trim_end().len();
+    start += lead;
+    end = end.saturating_sub(trail);
+    if start >= end {
+        return None;
+    }
+    let inner = &src[start..end];
+    if inner.contains("\n\n") || inner.contains("\r\n\r\n") {
+        return None;
+    }
+    if start >= 2 && src[..start].ends_with("==") && src[end..].starts_with("==") {
+        return Some((start - 2..end + 2, inner.to_string(), false));
+    }
+    if inner.len() > 4 && inner.starts_with("==") && inner.ends_with("==") && !inner[2..inner.len() - 2].contains("==") {
+        return Some((start..end, inner[2..inner.len() - 2].to_string(), false));
+    }
+    Some((start..end, format!("=={inner}=="), true))
+}
+
+/// Computes a single-step splice appending `- [ ] <selected text>` cleanly to the end of `src`.
+pub fn append_task_splice(src: &str, selected: &str) -> Option<(std::ops::Range<usize>, String)> {
+    let body = selected.split_whitespace().collect::<Vec<_>>().join(" ");
+    if body.is_empty() {
+        return None;
+    }
+    if src.trim().is_empty() {
+        return Some((0..src.len(), format!("- [ ] {body}\n")));
+    }
+    let had_nl = src.ends_with('\n');
+    let trim_end = src.trim_end_matches(['\n', '\r']).len();
+    let last_line = src[..trim_end].rsplit('\n').next().unwrap_or("").trim_start();
+    let after_task = ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] "]
+        .iter()
+        .any(|p| last_line.starts_with(p));
+    let sep = if after_task { "\n" } else { "\n\n" };
+    let tail = if had_nl { "\n" } else { "" };
+    Some((trim_end..src.len(), format!("{sep}- [ ] {body}{tail}")))
+}
+
+fn block_byte_range(src: &str, lines: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let start = crate::md::line_start(src, lines.start).min(src.len());
+    let mut end = if lines.end == 0 {
+        0
+    } else {
+        crate::md::line_start(src, lines.end).min(src.len())
+    };
+    while end > start && matches!(src.as_bytes()[end - 1], b'\n' | b'\r') {
+        end -= 1;
+    }
+    start..end
+}
+
+fn normalize_plain_chars(s: &str) -> Vec<char> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    let bytes = s.as_bytes();
+    while i < s.len() {
+        if s[i..].starts_with("---") {
+            out.push('—');
+            i += 3;
+        } else if s[i..].starts_with("--") {
+            out.push('–');
+            i += 2;
+        } else if s[i..].starts_with("...") {
+            out.push('…');
+            i += 3;
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            let norm = match ch {
+                '\u{2018}' | '\u{2019}' => '\'',
+                '\u{201C}' | '\u{201D}' => '"',
+                '\u{00A0}' => ' ',
+                _ => ch,
+            };
+            if bytes[i] != b'\r' {
+                out.push(norm);
+            }
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn skip_line_prefix(line: &str) -> usize {
+    let mut i = 0;
+    while i < line.len() && matches!(line.as_bytes()[i], b' ' | b'\t') {
+        i += 1;
+    }
+    let rest = &line[i..];
+    if rest.starts_with('#') {
+        let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+        if (1..=6).contains(&hashes) && rest.as_bytes().get(hashes) == Some(&b' ') {
+            return i + hashes + 1;
+        }
+    }
+    for p in ["> ", "- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] ", "- ", "* ", "+ "] {
+        if rest.starts_with(p) {
+            return i + p.len();
+        }
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && (rest[digits..].starts_with(". ") || rest[digits..].starts_with(") ")) {
+        return i + digits + 2;
+    }
+    0
+}
+
+fn build_aligned_plain(src: &str, scope: std::ops::Range<usize>) -> Vec<(char, usize, usize)> {
+    let mut out = Vec::with_capacity(scope.len());
+    let slice = &src[scope.clone()];
+    let base = scope.start;
+    let mut i = 0;
+    let mut at_line_start = true;
+    let mut in_code = false;
+    while i < slice.len() {
+        if at_line_start && !in_code {
+            let line_end = slice[i..].find('\n').map_or(slice.len(), |k| i + k);
+            let skip = skip_line_prefix(&slice[i..line_end]);
+            i += skip;
+            at_line_start = false;
+            if i >= slice.len() {
+                break;
+            }
+        }
+        let b = slice.as_bytes()[i];
+        if b == b'\r' {
+            i += 1;
+            continue;
+        }
+        if b == b'\n' {
+            out.push(('\n', base + i, base + i + 1));
+            i += 1;
+            at_line_start = true;
+            continue;
+        }
+        if b == b'`' {
+            in_code = !in_code;
+            i += 1;
+            continue;
+        }
+        if !in_code {
+            if b == b'\\' && i + 1 < slice.len() {
+                let next = slice[i + 1..].chars().next().unwrap();
+                if next.is_ascii_punctuation() {
+                    let end = i + 1 + next.len_utf8();
+                    out.push((next, base + i, base + end));
+                    i = end;
+                    continue;
+                }
+            }
+            if slice[i..].starts_with("[[")
+                && let Some(rel_close) = slice[i + 2..].find("]]")
+                && !slice[i + 2..i + 2 + rel_close].contains('\n')
+            {
+                let inner_start = i + 2;
+                let inner_end = inner_start + rel_close;
+                let inner = &slice[inner_start..inner_end];
+                let (vis_off, vis) = match inner.find('|') {
+                    Some(bar) => (inner_start + bar + 1, &inner[bar + 1..]),
+                    None => (inner_start, inner),
+                };
+                let mut k = 0;
+                while k < vis.len() {
+                    let ch = vis[k..].chars().next().unwrap();
+                    let next_k = k + ch.len_utf8();
+                    let norm = match ch {
+                        '\u{2018}' | '\u{2019}' => '\'',
+                        '\u{201C}' | '\u{201D}' => '"',
+                        '\u{00A0}' => ' ',
+                        _ => ch,
+                    };
+                    out.push((norm, base + vis_off + k, base + vis_off + next_k));
+                    k = next_k;
+                }
+                i = inner_end + 2;
+                continue;
+            }
+            if b == b'['
+                && let Some(rel_mid) = slice[i + 1..].find("](")
+                && !slice[i + 1..i + 1 + rel_mid].contains('\n')
+                && !slice[i + 1..i + 1 + rel_mid].contains('[')
+            {
+                let after_mid = i + 1 + rel_mid + 2;
+                if let Some(rel_end) = slice[after_mid..].find(')')
+                    && !slice[after_mid..after_mid + rel_end].contains('\n')
+                {
+                    let label_start = i + 1;
+                    let label_end = i + 1 + rel_mid;
+                    let sub = build_aligned_plain(src, base + label_start..base + label_end);
+                    out.extend(sub);
+                    i = after_mid + rel_end + 1;
+                    continue;
+                }
+            }
+            if slice[i..].starts_with("**")
+                || slice[i..].starts_with("__")
+                || slice[i..].starts_with("~~")
+                || slice[i..].starts_with("==")
+            {
+                i += 2;
+                continue;
+            }
+            if b == b'*' {
+                let prev_ws = i == 0 || slice[..i].chars().next_back().is_some_and(char::is_whitespace);
+                let next_ws = i + 1 >= slice.len() || slice[i + 1..].chars().next().is_some_and(char::is_whitespace);
+                if !(prev_ws && next_ws) {
+                    i += 1;
+                    continue;
+                }
+            }
+            if b == b'_' {
+                let prev_alnum = i > 0 && slice[..i].chars().next_back().is_some_and(char::is_alphanumeric);
+                let next_alnum = i + 1 < slice.len() && slice[i + 1..].chars().next().is_some_and(char::is_alphanumeric);
+                if !(prev_alnum && next_alnum) {
+                    i += 1;
+                    continue;
+                }
+            }
+            if slice[i..].starts_with("---") {
+                out.push(('—', base + i, base + i + 3));
+                i += 3;
+                continue;
+            }
+            if slice[i..].starts_with("--") {
+                out.push(('–', base + i, base + i + 2));
+                i += 2;
+                continue;
+            }
+            if slice[i..].starts_with("...") {
+                out.push(('…', base + i, base + i + 3));
+                i += 3;
+                continue;
+            }
+        }
+        let ch = slice[i..].chars().next().unwrap();
+        let next_i = i + ch.len_utf8();
+        let norm = match ch {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            '\u{00A0}' => ' ',
+            _ => ch,
+        };
+        out.push((norm, base + i, base + next_i));
+        i = next_i;
+    }
+    out
+}
+
+fn expand_inline_wrappers(src: &str, mut range: std::ops::Range<usize>, scope: &std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let mut progressed = true;
+    while progressed {
+        progressed = false;
+        let s = range.start;
+        let e = range.end;
+        // Balanced pairs directly wrapping the selection.
+        for mark in ["**", "__", "~~", "==", "`", "*", "_"] {
+            let n = mark.len();
+            if s >= scope.start + n && e + n <= scope.end && &src[s - n..s] == mark && &src[e..e + n] == mark {
+                if mark == "*"
+                    && ((s >= scope.start + 2 && &src[s - 2..s] == "**") || (e + 2 <= scope.end && &src[e..e + 2] == "**"))
+                {
+                    continue;
+                }
+                if mark == "_"
+                    && ((s >= scope.start + 2 && &src[s - 2..s] == "__") || (e + 2 <= scope.end && &src[e..e + 2] == "__"))
+                {
+                    continue;
+                }
+                range = s - n..e + n;
+                progressed = true;
+                break;
+            }
+        }
+        if progressed {
+            continue;
+        }
+        if s >= scope.start + 2 && e + 2 <= scope.end && &src[s - 2..s] == "[[" && &src[e..e + 2] == "]]" {
+            range = s - 2..e + 2;
+            progressed = true;
+            continue;
+        }
+        if s >= scope.start + 1 && &src[s - 1..s] == "[" && src[e..scope.end].starts_with("](")
+            && let Some(rel_close) = src[e + 2..scope.end].find(')')
+            && !src[e + 2..e + 2 + rel_close].contains('\n')
+        {
+            range = s - 1..e + 2 + rel_close + 1;
+            progressed = true;
+            continue;
+        }
+        // Unbalanced link/wiki delimiters at selection boundaries (e.g. selecting `it's great` across `it's [great](url)`).
+        let inner = &src[s..e];
+        if src[e..scope.end].starts_with("](")
+            && inner.matches('[').count() > inner.matches(']').count()
+            && let Some(rel_close) = src[e + 2..scope.end].find(')')
+            && !src[e + 2..e + 2 + rel_close].contains('\n')
+        {
+            range = s..e + 2 + rel_close + 1;
+            progressed = true;
+            continue;
+        }
+        if src[e..scope.end].starts_with("]]") && inner.matches("[[").count() > inner.matches("]]").count() {
+            range = s..e + 2;
+            progressed = true;
+            continue;
+        }
+        // Unbalanced boundary markers (e.g. selecting `quick brown` across `**quick** brown`).
+        for mark in ["**", "__", "~~", "==", "`"] {
+            let n = mark.len();
+            if inner.matches(mark).count() % 2 == 1 {
+                if s >= scope.start + n && &src[s - n..s] == mark {
+                    range = s - n..e;
+                    progressed = true;
+                    break;
+                }
+                if e + n <= scope.end && &src[e..e + n] == mark {
+                    range = s..e + n;
+                    progressed = true;
+                    break;
+                }
+            }
+        }
+    }
+    range
+}
+
+fn find_in_scope(src: &str, scope: std::ops::Range<usize>, needle: &str, hint: usize) -> Option<std::ops::Range<usize>> {
+    if needle.is_empty() || scope.start >= scope.end || scope.end > src.len() {
+        return None;
+    }
+    let slice = &src[scope.clone()];
+    // Fast path: exact literal match inside scope, disambiguated by hint offset.
+    let mut best: Option<(usize, usize)> = None;
+    let mut at = 0;
+    while let Some(rel) = slice[at..].find(needle) {
+        let pos = at + rel;
+        let dist = pos.abs_diff(hint);
+        if best.is_none_or(|(_, d)| dist < d) {
+            best = Some((pos, dist));
+        }
+        let step = slice[pos..].chars().next().map_or(1, char::len_utf8);
+        at = pos + step;
+    }
+    if let Some((pos, _)) = best {
+        let raw = scope.start + pos..scope.start + pos + needle.len();
+        return Some(expand_inline_wrappers(src, raw, &scope));
+    }
+    // Aligned plain-text fallback across inline Markdown syntax & smart punctuation.
+    let want = normalize_plain_chars(needle);
+    if want.is_empty() {
+        return None;
+    }
+    let mapped = build_aligned_plain(src, scope.clone());
+    if mapped.len() < want.len() {
+        return None;
+    }
+    let mut best_m: Option<(usize, usize)> = None;
+    for i in 0..=mapped.len() - want.len() {
+        if mapped[i..i + want.len()].iter().zip(&want).all(|((c, _, _), w)| c == w) {
+            let dist = i.abs_diff(hint);
+            if best_m.is_none_or(|(_, d)| dist < d) {
+                best_m = Some((i, dist));
+            }
+        }
+    }
+    let (idx, _) = best_m?;
+    let raw = mapped[idx].1..mapped[idx + want.len() - 1].2;
+    Some(expand_inline_wrappers(src, raw, &scope))
+}
+
+/// Maps a Preview text selection back to its Markdown source slice (for `Copy Markdown` /
+/// `Copy quote`) and optional exact byte range in `src` (for `Highlight ==`). Falls back to the
+/// plain selected text when no exact source mapping exists.
+pub fn selection_markdown(
+    src: &str,
+    doc: &Doc,
+    block_span: Option<(usize, usize)>,
+    selected: &str,
+    hint_offset: usize,
+) -> (String, Option<std::ops::Range<usize>>) {
+    if let Some((first, last)) = block_span
+        && let (Some(b0), Some(b1)) = (doc.blocks.get(first), doc.blocks.get(last))
+    {
+        if first == last {
+            let scope = block_byte_range(src, b0.lines.clone());
+            if let Some(r) = find_in_scope(src, scope, selected, hint_offset) {
+                return (src[r.clone()].to_string(), Some(r));
+            }
+        } else {
+            let lines: Vec<&str> = selected.lines().filter(|l| !l.trim().is_empty()).collect();
+            if let (Some(&first_line), Some(&last_line)) = (lines.first(), lines.last()) {
+                let s0 = block_byte_range(src, b0.lines.clone());
+                let s1 = block_byte_range(src, b1.lines.clone());
+                if let (Some(r0), Some(r1)) = (find_in_scope(src, s0, first_line, hint_offset), find_in_scope(src, s1, last_line, 0))
+                    && r0.start < r1.end
+                {
+                    return (src[r0.start..r1.end].to_string(), None);
+                }
+            }
+        }
+    }
+    if let Some(r) = find_in_scope(src, 0..src.len(), selected, hint_offset) {
+        return (src[r.clone()].to_string(), Some(r));
+    }
+    (selected.to_string(), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3497,5 +4226,43 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selection_bar_markdown_quote_highlight_and_task_helpers() {
+        let src = "# Title\n\nRead the **quick brown** fox and `code` -- it's [great](https://example.com)!\n";
+        let doc = blocks::build(src);
+        let (md, range) = selection_markdown(src, &doc, Some((1, 1)), "quick brown", 9);
+        assert_eq!(md, "**quick brown**");
+        assert_eq!(&src[range.clone().unwrap()], "**quick brown**");
+
+        let (md_mixed, range_mixed) = selection_markdown(src, &doc, Some((1, 1)), "the quick brown fox", 5);
+        assert_eq!(md_mixed, "the **quick brown** fox");
+        assert_eq!(&src[range_mixed.unwrap()], "the **quick brown** fox");
+
+        let (md_smart, _) = selection_markdown(src, &doc, Some((1, 1)), "– it’s great", 30);
+        assert_eq!(md_smart, "-- it's [great](https://example.com)");
+
+        assert_eq!(quote_markdown("Line one\n\nLine two"), "> Line one\n>\n> Line two");
+
+        let (hr, hrep, added) = highlight_splice("Hello world today", 5..12).unwrap();
+        assert!(added);
+        assert_eq!(hr, 6..11);
+        assert_eq!(hrep, "==world==");
+
+        let (ur, urep, uadded) = highlight_splice("Hello ==world== today", 8..13).unwrap();
+        assert!(!uadded);
+        assert_eq!(ur, 6..15);
+        assert_eq!(urep, "world");
+
+        assert!(highlight_splice("One\n\nTwo", 0..8).is_none());
+
+        let (tr1, trep1) = append_task_splice("# Note\n\nBody.\n", "Follow\n  up   soon").unwrap();
+        let after1 = format!("{}{trep1}{}", &"# Note\n\nBody.\n"[..tr1.start], &"# Note\n\nBody.\n"[tr1.end..]);
+        assert_eq!(after1, "# Note\n\nBody.\n\n- [ ] Follow up soon\n");
+
+        let (tr2, trep2) = append_task_splice(&after1, "Second item").unwrap();
+        let after2 = format!("{}{trep2}{}", &after1[..tr2.start], &after1[tr2.end..]);
+        assert_eq!(after2, "# Note\n\nBody.\n\n- [ ] Follow up soon\n- [ ] Second item\n");
     }
 }

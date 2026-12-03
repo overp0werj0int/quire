@@ -349,6 +349,14 @@ spring motion.
   re-open until the pointer leaves the band, and pointer open/close animates via
   `tokens::motion::zen_edge_slide` (`Travel::Right` on the left edge, `Travel::Left` on the
   right edge, `drawer_spring()`).
+- Selection-anchored floating mini-bars (`sel-minibar`, `P-ZEN-03`) appear in Preview
+  (`ui::preview::selection_mini_bar`: `Copy Markdown`, `Copy quote`, `Highlight ==`, `New task`)
+  and Zen Source (`ui::editor::selection_mini_bar`: `Bold`, `Italic`, `Code`, `Link` via
+  `format.rs`) when a completed note-body selection reaches `>= 3` characters (never inside
+  inputs or sidebars). They reuse `ui::components::mini_bar` (`28 pt` tall, `Elevation::Toolbar`,
+  `24 × 24` `mini_button`s) anchored `6 pt` above selection start via `components::selection_bar_pos`
+  (flipping below near the top edge), hide automatically while any Zen edge panel, modal layer,
+  bloom card, or autocomplete popover is open, and dismiss on click outside, typing, or `Esc`.
 - The menus (`ui::menu`, backed by `ui::components::menu` and `ui::components::dialog`) are Rune
   `menu` focus groups. Up and Down move and wrap, a letter jumps to its item, and Enter or Space
   picks one. Checkable/radio rows (`menuitemcheckbox` / `menuitemradio`) reserve a fixed `16 pt`

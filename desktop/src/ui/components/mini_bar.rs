@@ -8,7 +8,7 @@ use rune::{Color, El, Icon, row};
 
 use super::icon_button::{IconButton, IconButtonSize};
 use crate::theme::Pal;
-use crate::ui::tokens::{Elevation, Zone, radius, size, state};
+use crate::ui::tokens::{Elevation, Zone, radius, size, space, state};
 
 pub const MINI_BTN: f32 = size::MINI_BTN;
 #[allow(dead_code)]
@@ -78,3 +78,84 @@ pub fn mini_button(p: &Pal, key: &str, glyph: &'static Icon, help: &str, tint: O
 /// Disabled opacity for mini-bar buttons (matches `state::DISABLED_CONTENT`, 38%).
 #[allow(dead_code)]
 pub const MINI_DISABLED_ALPHA: f32 = state::DISABLED_CONTENT;
+
+/// Vertical gap between a text selection and its floating action mini-bar (`6 pt`, `P-ZEN-03`).
+pub const SEL_BAR_GAP: f32 = space::PX_6;
+
+/// Window placement and flip state for a selection-anchored floating `mini_bar` (`P-ZEN-03`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectionBarPlacement {
+    pub x: f32,
+    pub y: f32,
+    pub flipped_below: bool,
+}
+
+/// Computes window coordinates for a `mini_bar` (`28 pt` tall, `bar_w` wide) anchored `6 pt`
+/// above selection start (`first`), flipping `6 pt` below when near the top edge of `bounds`
+/// (`[x, y, w, h]` of `doc-scroll` in window points). Returns `None` if the selection is outside
+/// `bounds`.
+pub fn selection_bar_pos(
+    first: [f32; 4],
+    last: [f32; 4],
+    bar_w: f32,
+    bounds: [f32; 4],
+) -> Option<SelectionBarPlacement> {
+    let [sx, sy, _sw, sh] = first;
+    let [_, ly, _, lh] = last;
+    let [bx, by, bw, bh] = bounds;
+    if bw <= 0.0 || bh <= 0.0 || sh <= 0.0 {
+        return None;
+    }
+    if ly + lh <= by || sy >= by + bh {
+        return None;
+    }
+    let margin = space::PX_8;
+    let gap = SEL_BAR_GAP;
+    let bar_h = MINI_BAR_H;
+    let min_x = bx + margin;
+    let max_x = (bx + bw - margin - bar_w).max(min_x);
+    let x = sx.clamp(min_x, max_x);
+
+    let top_limit = by + SEL_BAR_GAP;
+    let bottom_limit = (by + bh - margin).max(top_limit + bar_h);
+    let above_y = sy - gap - bar_h;
+    if sy >= by && above_y >= top_limit && above_y + bar_h <= bottom_limit {
+        return Some(SelectionBarPlacement { x, y: above_y, flipped_below: false });
+    }
+
+    let below_first = sy + sh + gap;
+    let below_last = ly + lh + gap;
+    let raw_below = if (ly - sy).abs() >= 1.0 && below_last >= top_limit && below_last + bar_h <= bottom_limit {
+        below_last
+    } else {
+        below_first
+    };
+    let y = raw_below.clamp(top_limit, (bottom_limit - bar_h).max(top_limit));
+    Some(SelectionBarPlacement { x, y, flipped_below: true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_bar_places_6pt_above_and_flips_below_near_top_edge() {
+        let bounds = [0.0, 40.0, 1280.0, 760.0];
+        let w = mini_bar_w(4);
+
+        let mid = selection_bar_pos([300.0, 200.0, 120.0, 24.0], [300.0, 200.0, 120.0, 24.0], w, bounds).unwrap();
+        assert!(!mid.flipped_below);
+        assert_eq!(mid.x, 300.0);
+        assert!((200.0 - (mid.y + MINI_BAR_H) - SEL_BAR_GAP).abs() < 1e-4);
+
+        let near_top = selection_bar_pos([300.0, 52.0, 120.0, 24.0], [300.0, 52.0, 120.0, 24.0], w, bounds).unwrap();
+        assert!(near_top.flipped_below);
+        assert!((near_top.y - (52.0 + 24.0 + SEL_BAR_GAP)).abs() < 1e-4);
+
+        let right_edge = selection_bar_pos([1240.0, 200.0, 30.0, 24.0], [1240.0, 200.0, 30.0, 24.0], w, bounds).unwrap();
+        assert!(right_edge.x + w <= 1280.0 - 8.0 + 1e-4);
+
+        assert!(selection_bar_pos([300.0, 10.0, 120.0, 20.0], [300.0, 10.0, 120.0, 20.0], w, bounds).is_none());
+        assert!(selection_bar_pos([300.0, 820.0, 120.0, 20.0], [300.0, 820.0, 120.0, 20.0], w, bounds).is_none());
+    }
+}

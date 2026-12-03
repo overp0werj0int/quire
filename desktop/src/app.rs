@@ -408,6 +408,10 @@ impl ZenHover {
     const EPS: f64 = 1e-6;
     const WAKE_PAD: f64 = 0.005;
 
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     pub fn actions_active(&self) -> bool {
         self.actions_hovered || self.actions_focused
     }
@@ -1387,6 +1391,7 @@ impl App {
         let mut changed = false;
         changed |= self.poll_zen_hover(t, tx);
         changed |= self.poll_bloom(t, tx);
+        changed |= self.poll_selection_bar(tx);
         changed |= self.apply_outside_changes();
         changed |= self.poll_write_conflicts();
         if self.save_at.is_some_and(|due| t >= due) {

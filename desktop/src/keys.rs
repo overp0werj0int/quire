@@ -19,6 +19,9 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.touch_activity();
     if !matches!(ev.key, rune::Key::Escape) && !crate::focus::chord(ev) {
         s.zen_record_keystroke();
+        if s.mode == crate::app::Mode::Preview {
+            s.dismiss_selection_bar_quiet();
+        }
     }
     if esc_again(ev, tx) {
         return true;

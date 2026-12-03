@@ -1345,6 +1345,51 @@ fn ac_popover(v: V) -> Option<El> {
     ac_popover_for(v, crate::writer::AcTarget::Source, None)
 }
 
+/// Selection-anchored floating mini-bar for Zen Source editing (`P-ZEN-03`).
+/// Reuses canonical `components::mini_bar` (`28 pt` tall, `Elevation::Toolbar`) and `24 × 24`
+/// `mini_button`s with `12 pt` icons, anchored `6 pt` above selection start (flipping below
+/// near the top edge).
+pub fn selection_mini_bar(v: V) -> Option<El> {
+    use super::components::{mini_bar, mini_bar_w, mini_button, selection_bar_pos};
+    use super::icons::{BOLD, CODE, ITALIC, LINK};
+    use super::tokens::motion;
+    use crate::format::Fmt;
+
+    if v.s.selection_bar_mode() != Some(crate::reader::SelBarMode::ZenSource) {
+        return None;
+    }
+    let anchor = v.sel_bar?;
+    let bar_w = mini_bar_w(4);
+    let place = selection_bar_pos(anchor.first, anchor.last, bar_w, anchor.viewport)?;
+    let p = v.p;
+    let tip = |name: &str, id: &str| v.s.keymap.tip(name, id);
+    let doc = v.s.active_text();
+    let caret = v.s.active.as_ref().and_then(|a| v.s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+    let active = crate::writer::active_formats(doc, caret);
+    let tint = |on: bool| on.then_some((p.acc, p.acc));
+    let bold = mini_button(p, "sel-bar-bold", &BOLD, &tip("Bold", "writer.bold"), tint(active.bold))
+        .control(|s: &mut App, tx| s.format(Fmt::Bold, tx));
+    let italic = mini_button(p, "sel-bar-italic", &ITALIC, &tip("Italic", "writer.italic"), tint(active.italic))
+        .control(|s: &mut App, tx| s.format(Fmt::Italic, tx));
+    let code = mini_button(p, "sel-bar-code", &CODE, &tip("Inline code", "writer.inline-code"), tint(active.code))
+        .control(|s: &mut App, tx| s.format(Fmt::Code, tx));
+    let link = mini_button(p, "sel-bar-link", &LINK, &tip("Insert link", "writer.link"), None)
+        .control(|s: &mut App, tx| s.format(Fmt::Link, tx));
+    Some(
+        super::focus::stop(mini_bar(p, "sel-minibar"))
+            .pin(Some(place.x), Some(place.y), None, None)
+            .paint_order(46)
+            .keeps_text_selection()
+            .on_press(|_: &mut App| {})
+            .label("Formatting actions")
+            .transition(motion::modal_fade(motion::InputSource::Pointer))
+            .child(bold)
+            .child(italic)
+            .child(code)
+            .child(link),
+    )
+}
+
 /// Shared floating inline autocomplete popover rendered over Source (`doc-main`), Edit Sheet /
 /// Card Mini-Editor (`sheet-scrim`), and Map inline editing (`map-canvas`).
 pub(super) fn ac_popover_for(v: V, target: crate::writer::AcTarget, fallback: Option<[f32; 2]>) -> Option<El> {

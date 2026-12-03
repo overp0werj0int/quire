@@ -83,6 +83,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("table-expand:", Pane::Note),
     ("page-img:", Pane::Note),
     ("bloom-", Pane::Note),
+    ("sel-bar-", Pane::Note),
     ("board-lane-fold:", Pane::Note),
     ("att-", Pane::Note),
     ("outline-filter", Pane::Outline),
@@ -254,6 +255,7 @@ impl App {
                 }
                 if !self.esc_takes_notice() && !self.dismiss_bloom(tx) {
                     self.dismiss_zen_edge(tx);
+                    self.dismiss_selection_bar(tx);
                     self.keys_to_note(tx);
                 }
                 true

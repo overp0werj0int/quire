@@ -36,6 +36,14 @@ use rune::{Cx, El, TextStyle, col, el, row};
 use crate::app::{App, Screen};
 use crate::theme::{self, Pal};
 
+/// Window-space anchor rects for the selection-anchored floating mini-bar (`P-ZEN-03`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelBarAnchor {
+    pub first: [f32; 4],
+    pub last: [f32; 4],
+    pub viewport: [f32; 4],
+}
+
 /// What every builder reads: the state, the palette and the window size.
 #[derive(Clone, Copy)]
 pub struct V<'a> {
@@ -58,13 +66,16 @@ pub struct V<'a> {
     /// The current match waiting to be brought into view, as its `place` number, where the
     /// page laid it out, unscrolled, and where the view is (`App::place_match`).
     pub place_at: Option<(u32, [f32; 4], [f32; 4])>,
+    /// Selection line boxes and document viewport rect for the floating selection mini-bar
+    /// (`P-ZEN-03`), read only while `App::selection_bar_mode` is `Some`.
+    pub sel_bar: Option<SelBarAnchor>,
 }
 
 impl<'a> V<'a> {
     /// A view of `s` outside a frame, to measure what a frame will draw.
     pub(crate) fn bare(s: &'a App) -> V<'a> {
         let p = s.palette(s.sys_dark.get());
-        V { s, p, dark: p.dark, vw: s.view_w.get(), vh: s.view_h.get(), trailing: 0.0, caret: None, caret_view: None, find_at: None, place_at: None }
+        V { s, p, dark: p.dark, vw: s.view_w.get(), vh: s.view_h.get(), trailing: 0.0, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None }
     }
 }
 
@@ -226,7 +237,28 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // The map places its own matches (MAP-066): the page's reveal leaves them be.
     let find_at = (s.foot_shows() && s.find_query().is_some() && !mapping(s) && !boarding(s)).then(|| cx.layout(crate::reader::FIND_CUR)).flatten();
     let place_at = s.reader.reveal.place_n().and_then(|n| Some((n, cx.layout(&crate::reader::place_key(n))?, cx.layout(crate::reader::SCROLL)?)));
-    let v = V { s, p, dark, vw, vh, trailing, caret, caret_view, find_at, place_at };
+    let sel_bar = match s.selection_bar_mode() {
+        Some(crate::reader::SelBarMode::Preview) => {
+            let rects = cx.selection_rects();
+            let viewport = cx.layout(crate::reader::SCROLL).unwrap_or([0.0, 0.0, vw, vh]);
+            rects.first().copied().map(|first| SelBarAnchor {
+                first,
+                last: rects.last().copied().unwrap_or(first),
+                viewport,
+            })
+        }
+        Some(crate::reader::SelBarMode::ZenSource) => {
+            let rects = cx.field_selection_rects("editor");
+            let viewport = cx.layout(crate::reader::SCROLL).unwrap_or([0.0, 0.0, vw, vh]);
+            rects.first().copied().map(|first| SelBarAnchor {
+                first,
+                last: rects.last().copied().unwrap_or(first),
+                viewport,
+            })
+        }
+        None => None,
+    };
+    let v = V { s, p, dark, vw, vh, trailing, caret, caret_view, find_at, place_at, sel_bar };
     cx.caption_color(p.ink2);
     let (w, gap, c) = focus_ring(p);
     cx.focus_ring(w, gap, c);
@@ -293,6 +325,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     root = root.children(reader::find_placed(v)).children(reader::caret_reveal(v));
     root = root.children(preview::bloom_card(v));
+    root = root.children(preview::selection_mini_bar(v)).children(editor::selection_mini_bar(v));
     root = root.children(layer::layers(v));
     if s.layer_swap {
         s.layer_swap_shown.set(true);
@@ -313,7 +346,7 @@ pub(crate) fn prepare_cold(s: &App, cx: &mut Cx<App>) -> El {
     let dark = p.dark;
     let [vw, vh] = cx.layout_size("root").unwrap_or([s.view_w.get().max(1280.0), s.view_h.get().max(800.0)]);
     let trailing = cx.chrome_insets().trailing;
-    let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None };
+    let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None };
     let mut out = col().w_full().h_full();
     if v.has_doc() && matches!(s.mode, crate::app::Mode::Preview | crate::app::Mode::Map | crate::app::Mode::Board) && !s.active_locked() && s.active_text().len() <= 2_000_000 {
         out = out.child(editor::prepare_source(v));

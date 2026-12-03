@@ -429,13 +429,14 @@ pub fn preview(v: V) -> El {
         .key("preview")
         .w_full()
         .selection_group(true)
+        .on_selection_change(|s: &mut App, ch, tx| s.on_preview_selection_change(ch, tx))
         .growth(rune::GrowthSpec { spring: glide, ..rune::GrowthSpec::default() })
         .virtual_rows(
             doc.blocks.len(),
             estimate,
             move |s: &App, i| Cow::Owned(s.row_key(&doc, i)),
             move |s: &App, i| {
-                let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None };
+                let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None };
                 let doc = rows.clone();
                 let Some(bl) = doc.blocks.get(i) else { return el() };
                 if folds.hidden.get(i) == Some(&true) {
@@ -1572,6 +1573,44 @@ pub fn bloom_card(v: V) -> Option<El> {
     Some(card)
 }
 
+/// Selection-anchored floating mini-bar for Preview reading (`P-ZEN-03`).
+/// Reuses canonical `components::mini_bar` (`28 pt` tall, `Elevation::Toolbar`) and `24 × 24`
+/// `mini_button`s with `12 pt` icons, anchored `6 pt` above selection start (flipping below
+/// near the top edge).
+pub fn selection_mini_bar(v: V) -> Option<El> {
+    use super::components::{Control, mini_bar, mini_bar_w, mini_button, selection_bar_pos};
+    use super::tokens::motion;
+
+    if v.s.selection_bar_mode() != Some(crate::reader::SelBarMode::Preview) {
+        return None;
+    }
+    let anchor = v.sel_bar?;
+    let bar_w = mini_bar_w(4);
+    let place = selection_bar_pos(anchor.first, anchor.last, bar_w, anchor.viewport)?;
+    let p = v.p;
+    let copy_md = mini_button(p, "sel-bar-copy-md", &icons::COPY, "Copy Markdown", None)
+        .control(|s: &mut App, tx| s.sel_copy_markdown(tx));
+    let copy_quote = mini_button(p, "sel-bar-copy-quote", &icons::QUOTE, "Copy quote", None)
+        .control(|s: &mut App, tx| s.sel_copy_quote(tx));
+    let highlight = mini_button(p, "sel-bar-highlight", &icons::HIGHLIGHTER, "Highlight", None)
+        .control(|s: &mut App, tx| s.sel_highlight(tx));
+    let new_task = mini_button(p, "sel-bar-task", &icons::TASK, "New task", None)
+        .control(|s: &mut App, tx| s.sel_new_task(tx));
+    Some(
+        super::focus::stop(mini_bar(p, "sel-minibar"))
+            .pin(Some(place.x), Some(place.y), None, None)
+            .paint_order(46)
+            .keeps_text_selection()
+            .on_press(|_: &mut App| {})
+            .label("Selection actions")
+            .transition(motion::modal_fade(motion::InputSource::Pointer))
+            .child(copy_md)
+            .child(copy_quote)
+            .child(highlight)
+            .child(new_task),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use rune::{Color, Cx, El, Env, Runtime, Span, TextStyle, rich};
@@ -1953,6 +1992,300 @@ Body paragraph.
         rt.pointer_up(tr[0] + tr[2] / 2.0, tr[1] + tr[3] / 2.0);
         step(&mut rt, 12);
         assert_eq!(rt.state.active.as_deref(), Some("Reference.md"), "clicking bloom title opens linked note");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selection_anchored_minibar_preview_and_zen_source_p_zen_03() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-zen-03-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let initial_md = "# Focus Heading\n\nAlpha beta **quick brown** fox jumps over the lazy dog.\n";
+        let (mut rt, _) = crate::bench::open(&dir, initial_md, crate::app::Mode::Preview);
+        let clip = rune::clipboard::memory();
+        rt.use_clipboard(&clip);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        let dt = 1.0 / 60.0;
+        let step = |rt: &mut Runtime<crate::app::App>, frames: usize| {
+            for _ in 0..frames {
+                rt.frame(dt);
+            }
+        };
+        step(&mut rt, 12);
+
+        let click_key = |rt: &mut Runtime<crate::app::App>, key: &str| {
+            let el = rt
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"));
+            let r = el.rect;
+            let (cx, cy) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            rt.pointer_move(cx, cy);
+            rt.pointer_down(cx, cy);
+            rt.pointer_up(cx, cy);
+        };
+
+        // Find the selectable paragraph element in Preview.
+        let para_el = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains("quick brown")))
+            .expect("preview paragraph");
+        let para_path = para_el.path.clone();
+        let para_rect = para_el.rect;
+
+        // 1. Selection < 3 chars must NOT trigger the mini-bar.
+        rt.update(|_, tx| tx.select_text(para_path.clone(), 0..2));
+        step(&mut rt, 6);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "selection < 3 chars must not open sel-minibar"
+        );
+
+        // 2. Selection >= 3 chars ("quick brown") opens 28 pt mini-bar 6 pt above selection start.
+        let qb_start = para_el.text.as_deref().unwrap().find("quick brown").unwrap();
+        let qb_end = qb_start + "quick brown".len();
+        rt.update(|_, tx| tx.select_text(para_path.clone(), qb_start..qb_end));
+        step(&mut rt, 8);
+        let els = rt.elements();
+        let bar = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")).expect("Preview sel-minibar");
+        assert!((bar.rect[3] - 28.0).abs() < 0.5, "mini-bar must be 28 pt tall: {:?}", bar.rect);
+        for k in ["sel-bar-copy-md", "sel-bar-copy-quote", "sel-bar-highlight", "sel-bar-task"] {
+            let b = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some(k)).unwrap_or_else(|| panic!("missing {k}"));
+            assert!((b.rect[2] - 24.0).abs() < 0.5 && (b.rect[3] - 24.0).abs() < 0.5, "{k} must be 24x24: {:?}", b.rect);
+        }
+        // Positioned 6 pt above selection start (paragraph is below heading, plenty of room above).
+        assert!(
+            bar.rect[1] + bar.rect[3] <= para_rect[1] - 5.5 && bar.rect[1] + bar.rect[3] >= para_rect[1] - 7.5,
+            "mini-bar sits 6 pt above selection start: bar={:?}, para={:?}",
+            bar.rect,
+            para_rect
+        );
+
+        // 3. Copy Markdown copies `**quick brown**`!
+        click_key(&mut rt, "sel-bar-copy-md");
+        step(&mut rt, 6);
+        assert_eq!(clip.text().as_deref().map(String::as_str), Some("**quick brown**"), "Copy Markdown preserves **bold**");
+        assert!(rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")), "Copy dismisses mini-bar");
+
+        // 4. Copy quote prefixes with `> `!
+        rt.update(|_, tx| tx.select_text(para_path.clone(), qb_start..qb_end));
+        step(&mut rt, 8);
+        click_key(&mut rt, "sel-bar-copy-quote");
+        step(&mut rt, 6);
+        assert_eq!(clip.text().as_deref().map(String::as_str), Some("> **quick brown**"), "Copy quote prefixes with > ");
+
+        // 5. Highlight == wraps matched text in ==...== as ONE undo step!
+        rt.update(|_, tx| tx.select_text(para_path.clone(), qb_start..qb_end));
+        step(&mut rt, 8);
+        click_key(&mut rt, "sel-bar-highlight");
+        step(&mut rt, 6);
+        assert!(rt.state.active_text().contains("==**quick brown**=="), "Highlight wraps selection: {}", rt.state.active_text());
+        rt.update(|s, tx| s.reader_undo(false, tx));
+        step(&mut rt, 4);
+        assert_eq!(rt.state.active_text(), initial_md, "Highlight == undoes cleanly in one step");
+
+        // 6. New task appends `- [ ] <selected text>` cleanly as ONE undo step!
+        let para_path2 = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains("quick brown")))
+            .expect("paragraph after undo")
+            .path;
+        rt.update(|_, tx| tx.select_text(para_path2.clone(), qb_start..qb_end));
+        step(&mut rt, 8);
+        click_key(&mut rt, "sel-bar-task");
+        step(&mut rt, 6);
+        assert_eq!(
+            rt.state.active_text(),
+            "# Focus Heading\n\nAlpha beta **quick brown** fox jumps over the lazy dog.\n\n- [ ] quick brown\n",
+            "New task appends clean task line"
+        );
+        rt.update(|s, tx| s.reader_undo(false, tx));
+        step(&mut rt, 4);
+        assert_eq!(rt.state.active_text(), initial_md, "New task undoes cleanly in one step");
+
+        // 7. Automatically hides when modal layer or Zen edge panel is open, and dismisses on Esc or typing.
+        let para_path3 = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref().is_some_and(|t| t.contains("quick brown")))
+            .expect("paragraph")
+            .path;
+        rt.update(|_, tx| tx.select_text(para_path3.clone(), qb_start..qb_end));
+        step(&mut rt, 8);
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")));
+        rt.update(|s, tx| s.open_palette(crate::app::PalMode::Commands, tx));
+        step(&mut rt, 4);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "modal layer hides sel-minibar"
+        );
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        step(&mut rt, 6);
+        // Typing in Preview dismisses sel-minibar.
+        rt.update(|_, tx| tx.select_text(para_path3.clone(), qb_start..qb_end));
+        step(&mut rt, 8);
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")));
+        rt.key(rune::KeyEvent { key: rune::Key::Text("j".into()), mods: rune::Mods::default() });
+        step(&mut rt, 4);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "typing in Preview dismisses sel-minibar"
+        );
+
+        // 8. Source outside Zen does NOT show sel-minibar; Source IN Zen DOES show Bold/Italic/Code/Link.
+        rt.update(|s, tx| {
+            s.mode = crate::app::Mode::Source;
+            s.focus = false;
+            s.focus_editor(tx);
+            let e = s.cur_edit();
+            let pos = e.text.find("jumps").unwrap();
+            e.set_selection(pos, pos + 5);
+        });
+        step(&mut rt, 8);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "Source outside Zen must not show sel-minibar"
+        );
+
+        // Enter Zen Source: sel-minibar appears with [Bold] [Italic] [Code] [Link].
+        rt.update(|s, tx| {
+            s.focus = true;
+            s.focus_editor(tx);
+        });
+        step(&mut rt, 8);
+        let zels = rt.elements();
+        let zbar = zels.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")).expect("Zen Source sel-minibar");
+        assert!((zbar.rect[3] - 28.0).abs() < 0.5);
+        for k in ["sel-bar-bold", "sel-bar-italic", "sel-bar-code", "sel-bar-link"] {
+            assert!(zels.iter().any(|e| !e.exiting && e.key.as_deref() == Some(k)), "missing {k}");
+        }
+
+        // Opening Zen edge panel automatically hides sel-minibar; closing brings it back.
+        rt.update(|s, _| {
+            s.zen_hover.open = Some(crate::app::ZenEdge::Left);
+        });
+        step(&mut rt, 6);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "open Zen edge panel hides sel-minibar"
+        );
+        rt.update(|s, _| {
+            s.zen_hover.open = None;
+        });
+        step(&mut rt, 6);
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")));
+
+        // Clicking Bold wraps `jumps` in `**jumps**`, Italic makes `***jumps***`, Code wraps in backticks, Link wraps in `[...]()`.
+        click_key(&mut rt, "sel-bar-bold");
+        step(&mut rt, 6);
+        assert!(rt.state.active_text().contains("**jumps**"), "Bold applied: {}", rt.state.active_text());
+        click_key(&mut rt, "sel-bar-italic");
+        step(&mut rt, 6);
+        assert!(rt.state.active_text().contains("***jumps***"), "Italic applied: {}", rt.state.active_text());
+        click_key(&mut rt, "sel-bar-code");
+        step(&mut rt, 6);
+        assert!(rt.state.active_text().contains("***`jumps`***"), "Code applied: {}", rt.state.active_text());
+        click_key(&mut rt, "sel-bar-link");
+        step(&mut rt, 6);
+        assert!(rt.state.active_text().contains("[jumps]()"), "Link applied: {}", rt.state.active_text());
+        // Link collapses selection to caret inside (), hiding sel-minibar!
+        assert!(rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")));
+
+        // 9. Esc dismisses Zen Source sel-minibar first (staying in Zen Source); next Esc exits to Preview.
+        rt.update(|s, tx| {
+            s.focus_editor(tx);
+            let e = s.cur_edit();
+            let pos = e.text.find("Alpha").unwrap();
+            e.set_selection(pos, pos + 5);
+        });
+        step(&mut rt, 8);
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")));
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        step(&mut rt, 4);
+        assert_eq!(rt.state.mode, crate::app::Mode::Source, "first Esc dismisses sel-minibar and stays in Zen Source");
+        assert!(rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")));
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        step(&mut rt, 4);
+        assert_eq!(rt.state.mode, crate::app::Mode::Preview, "second Esc exits Source into Preview");
+
+        // 10. Selecting >= 3 chars inside Find input NEVER triggers sel-minibar!
+        rt.update(|s, tx| {
+            s.show_mode(crate::app::Mode::Source, tx);
+            s.focus = true;
+        });
+        step(&mut rt, 4);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('f'),
+            mods: rune::Mods { ctrl: true, cmd: true, ..Default::default() },
+        });
+        step(&mut rt, 4);
+        rt.update(|s, _| {
+            s.reader.find.q.replace_text("Alpha");
+            s.reader.find.q.set_selection(0, 5);
+        });
+        step(&mut rt, 6);
+        let mut focused_now = None;
+        rt.update_if(|_, tx| {
+            focused_now = tx.focused().map(str::to_string);
+            false
+        });
+        assert_eq!(focused_now.as_deref(), Some("find-input"), "Ctrl+F focuses find-input");
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "Find input selection must never trigger sel-minibar (focused={focused_now:?}, mode={:?}, sel_bar={:?})",
+            rt.state.selection_bar_mode(),
+            rt.state.reader.sel_bar,
+        );
+
+        // 11. Selecting near top edge flips sel-minibar below selection start.
+        rt.update(|s, tx| {
+            s.close_find(tx);
+            s.focus = true;
+            s.mode = crate::app::Mode::Source;
+            s.focus_editor(tx);
+            let e = s.cur_edit();
+            e.set_selection(2, 7); // "Focus" on the very first line at top of viewport
+        });
+        step(&mut rt, 8);
+        let top_els = rt.elements();
+        let top_bar = top_els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sel-minibar")).expect("top-edge sel-minibar");
+        let scroll_r = top_els.iter().find(|e| e.key.as_deref() == Some("doc-scroll")).unwrap().rect;
+        assert!(
+            top_bar.rect[1] >= scroll_r[1] + 5.5,
+            "top-edge sel-minibar stays clear of titlebar/top edge: bar={:?}, scroll={:?}",
+            top_bar.rect,
+            scroll_r
+        );
+
+        // 12. Click outside dismisses Zen Source sel-minibar.
+        rt.pointer_move(20.0, 200.0);
+        rt.pointer_down(20.0, 200.0);
+        rt.pointer_up(20.0, 200.0);
+        step(&mut rt, 6);
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("sel-minibar")),
+            "clicking outside dismisses Zen Source sel-minibar"
+        );
+
+        // 13. Preview mutating actions (Highlight ==, New task) are strictly guarded on locked notes.
+        let locked_md = "%QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 600000 AAAAAAAAAAAAAAAAAAAAAA==\n\nThis note is locked with a password. Open it in Quire to read it.\n\nU1VQRVIgU0VDUkVUIENPTlRFTlQ=\n";
+        let _ = std::fs::write(dir.join("notes").join("Locked.md"), locked_md);
+        rt.update(|s, tx| {
+            if let Some(v) = s.vault.as_mut() {
+                v.put("Locked.md".into(), locked_md.into());
+            }
+            s.open_file("Locked.md", None, tx);
+            s.mode = crate::app::Mode::Preview;
+            s.sel_highlight(tx);
+            s.sel_new_task(tx);
+        });
+        assert_eq!(rt.state.files().get("Locked.md").map(String::as_str), Some(locked_md), "locked note untouched by Highlight/New task");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

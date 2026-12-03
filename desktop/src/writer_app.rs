@@ -690,6 +690,9 @@ impl App {
         if self.dismiss_zen_edge(tx) {
             return true;
         }
+        if self.dismiss_selection_bar(tx) {
+            return true;
+        }
         if self.active.is_some() {
             self.show_mode(crate::app::Mode::Preview, tx);
             return true;
