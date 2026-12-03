@@ -1,16 +1,15 @@
-Clicking attachments/ opens the live Gallery Tab, sorts by Size, filters by Images, navigates with arrow keys, and opens the shared Lightbox on Space.
+Clicking attachments/ opens the live Gallery Tab, sorts by Size via the sort dropdown, filters by Images via the filter dropdown, frames only the filename on selection, navigates with arrow keys, and opens the shared Lightbox on Space.
 note: Overview.md
 env: QUIRE_REDUCED_MOTION=1
 file: attachments/alpha-small.png ../map/fixtures/small.png
 file: attachments/zeta-wide.png ../map/fixtures/wide.png
 file: attachments/notes.txt base64:SGVsbG8gZnJvbSBBdHRhY2htZW50cw==
-events: tap:dir:attachments@0.4 tap:att-sort-size@1.0 tap:att-filter-images@1.5 key:Right@2.0 type:_@2.4
+events: tap:dir:attachments@0.4 tap:att-sort-btn@0.8 tap:att-sort-size@1.0 tap:att-filter-btn@1.3 tap:att-filter-images@1.5 key:Right@2.0 type:_@2.4
 expect: focus: lightbox-prev (ring shown)
 expect: text:att-summary: '2 items · 5.9 KB'
 expect: text:att-name:0: 'zeta-wide.png'
 expect: text:att-name:1: 'alpha-small.png'
-expect: text:att-meta:0: '5.7 KB · 1 note'
-expect: text:att-meta:1: '128 B · 1 note'
+expect: rect:att-meta:0: None
 expect: text:lightbox-caption: 'alpha-small.png'
 expect: rect:lightbox-edit: None
 --- before

@@ -1,31 +1,32 @@
 //! Live Attachments Gallery Tab view (`TabKind::Attachments`, `P-ATT-01`):
 //!
-//! - Top bar mode tools: filter `segmented_sm` (`All`, `Images`, `Files`, `Unlinked · N`),
-//!   sort `segmented_sm` (`Name`, `Modified`, `Size`), and right-aligned mono tabular summary
-//!   (`128 items · 214 MB`).
-//! - Responsive thumbnail grid: `160 pt` tiles, `4:3` aspect ratio (`160 × 120`), `radius::FIELD`
-//!   (`8 pt`), `1 pt` `c.hairline`, `16 pt` gap. Thumbnails fit (never crop) over tonal `c.panel`.
-//! - Under each tile: `12 pt` middle-elided filename preserving extension and `11 pt` `c.dim`
-//!   metadata (`1.2 MB · 3 notes`).
-//! - Selection uses `Highlight::spatial` gliding smoothly over the selected tile with arrow-key
-//!   navigation, `Space` shared Lightbox, `Enter` jump to primary linking note, `Ctrl+C` Markdown
-//!   link copy, and `Delete` to `.trash/`.
+//! - Top bar layout-specific controls: Filter dropdown icon button (`All`, `Images`, `Files`,
+//!   `Unlinked`) and Sort dropdown icon button (`Name`, `Modified`, `Size`), separated by a
+//!   hairline from the right Inspector toggle (matching every other layout's topbar).
+//! - Total layout summary (`N items · X MB`) lives in the right Outline/Inspector footer.
+//! - Responsive scrollable thumbnail grid (`col` viewport with native throw/fling and floating
+//!   thumb matching Preview): `160 pt` tiles, `4:3` (`160 × 120`) fitted thumbnails over tonal
+//!   `c.panel`, and a clean middle-elided filename beneath (no duplicate metadata row).
+//! - Selection uses `Highlight::spatial` framing only the filename pill beneath the thumbnail;
+//!   right-clicking any tile opens `MenuOf::Attachment` (`Preview`, `Open linking note`,
+//!   `Copy link`, `Show in folder`, `Move to trash`).
 
-use rune::{Cursor, El, ScrollFade, ScrollSpec, Transition, col, el, icon, row, text};
+use rune::{Cursor, El, Live, ScrollSpec, Transition, col, el, icon, row, text};
 
 use super::V;
 use super::components::{
     Button, ButtonVariant, EmptyState, Highlight, IconButton, IconButtonSize, TagBadge, TagTone,
-    ToggleKind, bar_sep, label, seg, segmented_sm,
+    ToggleKind, bar_sep,
 };
-use super::icons::{CIRCLE_DASHED, FILE_TEXT, IMAGE, SIDEBAR_RIGHT};
-use super::styles::{INTER_FEATURES_TNUM, MONO_CODE_TNUM, control, control_medium, literal, sans, scale, small, weight};
+use super::icons::{CIRCLE_DASHED, FILE_TEXT, FUNNEL, IMAGE, SIDEBAR_RIGHT, SORT};
+use super::styles::{INTER_FEATURES_TNUM, control, control_medium, sans, scale, weight};
 use super::tokens::{motion, radius, space};
 use crate::app::App;
 use crate::attachments::{
-    AttachmentFilter, AttachmentItem, AttachmentSort, elide_middle, filter_and_sort, format_bytes, format_item_meta,
-    format_summary, grid_cols, thumb_key, tile_key, unlinked_badge_key,
+    AttachmentFilter, AttachmentItem, AttachmentSort, elide_middle, filter_and_sort, format_bytes,
+    grid_cols, thumb_key, tile_key, unlinked_badge_key,
 };
+use crate::layer::MenuOf;
 use crate::roles::Roles;
 
 /// Tile width in logical points (`160 pt`).
@@ -36,13 +37,16 @@ pub const THUMB_H: f32 = 120.0;
 pub const GRID_GAP: f32 = space::PX_16;
 /// Outer padding around the gallery grid (`24 pt`).
 pub const GRID_PAD: f32 = space::PX_24;
-/// Label height below each thumbnail: `6 pt` gap + `16 pt` filename + `2 pt` gap + `16 pt` meta.
-const LABEL_GAP: f32 = space::PX_6;
-const NAME_H: f32 = 16.0;
-const META_GAP: f32 = space::PX_2;
-const META_H: f32 = 16.0;
-/// Total uniform cell height (`160 pt`).
-pub const CELL_H: f32 = THUMB_H + LABEL_GAP + NAME_H + META_GAP + META_H;
+/// Vertical gap between thumbnail frame and filename pill (`6 pt`).
+pub const LABEL_GAP: f32 = space::PX_6;
+/// Filename pill height below each thumbnail (`22 pt`, providing comfortable breathing room inside
+/// the `1.5 pt` accent selection outline).
+pub const NAME_H: f32 = 22.0;
+/// Total uniform cell height (`148 pt`: thumbnail + gap + filename pill).
+pub const CELL_H: f32 = THUMB_H + LABEL_GAP + NAME_H;
+
+const FILTER_MENU_W: f32 = 188.0;
+const SORT_MENU_W: f32 = 160.0;
 
 /// Titlebar breadcrumb for the live Attachments Gallery Tab.
 pub(super) fn crumb(v: V) -> El {
@@ -65,109 +69,63 @@ pub(super) fn crumb(v: V) -> El {
         )
 }
 
-/// Top bar mode tools: filter segmented group, sort segmented group, and right-aligned mono
-/// tabular summary (`128 items · 214 MB`).
+/// Top bar controls for the Attachments layout:
+/// `[Filter dropdown, Sort dropdown] | [Inspector toggle]` — matching the outlined `IconButton`
+/// toolbar rhythm used by Preview, Source, Map, and Board.
 pub(super) fn bar_tools(v: V) -> El {
     let p = v.p;
     let s = v.s;
-    let c = Roles::new(p);
-    let inv = s.attachments_inventory();
-    let vis = filter_and_sort(&inv.items, s.attachments.filter, s.attachments.sort);
-    let vis_bytes: u64 = vis.iter().map(|i| i.size).sum();
-    let summary = format_summary(vis.len(), vis_bytes);
-    let unlinked_lbl = format!("Unlinked · {}", inv.unlinked_count);
+    let filter_open = s.menu().is_some_and(|m| matches!(m.of, MenuOf::AttachmentFilter));
+    let sort_open = s.menu().is_some_and(|m| matches!(m.of, MenuOf::AttachmentSort));
 
-    let filter_ctrl = super::focus::stop(segmented_sm(
-        p,
-        "att-filter",
-        "Filter attachments",
-        vec![
-            seg("All", s.attachments.filter == AttachmentFilter::All, |s, tx| {
-                s.set_attachment_filter(AttachmentFilter::All);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentFilter::All.key()),
-            seg("Images", s.attachments.filter == AttachmentFilter::Images, |s, tx| {
-                s.set_attachment_filter(AttachmentFilter::Images);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentFilter::Images.key()),
-            seg("Files", s.attachments.filter == AttachmentFilter::Files, |s, tx| {
-                s.set_attachment_filter(AttachmentFilter::Files);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentFilter::Files.key()),
-            seg(unlinked_lbl, s.attachments.filter == AttachmentFilter::Unlinked, |s, tx| {
-                s.set_attachment_filter(AttachmentFilter::Unlinked);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentFilter::Unlinked.key())
-            .aria_label(format!("Unlinked attachments ({})", inv.unlinked_count)),
-        ],
-    ))
-    .no_window_drag();
-
-    let sort_ctrl = super::focus::stop(segmented_sm(
-        p,
-        "att-sort",
-        "Sort attachments",
-        vec![
-            seg("Name", s.attachments.sort == AttachmentSort::Name, |s, tx| {
-                s.set_attachment_sort(AttachmentSort::Name);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentSort::Name.key()),
-            seg("Modified", s.attachments.sort == AttachmentSort::Modified, |s, tx| {
-                s.set_attachment_sort(AttachmentSort::Modified);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentSort::Modified.key()),
-            seg("Size", s.attachments.sort == AttachmentSort::Size, |s, tx| {
-                s.set_attachment_sort(AttachmentSort::Size);
-                if !tx.by_keys() {
-                    s.keys_to_note(tx);
-                }
-            })
-            .key(AttachmentSort::Size.key()),
-        ],
-    ))
-    .no_window_drag();
-
-    let mut r = row()
-        .key("right-zone")
-        .h(super::titlebar::BAR_H)
-        .pl(space::PX_6)
-        .pr(space::PX_8)
-        .gap(space::PX_8)
-        .center_y()
+    let filter_active = filter_open || s.attachments.filter != AttachmentFilter::All;
+    let filter_tip = if s.attachments.filter == AttachmentFilter::All {
+        "Filter attachments".to_string()
+    } else {
+        format!("Filter attachments: {}", s.attachments.filter.label())
+    };
+    let filter_rect = Live::new([0.0; 4]);
+    let filter_anchor = filter_rect.clone();
+    let filter_btn = IconButton::new(p, "att-filter-btn", &FUNNEL, filter_tip)
+        .size(IconButtonSize::Sm)
+        .toggle(ToggleKind::Switch(filter_active))
+        .expanded(filter_open)
+        .focus_stop()
+        .keeps_text_selection()
         .no_window_drag()
-        .role("toolbar")
-        .label("Attachments gallery controls")
-        .child(filter_ctrl)
-        .child(bar_sep(p, "att-bar-sep", 16.0))
-        .child(sort_ctrl);
+        .on_press(move |s: &mut App, tx| {
+            let r = filter_anchor.get();
+            let pos = if r[2] > 0.0 && r[3] > 0.0 {
+                (r[0] + r[2] - FILTER_MENU_W, r[1] + r[3] + space::PX_4)
+            } else {
+                (s.view_w.get() - FILTER_MENU_W - 8.0, super::titlebar::BAR_H + space::PX_4)
+            };
+            s.toggle_attachment_filter_menu(pos, tx);
+        })
+        .drawn_rect_into(&filter_rect);
 
-    if super::editor::doc_width(v) >= 620.0 {
-        r = r.child(bar_sep(p, "att-bar-sep-summary", 16.0)).child(
-            text(summary)
-                .key("att-summary")
-                .font(literal(scale::MONO_SM).features(MONO_CODE_TNUM))
-                .color(c.dim)
-                .shrink(),
-        );
-    }
+    let sort_active = sort_open || s.attachments.sort != AttachmentSort::Name;
+    let sort_tip = format!("Sort attachments: {}", s.attachments.sort.label());
+    let sort_rect = Live::new([0.0; 4]);
+    let sort_anchor = sort_rect.clone();
+    let sort_btn = IconButton::new(p, "att-sort-btn", &SORT, sort_tip)
+        .size(IconButtonSize::Sm)
+        .toggle(ToggleKind::Switch(sort_active))
+        .expanded(sort_open)
+        .focus_stop()
+        .keeps_text_selection()
+        .no_window_drag()
+        .on_press(move |s: &mut App, tx| {
+            let r = sort_anchor.get();
+            let pos = if r[2] > 0.0 && r[3] > 0.0 {
+                (r[0] + r[2] - SORT_MENU_W, r[1] + r[3] + space::PX_4)
+            } else {
+                (s.view_w.get() - SORT_MENU_W - 8.0, super::titlebar::BAR_H + space::PX_4)
+            };
+            s.toggle_attachment_sort_menu(pos, tx);
+        })
+        .drawn_rect_into(&sort_rect);
+
     let insp_open = v.right_visible() || v.right_over();
     let insp_tip = if insp_open { "Hide inspector" } else { "Show inspector" };
     let toggle_right = IconButton::new(p, "toggle-right", &SIDEBAR_RIGHT, insp_tip)
@@ -175,11 +133,28 @@ pub(super) fn bar_tools(v: V) -> El {
         .toggle(ToggleKind::Switch(insp_open))
         .focus_stop()
         .keeps_text_selection()
+        .no_window_drag()
         .on_press(|s: &mut App, tx| s.toggle_right(tx));
-    r.child(bar_sep(p, "att-bar-sep-insp", 16.0)).child(toggle_right)
+
+    row()
+        .key("right-zone")
+        .h(super::titlebar::BAR_H)
+        .pl(space::PX_6)
+        .pr(space::PX_8)
+        .gap(space::PX_4)
+        .center_y()
+        .no_window_drag()
+        .role("toolbar")
+        .label("Attachments gallery controls")
+        .focus_group()
+        .child(filter_btn)
+        .child(sort_btn)
+        .child(bar_sep(p, "att-bar-sep-insp", 16.0))
+        .child(toggle_right)
 }
 
-/// Main Gallery Tab body: responsive scrollable thumbnail grid with `Highlight::spatial` selection.
+/// Main Gallery Tab body: responsive scrollable thumbnail grid (`col` viewport with native throw
+/// and floating thumb matching Preview) with filename-only `Highlight::spatial` selection.
 pub(super) fn gallery(v: V) -> El {
     let p = v.p;
     let s = v.s;
@@ -253,8 +228,9 @@ pub(super) fn gallery(v: V) -> El {
         rows_col = rows_col.child(line);
     }
 
+    // Selection outline encloses only the filename pill below the thumbnail, leaving the image clean.
     let [sx, sy, _, _] = Highlight::grid_item_rect(sel_idx, cols, TILE_W, CELL_H, GRID_GAP, GRID_GAP);
-    let sel_rect = [sx, sy, TILE_W, THUMB_H];
+    let sel_rect = [sx, sy + THUMB_H + LABEL_GAP, TILE_W, NAME_H];
     let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
     let glide = if crate::motion::reduced() {
         rune::Spring::NONE
@@ -263,7 +239,7 @@ pub(super) fn gallery(v: V) -> El {
     };
     let sel_rim = Highlight::spatial("att", p, &c, sel_rect)
         .keys("att-glass", "att-selection")
-        .radius(radius::FIELD)
+        .radius(radius::CONTROL)
         .lit(lit)
         .rim_el();
     let sel_layer = el()
@@ -275,8 +251,9 @@ pub(super) fn gallery(v: V) -> El {
         .inert()
         .child(sel_rim);
 
-    let grid_inner = el()
+    let grid_inner = col()
         .key("att-grid-inner")
+        .w_full()
         .child(rows_col)
         .child(sel_layer);
 
@@ -287,15 +264,33 @@ pub(super) fn gallery(v: V) -> El {
         .pb(GRID_PAD + 48.0)
         .child(grid_inner);
 
-    let scroll = el()
+    // Column scroll viewport (`col`, not `el`) so content overflows vertically with native
+    // wheel + touchpad fling/throw physics and floating scroll thumb matching Preview (`doc-scroll`).
+    let live = s.reader.scroll.clone();
+    let activity = s.last_activity.clone();
+    let (thumb, shown) = (s.reader.thumb.clone(), s.reader.thumb_shown.clone());
+    let scroll = col()
         .key("attachments-scroll")
         .grow(1.0)
-        .shrink()
         .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .transition(Transition::none())
         .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(ScrollFade::strength(space::SCROLL_FADE_PANEL))
+        .scroll_fade(super::preview::scroll_fade())
+        .on_scroll_offset(move |at| {
+            let now = [at.offset[1], at.max[1], at.viewport[1], at.viewport[0]];
+            let moved = (live.get()[0] - now[0]).abs() > 0.01;
+            live.set(now);
+            let (_, _, t) = rune::scroll_watch_state();
+            if moved && t > activity.get() {
+                activity.set(t);
+            }
+            thumb.set(super::editor::thumb_rect(now));
+            if moved {
+                shown.pulse(0.5, 0.0, std::time::Duration::from_millis(700));
+            }
+        })
         .role("grid")
         .label("Attachments gallery")
         .child(content);
@@ -369,10 +364,11 @@ pub(super) fn gallery(v: V) -> El {
 }
 
 /// One `160 pt` gallery tile: `4:3` (`160 × 120`) fitted thumbnail over tonal `c.panel`, plus
-/// `12 pt` middle-elided filename and `11 pt` `c.dim` metadata beneath.
+/// `12 pt` middle-elided filename pill beneath (metadata lives in the right outline inspector).
 fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> El {
     let p = v.p;
     let rel = item.rel.clone();
+    let rel_ctx = item.rel.clone();
     let box_w = TILE_W - 2.0;
     let box_h = THUMB_H - 2.0;
 
@@ -430,13 +426,16 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> E
             );
         thumb = thumb.child(badge);
     }
-    let thumb = Highlight::lift(thumb, p, selected);
 
     let name_style = if selected { control_medium() } else { control() };
-    let elided = elide_middle(&item.name, TILE_W - 2.0, |t| rune::text::measure(t, &[], name_style, None).0);
+    let name_max_w = TILE_W - 2.0 * space::PX_6 - 2.0;
+    let elided = elide_middle(&item.name, name_max_w, |t| rune::text::measure(t, &[], name_style, None).0);
     let name_row = row()
+        .key(format!("att-name-wrap:{idx}"))
         .w_full()
         .h(NAME_H)
+        .px(space::PX_6)
+        .radius(radius::CONTROL)
         .center_y()
         .child(
             text(elided)
@@ -448,31 +447,16 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> E
                 .min_w(0.0),
         );
 
-    let meta_str = format_item_meta(item);
-    let meta_row = row()
-        .w_full()
-        .h(META_H)
-        .center_y()
-        .child(
-            label(meta_str, small().features(INTER_FEATURES_TNUM), c.dim)
-                .key(format!("att-meta:{idx}"))
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        );
-
-    let tip = format!("{} · {}", item.rel, format_item_meta(item));
     col()
         .key(tile_key(&item.rel))
         .size(TILE_W, CELL_H)
         .cursor(Cursor::Pointer)
         .role("gridcell")
         .label(item.name.clone())
-        .help(tip)
+        .help(item.rel.clone())
         .on_press_tx(move |s: &mut App, tx| s.attachments_select(&rel, tx))
+        .on_secondary_press(move |s: &mut App, at, tx| s.open_attachment_menu(&rel_ctx, (at.x, at.y), tx))
         .child(thumb)
         .child(el().h(LABEL_GAP))
         .child(name_row)
-        .child(el().h(META_GAP))
-        .child(meta_row)
 }

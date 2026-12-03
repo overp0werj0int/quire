@@ -5,7 +5,7 @@
 use rune::{El, Key, KeyEvent, Live, Mods, col, el, row, text, text_input};
 
 use super::components::{
-    Button, IconButton, IconButtonSize, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill,
+    IconButton, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill,
     count_pill_on, label, name_tip, panel_scroll, section_header,
 };
 use super::editor::group;
@@ -524,14 +524,15 @@ pub fn outline(v: V) -> El {
 ///   clicking jumps straight to that note and scrolls to the image line.
 /// - Section 2 (`DETAILS`): compact two-column mono key/value table (`Dimensions`, `Size`,
 ///   `Modified`, `Format`, `Path`, optional EXIF `Camera`/`Taken`), omitting empty keys.
-/// - Footer actions: `Copy link` outline button + external reveal-in-folder icon button.
+/// - Footer: total visible item count and disk size (`N items · X MB`), matching the outline
+///   footer style (`counts`) of Preview, Source, Map, and Board.
 fn attachments_inspector(v: V) -> El {
     let p = v.p;
     let s = v.s;
     let c = Roles::panel(p);
     let selected = s.attachments_selected_item();
 
-    let (body, foot) = if let Some(item) = selected {
+    let body = if let Some(item) = selected {
         let linked_title = format!("Linked from · {}", item.backlinks.len());
         let mut links = lists::list(col().key("insp-linked-list").w_full().gap(space::PX_2), "list");
         for (i, bl) in item.backlinks.iter().enumerate() {
@@ -610,44 +611,16 @@ fn attachments_inspector(v: V) -> El {
             );
         }
 
-        list = list
-            .child(
-                section_header(p, "Details", false)
-                    .key("insp-details-header")
-                    .pl(panel::TEXT_X)
-                    .pt(panel::CAPTION_Y + 6.0)
-                    .pb(panel::CAPTION_GAP),
-            )
-            .child(table);
-
-        let copy_btn = Button::outline(p, "insp-copy-link", "Copy link")
-            .sm()
-            .zone(Zone::Panel)
-            .focus_stop()
-            .keeps_text_selection()
-            .help("Copy Markdown link (Ctrl+C)")
-            .on_press(|s: &mut App, tx| s.attachments_copy_link(tx))
-            .grow(1.0);
-        let reveal_btn = IconButton::new(p, "insp-reveal", &super::icons::EXTERNAL, "Reveal in folder")
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Panel)
-            .focus_stop()
-            .keeps_text_selection()
-            .on_press(|s: &mut App, tx| s.attachments_reveal_in_folder(tx));
-        let foot = row()
-            .key("insp-footer")
-            .h(super::tokens::size::FOOTER_H)
-            .w_full()
-            .px(PANEL_X)
-            .gap(space::PX_8)
-            .center_y()
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-            .border_layout()
-            .child(copy_btn)
-            .child(reveal_btn);
-        (list, foot)
+        list.child(
+            section_header(p, "Details", false)
+                .key("insp-details-header")
+                .pl(panel::TEXT_X)
+                .pt(panel::CAPTION_Y + 6.0)
+                .pb(panel::CAPTION_GAP),
+        )
+        .child(table)
     } else {
-        let empty = col()
+        col()
             .key("insp-body")
             .w_full()
             .px(panel::TEXT_X)
@@ -659,31 +632,29 @@ fn attachments_inspector(v: V) -> El {
                     .key("insp-empty")
                     .font(styles::nav(panel::BODY_SMALL, false))
                     .color(c.faint),
-            );
-        let copy_btn = Button::outline(p, "insp-copy-link", "Copy link")
-            .sm()
-            .zone(Zone::Panel)
-            .disabled(true)
-            .el()
-            .grow(1.0);
-        let reveal_btn = IconButton::new(p, "insp-reveal", &super::icons::EXTERNAL, "Reveal in folder")
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Panel)
-            .disabled(true)
-            .el();
-        let foot = row()
-            .key("insp-footer")
-            .h(super::tokens::size::FOOTER_H)
-            .w_full()
-            .px(PANEL_X)
-            .gap(space::PX_8)
-            .center_y()
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
-            .border_layout()
-            .child(copy_btn)
-            .child(reveal_btn);
-        (empty, foot)
+            )
     };
+
+    let inv = s.attachments_inventory();
+    let vis = crate::attachments::filter_and_sort(&inv.items, s.attachments.filter, s.attachments.sort);
+    let vis_bytes: u64 = vis.iter().map(|i| i.size).sum();
+    let summary = crate::attachments::format_summary(vis.len(), vis_bytes);
+    let foot = row()
+        .key("insp-footer")
+        .h(super::tokens::size::FOOTER_H)
+        .w_full()
+        .px(PANEL_X)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .border_layout()
+        .child(
+            label(
+                summary,
+                styles::nav(panel::BODY_SMALL, false).features(styles::INTER_FEATURES_TNUM),
+                c.faint,
+            )
+            .key("att-summary"),
+        );
 
     let scroll = panel_scroll("outline-scroll", body).grow(1.0);
     super::focus::pane(col(), crate::focus::Pane::Outline)

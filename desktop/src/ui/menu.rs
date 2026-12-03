@@ -116,6 +116,9 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
         MenuOf::TableCopy(line) => list(v, "table-copy-menu", m.at, 168.0, None, 0.0, table_copy(*line)),
         MenuOf::NoteSort => list(v, "sort-menu", m.at, 160.0, None, 0.0, note_sort_menu(v)),
+        MenuOf::AttachmentFilter => list(v, "att-filter-menu", m.at, 188.0, None, 0.0, attachment_filter_menu(v)),
+        MenuOf::AttachmentSort => list(v, "att-sort-menu", m.at, 160.0, None, 0.0, attachment_sort_menu(v)),
+        MenuOf::Attachment(rel) => list(v, "att-menu", m.at, 212.0, None, 0.0, attachment_tile_menu(v, rel)),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -639,6 +642,146 @@ fn note_sort_menu(v: V) -> Vec<Entry> {
             ..item(&icons::CALENDAR, NoteSort::Created.label(), Box::new(|s, _| s.set_note_sort(NoteSort::Created)))
         }),
     ]
+}
+
+fn attachment_filter_menu(v: V) -> Vec<Entry> {
+    use super::components::MenuCheck;
+    use crate::attachments::AttachmentFilter;
+    let cur = v.s.attachments.filter;
+    let inv = v.s.attachments_inventory();
+    let unlinked_lbl = format!("Unlinked · {}", inv.unlinked_count);
+    vec![
+        entry(Item {
+            key: Some(AttachmentFilter::All.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentFilter::All)),
+            ..item(&icons::FUNNEL, "All", Box::new(|s, tx| {
+                s.set_attachment_filter(AttachmentFilter::All);
+                s.keys_to_note(tx);
+            }))
+        }),
+        entry(Item {
+            key: Some(AttachmentFilter::Images.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentFilter::Images)),
+            ..item(&icons::IMAGE, "Images", Box::new(|s, tx| {
+                s.set_attachment_filter(AttachmentFilter::Images);
+                s.keys_to_note(tx);
+            }))
+        }),
+        entry(Item {
+            key: Some(AttachmentFilter::Files.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentFilter::Files)),
+            ..item(&icons::FILE_TEXT, "Files", Box::new(|s, tx| {
+                s.set_attachment_filter(AttachmentFilter::Files);
+                s.keys_to_note(tx);
+            }))
+        }),
+        entry(Item {
+            key: Some(AttachmentFilter::Unlinked.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentFilter::Unlinked)),
+            ..item(&icons::CIRCLE_DASHED, unlinked_lbl, Box::new(|s, tx| {
+                s.set_attachment_filter(AttachmentFilter::Unlinked);
+                s.keys_to_note(tx);
+            }))
+        }),
+    ]
+}
+
+fn attachment_sort_menu(v: V) -> Vec<Entry> {
+    use super::components::MenuCheck;
+    use crate::attachments::AttachmentSort;
+    let cur = v.s.attachments.sort;
+    vec![
+        entry(Item {
+            key: Some(AttachmentSort::Name.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentSort::Name)),
+            ..item(&icons::SORT, AttachmentSort::Name.label(), Box::new(|s, tx| {
+                s.set_attachment_sort(AttachmentSort::Name);
+                s.keys_to_note(tx);
+            }))
+        }),
+        entry(Item {
+            key: Some(AttachmentSort::Modified.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentSort::Modified)),
+            ..item(&icons::CLOCK, AttachmentSort::Modified.label(), Box::new(|s, tx| {
+                s.set_attachment_sort(AttachmentSort::Modified);
+                s.keys_to_note(tx);
+            }))
+        }),
+        entry(Item {
+            key: Some(AttachmentSort::Size.key()),
+            check: Some(MenuCheck::Radio(cur == AttachmentSort::Size)),
+            ..item(&icons::FILE_TEXT, AttachmentSort::Size.label(), Box::new(|s, tx| {
+                s.set_attachment_sort(AttachmentSort::Size);
+                s.keys_to_note(tx);
+            }))
+        }),
+    ]
+}
+
+fn attachment_tile_menu(v: V, rel: &str) -> Vec<Entry> {
+    let item_opt = v
+        .s
+        .attachments_inventory()
+        .items
+        .iter()
+        .find(|i| i.rel == rel)
+        .cloned();
+    let Some(att) = item_opt else {
+        return Vec::new();
+    };
+    let rel_open = att.rel.clone();
+    let rel_jump = att.rel.clone();
+    let rel_copy = att.rel.clone();
+    let rel_reveal = att.rel.clone();
+    let rel_del = att.rel.clone();
+    let mut entries = Vec::new();
+    if att.is_image {
+        entries.push(entry(Item {
+            key: Some("menu-att-open"),
+            keys: Some("Space".into()),
+            ..item(&icons::EYE, "Preview", Box::new(move |s, tx| {
+                s.attachments.selected = Some(rel_open.clone());
+                s.attachments_open_lightbox(tx);
+            }))
+        }));
+    }
+    if !att.backlinks.is_empty() {
+        entries.push(entry(Item {
+            key: Some("menu-att-jump"),
+            keys: Some("↵".into()),
+            ..item(&icons::ARROW_RIGHT, "Open linking note", Box::new(move |s, tx| {
+                s.attachments.selected = Some(rel_jump.clone());
+                s.attachments_jump_primary_note(tx);
+            }))
+        }));
+    }
+    push_sep(&mut entries);
+    entries.push(entry(Item {
+        key: Some("menu-att-copy"),
+        keys: Some(keymap::label_of("Ctrl+C")),
+        ..item(&icons::COPY, "Copy link", Box::new(move |s, tx| {
+            s.attachments.selected = Some(rel_copy.clone());
+            s.attachments_copy_link(tx);
+        }))
+    }));
+    entries.push(entry(Item {
+        key: Some("menu-att-reveal"),
+        ..item(&icons::EXTERNAL, "Show in folder", Box::new(move |s, tx| {
+            s.attachments.selected = Some(rel_reveal.clone());
+            s.attachments_reveal_in_folder(tx);
+        }))
+    }));
+    push_sep(&mut entries);
+    entries.push(entry(Item {
+        key: Some("menu-att-delete"),
+        keys: Some(keymap::label_of("Delete")),
+        destructive: true,
+        ..item(&icons::TRASH, "Move to trash", Box::new(move |s, tx| {
+            s.attachments.selected = Some(rel_del.clone());
+            s.attachments_delete_selected(tx);
+        }))
+    }));
+    entries
 }
 
 /// A map node's menu (MAP-062): grouped into Structure & Edit, Convert, Clipboard, and Delete.

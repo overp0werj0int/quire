@@ -258,6 +258,13 @@ pub enum MenuOf {
     TableCopy(usize),
     /// Sidebar note sort order picker (`A–Z`, `Modified`, `Created`, `P-SIDE-03`).
     NoteSort,
+    /// Attachments Gallery topbar filter dropdown (`All`, `Images`, `Files`, `Unlinked`).
+    AttachmentFilter,
+    /// Attachments Gallery topbar sort dropdown (`Name`, `Modified`, `Size`).
+    AttachmentSort,
+    /// Right-click context menu on an attachment tile (`Preview`, `Open linking note`,
+    /// `Copy link`, `Show in folder`, `Move to trash`).
+    Attachment(String),
 }
 
 /// Which layer, without its state: what a key toggles.

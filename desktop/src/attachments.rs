@@ -42,9 +42,18 @@ impl AttachmentFilter {
             AttachmentFilter::Unlinked => "att-filter-unlinked",
         }
     }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            AttachmentFilter::All => "All",
+            AttachmentFilter::Images => "Images",
+            AttachmentFilter::Files => "Files",
+            AttachmentFilter::Unlinked => "Unlinked",
+        }
+    }
 }
 
-/// Active sort pill in the Gallery Tab top bar.
+/// Active sort order in the Gallery Tab top bar sort dropdown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AttachmentSort {
     #[default]
@@ -59,6 +68,14 @@ impl AttachmentSort {
             AttachmentSort::Name => "att-sort-name",
             AttachmentSort::Modified => "att-sort-modified",
             AttachmentSort::Size => "att-sort-size",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            AttachmentSort::Name => "Name",
+            AttachmentSort::Modified => "Modified",
+            AttachmentSort::Size => "Size",
         }
     }
 }
@@ -734,13 +751,14 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Right-aligned top-bar tabular summary (`128 items · 214 MB`).
+/// Outline-footer tabular summary (`128 items · 214 MB`).
 pub fn format_summary(count: usize, total_bytes: u64) -> String {
     let noun = if count == 1 { "item" } else { "items" };
     format!("{count} {noun} · {}", format_bytes(total_bytes))
 }
 
 /// Per-tile metadata caption (`1.2 MB · 3 notes`, `420 KB · 1 note`, `12 KB · In trash`, `12 KB · Unlinked`).
+#[cfg(test)]
 pub fn format_item_meta(item: &AttachmentItem) -> String {
     let size = format_bytes(item.size);
     match item.backlinks.len() {
@@ -1518,6 +1536,31 @@ impl App {
         }
     }
 
+    /// Toggles the Attachments Gallery topbar filter dropdown (`All` / `Images` / `Files` / `Unlinked`).
+    pub fn toggle_attachment_filter_menu(&mut self, pos: (f32, f32), tx: &mut Tx) {
+        if self.menu().is_some_and(|m| matches!(m.of, crate::layer::MenuOf::AttachmentFilter)) {
+            self.close_layer(tx);
+        } else {
+            self.open_menu(crate::layer::MenuOf::AttachmentFilter, pos, tx);
+        }
+    }
+
+    /// Toggles the Attachments Gallery topbar sort dropdown (`Name` / `Modified` / `Size`).
+    pub fn toggle_attachment_sort_menu(&mut self, pos: (f32, f32), tx: &mut Tx) {
+        if self.menu().is_some_and(|m| matches!(m.of, crate::layer::MenuOf::AttachmentSort)) {
+            self.close_layer(tx);
+        } else {
+            self.open_menu(crate::layer::MenuOf::AttachmentSort, pos, tx);
+        }
+    }
+
+    /// Selects attachment `rel` and opens its right-click context menu at `pos`.
+    pub fn open_attachment_menu(&mut self, rel: &str, pos: (f32, f32), tx: &mut Tx) {
+        self.attachments.selected = Some(rel.to_string());
+        self.attachments.last_click = None;
+        self.open_menu(crate::layer::MenuOf::Attachment(rel.to_string()), pos, tx);
+    }
+
     /// Selects a gallery tile by pointer click; a second click within `DOUBLE_CLICK_SECS` opens
     /// the shared Lightbox for images (or jumps to the primary linking note for files).
     pub fn attachments_select(&mut self, rel: &str, tx: &mut Tx) {
@@ -1797,6 +1840,14 @@ impl App {
                 self.attachments_step(0, 1, tx);
                 true
             }
+            Key::PageUp => {
+                self.attachments_step(0, -3, tx);
+                true
+            }
+            Key::PageDown => {
+                self.attachments_step(0, 3, tx);
+                true
+            }
             Key::Home => {
                 self.attachments_home_end(false, tx);
                 true
@@ -2018,22 +2069,67 @@ mod tests {
             .expect("alpha.png thumbnail");
         assert!((thumb0.rect[2] - 160.0).abs() < 0.5 && (thumb0.rect[3] - 120.0).abs() < 0.5, "4:3 160x120 tile: {:?}", thumb0.rect);
 
-        // Long filename is middle-elided while preserving extension.
+        // Long filename is middle-elided while preserving extension; no duplicate metadata row under tiles.
         let long_name = els
             .iter()
             .find(|e| e.key.as_deref() == Some("att-name:2") && !e.exiting)
             .and_then(|e| e.text.clone())
             .expect("elided long filename");
         assert!(long_name.contains('…') && long_name.ends_with(".png"), "expected middle-elided .png, got {long_name:?}");
+        assert!(
+            els.iter().all(|e| e.key.as_deref() != Some("att-meta:0") || e.exiting),
+            "per-tile metadata row must be removed (shown in outline inspector instead)",
+        );
 
-        // 2. Sort by Size puts `spec.pdf` (4096 B) first; Filter Images hides `spec.pdf`.
-        let size_btn = els
+        // Selection outline encloses only the filename pill, not the thumbnail image.
+        let name_wrap0 = els
             .iter()
+            .find(|e| e.key.as_deref() == Some("att-name-wrap:0") && !e.exiting)
+            .expect("filename wrapper 0");
+        let sel0 = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("att-selection") && !e.exiting)
+            .expect("att-selection");
+        assert!(
+            (sel0.rect[1] - name_wrap0.rect[1]).abs() < 1.0 && (sel0.rect[3] - name_wrap0.rect[3]).abs() < 1.0,
+            "selection outline must frame only filename pill: sel={:?} name={:?} thumb={:?}",
+            sel0.rect, name_wrap0.rect, thumb0.rect,
+        );
+        assert!(
+            sel0.rect[1] >= thumb0.rect[1] + thumb0.rect[3],
+            "selection outline must not overlap the thumbnail image",
+        );
+
+        // Total layout summary sits in the outline footer, not the top bar.
+        let sum_el = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("att-summary") && !e.exiting)
+            .expect("att-summary in outline footer");
+        assert!(
+            sum_el.path.contains("/outline/") && !sum_el.path.contains("/titlebar/"),
+            "att-summary must live in the outline footer, got path={}",
+            sum_el.path,
+        );
+
+        // 2. Sort dropdown (`att-sort-btn` -> `att-sort-size`) puts `spec.pdf` (4096 B) first.
+        let sort_btn = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("att-sort-btn") && !e.exiting)
+            .expect("Sort dropdown button");
+        rt.pointer_move(sort_btn.rect[0] + 10.0, sort_btn.rect[1] + 10.0);
+        rt.pointer_down(sort_btn.rect[0] + 10.0, sort_btn.rect[1] + 10.0);
+        rt.pointer_up(sort_btn.rect[0] + 10.0, sort_btn.rect[1] + 10.0);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let size_item = rt
+            .elements()
+            .into_iter()
             .find(|e| e.key.as_deref() == Some("att-sort-size") && !e.exiting)
-            .expect("Size sort pill");
-        rt.pointer_move(size_btn.rect[0] + 10.0, size_btn.rect[1] + 10.0);
-        rt.pointer_down(size_btn.rect[0] + 10.0, size_btn.rect[1] + 10.0);
-        rt.pointer_up(size_btn.rect[0] + 10.0, size_btn.rect[1] + 10.0);
+            .expect("Size sort menu item");
+        rt.pointer_move(size_item.rect[0] + 12.0, size_item.rect[1] + 10.0);
+        rt.pointer_down(size_item.rect[0] + 12.0, size_item.rect[1] + 10.0);
+        rt.pointer_up(size_item.rect[0] + 12.0, size_item.rect[1] + 10.0);
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
@@ -2044,8 +2140,26 @@ mod tests {
             .and_then(|e| e.text);
         assert_eq!(first_by_size.as_deref(), Some("spec.pdf"));
 
-        // Filter Unlinked shows only `spec.pdf` (`1 item · 4.0 KB`).
-        rt.update(|s, _| s.set_attachment_filter(AttachmentFilter::Unlinked));
+        // Filter dropdown (`att-filter-btn` -> `att-filter-unlinked`) shows only `spec.pdf` (`1 item · 4.0 KB`).
+        let filter_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("att-filter-btn") && !e.exiting)
+            .expect("Filter dropdown button");
+        rt.pointer_move(filter_btn.rect[0] + 10.0, filter_btn.rect[1] + 10.0);
+        rt.pointer_down(filter_btn.rect[0] + 10.0, filter_btn.rect[1] + 10.0);
+        rt.pointer_up(filter_btn.rect[0] + 10.0, filter_btn.rect[1] + 10.0);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let unlinked_item = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("att-filter-unlinked") && !e.exiting)
+            .expect("Unlinked filter menu item");
+        rt.pointer_move(unlinked_item.rect[0] + 12.0, unlinked_item.rect[1] + 10.0);
+        rt.pointer_down(unlinked_item.rect[0] + 12.0, unlinked_item.rect[1] + 10.0);
+        rt.pointer_up(unlinked_item.rect[0] + 12.0, unlinked_item.rect[1] + 10.0);
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
@@ -2427,8 +2541,9 @@ mod tests {
         assert_eq!(txt("insp-val-path").as_deref(), Some("attachments/photo.jpg"));
         assert_eq!(txt("insp-val-camera").as_deref(), Some("Fujifilm X100VI"));
         assert_eq!(txt("insp-val-taken").as_deref(), Some("2026-03-14 10:22"));
-        assert!(els.iter().any(|e| e.key.as_deref() == Some("insp-copy-link") && !e.exiting));
-        assert!(els.iter().any(|e| e.key.as_deref() == Some("insp-reveal") && !e.exiting));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("insp-copy-link") || e.exiting), "Copy link button removed from outline footer");
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("insp-reveal") || e.exiting), "Show file button removed from outline footer");
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-summary") && !e.exiting && e.path.contains("/outline/")));
         assert_eq!(
             rt.state.attachments_reveal_url().as_deref(),
             Some(format!("file://{}", att_dir.display()).as_str()),
@@ -2448,19 +2563,20 @@ mod tests {
             Some("LINKED FROM · 0"),
         );
 
-        // Select photo.jpg again, press `Copy link` button -> toast confirms copy.
-        rt.update(|s, tx| s.attachments_select("attachments/photo.jpg", tx));
+        // Right-click menu on `photo.jpg` exposes `Copy link` & `Show in folder`; clicking `Copy link` toasts.
+        rt.update(|s, tx| s.open_attachment_menu("attachments/photo.jpg", (400.0, 260.0), tx));
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        let copy_btn = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("insp-copy-link") && !e.exiting)
-            .expect("insp-copy-link");
-        rt.pointer_move(copy_btn.rect[0] + 12.0, copy_btn.rect[1] + 10.0);
-        rt.pointer_down(copy_btn.rect[0] + 12.0, copy_btn.rect[1] + 10.0);
-        rt.pointer_up(copy_btn.rect[0] + 12.0, copy_btn.rect[1] + 10.0);
+        let menu_els = rt.elements();
+        assert!(menu_els.iter().any(|e| e.key.as_deref() == Some("menu-att-reveal") && !e.exiting));
+        let copy_item = menu_els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("menu-att-copy") && !e.exiting)
+            .expect("menu-att-copy");
+        rt.pointer_move(copy_item.rect[0] + 12.0, copy_item.rect[1] + 10.0);
+        rt.pointer_down(copy_item.rect[0] + 12.0, copy_item.rect[1] + 10.0);
+        rt.pointer_up(copy_item.rect[0] + 12.0, copy_item.rect[1] + 10.0);
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
@@ -2773,6 +2889,56 @@ mod tests {
             s.poll(2.5, tx);
         });
         assert!(att_dir.join("orphan-a.png").is_file(), "Trash restore recovered orphan-a.png");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gallery_scrolls_vertically_with_wheel_and_updates_floating_thumb() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-att-scroll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("notes");
+        let att_dir = vault.join("attachments");
+        std::fs::create_dir_all(&att_dir).unwrap();
+        for i in 0..32 {
+            std::fs::write(att_dir.join(format!("item-{i:02}.txt")), format!("payload {i}")).unwrap();
+        }
+        std::fs::write(vault.join("Home.md"), "# Home\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 640.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_attachments(tx);
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let scroll_el = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("attachments-scroll") && !e.exiting)
+            .expect("attachments-scroll");
+        let (cx, cy) = (scroll_el.rect[0] + scroll_el.rect[2] * 0.5, scroll_el.rect[1] + scroll_el.rect[3] * 0.5);
+        rt.pointer_move(cx, cy);
+        rt.wheel(cx, cy, -320.0);
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
+        let [offset, max, _, _] = rt.state.reader.scroll.get();
+        assert!(max > 200.0, "32 tiles must overflow vertically with positive max scroll, got max={max}");
+        assert!(offset > 50.0, "wheel scroll must move attachments-scroll vertically, got offset={offset} max={max}");
+        let thumb_rect = rt.state.reader.thumb.get();
+        assert!(thumb_rect[3] > 0.0, "floating scroll thumb must size to gallery scroll state: {thumb_rect:?}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

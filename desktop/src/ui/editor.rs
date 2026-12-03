@@ -127,6 +127,8 @@ pub fn body(v: V) -> El {
             view = view.child(fade_top());
         }
         view = view.child(fade_foot()).child(scroll_thumb());
+    } else if attachments {
+        view = view.child(scroll_thumb());
     }
     // In zen mode the progress bar runs along the window's top edge (`ui::view`).
     let progress = if focus { None } else { progress(v) };
@@ -475,7 +477,7 @@ pub(super) fn progress(v: V) -> Option<El> {
 /// The writer's scroll thumb (WR-93) from the viewport's [offset, range, height, width]: 3
 /// wide, 4 in from the right edge, as tall as the view is of the content but at least 24, and
 /// none when the content is less than 1.05 views tall.
-fn thumb_rect([offset, max, view, width]: [f32; 4]) -> [f32; 4] {
+pub(super) fn thumb_rect([offset, max, view, width]: [f32; 4]) -> [f32; 4] {
     let content = max + view;
     if view <= 0.0 || content <= view * 1.05 {
         return [0.0; 4];

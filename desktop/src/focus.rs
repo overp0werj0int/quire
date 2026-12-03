@@ -355,7 +355,7 @@ impl App {
             && !zen
             && w >= crate::app::OUTLINE_DOCK_W
             && ((doc && self.persist.right_open)
-                || (att && self.attachments.inspector_open && self.attachments_selected_item().is_some()));
+                || (att && self.attachments.inspector_open && self.attachments_selected_item().is_some_and(|i| !i.backlinks.is_empty())));
         (left, right)
     }
 
@@ -407,17 +407,11 @@ impl App {
     }
 
     /// Where F6 puts the keyboard in the outline/inspector: on the Gallery Tab, the first backlink
-    /// row else `Copy link`; on a note, the heading being read or written (or active Kanban column
-    /// in Board mode), else the first visible row, else the filter field.
+    /// row; on a note, the heading being read or written (or active Kanban column in Board mode),
+    /// else the first visible row, else the filter field.
     fn outline_stop(&self) -> String {
         if self.is_attachments_tab() {
-            if let Some(item) = self.attachments_selected_item() {
-                if !item.backlinks.is_empty() {
-                    return "insp-bl-0".into();
-                }
-                return "insp-copy-link".into();
-            }
-            return "insp-copy-link".into();
+            return "insp-bl-0".into();
         }
         let doc = self.active_text();
         let heads = crate::md::headings(doc);

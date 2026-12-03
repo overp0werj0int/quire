@@ -5,8 +5,8 @@ file: attachments/live.png ../map/fixtures/small.png
 file: attachments/trashed-ref.png ../map/fixtures/wide.png
 file: attachments/orphan.png ../map/fixtures/small.png
 file: attachments/stale.txt base64:VW51c2VkIGF0dGFjaG1lbnQ=
-events: tap:dir:attachments@0.4 tap:att-filter-unlinked@1.0 tap:att-clean-unlinked@1.5 tap:att-clean-unlinked@1.9
-expect: text:att-filter-unlinked: 'Unlinked · 0'
+events: tap:dir:attachments@0.4 tap:att-filter-btn@0.8 tap:att-filter-unlinked@1.0 tap:att-clean-unlinked@1.5 tap:att-clean-unlinked@1.9
+expect: text:att-summary: '0 items · 0 B'
 expect: text:att-empty-filter: 'No unlinked attachments Every attachment is referenced by a note or Trash. Show all'
 expect: file:attachments/live.png: attachments/live.png (128 bytes)
 expect: file:attachments/trashed-ref.png: attachments/trashed-ref.png (5875 bytes)

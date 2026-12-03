@@ -3,7 +3,7 @@ note: Guide.md
 state: {"mode": "source", "right_open": true}
 env: QUIRE_REDUCED_MOTION=1
 file: attachments/zeta-wide.png ../map/fixtures/wide.png
-events: tap:dir:attachments@0.4 tap:insp-copy-link@1.0 tap:insp-bl-1@1.5
+events: tap:dir:attachments@0.4 tap:insp-bl-1@1.0
 expect: text:crumb-file: 'Overview .md'
 expect: text:caret-pos: 'Ln 45, Col 1'
 expect: focus: editor (no ring)
