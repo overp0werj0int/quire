@@ -14,7 +14,7 @@ use super::styles::{self, caption, keys, sans};
 use super::tokens::{radius, size, space};
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CHEVRON_UP, CLOSE, GEAR, SEARCH};
 use crate::app::App;
-use crate::keymap::{self, Ctx};
+use crate::keymap::Ctx;
 use crate::roles::Roles;
 
 /// The find bar's size, and its room from the note area's right edge.
@@ -392,31 +392,11 @@ pub(super) fn help_sheet(v: V) -> Card {
         let mut g = col().key(format!("help-{title}")).w_full().gap(ROW_GAP).child(caption(title, false, v.p).mb(6.0));
         for (i, r) in rows.iter().enumerate() {
             let mut keys = row().gap(4.0).w(KEYS_W).flex_wrap().center_y();
-            let mut shown: Vec<String> = Vec::new();
-            for (idx, id) in r.ids.iter().enumerate() {
-                if idx == 1 && crate::help::is_range(r.ids[0], id) {
-                    keys = keys.child(text("\u{2013}").font(sans(12.0, 400.0)).color(help_muted));
-                }
-                if *id == "map.node-menu" {
-                    keys = keys
-                        .child(kbd(v.p, "Shift+F10"))
-                        .child(text("or right-click").font(styles::small()).color(help_muted));
-                    continue;
-                }
-                // Two actions on one key (Esc) show it once.
-                for k in crate::help::chords(km, id) {
-                    if !shown.contains(&k) {
-                        keys = keys.child(kbd(v.p, k.clone()));
-                        shown.push(k);
-                    }
-                }
-            }
-            for k in r.keys {
-                let lbl = keymap::label_of(k);
-                if !shown.contains(&lbl) {
-                    keys = keys.child(kbd(v.p, lbl.clone()));
-                    shown.push(lbl);
-                }
+            for tok in crate::help::row_tokens(km, r) {
+                keys = match tok {
+                    crate::help::KeyToken::Kbd(k) => keys.child(kbd(v.p, k)),
+                    crate::help::KeyToken::Sep(sep) => keys.child(text(sep).font(styles::small()).color(help_muted)),
+                };
             }
             let mut line = row()
                 .key(format!("r-{i}"))

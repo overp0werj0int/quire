@@ -345,6 +345,98 @@ pub fn chords(km: &Overrides, id: &str) -> Vec<String> {
     km.display_labels(id)
 }
 
+/// One visual token inside a help row's keycap column: either a compact `<kbd>` badge or a muted
+/// separator (`or`, `,`, `/`, or `–` for numbered ranges).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyToken {
+    Kbd(String),
+    Sep(&'static str),
+}
+
+/// Formats a help row's chords into `<kbd>` badges and muted separators:
+/// - Numbered ranges (`app.tab-1`..`app.tab-9`, `*.heading-1`..`*.heading-6`) use `–`.
+/// - Consecutive action ids that share the same action name (such as `reader.save` + `app.save`
+///   or `reader.toggle-outline` + `app.toggle-outline`) merge into one alternate group.
+/// - Single-action rows separate 2 alternates with `or` and 3+ alternates with `,`.
+/// - Multi-action rows where any action has secondary chords separate alternates with `,` and
+///   distinct actions with `/`.
+pub fn row_tokens(km: &Overrides, r: &Row) -> Vec<KeyToken> {
+    if r.ids.len() == 2 && is_range(r.ids[0], r.ids[1]) {
+        let mut out = Vec::new();
+        if let Some(a) = chords(km, r.ids[0]).into_iter().next() {
+            out.push(KeyToken::Kbd(a));
+        }
+        out.push(KeyToken::Sep("\u{2013}"));
+        if let Some(b) = chords(km, r.ids[1]).into_iter().next() {
+            out.push(KeyToken::Kbd(b));
+        }
+        return out;
+    }
+
+    let mut groups: Vec<(Option<&'static str>, Vec<String>)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for &id in r.ids {
+        let name = keymap::action(id).map(|a| a.name);
+        let list: Vec<String> = if id == "map.node-menu" {
+            let mut v = vec![keymap::label_of("Shift+F10")];
+            for k in chords(km, id) {
+                if !v.contains(&k) {
+                    v.push(k);
+                }
+            }
+            v
+        } else {
+            chords(km, id)
+        };
+        let fresh: Vec<String> = list
+            .into_iter()
+            .filter(|k| {
+                if seen.contains(k) {
+                    false
+                } else {
+                    seen.push(k.clone());
+                    true
+                }
+            })
+            .collect();
+        if fresh.is_empty() {
+            continue;
+        }
+        if let Some((last_name, last_chords)) = groups.last_mut()
+            && last_name.is_some()
+            && *last_name == name
+        {
+            last_chords.extend(fresh);
+        } else {
+            groups.push((name, fresh));
+        }
+    }
+
+    let mut out = Vec::new();
+    let any_multi = groups.iter().any(|(_, g)| g.len() > 1);
+    for (gi, (_, g)) in groups.iter().enumerate() {
+        if gi > 0 && any_multi {
+            out.push(KeyToken::Sep("/"));
+        }
+        let inner_sep = if groups.len() == 1 && g.len() == 2 { "or" } else { "," };
+        for (ci, k) in g.iter().enumerate() {
+            if ci > 0 {
+                out.push(KeyToken::Sep(inner_sep));
+            }
+            out.push(KeyToken::Kbd(k.clone()));
+        }
+    }
+
+    for &k in r.keys {
+        let lbl = keymap::label_of(k);
+        if !seen.contains(&lbl) {
+            seen.push(lbl.clone());
+            out.push(KeyToken::Kbd(lbl));
+        }
+    }
+    out
+}
+
 /// What runs when the row is picked: its first action that does something here.
 pub fn action(r: &Row) -> Option<&'static keymap::Action> {
     r.runs.then(|| r.ids.iter().find(|id| crate::keys::handler(id).is_some()).and_then(|id| keymap::action(id))).flatten()
@@ -706,5 +798,109 @@ mod tests {
         }
         assert!(!left.is_empty() && !right.is_empty(), "Board help splits across two runnable columns");
         assert_eq!(left.last().unwrap() + 1, right[0], "right column continues directly after left column");
+    }
+
+    #[test]
+    fn row_tokens_render_secondary_chords_with_muted_separators() {
+        let km = Overrides::default();
+        let primary = keymap::label_of("Ctrl");
+        let find_row = |mode: Mode, what: &str| -> &'static Row {
+            groups(mode)
+                .0
+                .iter()
+                .flat_map(|(_, rows)| rows.iter())
+                .find(|r| r.what == what)
+                .unwrap_or_else(|| panic!("row {what:?} not found in {mode:?}"))
+        };
+
+        // Single action with 2 chords uses muted `or`.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Find")),
+            vec![KeyToken::Kbd(format!("{primary} F")), KeyToken::Sep("or"), KeyToken::Kbd("/".into())],
+        );
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Copy or edit a block")),
+            vec![KeyToken::Kbd("Right-click".into()), KeyToken::Sep("or"), KeyToken::Kbd("⇧ F10".into())],
+        );
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Map, "Delete the branch")),
+            vec![KeyToken::Kbd("⌦".into()), KeyToken::Sep("or"), KeyToken::Kbd("⌫".into())],
+        );
+
+        // Single action with 3+ chords uses muted `,`.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Sidebar")),
+            vec![
+                KeyToken::Kbd("B".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd("⇧ B".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd(format!("{primary} B")),
+            ],
+        );
+
+        // Same-name mode + global actions merge into one alternate group.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Save now")),
+            vec![KeyToken::Kbd("S".into()), KeyToken::Sep("or"), KeyToken::Kbd(format!("{primary} S"))],
+        );
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "This sheet")),
+            vec![
+                KeyToken::Kbd("?".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd(format!("{primary} /")),
+                KeyToken::Sep(","),
+                KeyToken::Kbd("F1".into()),
+            ],
+        );
+
+        // Multi-action rows with secondary chords separate alternates with `,` and actions with `/`.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Page down / up")),
+            vec![
+                KeyToken::Kbd("␣".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd("⇟".into()),
+                KeyToken::Sep("/"),
+                KeyToken::Kbd("⇧ ␣".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd("⇞".into()),
+            ],
+        );
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Next / previous match")),
+            vec![
+                KeyToken::Kbd("N".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd("F3".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd(format!("{primary} G")),
+                KeyToken::Sep("/"),
+                KeyToken::Kbd("⇧ N".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd("⇧ F3".into()),
+                KeyToken::Sep(","),
+                KeyToken::Kbd(format!("{primary} ⇧ G")),
+            ],
+        );
+
+        // Numbered ranges keep `–`.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Switch tab 1 to 9")),
+            vec![KeyToken::Kbd(format!("{primary} 1")), KeyToken::Sep("\u{2013}"), KeyToken::Kbd(format!("{primary} 9"))],
+        );
+
+        // Deduplicated Esc across reader.escape + app.escape shows once without separators.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Preview, "Close find or clear the selection")),
+            vec![KeyToken::Kbd("⎋".into())],
+        );
+
+        // Multi-action row where every action has a single chord stays compact without separators.
+        assert_eq!(
+            row_tokens(&km, find_row(Mode::Source, "Bold / italic")),
+            vec![KeyToken::Kbd(format!("{primary} B")), KeyToken::Kbd(format!("{primary} I"))],
+        );
     }
 }

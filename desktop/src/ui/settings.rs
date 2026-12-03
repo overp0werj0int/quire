@@ -5,7 +5,7 @@ use rune::{Color, El, Key, ScrollSpec, Tx, col, el, row, text, text_input};
 use super::V;
 use super::components::{
     Button, ButtonVariant, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded,
-    label, seg, settings_seg, stepper, switch, tag_badge,
+    kbd, label, section_header, seg, settings_seg, stepper, switch, tag_badge,
 };
 use super::layer::Card;
 use super::tokens::{radius, size, space};
@@ -488,8 +488,91 @@ fn files(v: V) -> El {
         .child(row_(v, "sample", "Sample notes", Some("Put Field Notes back the way it started."), Button::outline(p, "restore", "Restore").on_press(|s, tx| s.reset_sample(tx))))
 }
 
+struct ShortcutGroup {
+    ctx: crate::keymap::Ctx,
+    title: &'static str,
+    keywords: &'static str,
+}
+
+const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
+    ShortcutGroup { ctx: crate::keymap::Ctx::Global, title: "Everywhere", keywords: "global everywhere app window" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Reader, title: "In preview", keywords: "reader preview read" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Writer, title: "In the editor", keywords: "writer source editor write" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Sheet, title: "In the edit sheet", keywords: "sheet edit sheet modal" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Map, title: "In the map", keywords: "map mindmap canvas" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::MapEdit, title: "Naming a map node", keywords: "mapedit map edit inline node naming" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Board, title: "On the board", keywords: "board kanban card column" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Find, title: "In find", keywords: "find search replace match" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Palette, title: "In the palette", keywords: "palette command quick switcher" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Field, title: "In name fields", keywords: "field rename input" },
+    ShortcutGroup { ctx: crate::keymap::Ctx::Help, title: "In keyboard help", keywords: "help shortcuts" },
+];
+
+const SIDEBAR_TITLE: &str = "Sidebar & Open shelf";
+const SIDEBAR_KEYWORDS: &str = "sidebar open shelf tree lists outline tabs";
+
+/// Reference shortcuts for sidebar tree, Open shelf, and outline focus groups.
+const SIDEBAR_KEYS: &[(&str, &[&str])] = &[
+    ("Move selection", &["Up", "Down"]),
+    ("First / last row", &["Home", "End"]),
+    ("Expand or collapse folder / tab outline", &["Right", "Left"]),
+    ("Open focused row", &["Enter", "Space"]),
+    ("Rename focused note in tree", &["F2"]),
+    ("Move focused tab up / down", &["Alt+Up", "Alt+Down"]),
+    ("Close focused tab in Open shelf", &["Delete", "Backspace"]),
+    ("Row context menu", &["Shift+F10"]),
+    ("Return keyboard to note", &["Esc"]),
+];
+
+fn shortcut_query_words(q: &str) -> Vec<String> {
+    q.split_whitespace().map(str::to_lowercase).collect()
+}
+
+fn filter_group_actions(km: &crate::keymap::Overrides, group: &ShortcutGroup, words: &[String]) -> Vec<&'static crate::keymap::Action> {
+    use crate::keymap::{self, Status};
+    keymap::TABLE
+        .iter()
+        .filter(|a| a.ctx.first() == Some(&group.ctx) && !matches!(a.status, Status::Deferred | Status::Dropped) && a.id != "app.escape")
+        .filter(|a| {
+            if words.is_empty() {
+                return true;
+            }
+            let hay = [group.title, group.keywords, a.name, a.id]
+                .into_iter()
+                .map(str::to_string)
+                .chain(km.chords(a.id).into_iter().map(str::to_string))
+                .chain(km.display_labels(a.id))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect()
+}
+
+fn filter_sidebar_shortcuts(words: &[String]) -> Vec<(usize, &'static str, &'static [&'static str])> {
+    SIDEBAR_KEYS
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(name, chords))| {
+            if words.is_empty() {
+                return true;
+            }
+            let hay = [SIDEBAR_TITLE, SIDEBAR_KEYWORDS, name]
+                .into_iter()
+                .map(str::to_string)
+                .chain(chords.iter().flat_map(|ch| [(*ch).to_string(), crate::keymap::label_of(ch)]))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .map(|(i, &(name, chords))| (i, name, chords))
+        .collect()
+}
+
 fn keys(v: V) -> El {
-    use crate::keymap::{self, Ctx, Status};
+    use crate::keymap;
     let p = v.p;
     let km = &v.s.keymap;
     let editing = v.s.key_edit.as_ref();
@@ -537,40 +620,16 @@ fn keys(v: V) -> El {
         );
     c = c.child(el().w_full().pb(6.0).child(search_bar));
 
-    let q = v.s.keys_query.text.trim().to_lowercase();
+    let words = shortcut_query_words(&v.s.keys_query.text);
     let mut total_shown = 0usize;
-    let groups = [
-        (Ctx::Global, "Everywhere"),
-        (Ctx::Reader, "In preview"),
-        (Ctx::Writer, "In the editor"),
-        (Ctx::Sheet, "In the edit sheet"),
-        (Ctx::Map, "In the map"),
-        (Ctx::MapEdit, "Naming a map node"),
-        (Ctx::Board, "On the board"),
-        (Ctx::Find, "In find"),
-        (Ctx::Palette, "In the palette"),
-        (Ctx::Field, "In name fields"),
-        (Ctx::Help, "In keyboard help"),
-    ];
-    for (ctx, title) in groups {
-        let title_hit = !q.is_empty() && title.to_lowercase().contains(&q);
-        let shown: Vec<&'static keymap::Action> = keymap::TABLE
-            .iter()
-            .filter(|a| a.ctx.first() == Some(&ctx) && !matches!(a.status, Status::Deferred | Status::Dropped) && a.id != "app.escape")
-            .filter(|a| {
-                q.is_empty()
-                    || title_hit
-                    || a.name.to_lowercase().contains(&q)
-                    || a.id.to_lowercase().contains(&q)
-                    || km.chords(a.id).iter().any(|c| c.to_lowercase().contains(&q))
-                    || km.display_labels(a.id).iter().any(|l| l.to_lowercase().contains(&q))
-            })
-            .collect();
+    for group in SHORTCUT_GROUPS {
+        let title = group.title;
+        let shown = filter_group_actions(km, group, &words);
         if shown.is_empty() {
             continue;
         }
         total_shown += shown.len();
-        c = c.child(styles::caption(title, false, p).key(format!("keys-{title}")).pt(18.0).pb(6.0));
+        c = c.child(section_header(p, title, false).key(format!("keys-{title}")).pt(18.0).pb(6.0));
         for a in shown {
             let id = a.id;
             let mouse_only = a.chords.iter().all(|s| s.contains("click"));
@@ -619,8 +678,12 @@ fn keys(v: V) -> El {
                 if labels.is_empty() {
                     chips = chips.child(label("Unbound", sans(12.0, 400.0), p.mute));
                 } else {
-                    for kb in labels {
-                        chips = chips.child(super::components::kbd(p, kb));
+                    let sep = if labels.len() == 2 { "or" } else { "," };
+                    for (idx, kb) in labels.into_iter().enumerate() {
+                        if idx > 0 {
+                            chips = chips.child(text(sep).font(styles::small()).color(p.mute));
+                        }
+                        chips = chips.child(kbd(p, kb));
                     }
                 }
                 let trigger = if mouse_only {
@@ -662,38 +725,14 @@ fn keys(v: V) -> El {
             );
         }
     }
-    // Reference section for sidebar tree and Open shelf keys handled by focus groups.
-    const SIDEBAR_KEYS: &[(&str, &[&str])] = &[
-        ("Move selection", &["Up", "Down"]),
-        ("First / last row", &["Home", "End"]),
-        ("Expand or collapse folder / tab outline", &["Right", "Left"]),
-        ("Open focused row", &["Enter", "Space"]),
-        ("Rename focused note in tree", &["F2"]),
-        ("Move focused tab up / down", &["Alt+Up", "Alt+Down"]),
-        ("Close focused tab in Open shelf", &["Delete", "Backspace"]),
-        ("Row context menu", &["Shift+F10"]),
-        ("Return keyboard to note", &["Esc"]),
-    ];
-    let sb_title = "Sidebar & Open shelf";
-    let sb_title_hit = !q.is_empty() && sb_title.to_lowercase().contains(&q);
-    let sb_shown: Vec<(usize, &str, &[&str])> = SIDEBAR_KEYS
-        .iter()
-        .enumerate()
-        .filter(|&(_, &(name, chords))| {
-            q.is_empty()
-                || sb_title_hit
-                || name.to_lowercase().contains(&q)
-                || chords.iter().any(|ch| ch.to_lowercase().contains(&q) || keymap::label_of(ch).to_lowercase().contains(&q))
-        })
-        .map(|(i, &(name, chords))| (i, name, chords))
-        .collect();
+    let sb_shown = filter_sidebar_shortcuts(&words);
     if !sb_shown.is_empty() {
         total_shown += sb_shown.len();
-        c = c.child(styles::caption(sb_title, false, p).key("keys-sidebar").pt(18.0).pb(6.0));
+        c = c.child(section_header(p, SIDEBAR_TITLE, false).key("keys-sidebar").pt(18.0).pb(6.0));
         for (i, name, chords) in sb_shown {
             let mut chips = row().gap(5.0).center_y().flex_wrap();
             for ch in chords {
-                chips = chips.child(super::components::kbd(p, keymap::label_of(ch)));
+                chips = chips.child(kbd(p, keymap::label_of(ch)));
             }
             c = c.child(
                 row()
@@ -714,4 +753,58 @@ fn keys(v: V) -> El {
         c = c.child(EmptyState::compact(p, "keys-empty", "No matching shortcuts.").el());
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::{Ctx, Overrides, Status, TABLE};
+
+    #[test]
+    fn every_live_action_is_exposed_in_settings_shortcuts() {
+        let km = Overrides::default();
+        let shown: Vec<&str> = SHORTCUT_GROUPS
+            .iter()
+            .flat_map(|g| filter_group_actions(&km, g, &[]).into_iter().map(|a| a.id))
+            .collect();
+        let missing: Vec<&str> = TABLE
+            .iter()
+            .filter(|a| !matches!(a.status, Status::Deferred | Status::Dropped) && a.id != "app.escape")
+            .filter(|a| !shown.contains(&a.id))
+            .map(|a| a.id)
+            .collect();
+        assert!(missing.is_empty(), "live actions missing from Settings -> Shortcuts: {missing:?}");
+        for ctx in [Ctx::Global, Ctx::Reader, Ctx::Writer, Ctx::Sheet, Ctx::Map, Ctx::MapEdit, Ctx::Board, Ctx::Find, Ctx::Palette, Ctx::Field, Ctx::Help] {
+            assert!(SHORTCUT_GROUPS.iter().any(|g| g.ctx == ctx), "missing Settings -> Shortcuts group for {ctx:?}");
+        }
+    }
+
+    #[test]
+    fn shortcut_filter_matches_contexts_multi_word_queries_and_secondary_chords() {
+        let km = Overrides::default();
+        let ids_for = |q: &str| -> Vec<&'static str> {
+            let words = shortcut_query_words(q);
+            SHORTCUT_GROUPS
+                .iter()
+                .flat_map(|g| filter_group_actions(&km, g, &words).into_iter().map(|a| a.id))
+                .collect()
+        };
+
+        assert!(ids_for("global").contains(&"app.command-palette"));
+        assert_eq!(ids_for("sheet save"), vec!["sheet.save"]);
+        assert!(ids_for("find next").contains(&"find.next"));
+        assert!(ids_for("find next").contains(&"reader.find-next"));
+        assert!(ids_for("palette").contains(&"palette.run"));
+        assert!(ids_for("mapedit commit").contains(&"mapedit.commit"));
+        assert!(ids_for("f3").contains(&"reader.find-next"));
+        assert!(ids_for("ctrl+g").contains(&"writer.find-next"));
+        assert!(ids_for("pagedown").contains(&"reader.page-down"));
+        assert!(ids_for("shift+f10").contains(&"reader.block-menu"));
+
+        let sb_lists = filter_sidebar_shortcuts(&shortcut_query_words("lists"));
+        assert_eq!(sb_lists.len(), SIDEBAR_KEYS.len());
+        let sb_rename = filter_sidebar_shortcuts(&shortcut_query_words("sidebar rename"));
+        assert_eq!(sb_rename.len(), 1);
+        assert_eq!(sb_rename[0].1, "Rename focused note in tree");
+    }
 }

@@ -5183,6 +5183,98 @@ fn settings_keybinding_editor_rebinds_validates_and_persists() {
 }
 
 #[test]
+fn help_secondary_chords_and_settings_contexts_search_and_rebind() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-key-p04-{}", std::process::id()));
+    let mut rt = garden(&dir, Mode::Preview);
+
+    // 1. Reader Keyboard Help displays secondary chords separated by muted `or` / `,` / `/`.
+    key(&mut rt, Key::Text("?".into()), Mods { shift: true, ..Mods::default() });
+    glide(&mut rt);
+    let help_tokens = |group_key: &str| -> Vec<String> {
+        let needle = format!("/{group_key}/");
+        let els: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&needle)).collect();
+        let kbd_prefixes: Vec<String> = els.iter().filter(|e| e.role == "kbd").map(|e| format!("{}/", e.path)).collect();
+        els.into_iter()
+            .filter_map(|e| {
+                if e.role == "kbd" {
+                    e.label
+                } else if kbd_prefixes.iter().any(|p| e.path.starts_with(p)) {
+                    None
+                } else {
+                    e.text
+                }
+            })
+            .collect()
+    };
+    let read_toks = help_tokens("help-Read");
+    assert!(read_toks.contains(&"␣".to_string()) && read_toks.contains(&"⇟".to_string()), "PageDown shows beside Space: {read_toks:?}");
+    let find_toks = help_tokens("help-Find & copy");
+    let ctrl_f = crate::keymap::label_of("Ctrl+F");
+    let ctrl_g = crate::keymap::label_of("Ctrl+G");
+    assert!(
+        find_toks.windows(3).any(|w| w == [ctrl_f.as_str(), "or", "/"]),
+        "Find renders `⌃ F or /`: {find_toks:?}"
+    );
+    assert!(
+        find_toks.windows(5).any(|w| w == ["N", ",", "F3", ",", ctrl_g.as_str()]),
+        "Next match renders `N , F3 , ⌃ G`: {find_toks:?}"
+    );
+    assert!(
+        find_toks.windows(3).any(|w| w == ["Right-click", "or", "⇧ F10"]),
+        "Block menu renders `Right-click or ⇧ F10`: {find_toks:?}"
+    );
+
+    // 2. Settings -> Shortcuts exposes Sheet, Find, Palette, MapEdit, and Sidebar/Open shelf.
+    key(&mut rt, Key::Escape, Mods::default());
+    key(&mut rt, Key::Command(','), ctrl(false));
+    press_key(&mut rt, "nav-Shortcuts", false);
+    glide(&mut rt);
+    for section in [
+        "keys-Everywhere",
+        "keys-In preview",
+        "keys-In the editor",
+        "keys-In the edit sheet",
+        "keys-In the map",
+        "keys-Naming a map node",
+        "keys-On the board",
+        "keys-In find",
+        "keys-In the palette",
+        "keys-In name fields",
+        "keys-In keyboard help",
+        "keys-sidebar",
+    ] {
+        assert!(rt.find(section).is_some(), "Settings -> Shortcuts missing section {section}");
+    }
+
+    // 3. Live multi-word filtering narrows to Sheet and supports custom recording + reset.
+    rt.update(|s, _| {
+        s.keys_query = rune::TextEdit::new("sheet save");
+    });
+    glide(&mut rt);
+    assert!(rt.find("key-sheet.save").is_some(), "filter `sheet save` keeps sheet.save");
+    assert!(rt.find("key-find.next").is_none(), "filter `sheet save` hides unrelated rows");
+    press_key(&mut rt, "key-edit-sheet.save", false);
+    assert!(rt.find("key-rec-sheet.save").is_some(), "recording starts for sheet.save");
+    key(&mut rt, Key::Command('s'), ctrl(true));
+    glide(&mut rt);
+    let mut sheet_chords: Vec<String> = Vec::new();
+    rt.update_if(|s, _| {
+        sheet_chords = s.keymap.chords("sheet.save").into_iter().map(str::to_string).collect();
+        false
+    });
+    assert_eq!(sheet_chords, vec!["Ctrl+Shift+S".to_string()], "sheet.save rebound");
+    press_key(&mut rt, "key-reset-sheet.save", false);
+    glide(&mut rt);
+    rt.update_if(|s, _| {
+        sheet_chords = s.keymap.chords("sheet.save").into_iter().map(str::to_string).collect();
+        false
+    });
+    assert_eq!(sheet_chords, vec!["Ctrl+Enter".to_string(), "Ctrl+S".to_string()], "sheet.save reset to defaults");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn map_ctrl_zoom_parity() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-map-ctrl-zoom-{}", std::process::id()));

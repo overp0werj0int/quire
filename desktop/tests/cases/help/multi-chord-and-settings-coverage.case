@@ -1,0 +1,27 @@
+Keyboard Help renders secondary chords cleanly and Customize opens Settings → Shortcuts covering Global, Reader, Writer, Sheet, Map, MapEdit, Board, Find, Palette, Field, Help, and Sidebar & Open shelf with secondary chords formatted.
+state: {"mode": "preview", "left_open": false, "right_open": false}
+events: key:?+shift@0.2 hover:help-footer@0.5 tap:help-customize@0.7
+at: 1.1
+expect: text:keys-Everywhere: 'EVERYWHERE'
+expect: text:keys-In preview: 'IN PREVIEW'
+expect: text:keys-In the editor: 'IN THE EDITOR'
+expect: text:keys-In the edit sheet: 'IN THE EDIT SHEET'
+expect: text:keys-In the map: 'IN THE MAP'
+expect: text:keys-Naming a map node: 'NAMING A MAP NODE'
+expect: text:keys-On the board: 'ON THE BOARD'
+expect: text:keys-In find: 'IN FIND'
+expect: text:keys-In the palette: 'IN THE PALETTE'
+expect: text:keys-In name fields: 'IN NAME FIELDS'
+expect: text:keys-In keyboard help: 'IN KEYBOARD HELP'
+expect: text:keys-sidebar: 'SIDEBAR & OPEN SHELF'
+expect: text:key-reader.find: 'Find ⌃ F or /'
+expect: text:key-reader.find-next: 'Next match N , F3 , ⌃ G'
+expect: text:key-reader.page-down: 'Page down ␣ or ⇟'
+expect: text:key-sheet.save: 'Save the sheet ⌃ ⏎ or ⌃ S'
+expect: text:key-find.next: 'Next match ⏎'
+expect: text:key-palette.run: 'Open or run ⏎'
+expect: text:key-mapedit.commit: 'Commit the edit ⏎'
+--- before
+# Keyboard Help & Settings Coverage
+
+Body paragraph for Preview mode.

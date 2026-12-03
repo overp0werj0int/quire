@@ -3,7 +3,7 @@ state: {"mode": "preview", "left_open": false, "right_open": false}
 events: key:a+cmd@0.2 key:c+cmd@0.5 key:?+shift@0.8
 at: 1.1
 expect: text:toast: 'Copied'
-expect: text:help-Find & copy: 'FIND & COPY ⌃ F / Find N F3 ⌃ G ⇧ N ⇧ F3 ⌃ ⇧ G Next / previous match ⎋ Close find or clear the selection Right-click ⇧ F10 Copy or edit a block ⌃ ⇧ C Copy the block under the mouse ⌃ A Select all ⌃ C Copy the selection ⌃ ⇧ A Copy the whole note'
+expect: text:help-Find & copy: 'FIND & COPY ⌃ F or / Find N , F3 , ⌃ G / ⇧ N , ⇧ F3 , ⌃ ⇧ G Next / previous match ⎋ Close find or clear the selection Right-click or ⇧ F10 Copy or edit a block ⌃ ⇧ C Copy the block under the mouse ⌃ A Select all ⌃ C Copy the selection ⌃ ⇧ A Copy the whole note'
 --- before
 # Heading One
 
