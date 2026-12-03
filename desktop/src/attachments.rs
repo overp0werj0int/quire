@@ -1,16 +1,17 @@
-//! Vault attachments gallery model: scanning `attachments/`, indexing note backlinks with line
-//! numbers and Markdown excerpts, lightweight image header & EXIF metadata, filtering, sorting,
-//! middle-elision, and Gallery Tab + Inspector state (`P-ATT-01`, `P-ATT-02`).
+//! Vault attachments gallery model: scanning `attachments/`, indexing live + `.trash/` note
+//! backlinks with line numbers and Markdown excerpts, lightweight image header & EXIF metadata,
+//! filtering, sorting, middle-elision, quiet `Unlinked` badges, trash-safe cleanup sweep, and
+//! Gallery Tab + Inspector state (`P-ATT-01`, `P-ATT-02`, `P-ATT-03`).
 //!
 //! Pure Layer 0 / state module with zero `crate::ui::` imports so `arch_tests` lower-triangular
-//! boundaries stay intact and follow-up cards (`P-ATT-03` unlinked badge/cleanup) can build
-//! directly on [`AttachmentItem`] and [`AttachmentsInventory`].
+//! boundaries stay intact.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods, Tx};
 
@@ -115,12 +116,20 @@ pub struct AttachmentItem {
     pub size: u64,
     /// Last modification timestamp in nanoseconds since UNIX_EPOCH.
     pub modified_ns: u128,
-    /// Unlocked notes linking to or embedding this file, sorted cleanly by path.
+    /// Unlocked live notes linking to or embedding this file, sorted cleanly by path.
     pub backlinks: Vec<AttachmentBacklink>,
+    /// Number of unlocked `.md` notes inside `.trash/` that still reference this file (`P-ATT-03`).
+    /// Never zero when a trashed note links here, so trashed references are never flagged Unlinked
+    /// or removed by unused-attachment cleanup sweeps.
+    pub trash_refs: usize,
 }
 
 impl AttachmentItem {
-    pub fn from_scanned(s: &ScannedAttachment, backlinks: Vec<AttachmentBacklink>) -> Self {
+    pub fn from_scanned(
+        s: &ScannedAttachment,
+        backlinks: Vec<AttachmentBacklink>,
+        trash_refs: usize,
+    ) -> Self {
         Self {
             rel: s.rel.clone(),
             name: s.name.clone(),
@@ -129,11 +138,12 @@ impl AttachmentItem {
             size: s.size,
             modified_ns: s.modified_ns,
             backlinks,
+            trash_refs,
         }
     }
 
     pub fn is_unlinked(&self) -> bool {
-        self.backlinks.is_empty()
+        self.backlinks.is_empty() && self.trash_refs == 0
     }
 }
 
@@ -142,14 +152,23 @@ impl AttachmentItem {
 pub struct AttachmentsInventory {
     pub items: Vec<AttachmentItem>,
     pub unlinked_count: usize,
+    pub unlinked_bytes: u64,
     pub total_bytes: u64,
 }
 
 impl AttachmentsInventory {
     pub fn from_items(items: Vec<AttachmentItem>) -> Self {
-        let unlinked_count = items.iter().filter(|i| i.is_unlinked()).count();
-        let total_bytes = items.iter().map(|i| i.size).sum();
-        Self { items, unlinked_count, total_bytes }
+        let mut unlinked_count = 0usize;
+        let mut unlinked_bytes = 0u64;
+        let mut total_bytes = 0u64;
+        for i in &items {
+            total_bytes += i.size;
+            if i.is_unlinked() {
+                unlinked_count += 1;
+                unlinked_bytes += i.size;
+            }
+        }
+        Self { items, unlinked_count, unlinked_bytes, total_bytes }
     }
 }
 
@@ -163,12 +182,15 @@ pub struct AttachmentsState {
     pub inspector_open: bool,
     /// Most recent responsive grid column count written by `ui::attachments::gallery`.
     pub grid_cols: Cell<usize>,
-    /// Monotonic counter bumped whenever files inside `attachments/` change on disk or via UI.
+    /// Monotonic counter bumped whenever files inside `attachments/` or `.trash/` change.
     pub scan_gen: u64,
     /// Last pointer click `(rel, app_time)` for double-click activation.
     pub last_click: Option<(String, f64)>,
-    /// Cached raw directory scan keyed by `(vault_id, scan_gen)`.
-    raw_cache: RefCell<Option<(u64, u64, Vec<ScannedAttachment>)>>,
+    /// When the 2-step `ArmedDestructive` cleanup confirmation was armed (`P-ATT-03`, lapses after
+    /// `ARMED_LAPSE_SECS`).
+    pub clean_armed_at: Option<Instant>,
+    /// Cached raw directory scan + `.trash/` reference counts keyed by `(vault_id, scan_gen)`.
+    raw_cache: RefCell<Option<(u64, u64, Vec<ScannedAttachment>, HashMap<String, usize>)>>,
     /// Cached full inventory with backlinks keyed by `(vault_id, vault_writes, scan_gen)`.
     inv_cache: RefCell<Option<(u64, u64, u64, Rc<AttachmentsInventory>)>>,
     /// Cached image header / EXIF metadata keyed by `(vault_id, rel, modified_ns)` so rendering
@@ -186,6 +208,7 @@ impl Default for AttachmentsState {
             grid_cols: Cell::new(1),
             scan_gen: 0,
             last_click: None,
+            clean_armed_at: None,
             raw_cache: RefCell::new(None),
             inv_cache: RefCell::new(None),
             details_cache: RefCell::new(HashMap::new()),
@@ -194,19 +217,31 @@ impl Default for AttachmentsState {
 }
 
 impl AttachmentsState {
-    /// Clears selection and caches when switching vaults.
+    /// Clears selection, armed state, and caches when switching vaults.
     pub fn reset(&mut self) {
         self.filter = AttachmentFilter::All;
         self.sort = AttachmentSort::Name;
         self.selected = None;
         self.last_click = None;
+        self.clean_armed_at = None;
         self.scan_gen = self.scan_gen.wrapping_add(1);
         *self.raw_cache.borrow_mut() = None;
         *self.inv_cache.borrow_mut() = None;
         self.details_cache.borrow_mut().clear();
     }
 
-    /// Marks the on-disk `attachments/` listing stale so the next access rescans it.
+    /// True while the 2-step cleanup confirmation is currently armed within `ARMED_LAPSE_SECS`.
+    pub fn clean_armed(&self) -> bool {
+        let lapse = Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
+        self.clean_armed_at.is_some_and(|t| t.elapsed() < lapse)
+    }
+
+    /// Disarms any pending 2-step unused-attachments cleanup confirmation.
+    pub fn disarm_clean(&mut self) {
+        self.clean_armed_at = None;
+    }
+
+    /// Marks the on-disk `attachments/` and `.trash/` scans stale so the next access rescans disk.
     pub fn invalidate(&mut self) {
         self.scan_gen = self.scan_gen.wrapping_add(1);
         *self.raw_cache.borrow_mut() = None;
@@ -217,21 +252,34 @@ impl AttachmentsState {
     /// Optimistically removes `rel` from cached lists so UI updates immediately while `Writer`
     /// moves the file to `.trash/` off the UI thread.
     pub fn optimistic_remove(&mut self, vault_id: u64, rel: &str) {
+        self.optimistic_remove_many(vault_id, &[rel.to_string()]);
+    }
+
+    /// Optimistically removes a batch of `rels` from cached lists while `Writer` executes
+    /// `Op::DeleteBatch` off the UI thread.
+    pub fn optimistic_remove_many(&mut self, vault_id: u64, rels: &[String]) {
+        if rels.is_empty() {
+            return;
+        }
+        let drop_set: HashSet<&str> = rels.iter().map(String::as_str).collect();
         self.scan_gen = self.scan_gen.wrapping_add(1);
-        if let Some((vid, rev, list)) = self.raw_cache.borrow_mut().as_mut()
+        if let Some((vid, rev, list, trash_refs)) = self.raw_cache.borrow_mut().as_mut()
             && *vid == vault_id
         {
-            list.retain(|x| x.rel != rel);
+            list.retain(|x| !drop_set.contains(x.rel.as_str()));
+            trash_refs.retain(|k, _| !drop_set.contains(k.as_str()));
             *rev = self.scan_gen;
         }
         *self.inv_cache.borrow_mut() = None;
-        self.details_cache.borrow_mut().retain(|(vid, r, _), _| *vid != vault_id || r != rel);
+        self.details_cache
+            .borrow_mut()
+            .retain(|(vid, r, _), _| *vid != vault_id || !drop_set.contains(r.as_str()));
     }
 
     /// Optimistically re-inserts a restored attachment while `Writer` executes `Op::Restore`.
     pub fn optimistic_restore(&mut self, vault_id: u64, item: &AttachmentItem) {
         self.scan_gen = self.scan_gen.wrapping_add(1);
-        if let Some((vid, rev, list)) = self.raw_cache.borrow_mut().as_mut()
+        if let Some((vid, rev, list, trash_refs)) = self.raw_cache.borrow_mut().as_mut()
             && *vid == vault_id
         {
             if !list.iter().any(|x| x.rel == item.rel) {
@@ -244,13 +292,16 @@ impl AttachmentsState {
                     modified_ns: item.modified_ns,
                 });
             }
+            if item.trash_refs > 0 {
+                trash_refs.insert(item.rel.clone(), item.trash_refs);
+            }
             *rev = self.scan_gen;
         }
         *self.inv_cache.borrow_mut() = None;
     }
 
     /// Returns the cached attachment inventory (scanning disk only when `vault_id` or `scan_gen`
-    /// changes, and recomputing backlinks only when `vault_writes` changes).
+    /// changes, and recomputing live backlinks only when `vault_writes` changes).
     pub fn inventory(&self, vault: &crate::vault::Vault) -> Rc<AttachmentsInventory> {
         let vid = vault.id();
         let writes = vault.writes();
@@ -262,21 +313,26 @@ impl AttachmentsState {
         {
             return inv.clone();
         }
-        let scanned = {
+        let (scanned, trash_refs) = {
             let mut raw = self.raw_cache.borrow_mut();
-            let fresh = raw.as_ref().is_some_and(|(cv, cg, _)| *cv == vid && *cg == rev);
+            let fresh = raw.as_ref().is_some_and(|(cv, cg, _, _)| *cv == vid && *cg == rev);
             if !fresh {
                 let list = scan_attachments_dir(&vault.path);
-                *raw = Some((vid, rev, list));
+                let trash_notes = crate::vault::scan_trash_notes(&vault.path);
+                let trefs = compute_trash_refs(&list, &trash_notes);
+                *raw = Some((vid, rev, list, trefs));
             }
-            raw.as_ref().map(|(_, _, l)| l.clone()).unwrap_or_default()
+            raw.as_ref()
+                .map(|(_, _, l, t)| (l.clone(), t.clone()))
+                .unwrap_or_default()
         };
         let backlinks = compute_backlinks(&scanned, vault.files());
         let items: Vec<AttachmentItem> = scanned
             .iter()
             .map(|s| {
                 let linked = backlinks.get(&s.rel).cloned().unwrap_or_default();
-                AttachmentItem::from_scanned(s, linked)
+                let tcount = trash_refs.get(&s.rel).copied().unwrap_or(0);
+                AttachmentItem::from_scanned(s, linked, tcount)
             })
             .collect();
         let inv = Rc::new(AttachmentsInventory::from_items(items));
@@ -387,6 +443,102 @@ pub fn format_backlink_excerpt(line: &str, needle_hint: &str) -> String {
     }
 }
 
+/// Builds lookup maps (`by_rel` and `by_base`) for fast attachment matching across notes.
+fn build_attachment_lookups(
+    items: &[ScannedAttachment],
+) -> (HashMap<String, &str>, HashMap<String, Vec<&str>>) {
+    let mut by_rel: HashMap<String, &str> = HashMap::with_capacity(items.len());
+    let mut by_base: HashMap<String, Vec<&str>> = HashMap::with_capacity(items.len());
+    for it in items {
+        by_rel.insert(it.rel.to_lowercase(), it.rel.as_str());
+        let base = it.rel.rsplit('/').next().unwrap_or(&it.rel).to_lowercase();
+        by_base.entry(base).or_default().push(it.rel.as_str());
+    }
+    (by_rel, by_base)
+}
+
+/// Extracts all attachment canonical `rel` paths referenced on a single Markdown line (wiki
+/// embeds/links and Markdown images/links). When `allow_dotdot_fallback` is true (used for
+/// `.trash/` safety scanning), leading `../` segments are also stripped as a fallback so legacy
+/// trashed notes without `.meta.json` still protect their referenced attachments.
+fn match_line_attachments<'a>(
+    line: &str,
+    note_dir: &str,
+    allow_dotdot_fallback: bool,
+    by_rel: &HashMap<String, &'a str>,
+    by_base: &HashMap<String, Vec<&'a str>>,
+) -> Vec<&'a str> {
+    let mut matched_rels: Vec<&'a str> = Vec::new();
+    // 1. Wiki embeds & links: `![[target|alias]]` or `[[target|alias]]`
+    for inner in md::wiki_links(line) {
+        let (raw_target, _) = md::wiki_parts(inner);
+        let target = raw_target.trim().replace('\\', "/");
+        if target.is_empty() {
+            continue;
+        }
+        let low = target.to_lowercase();
+        if let Some(&rel) = by_rel.get(&low) {
+            matched_rels.push(rel);
+            continue;
+        }
+        if let Some(resolved) = md::resolve(note_dir, &target)
+            && let Some(&rel) = by_rel.get(&resolved.to_lowercase())
+        {
+            matched_rels.push(rel);
+            continue;
+        }
+        let base = low.rsplit('/').next().unwrap_or(&low);
+        if let Some(rels) = by_base.get(base) {
+            matched_rels.extend(rels.iter().copied());
+        }
+    }
+    // 2. Markdown images & links: `![alt](target)` and `[label](target)`
+    for raw in markdown_link_targets(line) {
+        let decoded = md::image_src(&raw);
+        let clean = decoded
+            .split('#')
+            .next()
+            .unwrap_or(&decoded)
+            .split('?')
+            .next()
+            .unwrap_or(&decoded)
+            .trim();
+        if clean.is_empty()
+            || clean.starts_with("http://")
+            || clean.starts_with("https://")
+            || clean.starts_with("mailto:")
+            || clean.starts_with("data:")
+        {
+            continue;
+        }
+        let norm = clean.replace('\\', "/");
+        let mut matched = false;
+        for base_dir in [note_dir, ""] {
+            if let Some(resolved) = md::resolve(base_dir, &norm)
+                && let Some(&rel) = by_rel.get(&resolved.to_lowercase())
+            {
+                matched_rels.push(rel);
+                matched = true;
+                break;
+            }
+        }
+        if !matched && let Some(&rel) = by_rel.get(&norm.to_lowercase()) {
+            matched_rels.push(rel);
+            matched = true;
+        }
+        if !matched && allow_dotdot_fallback {
+            let mut stripped = norm.trim_start_matches("./");
+            while let Some(rest) = stripped.strip_prefix("../") {
+                stripped = rest;
+            }
+            if let Some(&rel) = by_rel.get(&stripped.to_lowercase()) {
+                matched_rels.push(rel);
+            }
+        }
+    }
+    matched_rels
+}
+
 /// Computes `attachment_rel -> sorted unique backlinks` (note path, first 0-based line number,
 /// reference count, and 1-line surrounding Markdown excerpt) for all unlocked notes in `files`.
 pub fn compute_backlinks(
@@ -396,15 +548,7 @@ pub fn compute_backlinks(
     if items.is_empty() || files.is_empty() {
         return HashMap::new();
     }
-    // Lowercased exact vault-relative path -> canonical `rel`.
-    let mut by_rel: HashMap<String, &str> = HashMap::with_capacity(items.len());
-    // Lowercased basename -> canonical `rel` list (for `![[name.png]]` wiki embeds).
-    let mut by_base: HashMap<String, Vec<&str>> = HashMap::with_capacity(items.len());
-    for it in items {
-        by_rel.insert(it.rel.to_lowercase(), it.rel.as_str());
-        let base = it.rel.rsplit('/').next().unwrap_or(&it.rel).to_lowercase();
-        by_base.entry(base).or_default().push(it.rel.as_str());
-    }
+    let (by_rel, by_base) = build_attachment_lookups(items);
 
     // `(rel, note_path) -> (first_line, count, excerpt)`
     let mut hits: HashMap<&str, HashMap<&str, (usize, usize, String)>> = HashMap::new();
@@ -422,65 +566,7 @@ pub fn compute_backlinks(
             if fence {
                 continue;
             }
-            let mut matched_rels: Vec<&str> = Vec::new();
-            // 1. Wiki embeds & links: `![[target|alias]]` or `[[target|alias]]`
-            for inner in md::wiki_links(line) {
-                let (raw_target, _) = md::wiki_parts(inner);
-                let target = raw_target.trim().replace('\\', "/");
-                if target.is_empty() {
-                    continue;
-                }
-                let low = target.to_lowercase();
-                if let Some(&rel) = by_rel.get(&low) {
-                    matched_rels.push(rel);
-                    continue;
-                }
-                if let Some(resolved) = md::resolve(note_dir, &target)
-                    && let Some(&rel) = by_rel.get(&resolved.to_lowercase())
-                {
-                    matched_rels.push(rel);
-                    continue;
-                }
-                let base = low.rsplit('/').next().unwrap_or(&low);
-                if let Some(rels) = by_base.get(base) {
-                    matched_rels.extend(rels.iter().copied());
-                }
-            }
-            // 2. Markdown images & links: `![alt](target)` and `[label](target)`
-            for raw in markdown_link_targets(line) {
-                let decoded = md::image_src(&raw);
-                let clean = decoded
-                    .split('#')
-                    .next()
-                    .unwrap_or(&decoded)
-                    .split('?')
-                    .next()
-                    .unwrap_or(&decoded)
-                    .trim();
-                if clean.is_empty()
-                    || clean.starts_with("http://")
-                    || clean.starts_with("https://")
-                    || clean.starts_with("mailto:")
-                    || clean.starts_with("data:")
-                {
-                    continue;
-                }
-                let norm = clean.replace('\\', "/");
-                let mut matched = false;
-                for base_dir in [note_dir, ""] {
-                    if let Some(resolved) = md::resolve(base_dir, &norm)
-                        && let Some(&rel) = by_rel.get(&resolved.to_lowercase())
-                    {
-                        matched_rels.push(rel);
-                        matched = true;
-                        break;
-                    }
-                }
-                if !matched && let Some(&rel) = by_rel.get(&norm.to_lowercase()) {
-                    matched_rels.push(rel);
-                }
-            }
-            for rel in matched_rels {
+            for rel in match_line_attachments(line, note_dir, false, &by_rel, &by_base) {
                 let base_hint = rel.rsplit('/').next().unwrap_or(rel);
                 let entry = hits
                     .entry(rel)
@@ -511,6 +597,41 @@ pub fn compute_backlinks(
             });
             (rel.to_string(), list)
         })
+        .collect()
+}
+
+/// Computes `attachment_rel -> count of trashed .md notes referencing it` across `trash_notes`
+/// (`P-ATT-03` safety invariant: never flag or clean an attachment referenced by a trashed note).
+pub fn compute_trash_refs(
+    items: &[ScannedAttachment],
+    trash_notes: &[(String, String)],
+) -> HashMap<String, usize> {
+    if items.is_empty() || trash_notes.is_empty() {
+        return HashMap::new();
+    }
+    let (by_rel, by_base) = build_attachment_lookups(items);
+    let mut hits: HashMap<&str, HashSet<usize>> = HashMap::new();
+    for (note_idx, (note_path, text)) in trash_notes.iter().enumerate() {
+        if crate::lock::is_locked(text) {
+            continue;
+        }
+        let note_dir = md::dir(note_path);
+        let mut fence = false;
+        for line in text.split('\n') {
+            if line.trim_start().starts_with("```") {
+                fence = !fence;
+                continue;
+            }
+            if fence {
+                continue;
+            }
+            for rel in match_line_attachments(line, note_dir, true, &by_rel, &by_base) {
+                hits.entry(rel).or_default().insert(note_idx);
+            }
+        }
+    }
+    hits.into_iter()
+        .map(|(rel, set)| (rel.to_string(), set.len()))
         .collect()
 }
 
@@ -619,10 +740,11 @@ pub fn format_summary(count: usize, total_bytes: u64) -> String {
     format!("{count} {noun} · {}", format_bytes(total_bytes))
 }
 
-/// Per-tile metadata caption (`1.2 MB · 3 notes`, `420 KB · 1 note`, `12 KB · Unlinked`).
+/// Per-tile metadata caption (`1.2 MB · 3 notes`, `420 KB · 1 note`, `12 KB · In trash`, `12 KB · Unlinked`).
 pub fn format_item_meta(item: &AttachmentItem) -> String {
     let size = format_bytes(item.size);
     match item.backlinks.len() {
+        0 if item.trash_refs > 0 => format!("{size} · In trash"),
         0 => format!("{size} · Unlinked"),
         1 => format!("{size} · 1 note"),
         n => format!("{size} · {n} notes"),
@@ -1260,6 +1382,11 @@ pub fn thumb_key(rel: &str) -> String {
     format!("att-thumb:{}", rel.replace('/', "|"))
 }
 
+/// Stable element key for the quiet `Unlinked` badge pill on an unreferenced gallery tile (`P-ATT-03`).
+pub fn unlinked_badge_key(rel: &str) -> String {
+    format!("att-unlinked:{}", rel.replace('/', "|"))
+}
+
 /// Double-click threshold in seconds for gallery tile pointer activation.
 const DOUBLE_CLICK_SECS: f64 = 0.38;
 
@@ -1378,6 +1505,7 @@ impl App {
     pub fn set_attachment_filter(&mut self, filter: AttachmentFilter) {
         if self.attachments.filter != filter {
             self.attachments.filter = filter;
+            self.attachments.disarm_clean();
             self.attachments_sync_selection();
         }
     }
@@ -1575,6 +1703,65 @@ impl App {
         let _ = tx;
     }
 
+    /// Two-step `ArmedDestructive` cleanup sweep for unused attachments (`P-ATT-03`):
+    ///
+    /// - 1st press: arms confirmation for `ARMED_LAPSE_SECS` (2 s) without touching disk.
+    /// - 2nd press (while armed): flushes pending writes, waits briefly for any in-flight `Writer`
+    ///   note deletes to land in `.trash/`, rescans live `.md` files + `.trash/`, and moves ONLY
+    ///   strictly unreferenced files safely into `.trash/` via `Op::DeleteBatch` off the UI thread,
+    ///   arming the 6-second Undo toast for instant recovery.
+    pub fn clean_unused_attachments_press(&mut self, tx: &mut Tx) {
+        if self.refuse_in_note_mode() {
+            return;
+        }
+        let inv = self.attachments_inventory();
+        if inv.unlinked_count == 0 {
+            self.attachments.disarm_clean();
+            return;
+        }
+        let lapse = Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
+        if !self.attachments.clean_armed() {
+            self.attachments.clean_armed_at = Some(Instant::now());
+            tx.wake_after(lapse);
+            return;
+        }
+        self.attachments.disarm_clean();
+        // Guarantee any pending note writes/deletes have reached disk (including `.trash/`)
+        // before computing the final unlinked sweep set.
+        self.flush_notes();
+        self.writer.wait(Duration::from_millis(250));
+        self.attachments.invalidate();
+        let fresh = self.attachments_inventory();
+        let unlinked: Vec<AttachmentItem> = fresh.items.iter().filter(|i| i.is_unlinked()).cloned().collect();
+        if unlinked.is_empty() {
+            return;
+        }
+        let Some((root, vid)) = self.vault.as_ref().map(|v| (v.path.clone(), v.id())) else { return };
+        let rels: Vec<String> = unlinked.iter().map(|i| i.rel.clone()).collect();
+        self.writer.send(Op::DeleteBatch { root, rels: rels.clone() });
+        self.attachments.optimistic_remove_many(vid, &rels);
+        self.attachments_sync_selection();
+        self.images.forget_index();
+        self.deleted = Some(crate::folders::Deleted::for_attachments(unlinked, self.now.get()));
+        self.refresh_trash();
+        self.sync_after_save();
+        if !self.layer_is(crate::layer::Kind::Settings) && !tx.by_keys() {
+            self.keys_to_note(tx);
+        }
+    }
+
+    /// Disarms an expired 2-step unused-attachments cleanup confirmation (`IX-05`, `P-ATT-03`).
+    pub(crate) fn poll_attachments(&mut self, _tx: &mut Tx) -> bool {
+        let lapse = Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
+        if let Some(t) = self.attachments.clean_armed_at
+            && t.elapsed() >= lapse
+        {
+            self.attachments.clean_armed_at = None;
+            return true;
+        }
+        false
+    }
+
     /// Keyboard handler for the live Attachments Gallery Tab when keyboard focus rests on the
     /// gallery (`focus::NOTE`).
     pub(crate) fn attachments_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1658,6 +1845,7 @@ mod tests {
                     excerpt: format!("![{name}]({rel})"),
                 })
                 .collect(),
+            trash_refs: 0,
         }
     }
 
@@ -2144,6 +2332,7 @@ mod tests {
             size: 128,
             modified_ns: 0,
             backlinks: Vec::new(),
+            trash_refs: 0,
         };
         let plain_keys: Vec<&str> = attachment_detail_rows(&plain, &AttachmentDetails::default())
             .into_iter()
@@ -2363,6 +2552,227 @@ mod tests {
         }
         assert!(rt.state.attachments.inspector_open);
         assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("outline") && !e.exiting));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_notes_protect_attachments_from_unlinked_flag_and_cleanup() {
+        let scanned = vec![
+            ScannedAttachment { rel: "attachments/live.png".into(), name: "live.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 1 },
+            ScannedAttachment { rel: "attachments/trashed-direct.png".into(), name: "trashed-direct.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 2 },
+            ScannedAttachment { rel: "attachments/trashed-sub.png".into(), name: "trashed-sub.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 3 },
+            ScannedAttachment { rel: "attachments/trashed-legacy.png".into(), name: "trashed-legacy.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 4 },
+            ScannedAttachment { rel: "attachments/trashed-wiki.png".into(), name: "trashed-wiki.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 5 },
+            ScannedAttachment { rel: "attachments/orphan.png".into(), name: "orphan.png".into(), ext: "png".into(), is_image: true, size: 120, modified_ns: 6 },
+        ];
+        let mut live = BTreeMap::new();
+        live.insert("Home.md".into(), "![live](attachments/live.png)\n".into());
+        let trash_notes = vec![
+            ("Deleted.md".to_string(), "![direct](attachments/trashed-direct.png)\n".to_string()),
+            ("Docs/Sub.md".to_string(), "![sub](../attachments/trashed-sub.png)\n".to_string()),
+            ("Legacy.md".to_string(), "![legacy](../../attachments/trashed-legacy.png)\n".to_string()),
+            ("Archive/Old.md".to_string(), "Embed ![[trashed-wiki.png]]\n".to_string()),
+            ("Locked.md".to_string(), format!("{}\n![x](attachments/orphan.png)\n", crate::lock::MAGIC)),
+        ];
+
+        let backlinks = compute_backlinks(&scanned, &live);
+        let trash_refs = compute_trash_refs(&scanned, &trash_notes);
+        let items: Vec<AttachmentItem> = scanned
+            .iter()
+            .map(|s| {
+                AttachmentItem::from_scanned(
+                    s,
+                    backlinks.get(&s.rel).cloned().unwrap_or_default(),
+                    trash_refs.get(&s.rel).copied().unwrap_or(0),
+                )
+            })
+            .collect();
+        let inv = AttachmentsInventory::from_items(items);
+
+        assert_eq!(inv.unlinked_count, 1, "only orphan.png is unlinked: {:?}", inv.items);
+        assert_eq!(inv.unlinked_bytes, 120);
+        let by_name = |n: &str| inv.items.iter().find(|i| i.name == n).unwrap();
+        assert!(!by_name("live.png").is_unlinked());
+        assert!(!by_name("trashed-direct.png").is_unlinked());
+        assert!(!by_name("trashed-sub.png").is_unlinked());
+        assert!(!by_name("trashed-legacy.png").is_unlinked());
+        assert!(!by_name("trashed-wiki.png").is_unlinked());
+        assert_eq!(format_item_meta(by_name("trashed-direct.png")), "100 B · In trash");
+        assert!(by_name("orphan.png").is_unlinked());
+        assert_eq!(format_item_meta(by_name("orphan.png")), "120 B · Unlinked");
+    }
+
+    #[test]
+    fn unlinked_badge_and_two_step_cleanup_in_gallery_and_settings_respect_trash() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-att-p03-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        let att_dir = vault.join("attachments");
+        std::fs::create_dir_all(&att_dir).unwrap();
+        // SAFETY: caller holds `scroll_tests::ENV`.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82,
+        ];
+        std::fs::write(att_dir.join("live.png"), png).unwrap();
+        std::fs::write(att_dir.join("trashed-ref.png"), png).unwrap();
+        std::fs::write(att_dir.join("orphan-a.png"), png).unwrap();
+        std::fs::write(att_dir.join("orphan-b.txt"), b"unused attachment payload").unwrap();
+        std::fs::write(vault.join("Home.md"), "# Home\n\n![live](attachments/live.png)\n").unwrap();
+        std::fs::write(vault.join("TempNote.md"), "# Temp\n\n![trashed](attachments/trashed-ref.png)\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_file("TempNote.md", None, tx);
+            // Delete TempNote.md to `.trash/` — its attachment `trashed-ref.png` must stay protected!
+            s.delete_note();
+        });
+        rt.state.writer.wait(Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(1.0, tx);
+            s.open_attachments(tx);
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // 1. Quiet `Unlinked` badge appears ONLY on truly unlinked tiles (never on live or trashed-ref).
+        let els = rt.elements();
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-unlinked:attachments|orphan-a.png") && !e.exiting));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-unlinked:attachments|orphan-b.txt") && !e.exiting));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("att-unlinked:attachments|live.png") || e.exiting));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("att-unlinked:attachments|trashed-ref.png") || e.exiting));
+
+        // Selecting trashed-ref.png shows Trash protection message in inspector.
+        rt.update(|s, tx| s.attachments_select("attachments/trashed-ref.png", tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let insp_empty = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("insp-linked-empty") && !e.exiting)
+            .and_then(|e| e.text);
+        assert_eq!(insp_empty.as_deref(), Some("Referenced by a note in Trash."));
+
+        // 2. Switch to Unlinked filter -> action bar shows `"Clean unused attachments (2)"`.
+        rt.update(|s, _| s.set_attachment_filter(AttachmentFilter::Unlinked));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("att-unlinked-bar") && !e.exiting));
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("att-clean-unlinked") && !e.exiting));
+        assert_eq!(crate::focus::stop("att-clean-unlinked"), Some(crate::focus::Pane::Note));
+
+        // 1st press arms confirmation without removing any file.
+        rt.update(|s, tx| s.clean_unused_attachments_press(tx));
+        assert!(rt.state.attachments.clean_armed());
+        assert!(att_dir.join("orphan-a.png").is_file());
+        assert!(att_dir.join("orphan-b.txt").is_file());
+
+        // Armed state lapses automatically after ARMED_LAPSE_SECS.
+        rt.update(|s, tx| {
+            s.attachments.clean_armed_at = Some(Instant::now() - Duration::from_secs(crate::motion::ARMED_LAPSE_SECS + 1));
+            assert!(s.poll_attachments(tx));
+            assert!(!s.attachments.clean_armed());
+        });
+
+        // Re-arm and confirm -> sweeps ONLY orphan-a.png and orphan-b.txt to .trash/, protecting live & trashed-ref!
+        rt.update(|s, tx| {
+            s.clean_unused_attachments_press(tx);
+            assert!(s.attachments.clean_armed());
+            s.clean_unused_attachments_press(tx);
+        });
+        rt.state.writer.wait(Duration::from_secs(2));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(att_dir.join("live.png").is_file(), "live attachment untouched");
+        assert!(att_dir.join("trashed-ref.png").is_file(), "trashed-note attachment untouched");
+        assert!(!att_dir.join("orphan-a.png").exists(), "orphan-a moved to .trash/");
+        assert!(!att_dir.join("orphan-b.txt").exists(), "orphan-b moved to .trash/");
+        assert!(vault.join(".trash/attachments - orphan-a.png").is_file());
+        assert!(vault.join(".trash/attachments - orphan-b.txt").is_file());
+        assert!(rt.state.deleted.is_some(), "Undo toast armed after cleanup sweep");
+
+        // Undo restores BOTH cleaned attachments back into attachments/.
+        rt.update(|s, tx| s.undo_delete(tx));
+        rt.state.writer.wait(Duration::from_secs(2));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(att_dir.join("orphan-a.png").is_file(), "Undo restored orphan-a.png");
+        assert!(att_dir.join("orphan-b.txt").is_file(), "Undo restored orphan-b.txt");
+
+        // 3. Settings -> Files & links also exposes 2-step ArmedDestructive cleanup sweep.
+        rt.update(|s, tx| {
+            s.open_settings(tx);
+            s.set_settings_sec(crate::app::Sec::Files);
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        let btn1 = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("set-clean-attachments") && !e.exiting)
+            .expect("Settings Files & links clean button");
+        let (bx, by) = (btn1.rect[0] + btn1.rect[2] * 0.5, btn1.rect[1] + btn1.rect[3] * 0.5);
+        // 1st click arms.
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.attachments.clean_armed());
+        assert!(att_dir.join("orphan-a.png").is_file(), "1st click in Settings only arms");
+
+        // 2nd click confirms and moves unused files to .trash/.
+        let btn2 = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("set-clean-attachments") && !e.exiting)
+            .expect("armed clean button in Settings");
+        let (bx2, by2) = (btn2.rect[0] + btn2.rect[2] * 0.5, btn2.rect[1] + btn2.rect[3] * 0.5);
+        rt.pointer_move(bx2, by2);
+        rt.pointer_down(bx2, by2);
+        rt.pointer_up(bx2, by2);
+        rt.state.writer.wait(Duration::from_secs(2));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(att_dir.join("live.png").is_file());
+        assert!(att_dir.join("trashed-ref.png").is_file());
+        assert!(!att_dir.join("orphan-a.png").exists());
+        assert!(!att_dir.join("orphan-b.txt").exists());
+
+        // Restoring a cleaned attachment via Trash modal puts it back into attachments/.
+        rt.update(|s, tx| {
+            s.poll(2.0, tx);
+            s.restore_trash("attachments - orphan-a.png", tx);
+        });
+        rt.state.writer.wait(Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(2.5, tx);
+        });
+        assert!(att_dir.join("orphan-a.png").is_file(), "Trash restore recovered orphan-a.png");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

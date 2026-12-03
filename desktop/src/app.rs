@@ -1383,6 +1383,7 @@ impl App {
         changed |= self.poll_map_paste(t, tx);
         changed |= self.poll_auto_lock(t, tx);
         changed |= self.poll_trash(tx);
+        changed |= self.poll_attachments(tx);
         changed |= self.poll_sync(t, tx);
         changed |= self.images.poll();
         changed |= self.expire_reader(t);
@@ -3217,6 +3218,7 @@ impl App {
                 crate::vault::TrashEvent::Listed { root, entries } => {
                     if cur_root.as_ref() == Some(&root) && self.trash_entries != entries {
                         self.trash_entries = entries;
+                        self.invalidate_attachments();
                         changed = true;
                     }
                 }
@@ -3224,12 +3226,15 @@ impl App {
                     if cur_root.as_ref() != Some(&root) {
                         continue;
                     }
-                    if self.deleted.as_ref().is_some_and(|d| {
-                        d.rel == original_rel
+                    if let Some(d) = &mut self.deleted {
+                        d.attachments.retain(|a| a.rel != original_rel);
+                        let drop_toast = d.rel == original_rel
                             || files.iter().any(|(p, _, _)| p == &d.rel)
                             || folders.iter().any(|f| f == &d.rel)
-                    }) {
-                        self.deleted = None;
+                            || (d.rel.is_empty() && d.attachments.is_empty() && d.moved.is_none());
+                        if drop_toast {
+                            self.deleted = None;
+                        }
                     }
                     if let Some(v) = &mut self.vault {
                         for f in folders {
@@ -3264,12 +3269,14 @@ impl App {
                 crate::vault::TrashEvent::ItemDeleted { root, entries } => {
                     if cur_root.as_ref() == Some(&root) {
                         self.trash_entries = entries;
+                        self.invalidate_attachments();
                         changed = true;
                     }
                 }
                 crate::vault::TrashEvent::Emptied { root } => {
                     if cur_root.as_ref() == Some(&root) {
                         self.trash_entries.clear();
+                        self.invalidate_attachments();
                         changed = true;
                     }
                 }
@@ -3746,6 +3753,8 @@ impl App {
 
     pub fn open_settings(&mut self, tx: &mut Tx) {
         self.set_slide = 0;
+        self.attachments.disarm_clean();
+        self.invalidate_attachments();
         self.open_layer(crate::layer::Layer::Settings, tx);
     }
 
@@ -3758,6 +3767,10 @@ impl App {
         self.set_gen += 1;
         self.set_sec = sec;
         self.key_edit = None;
+        self.attachments.disarm_clean();
+        if sec == Sec::Files {
+            self.invalidate_attachments();
+        }
     }
 
     pub fn open_search(&mut self, tx: &mut Tx) {

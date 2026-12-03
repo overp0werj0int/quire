@@ -15,16 +15,16 @@ use rune::{Cursor, El, ScrollFade, ScrollSpec, Transition, col, el, icon, row, t
 
 use super::V;
 use super::components::{
-    Button, EmptyState, Highlight, IconButton, IconButtonSize, OutlineConfig, TagBadge, TagTone, ToggleKind, bar_sep,
-    label, seg, segmented_sm,
+    Button, ButtonVariant, EmptyState, Highlight, IconButton, IconButtonSize, OutlineConfig, TagBadge, TagTone,
+    ToggleKind, bar_sep, label, seg, segmented_sm,
 };
-use super::icons::{FILE_TEXT, IMAGE, SIDEBAR_RIGHT};
+use super::icons::{CIRCLE_DASHED, FILE_TEXT, IMAGE, SIDEBAR_RIGHT};
 use super::styles::{INTER_FEATURES_TNUM, MONO_CODE_TNUM, control, control_medium, literal, sans, scale, small, weight};
 use super::tokens::{motion, radius, space};
 use crate::app::App;
 use crate::attachments::{
-    AttachmentFilter, AttachmentItem, AttachmentSort, elide_middle, filter_and_sort, format_item_meta, format_summary,
-    grid_cols, thumb_key, tile_key,
+    AttachmentFilter, AttachmentItem, AttachmentSort, elide_middle, filter_and_sort, format_bytes, format_item_meta,
+    format_summary, grid_cols, thumb_key, tile_key, unlinked_badge_key,
 };
 use crate::roles::Roles;
 
@@ -210,7 +210,7 @@ pub(super) fn gallery(v: V) -> El {
         let (title, sub) = match s.attachments.filter {
             AttachmentFilter::Images => ("No images", "No image files are in attachments/."),
             AttachmentFilter::Files => ("No other files", "All attachments in this folder are images."),
-            AttachmentFilter::Unlinked => ("No unlinked attachments", "Every attachment is linked from at least one note."),
+            AttachmentFilter::Unlinked => ("No unlinked attachments", "Every attachment is referenced by a note or Trash."),
             AttachmentFilter::All => ("No attachments", "Add files to attachments/ to see them here."),
         };
         let reset = Button::outline(p, "att-show-all", "Show all")
@@ -288,7 +288,8 @@ pub(super) fn gallery(v: V) -> El {
         .pb(GRID_PAD + 48.0)
         .child(grid_inner);
 
-    el().key("attachments-scroll")
+    let scroll = el()
+        .key("attachments-scroll")
         .grow(1.0)
         .shrink()
         .min_w(0.0)
@@ -298,7 +299,74 @@ pub(super) fn gallery(v: V) -> El {
         .scroll_fade(ScrollFade::strength(space::SCROLL_FADE_PANEL))
         .role("grid")
         .label("Attachments gallery")
-        .child(content)
+        .child(content);
+
+    if s.attachments.filter == AttachmentFilter::Unlinked && inv.unlinked_count > 0 {
+        let n = inv.unlinked_count;
+        let noun = if n == 1 { "attachment" } else { "attachments" };
+        let summary_txt = format!(
+            "{n} unused {noun} · {} not referenced by any note or Trash.",
+            format_bytes(inv.unlinked_bytes),
+        );
+        let armed = s.attachments.clean_armed();
+        let clean_btn = if armed {
+            Button::new(p, "att-clean-unlinked", format!("Confirm clean ({n})?"))
+                .variant(ButtonVariant::ArmedDestructive)
+                .sm()
+                .focus_stop()
+                .aria_label(format!("Confirm move {n} unused {noun} to trash"))
+                .help("Click again to move unreferenced attachments to .trash/")
+                .on_press(|s: &mut App, tx| s.clean_unused_attachments_press(tx))
+        } else {
+            Button::destructive(p, "att-clean-unlinked", format!("Clean unused attachments ({n})"))
+                .sm()
+                .focus_stop()
+                .help("Move unreferenced attachments into .trash/ for safe recovery")
+                .on_press(|s: &mut App, tx| s.clean_unused_attachments_press(tx))
+        };
+        let bar = row()
+            .key("att-unlinked-bar")
+            .w_full()
+            .px(GRID_PAD)
+            .py(space::PX_10)
+            .gap(space::PX_12)
+            .center_y()
+            .justify_between()
+            .fill(c.wash)
+            .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
+            .border_layout()
+            .child(
+                row()
+                    .gap(space::PX_8)
+                    .center_y()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .child(icon(&CIRCLE_DASHED, 14.0).color(c.dim))
+                    .child(
+                        text(summary_txt)
+                            .key("att-unlinked-summary")
+                            .font(control().features(INTER_FEATURES_TNUM))
+                            .color(c.dim)
+                            .truncate()
+                            .shrink()
+                            .min_w(0.0),
+                    ),
+            )
+            .child(clean_btn);
+        col()
+            .key("att-gallery-wrap")
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(0.0)
+            .w_full()
+            .h_full()
+            .child(bar)
+            .child(scroll)
+    } else {
+        scroll
+    }
 }
 
 /// One `160 pt` gallery tile: `4:3` (`160 × 120`) fitted thumbnail over tonal `c.panel`, plus
@@ -334,7 +402,7 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> E
             .child(TagBadge::new(p, ext_label).tone(TagTone::Neutral).el())
     };
 
-    let thumb = row()
+    let mut thumb = row()
         .key(thumb_key(&item.rel))
         .size(TILE_W, THUMB_H)
         .radius(radius::FIELD)
@@ -344,6 +412,25 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> E
         .border_layout()
         .center()
         .child(thumb_body);
+    if item.is_unlinked() {
+        // Quiet neutral pill (`CIRCLE_DASHED` + `Unlinked`, never harsh red) over a subtle
+        // surface backing so it stays calm and WCAG-readable over light or dark thumbnails.
+        let badge = row()
+            .pin(None, Some(space::PX_6), Some(space::PX_6), None)
+            .radius(radius::INNER)
+            .fill(p.bg.alpha(0.92))
+            .border(1.0, c.hairline)
+            .border_layout()
+            .child(
+                TagBadge::new(p, "Unlinked")
+                    .key(unlinked_badge_key(&item.rel))
+                    .tone(TagTone::Neutral)
+                    .leading_icon(&CIRCLE_DASHED)
+                    .help("Not referenced by any note or Trash")
+                    .el(),
+            );
+        thumb = thumb.child(badge);
+    }
     let thumb = Highlight::lift(thumb, p, selected);
 
     let name_style = if selected { control_medium() } else { control() };

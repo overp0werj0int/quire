@@ -4,8 +4,8 @@ use rune::{Color, El, Key, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use super::V;
 use super::components::{
-    Button, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded, label, seg,
-    settings_seg, stepper, switch, tag_badge,
+    Button, ButtonVariant, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded,
+    label, seg, settings_seg, stepper, switch, tag_badge,
 };
 use super::layer::Card;
 use super::tokens::{radius, size, space};
@@ -435,6 +435,34 @@ fn files(v: V) -> El {
     let upd = s.settings().update_links;
     let al = s.settings().auto_lock_mins;
     let al_opt = |mins: u32, lbl: &str| seg(lbl, al == mins, move |s, _| s.settings_mut().auto_lock_mins = mins);
+    let inv = s.attachments_inventory();
+    let unlinked_n = inv.unlinked_count;
+    let clean_desc = if s.note_mode() {
+        "Available when editing a notes folder.".to_string()
+    } else if unlinked_n == 0 {
+        "Every file in attachments/ is referenced by a note or Trash.".to_string()
+    } else {
+        format!(
+            "{} not referenced by any note or Trash. Cleaned files move to .trash/ for recovery.",
+            crate::attachments::format_bytes(inv.unlinked_bytes),
+        )
+    };
+    let clean_btn = if s.note_mode() || unlinked_n == 0 {
+        Button::outline(p, "set-clean-attachments", "Clean unused attachments (0)")
+            .disabled(true)
+            .el()
+    } else if s.attachments.clean_armed() {
+        let noun = if unlinked_n == 1 { "attachment" } else { "attachments" };
+        Button::new(p, "set-clean-attachments", format!("Confirm clean ({unlinked_n})?"))
+            .variant(ButtonVariant::ArmedDestructive)
+            .aria_label(format!("Confirm move {unlinked_n} unused {noun} to trash"))
+            .help("Click again to move unreferenced attachments into .trash/")
+            .on_press(|s: &mut App, tx| s.clean_unused_attachments_press(tx))
+    } else {
+        Button::destructive(p, "set-clean-attachments", format!("Clean unused attachments ({unlinked_n})"))
+            .help("Move unreferenced attachments into .trash/ for safe recovery")
+            .on_press(|s: &mut App, tx| s.clean_unused_attachments_press(tx))
+    };
     col()
         .key("files-set")
         .w_full()
@@ -456,6 +484,7 @@ fn files(v: V) -> El {
             Some("Re-locks unlocked notes after a period of inactivity."),
             settings_seg(v, "set-autolock", vec![al_opt(0, "Off"), al_opt(5, "5m"), al_opt(15, "15m"), al_opt(30, "30m")]),
         ))
+        .child(row_(v, "clean-attachments", "Unused attachments", Some(&clean_desc), clean_btn))
         .child(row_(v, "sample", "Sample notes", Some("Put Field Notes back the way it started."), Button::outline(p, "restore", "Restore").on_press(|s, tx| s.reset_sample(tx))))
 }
 

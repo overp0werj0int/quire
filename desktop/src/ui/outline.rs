@@ -564,8 +564,13 @@ fn attachments_inspector(v: V) -> El {
             )
             .child(links);
         if item.backlinks.is_empty() {
+            let empty_msg = match item.trash_refs {
+                0 => "Not linked from any note.".to_string(),
+                1 => "Referenced by a note in Trash.".to_string(),
+                n => format!("Referenced by {n} notes in Trash."),
+            };
             list = list.child(
-                text("Not linked from any note.")
+                text(empty_msg)
                     .key("insp-linked-empty")
                     .font(styles::nav(panel::BODY_SMALL, false))
                     .color(c.faint)

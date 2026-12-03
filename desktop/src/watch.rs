@@ -62,28 +62,48 @@ fn snapshot(root: &Path, only: Option<&[String]>) -> BTreeMap<String, (SystemTim
     out
 }
 
-/// Lightweight fingerprint of files inside `<root>/attachments/` so external additions or removals
-/// refresh an open Attachments Gallery Tab live.
+/// Lightweight fingerprint of files inside `<root>/attachments/` and `.md` files inside
+/// `<root>/.trash/` so external additions or removals refresh an open Attachments Gallery Tab and
+/// its trash-safe unlinked status live.
 fn attachments_stamp(root: &Path) -> BTreeMap<String, (SystemTime, u64)> {
-    let base = root.join(crate::images::ATTACHMENTS);
     let mut out = BTreeMap::new();
-    if !base.is_dir() {
-        return out;
-    }
-    let mut stack = vec![(base, String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name == "node_modules" {
-                continue;
+    let base = root.join(crate::images::ATTACHMENTS);
+    if base.is_dir() {
+        let mut stack = vec![(base, String::new())];
+        while let Some((dir, rel)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                let child = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() {
+                    stack.push((e.path(), child));
+                } else if m.is_file() {
+                    out.insert(child, (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+                }
             }
-            let child = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-            let Ok(m) = e.metadata() else { continue };
-            if m.is_dir() {
-                stack.push((e.path(), child));
-            } else if m.is_file() {
-                out.insert(child, (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+        }
+    }
+    let trash_dir = root.join(".trash");
+    if trash_dir.is_dir() {
+        let mut stack = vec![(trash_dir, ".trash".to_string())];
+        while let Some((dir, rel)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                let child = format!("{rel}/{name}");
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() {
+                    stack.push((e.path(), child));
+                } else if m.is_file() && name.len() >= 3 && name.as_bytes()[name.len() - 3..].eq_ignore_ascii_case(b".md") {
+                    out.insert(child, (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+                }
             }
         }
     }

@@ -4,7 +4,7 @@ use rune::{ScrollSpec, col, el, icon, row, text};
 
 use super::V;
 use super::components::{Button, ButtonVariant, EmptyState, dialog_frame, dialog_plane, label};
-use super::icons::{FILE_TEXT, FOLDER, TRASH};
+use super::icons::{FILE_TEXT, FOLDER, IMAGE, TRASH};
 use super::layer::Card;
 use super::styles::{self, nav, sans, scale, weight};
 use super::tokens::{radius, size, space};
@@ -62,7 +62,13 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
             let restore_key = format!("trash-restore:{safe_key}");
             let delete_key = format!("trash-delete:{safe_key}");
             let armed_del = modal.armed_delete.as_deref() == Some(entry.name.as_str());
-            let glyph = if entry.is_dir { &FOLDER } else { &FILE_TEXT };
+            let glyph = if entry.is_dir {
+                &FOLDER
+            } else if md::is_image(&entry.original_rel) {
+                &IMAGE
+            } else {
+                &FILE_TEXT
+            };
             let mut info = col()
                 .grow(1.0)
                 .min_w(0.0)

@@ -50,18 +50,31 @@ pub struct Deleted {
     pub(crate) overwrite: Option<(String, Option<String>)>,
     /// Optional note move recorded for one-click Undo.
     pub(crate) moved: Option<MovedNote>,
-    /// Optional attachment item moved to `.trash/` from the Gallery Tab, for optimistic Undo.
-    pub(crate) attachment: Option<crate::attachments::AttachmentItem>,
+    /// Optional attachment items moved to `.trash/` from the Gallery Tab or cleanup sweep, for optimistic Undo.
+    pub(crate) attachments: Vec<crate::attachments::AttachmentItem>,
 }
 
 impl Deleted {
-    /// Builds an Undo toast record for a deleted attachment file moved to `.trash/`.
+    /// Builds an Undo toast record for a single deleted attachment file moved to `.trash/`.
     pub(crate) fn for_attachment(item: crate::attachments::AttachmentItem, at: f64) -> Self {
+        Self::for_attachments(vec![item], at)
+    }
+
+    /// Builds an Undo toast record for one or more attachment files moved to `.trash/`.
+    pub(crate) fn for_attachments(items: Vec<crate::attachments::AttachmentItem>, at: f64) -> Self {
+        let (name, rel, custom_msg) = match items.as_slice() {
+            [one] => (one.name.clone(), one.rel.clone(), None),
+            many => (
+                format!("{} attachments", many.len()),
+                String::new(),
+                Some(format!("Moved {} unused attachments to the trash", many.len())),
+            ),
+        };
         Self {
-            name: item.name.clone(),
-            custom_msg: None,
+            name,
+            custom_msg,
             at,
-            rel: item.rel.clone(),
+            rel,
             folder: false,
             notes: Vec::new(),
             folders: Vec::new(),
@@ -70,7 +83,7 @@ impl Deleted {
             expanded: Vec::new(),
             overwrite: None,
             moved: None,
-            attachment: Some(item),
+            attachments: items,
         }
     }
 }
@@ -528,7 +541,7 @@ impl App {
             expanded: Vec::new(),
             overwrite: None,
             moved: Some(MovedNote { from: from.to_string(), to: to.clone(), rewritten: rewritten_prev }),
-            attachment: None,
+            attachments: Vec::new(),
         });
         self.rebuild_names_pub();
         self.persist_later();
@@ -676,7 +689,7 @@ impl App {
             expanded: self.expanded.iter().filter(|e| inside(e)).cloned().collect(),
             overwrite: None,
             moved: None,
-            attachment: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -733,16 +746,38 @@ impl App {
             return;
         }
         let Some(v) = &mut self.vault else { return };
-        if let Some(att) = d.attachment {
-            if v.path.join(&att.rel).exists() {
+        if !d.attachments.is_empty() {
+            let root = v.path.clone();
+            let vid = v.id();
+            let mut restorable = Vec::with_capacity(d.attachments.len());
+            let mut collisions = 0usize;
+            for att in d.attachments {
+                if v.path.join(&att.rel).exists() {
+                    collisions += 1;
+                } else {
+                    restorable.push(att);
+                }
+            }
+            if restorable.is_empty() {
                 self.notice = Some(format!("Could not put back {}: something else has its name", d.name));
                 return;
             }
-            let root = v.path.clone();
-            let vid = v.id();
-            self.writer.send(Op::Restore { root, rel: att.rel.clone() });
-            self.attachments.optimistic_restore(vid, &att);
-            self.attachments.selected = Some(att.rel);
+            let rels: Vec<String> = restorable.iter().map(|a| a.rel.clone()).collect();
+            if rels.len() == 1 {
+                self.writer.send(Op::Restore { root, rel: rels[0].clone() });
+            } else {
+                self.writer.send(Op::RestoreBatch { root, rels });
+            }
+            let last_rel = restorable.first().map(|a| a.rel.clone());
+            for att in &restorable {
+                self.attachments.optimistic_restore(vid, att);
+            }
+            if let Some(sel) = last_rel {
+                self.attachments.selected = Some(sel);
+            }
+            if collisions > 0 {
+                self.notice = Some(format!("Skipped {collisions} file(s) whose name was already taken."));
+            }
             self.images.forget_index();
             self.refresh_trash();
             self.sync_after_save();
@@ -801,6 +836,7 @@ impl App {
         }
         self.expanded.extend(d.expanded);
         self.rebuild_names_pub();
+        self.invalidate_attachments();
         self.refresh_trash();
         match d.active {
             Some(a) => self.open_file(&a, None, tx),

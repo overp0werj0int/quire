@@ -1,0 +1,24 @@
+Quiet Unlinked badge marks only truly unreferenced attachments (never files referenced by .trash/), and 2-step cleanup sweeps unused files safely into .trash/.
+note: Home.md
+env: QUIRE_REDUCED_MOTION=1
+file: attachments/live.png ../map/fixtures/small.png
+file: attachments/trashed-ref.png ../map/fixtures/wide.png
+file: attachments/orphan.png ../map/fixtures/small.png
+file: attachments/stale.txt base64:VW51c2VkIGF0dGFjaG1lbnQ=
+events: tap:dir:attachments@0.4 tap:att-filter-unlinked@1.0 tap:att-clean-unlinked@1.5 tap:att-clean-unlinked@1.9
+expect: text:att-filter-unlinked: 'Unlinked · 0'
+expect: text:att-empty-filter: 'No unlinked attachments Every attachment is referenced by a note or Trash. Show all'
+expect: file:attachments/live.png: attachments/live.png (128 bytes)
+expect: file:attachments/trashed-ref.png: attachments/trashed-ref.png (5875 bytes)
+expect: file:attachments/orphan.png: none
+expect: file:attachments/stale.txt: none
+expect: file:.trash/attachments - orphan.png: .trash/attachments - orphan.png (128 bytes)
+expect: file:.trash/attachments - stale.txt: .trash/attachments - stale.txt (17 bytes)
+--- before
+# Home
+
+![live](attachments/live.png)
+--- file .trash/Deleted.md
+# Deleted Note
+
+Still references ![trashed](attachments/trashed-ref.png) while in Trash.

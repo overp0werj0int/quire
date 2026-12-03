@@ -419,6 +419,74 @@ pub fn list_trash(root: &Path) -> Vec<TrashEntry> {
     out
 }
 
+/// Scans `<root>/.trash/` recursively for `.md` files (both top-level trashed notes and notes
+/// inside trashed folders) and returns `(original_rel, text)` pairs so attachment unlinked
+/// detection never flags or cleans files still referenced by a trashed note (`P-ATT-03`).
+///
+/// Duplicate trashed versions (e.g. `Note.md` and `Note 2.md`) are all preserved rather than
+/// deduplicated by `original_rel`, and non-UTF-8 or unreadable files are skipped safely.
+pub fn scan_trash_notes(root: &Path) -> Vec<(String, String)> {
+    let dir = root.join(".trash");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let meta = read_trash_meta(root);
+    let mut out = Vec::new();
+    let mut count = 0usize;
+    const MAX_FILES: usize = 20_000;
+
+    for entry in rd.flatten() {
+        if count >= MAX_FILES {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        let orig = original_rel_from_trash(root, &meta, &name);
+        if ft.is_file() {
+            if name.to_lowercase().ends_with(".md")
+                && let Ok(text) = std::fs::read_to_string(entry.path())
+            {
+                count += 1;
+                out.push((orig, text.replace("\r\n", "\n")));
+            }
+        } else if ft.is_dir() {
+            let mut stack = vec![(entry.path(), orig)];
+            while let Some((sub_dir, rel_dir)) = stack.pop() {
+                if count >= MAX_FILES {
+                    break;
+                }
+                let Ok(sub_rd) = std::fs::read_dir(&sub_dir) else { continue };
+                for sub_entry in sub_rd.flatten() {
+                    if count >= MAX_FILES {
+                        break;
+                    }
+                    let sub_name = sub_entry.file_name().to_string_lossy().into_owned();
+                    if skip(&sub_name) {
+                        continue;
+                    }
+                    let Ok(sub_ft) = sub_entry.file_type() else { continue };
+                    let child_rel = if rel_dir.is_empty() {
+                        sub_name.clone()
+                    } else {
+                        format!("{rel_dir}/{sub_name}")
+                    };
+                    if sub_ft.is_dir() {
+                        stack.push((sub_entry.path(), child_rel));
+                    } else if sub_ft.is_file()
+                        && sub_name.to_lowercase().ends_with(".md")
+                        && let Ok(text) = std::fs::read_to_string(sub_entry.path())
+                    {
+                        count += 1;
+                        out.push((child_rel, text.replace("\r\n", "\n")));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn trash_note_snippet(path: &Path) -> String {
     let Ok(raw) = std::fs::read_to_string(path) else { return String::new() };
     if crate::lock::is_locked(&raw) {
@@ -536,6 +604,9 @@ pub enum Op {
     Rename { root: PathBuf, from: String, to: String },
     /// Moves a note to `.trash`.
     Delete { root: PathBuf, rel: String },
+    /// Moves multiple files (such as unused attachments) to `.trash` in one batch, recording
+    /// every original relative path in `.trash/.meta.json` for recovery (`P-ATT-03`).
+    DeleteBatch { root: PathBuf, rels: Vec<String> },
     /// Writes a file that is not a note, such as an image from sync.
     WriteBytes { root: PathBuf, rel: String, bytes: Vec<u8> },
     /// Moves a folder, with every file in it, to `.trash`.
@@ -543,6 +614,8 @@ pub enum Op {
     /// Moves the note or folder that the last `Delete` or `DeleteFolder` of `rel` put in
     /// `.trash` back to `rel`. It fails if something else is at `rel` by then.
     Restore { root: PathBuf, rel: String },
+    /// Restores multiple files moved by `DeleteBatch` back to their original paths for Undo.
+    RestoreBatch { root: PathBuf, rels: Vec<String> },
     /// Scans `<root>/.trash/` off the UI thread and posts `TrashEvent::Listed`.
     ListTrash { root: PathBuf },
     /// Restores a named entry from `<root>/.trash/` back into the vault and posts `TrashEvent::Restored`.
@@ -717,7 +790,9 @@ impl Writer {
                         failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         let what = match &op {
                             Op::Write { rel, .. } | Op::WriteBytes { rel, .. } | Op::Delete { rel, .. } | Op::DeleteFolder { rel, .. } | Op::Mkdir { rel, .. } => format!("save {rel}"),
+                            Op::DeleteBatch { .. } => "move unused attachments to trash".into(),
                             Op::Restore { rel, .. } => format!("put back {rel}"),
+                            Op::RestoreBatch { .. } => "put back cleaned attachments".into(),
                             Op::Rename { from, .. } => format!("save {from}"),
                             Op::SaveState(_) => "save settings".into(),
                             Op::Barrier(_) | Op::SaveSyncBase { .. } | Op::ListTrash { .. } | Op::RestoreTrash { .. } | Op::DeleteTrashItem { .. } | Op::EmptyTrash { .. } => "save".into(),
@@ -869,6 +944,7 @@ fn apply(op: &Op, trash: &mut Trash) -> std::io::Result<()> {
             trash.insert(src, dst);
             Ok(())
         }
+        Op::DeleteBatch { root, rels } => trash_files_batch(root, rels, trash),
         Op::DeleteFolder { root, rel } => {
             let src = root.join(rel);
             if !src.is_dir() {
@@ -900,6 +976,7 @@ fn apply(op: &Op, trash: &mut Trash) -> std::io::Result<()> {
             }
             Ok(())
         }
+        Op::RestoreBatch { root, rels } => restore_files_batch(root, rels, trash),
         Op::Mkdir { root, rel } => std::fs::create_dir_all(root.join(rel)),
         Op::SaveState(p) => crate::store::save(p),
         Op::Barrier(_) | Op::SaveSyncBase { .. } | Op::ListTrash { .. } | Op::RestoreTrash { .. } | Op::DeleteTrashItem { .. } | Op::EmptyTrash { .. } => Ok(()),
@@ -920,6 +997,69 @@ pub(crate) fn trash_file(root: &Path, rel: &str) -> std::io::Result<PathBuf> {
         record_trash_meta(root, &tn, rel);
     }
     Ok(dst)
+}
+
+/// Moves a batch of vault files into `<root>/.trash/` with one atomic `.meta.json` update,
+/// skipping files already missing on disk while recording each moved path for Undo.
+fn trash_files_batch(root: &Path, rels: &[String], trash: &mut Trash) -> std::io::Result<()> {
+    if rels.is_empty() {
+        return Ok(());
+    }
+    let mut meta = read_trash_meta(root);
+    let mut meta_dirty = false;
+    let deleted_at = now_ns_epoch();
+    let trash_dir = root.join(".trash");
+    for rel in rels {
+        let src = root.join(rel);
+        if !src.exists() {
+            continue;
+        }
+        let name = rel.replace('/', " - ");
+        let dst = match name.rsplit_once('.') {
+            Some((stem, ext)) => free(&trash_dir, &name, |n| format!("{stem} {n}.{ext}"))?,
+            None => free(&trash_dir, &name, |n| format!("{name} {n}"))?,
+        };
+        std::fs::rename(&src, &dst)?;
+        if let Some(tn) = dst.file_name().map(|n| n.to_string_lossy().into_owned()) {
+            meta.insert(tn, TrashMetaEntry::Full { orig: sanitize_rel(rel), deleted_at });
+            meta_dirty = true;
+        }
+        trash.insert(src, dst);
+    }
+    if meta_dirty {
+        write_trash_meta(root, &meta);
+    }
+    Ok(())
+}
+
+/// Restores a batch of files previously moved by [`trash_files_batch`] back to their vault paths,
+/// updating `.trash/.meta.json` once at the end.
+fn restore_files_batch(root: &Path, rels: &[String], trash: &mut Trash) -> std::io::Result<()> {
+    if rels.is_empty() {
+        return Ok(());
+    }
+    let mut meta = read_trash_meta(root);
+    let mut meta_dirty = false;
+    for rel in rels {
+        let dst = root.join(rel);
+        let Some(src) = trash.remove(&dst) else { continue };
+        if dst.exists() || !src.exists() {
+            continue;
+        }
+        if let Some(d) = dst.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::rename(&src, &dst)?;
+        if let Some(tn) = src.file_name().map(|n| n.to_string_lossy().into_owned())
+            && meta.remove(&tn).is_some()
+        {
+            meta_dirty = true;
+        }
+    }
+    if meta_dirty {
+        write_trash_meta(root, &meta);
+    }
+    Ok(())
 }
 
 /// A path in `.trash` (made if missing) named `name`, or `numbered(2)`, `numbered(3)` and on
@@ -1412,6 +1552,60 @@ mod tests {
         assert!(rt.state.external_conflicts.is_empty());
         assert!(!rt.state.files().contains_key("Notes.md"));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_trash_notes_reconstructs_nested_and_duplicate_paths() {
+        let root = std::env::temp_dir().join(format!("quire-scan-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Docs")).unwrap();
+        std::fs::create_dir_all(root.join("Archive/Sub")).unwrap();
+        std::fs::write(root.join("Docs/Plan.md"), "![v1](../attachments/v1.png)\n").unwrap();
+
+        let mut trash = Trash::new();
+        apply(&Op::Delete { root: root.clone(), rel: "Docs/Plan.md".into() }, &mut trash).unwrap();
+        std::fs::write(root.join("Docs/Plan.md"), "![v2](../attachments/v2.png)\n").unwrap();
+        apply(&Op::Delete { root: root.clone(), rel: "Docs/Plan.md".into() }, &mut trash).unwrap();
+        std::fs::write(root.join("Archive/Sub/Deep.md"), "![deep](../../attachments/deep.png)\n").unwrap();
+        apply(&Op::DeleteFolder { root: root.clone(), rel: "Archive".into() }, &mut trash).unwrap();
+        // Non-UTF-8 file inside .trash must be skipped cleanly without panicking.
+        std::fs::write(root.join(".trash/corrupt.md"), [0xFFu8, 0xFE, 0x00]).unwrap();
+
+        let scanned = scan_trash_notes(&root);
+        assert!(scanned.iter().any(|(p, t)| p == "Docs/Plan.md" && t.contains("v1.png")), "v1 trashed copy preserved: {scanned:?}");
+        assert!(scanned.iter().any(|(p, t)| p == "Docs/Plan.md" && t.contains("v2.png")), "v2 trashed copy preserved: {scanned:?}");
+        assert!(scanned.iter().any(|(p, t)| p == "Archive/Sub/Deep.md" && t.contains("deep.png")), "nested trashed folder note preserved: {scanned:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_batch_and_restore_batch_round_trip_with_meta() {
+        let root = std::env::temp_dir().join(format!("quire-batch-trash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("attachments")).unwrap();
+        std::fs::write(root.join("attachments/a.png"), b"png-a").unwrap();
+        std::fs::write(root.join("attachments/b.pdf"), b"pdf-b").unwrap();
+
+        let mut trash = Trash::new();
+        let rels = vec![
+            "attachments/a.png".to_string(),
+            "attachments/b.pdf".to_string(),
+            "attachments/missing.png".to_string(),
+        ];
+        apply(&Op::DeleteBatch { root: root.clone(), rels: rels.clone() }, &mut trash).unwrap();
+        assert!(!root.join("attachments/a.png").exists());
+        assert!(!root.join("attachments/b.pdf").exists());
+        let listed = list_trash(&root);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|e| e.original_rel == "attachments/a.png"));
+        assert!(listed.iter().any(|e| e.original_rel == "attachments/b.pdf"));
+
+        apply(&Op::RestoreBatch { root: root.clone(), rels }, &mut trash).unwrap();
+        assert_eq!(std::fs::read(root.join("attachments/a.png")).unwrap(), b"png-a");
+        assert_eq!(std::fs::read(root.join("attachments/b.pdf")).unwrap(), b"pdf-b");
+        assert!(list_trash(&root).is_empty());
+        assert!(!root.join(".trash/.meta.json").exists(), "empty manifest cleaned up");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
