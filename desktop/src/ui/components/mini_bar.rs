@@ -6,7 +6,7 @@
 
 use rune::{Color, El, Icon, row};
 
-use super::icon_button::{IconButton, IconButtonSize};
+use super::icon_button::{IconButton, IconButtonSize, ToggleKind};
 use crate::theme::Pal;
 use crate::ui::tokens::{Elevation, Zone, radius, size, space, state};
 
@@ -73,6 +73,37 @@ pub fn mini_button_at(p: &Pal, key: &str, glyph: &'static Icon, help: &str, tint
 /// Uniform `24 × 24` icon-only button for a floating mini-bar, with tooltip.
 pub fn mini_button(p: &Pal, key: &str, glyph: &'static Icon, help: &str, tint: Option<(Color, Color)>) -> El {
     mini_button_at(p, key, glyph, help, tint, 1.0)
+}
+
+/// Uniform toggle icon button for a floating mini-bar at scale `k`, delegating directly to
+/// [`IconButton`] (`IconButtonSize::Sm`, `Zone::Page`, concentric `inner_radius`,
+/// `ToggleKind::AccentSwitch`).
+pub fn mini_toggle_at<'a>(
+    p: &'a Pal,
+    key: impl Into<String>,
+    glyph: &'static Icon,
+    help: impl Into<String>,
+    active: bool,
+    k: f32,
+) -> IconButton<'a> {
+    IconButton::new(p, key, glyph, help)
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Page)
+        .inner_radius()
+        .toggle(ToggleKind::AccentSwitch(active))
+        .scale(k)
+        .cursor_pointer(true)
+}
+
+/// Uniform `24 × 24` toggle icon button for a floating mini-bar, with tooltip and active wash.
+pub fn mini_toggle<'a>(
+    p: &'a Pal,
+    key: impl Into<String>,
+    glyph: &'static Icon,
+    help: impl Into<String>,
+    active: bool,
+) -> IconButton<'a> {
+    mini_toggle_at(p, key, glyph, help, active, 1.0)
 }
 
 /// Disabled opacity for mini-bar buttons (matches `state::DISABLED_CONTENT`, 38%).

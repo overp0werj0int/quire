@@ -2612,6 +2612,8 @@ impl App {
         self.reader.fm_expanded.clear();
         self.reader.details_open.clear();
         self.reader.mermaid_source.clear();
+        self.reader.code_expanded.clear();
+        self.reader.code_wrapped.clear();
         self.outline_query = TextEdit::new("");
         self.outline_collapsed.clear();
         self.outline_collapse_gen = self.outline_collapse_gen.wrapping_add(1);
@@ -3038,6 +3040,8 @@ impl App {
         self.reader.fm_expanded.remove(p);
         self.reader.details_open.retain(|(path, _), _| path != p);
         self.reader.mermaid_source.retain(|(path, _)| path != p);
+        self.reader.code_expanded.retain(|(path, _)| path != p);
+        self.reader.code_wrapped.retain(|(path, _)| path != p);
         self.outline_collapsed.remove(p);
         // A closed note locks again.
         self.unlocked.remove(p);

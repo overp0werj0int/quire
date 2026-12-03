@@ -39,6 +39,8 @@ pub const BLOOM_DWELL_SECS: f64 = 0.12;
 pub const BLOOM_LEAVE_GRACE_SECS: f64 = 0.16;
 /// Minimum trimmed character count required to reveal the selection mini-bar (`P-ZEN-03`).
 pub const MIN_SELECTION_CHARS: usize = 3;
+/// Fenced code blocks taller than this many lines collapse by default in Preview (`P-PRV-07`).
+pub const CODE_COLLAPSE_LINES: usize = 24;
 /// Maximum excerpt length shown inside a bloom card.
 const BLOOM_EXCERPT_CHARS: usize = 240;
 
@@ -418,6 +420,12 @@ pub struct Reader {
     pub(crate) details_open: HashMap<(String, usize), bool>,
     /// Per-note Mermaid code blocks toggled to raw source view keyed by `(note_path, block_start_line)` (`P-MD-06`).
     pub(crate) mermaid_source: HashSet<(String, usize)>,
+    /// Per-note fenced code blocks (>24 lines) expanded past the default collapse cap, keyed by
+    /// `(note_path, block_start_line)` (`P-PRV-07`).
+    pub(crate) code_expanded: HashSet<(String, usize)>,
+    /// Per-note fenced code blocks toggled to soft line-wrap instead of horizontal scroll, keyed by
+    /// `(note_path, block_start_line)` (`P-PRV-07`).
+    pub(crate) code_wrapped: HashSet<(String, usize)>,
     /// The active note's blocks, kept until its `TextKey` changes, with a monotonic version id.
     doc: RefCell<Option<(crate::app::TextKey, u64, Rc<Doc>)>>,
     doc_ver: std::cell::Cell<u64>,
@@ -459,6 +467,26 @@ impl Reader {
         for l in moved_mermaid {
             self.mermaid_source.insert((to.to_string(), l));
         }
+        let moved_code_exp: Vec<usize> = self
+            .code_expanded
+            .iter()
+            .filter(|(p, _)| p == from)
+            .map(|(_, l)| *l)
+            .collect();
+        self.code_expanded.retain(|(p, _)| p != from);
+        for l in moved_code_exp {
+            self.code_expanded.insert((to.to_string(), l));
+        }
+        let moved_code_wrap: Vec<usize> = self
+            .code_wrapped
+            .iter()
+            .filter(|(p, _)| p == from)
+            .map(|(_, l)| *l)
+            .collect();
+        self.code_wrapped.retain(|(p, _)| p != from);
+        for l in moved_code_wrap {
+            self.code_wrapped.insert((to.to_string(), l));
+        }
     }
 }
 
@@ -499,6 +527,8 @@ impl Default for Reader {
             fm_expanded: HashSet::new(),
             details_open: HashMap::new(),
             mermaid_source: HashSet::new(),
+            code_expanded: HashSet::new(),
+            code_wrapped: HashSet::new(),
             doc: RefCell::new(None),
             doc_ver: std::cell::Cell::new(0),
             row_keys: None,
@@ -1289,6 +1319,8 @@ impl App {
 
     /// Travels to the block whose first line is `line` (RD-24, RD-25, RD-49).
     pub fn jump_block(&mut self, line: usize, tx: &mut Tx) {
+        let doc = self.doc();
+        self.expand_code_for_line(&doc, line);
         if let Some(i) = self.block_at_line(line) {
             self.land(i, true, tx);
         }
@@ -1297,9 +1329,10 @@ impl App {
     /// Defers landing on `line` until the preview page's rows lay out (used when switching from
     /// a non-note tab such as the Attachments Gallery Tab where `doc-scroll` mounts on the next frame).
     pub(crate) fn jump_block_deferred(&mut self, line: usize) {
+        let doc = self.doc();
+        self.expand_code_for_line(&doc, line);
         if let Some(i) = self.block_at_line(line) {
             self.unfold_to_block(i);
-            let doc = self.doc();
             let key = self.row_key(&doc, i);
             let now = self.now.get();
             self.reader.map.borrow_mut().later = Some((key, true, now));
@@ -1351,8 +1384,7 @@ impl App {
                 return false;
             }
             if bl.lines.start > lo && bl.lines.start < hi {
-                matches!(bl.kind, blocks::Kind::Table(_) | blocks::Kind::Details { .. })
-                    || matches!(&bl.kind, blocks::Kind::Code { lang, .. } if lang.trim().eq_ignore_ascii_case("mermaid"))
+                matches!(bl.kind, blocks::Kind::Table(_) | blocks::Kind::Details { .. } | blocks::Kind::Code { .. })
                     || block_has_bloom_link(bl)
             } else if !back && bl.lines.start == cur_line {
                 block_has_bloom_link(bl)
@@ -1429,6 +1461,7 @@ impl App {
         let Some(hit) = m.get(self.reader.find.cur).copied() else { return };
         let i = hit.block;
         self.unfold_to_block(i);
+        let just_expanded = self.expand_code_for_match(&doc, hit);
         let Some(b) = doc.blocks.get(i) else { return };
         let [offset, _, vh, _] = self.reader.scroll.get();
         let band = if self.foot_shows() { self.reader.reveal.band } else { 0.0 };
@@ -1438,7 +1471,7 @@ impl App {
             return self.reveal_match(glide);
         };
         let (y0, y1) = (top - offset, top - offset + map.height(i));
-        if y0 >= 0.2 * vh && y1 <= 0.75 * vh && y1 <= vh - band {
+        if !just_expanded && y0 >= 0.2 * vh && y1 <= 0.75 * vh && y1 <= vh - band {
             // Its line is not reported, so the next match is not held by it.
             self.reader.reveal.find_line = None;
             return;
@@ -2944,6 +2977,81 @@ impl App {
         if !self.reader.mermaid_source.remove(&key) {
             self.reader.mermaid_source.insert(key);
         }
+    }
+
+    /// Whether the long fenced code block (>24 lines) starting at `line` is expanded (`P-PRV-07`).
+    pub fn code_is_expanded(&self, line: usize) -> bool {
+        let Some(active) = self.active.as_deref() else { return false };
+        self.reader.code_expanded.iter().any(|(p, l)| p == active && *l == line)
+    }
+
+    /// Toggles expansion of the long fenced code block starting at `line` (`P-PRV-07`).
+    pub fn toggle_code_expand(&mut self, line: usize) {
+        let Some(active) = self.active.clone() else { return };
+        let key = (active, line);
+        if !self.reader.code_expanded.remove(&key) {
+            self.reader.code_expanded.insert(key);
+        }
+    }
+
+    /// Ensures the fenced code block starting at `line` is expanded. Returns `true` if it was
+    /// collapsed and just became expanded.
+    pub fn expand_code_block(&mut self, line: usize) -> bool {
+        let Some(active) = self.active.clone() else { return false };
+        self.reader.code_expanded.insert((active, line))
+    }
+
+    /// Whether the fenced code block starting at `line` has line-wrap enabled (`P-PRV-07`).
+    pub fn code_is_wrapped(&self, line: usize) -> bool {
+        let Some(active) = self.active.as_deref() else { return false };
+        self.reader.code_wrapped.iter().any(|(p, l)| p == active && *l == line)
+    }
+
+    /// Toggles soft line-wrap on the fenced code block starting at `line` (`P-PRV-07`).
+    pub fn toggle_code_wrap(&mut self, line: usize) {
+        let Some(active) = self.active.clone() else { return };
+        let key = (active, line);
+        if !self.reader.code_wrapped.remove(&key) {
+            self.reader.code_wrapped.insert(key);
+        }
+    }
+
+    /// Auto-expands a collapsed fenced code block when Find matches a line in its faded or hidden
+    /// tail (`P-PRV-07`). Returns `true` if the block was just expanded.
+    fn expand_code_for_match(&mut self, doc: &Doc, hit: Match) -> bool {
+        let Some((code_line, _lang, src)) = blocks::find_code_for_pid(&doc.blocks, hit.pid) else {
+            return false;
+        };
+        if src.split('\n').count() <= CODE_COLLAPSE_LINES || self.code_is_expanded(code_line) {
+            return false;
+        }
+        let Ok(Some(matcher)) = self.find_matcher() else {
+            return false;
+        };
+        let Some(range) = matcher.find_ranges(src).into_iter().nth(hit.k) else {
+            return false;
+        };
+        let check_end = if range.end > range.start { range.end - 1 } else { range.start };
+        let match_line = src[..check_end.min(src.len())].bytes().filter(|&b| b == b'\n').count();
+        if match_line >= CODE_COLLAPSE_LINES.saturating_sub(2) {
+            return self.expand_code_block(code_line);
+        }
+        false
+    }
+
+    /// Auto-expands a collapsed fenced code block when jumping directly to a source `line` past its
+    /// collapsed preview cap (`P-PRV-07`).
+    fn expand_code_for_line(&mut self, doc: &Doc, line: usize) -> bool {
+        let Some((code_line, _lang, src)) = blocks::find_code_covering_line(&doc.blocks, line) else {
+            return false;
+        };
+        if src.split('\n').count() <= CODE_COLLAPSE_LINES || self.code_is_expanded(code_line) {
+            return false;
+        }
+        if line >= code_line + CODE_COLLAPSE_LINES {
+            return self.expand_code_block(code_line);
+        }
+        false
     }
 
     /// A link in the page (RD-62 to RD-66).

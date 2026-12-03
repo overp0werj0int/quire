@@ -1,0 +1,86 @@
+Long fenced code blocks (>24 lines) collapse behind a quiet bottom fade and hairline Show N more lines bar, hover mini_bar exposes Wrap next to Copy (copying full source while collapsed), and Find matching a hidden line auto-expands the block.
+state: {"mode": "preview", "left_open": false, "right_open": false}
+events: hover:code-block:2@0.2 tap:copy@0.4 tap:code-wrap:2@0.6 tap:code-expand:2@0.8 key:Enter@1.1 key:f+cmd@1.3 type:NEEDLELINE28@1.5
+at: 2.5
+expect: rect:code-block:2: [351.0, -136.0, 579.0, 656.0]
+expect: rect:code-fade:2: None
+expect: text:code-expand:2: 'Show fewer lines'
+expect: label:code-wrap:2: 'Unwrap lines'
+expect: role:code-wrap:2: switch
+expect: rect:find-cur: [441.2, 422.0, 86.4, 18.0]
+expect: text:find-count: '1 / 1'
+expect: contrast:code-collapse-bar:2: 1 texts at 4.5:1 or more, 1 marks at 3:1 or more
+--- before
+# Server Log
+
+```rust
+const LINE_01: usize = 1;
+const LONG_CONFIG_LINE: &str = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+const LINE_03: usize = 3;
+const LINE_04: usize = 4;
+const LINE_05: usize = 5;
+const LINE_06: usize = 6;
+const LINE_07: usize = 7;
+const LINE_08: usize = 8;
+const LINE_09: usize = 9;
+const LINE_10: usize = 10;
+const LINE_11: usize = 11;
+const LINE_12: usize = 12;
+const LINE_13: usize = 13;
+const LINE_14: usize = 14;
+const LINE_15: usize = 15;
+const LINE_16: usize = 16;
+const LINE_17: usize = 17;
+const LINE_18: usize = 18;
+const LINE_19: usize = 19;
+const LINE_20: usize = 20;
+const LINE_21: usize = 21;
+const LINE_22: usize = 22;
+const LINE_23: usize = 23;
+const LINE_24: usize = 24;
+const LINE_25: usize = 25;
+const LINE_26: usize = 26;
+const LINE_27: usize = 27;
+const NEEDLELINE28: &str = "hidden_until_expanded";
+const LINE_29: usize = 29;
+const LINE_30: usize = 30;
+```
+
+Trailing prose after the log.
+--- after
+# Server Log
+
+```rust
+const LINE_01: usize = 1;
+const LONG_CONFIG_LINE: &str = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+const LINE_03: usize = 3;
+const LINE_04: usize = 4;
+const LINE_05: usize = 5;
+const LINE_06: usize = 6;
+const LINE_07: usize = 7;
+const LINE_08: usize = 8;
+const LINE_09: usize = 9;
+const LINE_10: usize = 10;
+const LINE_11: usize = 11;
+const LINE_12: usize = 12;
+const LINE_13: usize = 13;
+const LINE_14: usize = 14;
+const LINE_15: usize = 15;
+const LINE_16: usize = 16;
+const LINE_17: usize = 17;
+const LINE_18: usize = 18;
+const LINE_19: usize = 19;
+const LINE_20: usize = 20;
+const LINE_21: usize = 21;
+const LINE_22: usize = 22;
+const LINE_23: usize = 23;
+const LINE_24: usize = 24;
+const LINE_25: usize = 25;
+const LINE_26: usize = 26;
+const LINE_27: usize = 27;
+const NEEDLELINE28: &str = "hidden_until_expanded";
+const LINE_29: usize = 29;
+const LINE_30: usize = 30;
+```
+
+Trailing prose after the log.

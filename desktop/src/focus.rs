@@ -80,6 +80,8 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("block-edit:", Pane::Note),
     ("copy-code:", Pane::Note),
     ("copy-diff:", Pane::Note),
+    ("code-expand:", Pane::Note),
+    ("code-wrap:", Pane::Note),
     ("table-copy:", Pane::Note),
     ("table-expand:", Pane::Note),
     ("details-toggle:", Pane::Note),

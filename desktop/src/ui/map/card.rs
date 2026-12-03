@@ -15,7 +15,7 @@ use crate::ui::preview::code as pcode;
 use crate::ui::preview::table::Grid;
 use crate::ui::preview::{Cx, LOADING, Pic, Tone};
 use crate::ui::styles;
-use crate::ui::components::{MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at};
+use crate::ui::components::{MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at, mini_toggle_at};
 
 /// The fade over a card's clipped bottom edge (matching map text nodes & Kanban cards).
 const BOTTOM_FADE: f32 = 20.0;
@@ -175,9 +175,10 @@ fn edit_bar(cx: &Cx, i: usize, tail: &str, k: f32) -> El {
     mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(edit_btn)
 }
 
-/// Floating mini-bar holding Edit and Copy icon buttons for code/diff map cards, shown under the
-/// pointer and while Copy says Copied.
-fn chips(cx: &Cx, code: &str, at: usize, i: usize, tail: &str, k: f32) -> El {
+/// Floating mini-bar holding Edit, optional Wrap toggle (for code cards), and Copy icon buttons
+/// for code/diff map cards, shown under the pointer and while Copy says Copied.
+#[allow(clippy::too_many_arguments)]
+fn chips(cx: &Cx, code: &str, at: usize, i: usize, tail: &str, wrap: Option<bool>, k: f32) -> El {
     let c = &cx.look.c;
     let copied = pcode::copied(cx, at);
     let (glyph, tip, tint) = if copied {
@@ -191,9 +192,14 @@ fn chips(cx: &Cx, code: &str, at: usize, i: usize, tail: &str, k: f32) -> El {
     let copy_str = code.to_string();
     let copy_btn = mini_button_at(cx.v.p, &format!("map-copy:{tail}"), glyph, tip, tint, k)
         .on_press_tx(move |s: &mut App, tx| s.copy_code(&copy_str, at, tx));
-    mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k)
-        .child(edit_btn)
-        .child(copy_btn)
+    let mut bar = mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(edit_btn);
+    if let Some(wrapped) = wrap {
+        let wrap_tip = if wrapped { "Unwrap lines" } else { "Wrap lines" };
+        let wrap_btn = mini_toggle_at(cx.v.p, format!("map-wrap:{tail}"), &icons::WRAP, wrap_tip, wrapped, k)
+            .on_press_pointer(move |s: &mut App, _| s.toggle_code_wrap(at));
+        bar = bar.child(wrap_btn);
+    }
+    bar.child(copy_btn)
         .group_opacity(if copied { 1.0 } else { 0.0 }, 1.0)
 }
 
@@ -229,17 +235,67 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
     let w = natural.max(pad_x + chips_w(cx) + pad_r - 6.0).min(look.width);
     let h = (pad_top + shown as f32 * lh + pad_b).min(max_h).ceil();
-    let mut lines = row().items_start().pin(Some(0.0), Some(0.0), None, None);
-    if let Some(nw) = nums_w {
-        let nums = (1..=shown).map(|k| k.to_string()).collect::<Vec<_>>().join("\n");
-        let num_ink = Roles::readable_on(c.dim, c.on_page(c.panel), 4.8);
-        lines = lines.child(text(nums).font(style.features(styles::MONO_CODE_TNUM)).color(num_ink).align(rune::Align::End).w(nw).mr(gap));
-    }
-    let marks = cx.marks(pid, &body, 0).0;
-    lines = lines.child(text(body).spans(spans).key("code").font(style).color(c.text).text_highlights(marks));
+    let wrapped = cx.v.s.code_is_wrapped(at);
+    let clip_w = (w - 2.0 * pad_x).max(1.0);
     let clip_h = (h - pad_top - pad_b).max(lh);
-    let fades = (if natural > w { r(b * 2.4) } else { 0.0 }, if rest > 0 { BOTTOM_FADE } else { 0.0 });
-    let clip = el().pin(Some(pad_x), Some(pad_top), None, None).size((w - 2.0 * pad_x).max(1.0), clip_h).clip_fade_linear(0.0, 0.0, fades.0, fades.1).child(lines);
+    let (lines, fades) = if wrapped {
+        let code_w = (clip_w - nums_w.map_or(0.0, |nw| nw + gap)).max(1.0);
+        let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
+        let (wrapped_el, wrapped_h) = if let Some(nw) = nums_w {
+            let num_ink = Roles::readable_on(c.dim, c.on_page(c.panel), 4.8);
+            let num_style = style.features(styles::MONO_CODE_TNUM);
+            let mut line_ranges = Vec::with_capacity(shown);
+            let mut off = 0usize;
+            for line_s in body.split('\n') {
+                let hi = off + line_s.len();
+                line_ranges.push((off, hi));
+                off = hi + 1;
+            }
+            let per_line_marks = cx.marks_for_lines(pid, &body, &line_ranges);
+            let mut col_rows = rune::col().w(clip_w).pin(Some(0.0), Some(0.0), None, None);
+            let mut total_h = 0.0f32;
+            for ((idx, &(lo, hi)), line_marks) in line_ranges.iter().enumerate().zip(per_line_marks) {
+                let line_s = &body[lo..hi];
+                let line_spans = pcode::slice_spans(&spans, lo, hi);
+                let display = if line_s.is_empty() { " ".to_string() } else { line_s.to_string() };
+                total_h += rune::text::measure_with(&display, &line_spans, style, Some(code_w), anywhere).1;
+                let rw = row()
+                    .key(format!("l-{idx}"))
+                    .w(clip_w)
+                    .items_start()
+                    .child(text((idx + 1).to_string()).font(num_style).color(num_ink).align(rune::Align::End).w(nw).mr(gap))
+                    .child(text(display).spans(line_spans).font(style).color(c.text).wrap_anywhere().w(code_w).text_highlights(line_marks));
+                col_rows = col_rows.child(rw);
+            }
+            (col_rows.key("code"), total_h)
+        } else {
+            let marks = cx.marks(pid, &body, 0).0;
+            let total_h = rune::text::measure_with(&body, &spans, style, Some(code_w), anywhere).1;
+            let el_code = text(body)
+                .spans(spans)
+                .key("code")
+                .font(style)
+                .color(c.text)
+                .wrap_anywhere()
+                .w(code_w)
+                .text_highlights(marks)
+                .pin(Some(0.0), Some(0.0), None, None);
+            (el_code, total_h)
+        };
+        let bottom_fade = if rest > 0 || wrapped_h > clip_h + 1.0 { BOTTOM_FADE } else { 0.0 };
+        (wrapped_el, (0.0, bottom_fade))
+    } else {
+        let mut lines = row().items_start().pin(Some(0.0), Some(0.0), None, None);
+        if let Some(nw) = nums_w {
+            let nums = (1..=shown).map(|k| k.to_string()).collect::<Vec<_>>().join("\n");
+            let num_ink = Roles::readable_on(c.dim, c.on_page(c.panel), 4.8);
+            lines = lines.child(text(nums).font(style.features(styles::MONO_CODE_TNUM)).color(num_ink).align(rune::Align::End).w(nw).mr(gap));
+        }
+        let marks = cx.marks(pid, &body, 0).0;
+        lines = lines.child(text(body).spans(spans).key("code").font(style).color(c.text).text_highlights(marks));
+        (lines, (if natural > w { r(b * 2.4) } else { 0.0 }, if rest > 0 { BOTTOM_FADE } else { 0.0 }))
+    };
+    let clip = el().pin(Some(pad_x), Some(pad_top), None, None).size(clip_w, clip_h).clip_fade_linear(0.0, 0.0, fades.0, fades.1).child(lines);
     let copied = pcode::copied(cx, at);
     let mut out = el()
         .size(w, h)
@@ -251,8 +307,8 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
     if !lang.is_empty() {
         out = out.child(pcode::badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
     }
-    let k = bar_scale(chip_compact, 2, w, h);
-    out = out.child(chips(cx, src, at, i, tail, k).pin(None, Some(top), Some(pad_r - 6.0), None));
+    let k = bar_scale(chip_compact, 3, w, h);
+    out = out.child(chips(cx, src, at, i, tail, Some(wrapped), k).pin(None, Some(top), Some(pad_r - 6.0), None));
     (out, [w, h])
 }
 
@@ -339,7 +395,7 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
         .hover_group()
         .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
         .child(inner)
-        .child(chips(cx, src, at, i, tail, k).pin(None, Some(chip_top), Some(pad_r - 6.0), None));
+        .child(chips(cx, src, at, i, tail, None, k).pin(None, Some(chip_top), Some(pad_r - 6.0), None));
     (out, [w, h])
 }
 

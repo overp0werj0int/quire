@@ -2526,6 +2526,55 @@ pub fn find_code_at(blocks: &[Block], line: usize) -> Option<(&Block, &str, &str
     None
 }
 
+/// Finds the fenced `Kind::Code` block owning find piece `pid` (searching top-level and nested
+/// list, quote, alert, details, and footnote containers), returning `(start_line, lang, text)`.
+pub fn find_code_for_pid(blocks: &[Block], pid: usize) -> Option<(usize, &str, &str)> {
+    for bl in blocks {
+        if let Kind::Code { lang, text } = &bl.kind
+            && bl.pid == Some(pid)
+        {
+            return Some((bl.lines.start, lang.as_str(), text.as_str()));
+        }
+        let found = match &bl.kind {
+            Kind::List(l) => l.items.iter().find_map(|it| find_code_for_pid(&it.blocks, pid)),
+            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => {
+                find_code_for_pid(inner, pid)
+            }
+            Kind::Footnotes { items } => items.iter().find_map(|it| find_code_for_pid(&it.blocks, pid)),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// Finds the fenced `Kind::Code` block whose source line range covers `line` (searching top-level
+/// and nested containers), returning `(start_line, lang, text)`.
+pub fn find_code_covering_line(blocks: &[Block], line: usize) -> Option<(usize, &str, &str)> {
+    for bl in blocks {
+        if !(bl.lines.start <= line && line < bl.lines.end) {
+            continue;
+        }
+        if let Kind::Code { lang, text } = &bl.kind {
+            return Some((bl.lines.start, lang.as_str(), text.as_str()));
+        }
+        let found = match &bl.kind {
+            Kind::List(l) => l.items.iter().find_map(|it| find_code_covering_line(&it.blocks, line)),
+            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => {
+                find_code_covering_line(inner, line)
+            }
+            Kind::Footnotes { items } => items.iter().find_map(|it| find_code_covering_line(&it.blocks, line)),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 /// Extracts a table's raw Markdown source lines from `doc_text`, preserving exact source lines
 /// for top-level tables and cleanly stripping common blockquote/list indentation for nested ones.
 pub fn raw_table_markdown(doc_text: &str, lines: Range<usize>, is_top_level: bool) -> Option<String> {

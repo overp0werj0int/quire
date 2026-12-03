@@ -508,6 +508,16 @@ pub fn preview(v: V) -> El {
                             row_ver ^= ((*l as u64) + 1).wrapping_mul(0x94d0_49bb_1331_11eb);
                         }
                     }
+                    for (p_path, l) in &s.reader.code_expanded {
+                        if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
+                            row_ver ^= ((*l as u64) + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                        }
+                    }
+                    for (p_path, l) in &s.reader.code_wrapped {
+                        if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
+                            row_ver ^= ((*l as u64) + 1).wrapping_mul(0x6c62_272e_07bb_0142);
+                        }
+                    }
                 }
                 rune::memo(key.clone(), row_ver, || {
                     let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true };
@@ -799,6 +809,55 @@ impl Cx<'_> {
             });
         }
         (out, n)
+    }
+
+    /// Find highlights over `text` (piece `pid`), partitioned across each `(lo, hi)` byte range so
+    /// per-line wrapped code blocks keep exact document match indices and multi-line regex hits.
+    pub(super) fn marks_for_lines(&self, pid: Option<usize>, text: &str, line_ranges: &[(usize, usize)]) -> Vec<Vec<TextHighlight>> {
+        let mut per_line: Vec<Vec<TextHighlight>> = vec![Vec::new(); line_ranges.len()];
+        let (Some(h), Some(pid)) = (self.find, pid) else { return per_line };
+        let c = &self.look.c;
+        for (k, r) in h.matcher.find_ranges(text).into_iter().enumerate() {
+            let is_cur = h.cur == Some((pid, k));
+            let mut cur_marked = false;
+            for (idx, &(lo, hi)) in line_ranges.iter().enumerate() {
+                if r.is_empty() {
+                    if is_cur && r.start >= lo && r.start <= hi && !cur_marked {
+                        let line_s = &text[lo..hi];
+                        let rel = r.start - lo;
+                        let anchor = if rel < line_s.len() {
+                            Some(rel..rel + line_s[rel..].chars().next().map_or(1, char::len_utf8))
+                        } else {
+                            line_s[..rel].chars().next_back().map(|ch| rel - ch.len_utf8()..rel)
+                        };
+                        if let Some(ar) = anchor {
+                            if let Some(pn) = h.place {
+                                per_line[idx].push(TextHighlight::new(ar.clone(), Color::TRANSPARENT).key(crate::reader::place_key(pn)));
+                            }
+                            per_line[idx].push(TextHighlight::new(ar, Color::TRANSPARENT).key(crate::reader::FIND_CUR));
+                            cur_marked = true;
+                        }
+                    }
+                    continue;
+                }
+                let s = r.start.max(lo);
+                let e = r.end.min(hi);
+                if s >= e {
+                    continue;
+                }
+                let local = (s - lo)..(e - lo);
+                if is_cur && !cur_marked {
+                    if let Some(pn) = h.place {
+                        per_line[idx].push(TextHighlight::new(local.clone(), Color::TRANSPARENT).key(crate::reader::place_key(pn)));
+                    }
+                    per_line[idx].push(TextHighlight::new(local, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR));
+                    cur_marked = true;
+                } else {
+                    per_line[idx].push(TextHighlight::new(local, if is_cur { c.find_current } else { c.find }));
+                }
+            }
+        }
+        per_line
     }
 
     /// A top-level block of the page. The block under the pointer is the one Ctrl+Shift+C and e
