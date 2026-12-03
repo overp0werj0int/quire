@@ -1,0 +1,37 @@
+Clicking the column mini-bar's Delete button removes the column and its cards directly without opening the editor, and Ctrl+Z restores it cleanly.
+state: {"mode": "board", "right_open": false}
+events: tap:board-del-col:10856064137881781609@0.3
+expect: text:toast: 'Deleted column “Doing” · ⌃ Z to undo'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+## Todo
+
+- [ ] Tiny card #ui
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+--- after
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+## Todo
+
+- [ ] Tiny card #ui
+
+## Done
+
+- [x] Ship tonal containers #ui

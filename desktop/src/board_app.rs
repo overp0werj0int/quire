@@ -3262,6 +3262,51 @@ impl App {
         }
     }
 
+    /// Deletes column heading `id` and its subtree directly from the column mini-bar in one shared
+    /// undo step (`BRD-009`), clearing folded/layout/multi-selection state and surfacing an Undo
+    /// toast so `Ctrl+Z` restores the column and all its cards cleanly.
+    pub fn board_delete_column(&mut self, id: NodeId, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let Some(col) = model.columns.iter().find(|c| c.key_id(&t) == id) else {
+            return;
+        };
+        let i = col.heading;
+        let label = t.nodes[i].label.trim().to_string();
+        match map::delete(self.active_text(), &t, i) {
+            Ok((s, _)) => {
+                if let Some(rel) = self.active.as_deref()
+                    && let Some(set) = self.board.folded_cols.get_mut(rel)
+                {
+                    set.remove(&id);
+                }
+                {
+                    let mut l = self.board.layout.borrow_mut();
+                    l.cols.remove(&id);
+                    l.heads.remove(&id);
+                    l.head_rel.remove(&id);
+                    l.col_views.remove(&id);
+                    l.folded_cols.remove(&id);
+                    l.folded_col_rel.remove(&id);
+                }
+                self.board_clear_multi();
+                self.board_apply(&t, &s, tx);
+                self.board_ensure_selection();
+                let undo = self.keymap.label("board.undo");
+                let msg = if label.is_empty() {
+                    format!("Deleted column · {undo} to undo")
+                } else {
+                    format!("Deleted column “{label}” · {undo} to undo")
+                };
+                self.toast(&msg, tx);
+            }
+            Err(Some(why)) => self.toast(why, tx),
+            Err(None) => {}
+        }
+    }
+
     /// `Ctrl+C` (BRD-027, decision 0016): copies the selected card(s)' Markdown (or column header(s)'
     /// own line).
     pub fn board_copy(&mut self, tx: &mut Tx) {
@@ -4062,6 +4107,53 @@ mod tests {
             assert!(s.board_inline_undo().is_some());
             s.poll(5.1, tx);
             assert!(s.board_inline_undo().is_none(), "board inline undo expires at 4 s");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn board_delete_column_removes_open_and_folded_columns_with_undo() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-board-del-col-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        let src = "---\nkanban-plugin: board\n---\n# Sprint\n\n## Todo\n\n- [ ] First task\n\n## Doing\n\n- [ ] Active task\n\n## Done\n\n- [x] Shipped\n";
+        std::fs::write(root.join("Board.md"), src).unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(root.clone(), tx);
+            s.open_file("Board.md", None, tx);
+            s.poll(1.0, tx);
+            assert_eq!(s.mode, Mode::Board);
+            let (t, model) = s.board_model();
+            let doing_id = model.columns[1].key_id(&t);
+            let done_id = model.columns[2].key_id(&t);
+
+            // Delete an open column directly without editing.
+            s.board_delete_column(doing_id, tx);
+            assert!(!s.active_text().contains("## Doing"), "Doing column removed");
+            assert!(!s.active_text().contains("Active task"), "Doing subtree removed");
+            assert!(s.active_text().contains("## Todo") && s.active_text().contains("## Done"));
+
+            // Undo restores the whole column + its cards in one step.
+            s.board_undo(false, tx);
+            assert_eq!(s.active_text(), src, "Undo restores deleted column verbatim");
+
+            // Fold a column and delete it from the folded dock minibar.
+            s.board_toggle_fold_column(done_id, tx);
+            assert!(s.board_is_col_folded(done_id));
+            s.board_delete_column(done_id, tx);
+            assert!(!s.board_is_col_folded(done_id), "folded state cleared on delete");
+            assert!(!s.active_text().contains("## Done"), "folded column deleted");
+            assert!(!s.active_text().contains("Shipped"), "folded column cards deleted");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
