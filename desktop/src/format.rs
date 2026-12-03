@@ -44,7 +44,7 @@ pub fn apply(text: &str, a: usize, b: usize, f: Fmt) -> Edit {
 
 /// `m` is the whole mark at `at`: a `*` that is not part of `**`.
 fn mark_at(text: &str, at: usize, m: &str) -> bool {
-    if at + m.len() > text.len() || &text[at..at + m.len()] != m {
+    if text.as_bytes().get(at..at + m.len()) != Some(m.as_bytes()) {
         return false;
     }
     if m != "*" {

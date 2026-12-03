@@ -739,7 +739,11 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
   They set `HOME` and the XDG folders to a temporary folder, and hold the
   `scroll_tests::ENV` lock while they do. `src/arch_tests.rs` enforces lower-triangular module
   boundaries (Layer 0 acyclicity, controller-to-UI isolation, Map free of Board, spatial views
-  free of `writer_app`, and keymap-to-`layer::toggles` parity). `src/throw_tests.rs` drives the
+  free of `writer_app`, and keymap-to-`layer::toggles` parity). `src/fuzz_tests.rs` runs a
+  seeded `xorshift64*` deterministic editing fuzzer over `writer.rs`, `format.rs`, `map.rs`,
+  `map_fold.rs`, and `board.rs` (asserting UTF-8 boundary safety, span monotonicity, parse
+  stability, `map::follow` and fold/subtask invariants, card preservation across moves, and
+  byte-exact `TextEdit` undo/redo round-trips). `src/throw_tests.rs` drives the
   reader with timestamped touchpad frames to check Rune's fling against Chrome's numbers (RD-27).
 - `src/bench.rs` holds the budgets as ignored tests: the reader scroll (VER-32), typing
   latency (WR-224), and the map's pan, zoom and inline edit on the 2,000-node `map_2000`

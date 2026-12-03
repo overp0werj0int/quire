@@ -2331,11 +2331,10 @@ fn lines_of(text: &str, a: usize, b: usize) -> Vec<(usize, usize)> {
 fn shift(pos: usize, edits: &[(usize, isize)]) -> usize {
     let mut p = pos as isize;
     for &(at, d) in edits {
-        if pos > at || (pos == at && d > 0) {
+        if d > 0 && pos >= at {
             p += d;
-            if d < 0 {
-                p = p.max(at as isize);
-            }
+        } else if d < 0 && pos > at {
+            p -= (pos - at).min((-d) as usize) as isize;
         }
     }
     p.max(0) as usize
@@ -3018,7 +3017,12 @@ pub fn move_lines(text: &str, a: usize, b: usize, down: bool) -> Option<Edit> {
         let next = &text[next_start..next_end];
         let delta = next.len() + 1;
         let insert = format!("{next}\n{block}");
-        Some(Edit { start, end: next_end, insert, sel: (a + delta, b + delta) })
+        Some(Edit {
+            start,
+            end: next_end,
+            insert,
+            sel: ((a + delta).min(text.len()), (b + delta).min(text.len())),
+        })
     }
 }
 

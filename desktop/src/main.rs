@@ -21,6 +21,8 @@ mod focus;
 mod folders;
 mod format;
 mod front_matter;
+#[cfg(test)]
+mod fuzz_tests;
 mod help;
 mod images;
 mod keymap;
