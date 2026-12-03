@@ -16,7 +16,6 @@ fn is_kanban_entry(key: &str, value: &str) -> bool {
 
 /// True when `doc` declares `kanban-plugin` in its front matter (and does not explicitly disable
 /// it with `false`, `no`, or `off`).
-#[cfg(test)]
 pub fn is_kanban(doc: &Doc) -> bool {
     doc.blocks.iter().any(|bl| match &bl.kind {
         Kind::FrontMatter { fields, .. } => fields.iter().any(|f| is_kanban_entry(&f.key, &f.value)),

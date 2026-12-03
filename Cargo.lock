@@ -2946,10 +2946,29 @@ dependencies = [
  "markup5ever_rcdom",
  "pbkdf2",
  "pulldown-cmark",
+ "quire-core",
  "regex",
  "rsa",
  "rune",
  "rune-mermaid",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
+name = "quire-core"
+version = "0.5.2"
+dependencies = [
+ "aes-gcm",
+ "base64",
+ "getrandom 0.2.17",
+ "hmac",
+ "pbkdf2",
+ "pulldown-cmark",
+ "regex",
+ "rsa",
  "serde",
  "serde_json",
  "sha2",

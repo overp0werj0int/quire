@@ -103,7 +103,7 @@ impl Dir {
     }
 
     /// One step this way.
-    pub(crate) fn unit(self) -> [f32; 2] {
+    pub fn unit(self) -> [f32; 2] {
         match self {
             Dir::Right => [1.0, 0.0],
             Dir::Left => [-1.0, 0.0],
@@ -114,12 +114,12 @@ impl Dir {
 
     /// The axis the branches run along, 0 for x and 1 for y, and whether they run towards
     /// its greater end.
-    pub(crate) fn axis(self) -> (usize, bool) {
+    pub fn axis(self) -> (usize, bool) {
         (self.vertical() as usize, matches!(self, Dir::Right | Dir::Down))
     }
 
     /// `[x0, y0, x1, y1]` from a span along the branches and one across them.
-    pub(crate) fn rect([m0, m1]: [f32; 2], [c0, c1]: [f32; 2], vertical: bool) -> [f32; 4] {
+    pub fn rect([m0, m1]: [f32; 2], [c0, c1]: [f32; 2], vertical: bool) -> [f32; 4] {
         if vertical { [c0, m0, c1, m1] } else { [m0, c0, m1, c1] }
     }
 
@@ -291,29 +291,29 @@ impl Place {
     /// The node's span along the axis its siblings stack on, line included: top to bottom
     /// where branches grow sideways, left to right where they grow down or up. It increases in
     /// document order.
-    pub(crate) fn cross(&self) -> [f32; 2] {
+    pub fn cross(&self) -> [f32; 2] {
         if self.dir.vertical() { [self.x, self.right()] } else { [self.y, self.bottom()] }
     }
 
     /// The node's span along the axis its branches grow on.
-    pub(crate) fn main(&self) -> [f32; 2] {
+    pub fn main(&self) -> [f32; 2] {
         if self.dir.vertical() { [self.y, self.bottom()] } else { [self.x, self.right()] }
     }
 
     /// World point `w` as `(main, cross)` on this node's axes.
-    pub(crate) fn along(&self, [x, y]: [f32; 2]) -> (f32, f32) {
+    pub fn along(&self, [x, y]: [f32; 2]) -> (f32, f32) {
         if self.dir.vertical() { (y, x) } else { (x, y) }
     }
 
     /// A bar as long as the node, `thick` wide, starting at `c` across, `[x, y, w, h]`.
-    pub(crate) fn bar(&self, c: f32, thick: f32) -> [f32; 4] {
+    pub fn bar(&self, c: f32, thick: f32) -> [f32; 4] {
         if self.dir.vertical() { [c, self.y, thick, self.bottom() - self.y] } else { [self.x, c, self.w, thick] }
     }
 
     /// The stub of a branch a Child drop shows, `len` long and `thick` wide, out of the growing
     /// side: `[x, y, w, h]` from the corner of the node's box grown by `pad` all round. It
     /// leaves the frame at the underline of a node that has one.
-    pub(crate) fn child_stub(&self, len: f32, thick: f32, pad: f32) -> [f32; 4] {
+    pub fn child_stub(&self, len: f32, thick: f32, pad: f32) -> [f32; 4] {
         let framed = Place { x: 0.0, y: 0.0, w: self.w + 2.0 * pad, h: self.h + 2.0 * pad, ..*self };
         let [x, y] = framed.side_mid(self.dir);
         let from = if self.dir.vertical() || self.depth == 0 { [x, y] } else { [x, self.line_y() - self.y + pad] };

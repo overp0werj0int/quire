@@ -14,7 +14,7 @@ use crate::md::{self, Img};
 /// The folder inside the notes folder that takes inserted images.
 pub const ATTACHMENTS: &str = "attachments";
 /// Larger files neither insert nor sync.
-pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_BYTES: u64 = quire_core::vault::MAX_IMAGE_BYTES;
 
 /// Where an image's pixels come from.
 pub enum Source {
@@ -151,25 +151,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
 
 /// Every image file under `root`, as paths relative to it. Hidden folders stay out.
 pub fn list(root: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut stack = vec![(root.to_path_buf(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name == "node_modules" {
-                continue;
-            }
-            let child = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-            match e.file_type() {
-                Ok(t) if t.is_dir() => stack.push((e.path(), child)),
-                Ok(t) if t.is_file() && md::is_image(&name) => out.push(child),
-                _ => {}
-            }
-        }
-    }
-    out.sort();
-    out
+    quire_core::vault::list_images(root)
 }
 
 /// `name` with a number before the extension until no file in `dir` has it.

@@ -5,7 +5,7 @@ use super::*;
 
 macro_rules! sample {
     ($name:literal) => {
-        include_str!(concat!("../../tests/fixtures/omarky/", $name))
+        include_str!(concat!("../../../../desktop/tests/fixtures/omarky/", $name))
     };
 }
 

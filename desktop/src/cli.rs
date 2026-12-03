@@ -206,6 +206,11 @@ fn is_deep_link(s: &str) -> bool {
     t.len() >= 8 && t[..8].eq_ignore_ascii_case("quire://")
 }
 
+/// Whether `--components` was passed to open the live native Rune component gallery (`P-ENG-08`).
+pub fn wants_components() -> bool {
+    rune::extra_args().iter().any(|a| a == "--components")
+}
+
 /// The folder or note named on the command line; `known` are the folders in the list.
 pub fn start_target(known: &[PathBuf], last: Option<&Path>) -> Option<Start> {
     if let Some(pending) = PENDING_START.get() {
@@ -876,7 +881,8 @@ Usage:\n  \
   quire edit <note> [--content <text> | --file <path> | --stdin] [--section <ref>] [--mode replace|append] [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]\n  \
   quire move <from> <to> [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]\n  \
   quire open <note | quire://...> [--heading <heading>] [--folder <vault>] [--dry-run] [--json]\n  \
-  quire mcp --folder <path>    Serve a folder to AI apps over MCP (stdio)"
+  quire mcp --folder <path>    Serve a folder to AI apps over MCP (stdio)\n  \
+  quire --components           Open the live native Rune component gallery"
     );
 }
 

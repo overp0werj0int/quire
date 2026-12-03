@@ -9,8 +9,8 @@ mod arch_tests;
 mod attachments;
 #[cfg(test)]
 mod bench;
-mod blocks;
-mod board;
+pub(crate) use quire_core::blocks;
+pub(crate) use quire_core::board;
 mod board_app;
 mod board_drag;
 mod cli;
@@ -19,8 +19,8 @@ mod crash;
 mod export_html;
 mod focus;
 mod folders;
-mod format;
-mod front_matter;
+pub(crate) use quire_core::format;
+pub(crate) use quire_core::front_matter;
 #[cfg(test)]
 mod fuzz_tests;
 mod help;
@@ -28,14 +28,14 @@ mod images;
 mod keymap;
 mod keys;
 mod layer;
-mod lock;
+pub(crate) use quire_core::lock;
 mod lock_app;
-mod map;
+pub(crate) use quire_core::map;
 mod map_app;
 mod map_drag;
 mod map_find;
-mod map_fold;
-mod map_geom;
+pub(crate) use quire_core::map_fold;
+pub(crate) use quire_core::map_geom;
 mod map_layout;
 mod map_motion;
 mod map_throw;
@@ -47,7 +47,7 @@ mod reader;
 mod reveal;
 mod writer;
 mod writer_app;
-mod md;
+pub(crate) use quire_core::md;
 mod roles;
 mod sample;
 mod search;
@@ -110,6 +110,9 @@ fn scene_keys(s: &mut App) {
     s.show_layer(layer::Layer::Settings);
     s.set_sec = app::Sec::Keys;
 }
+fn scene_components(s: &mut App) {
+    s.screen = app::Screen::Components;
+}
 
 /// Text rasterization. `QUIRE_SMOOTHING` picks another mode, for comparing renders.
 fn smoothing() -> rune::FontSmoothing {
@@ -156,7 +159,7 @@ fn main() {
         on_key: Some(keys::on_key),
         poll: Some(|s: &mut App, t, tx| s.poll(t, tx)),
         setup: Some(|s: &mut App, waker| s.set_waker(waker)),
-        scenes: &[("welcome", scene_welcome), ("preview", scene_preview), ("board", scene_board), ("dark", scene_dark), ("focus", scene_focus), ("settings", scene_settings), ("keys", scene_keys), ("parity", scene_parity), ("note", scene_note)],
+        scenes: &[("welcome", scene_welcome), ("preview", scene_preview), ("board", scene_board), ("dark", scene_dark), ("focus", scene_focus), ("settings", scene_settings), ("keys", scene_keys), ("parity", scene_parity), ("note", scene_note), ("components", scene_components)],
         ..AppSpec::new("Quire", (1280.0, 800.0), app::init, ui::view)
     };
     rune::App::new(spec)

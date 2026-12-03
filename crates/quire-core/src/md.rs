@@ -1225,7 +1225,6 @@ pub fn find_in_opts(text: &str, q: &str, case_sensitive: bool, whole_word: bool)
 }
 
 /// Literal, case-insensitive, non-overlapping matches of `q` in `text`, at most 10000 (WR-116).
-#[cfg(test)]
 pub fn find_in(text: &str, q: &str) -> Vec<std::ops::Range<usize>> {
     find_in_opts(text, q, false, false)
 }
@@ -1507,7 +1506,7 @@ pub fn image_src(raw: &str) -> String {
     percent_decode(t)
 }
 
-pub(crate) fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

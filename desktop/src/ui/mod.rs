@@ -5,6 +5,7 @@ mod attachments;
 mod board;
 pub mod components;
 mod focus;
+mod gallery;
 mod layer;
 mod lists;
 pub(crate) mod lock;
@@ -300,6 +301,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     root = match s.screen {
         Screen::Welcome => root.child(welcome::welcome(v)),
+        Screen::Components => root.child(gallery::gallery(v)),
         Screen::Vault => {
             // The sidebar runs the full height; the title bar and the page share the rest. Zen
             // mode's bar spans the window from the frame it shows, so its pill never rides the

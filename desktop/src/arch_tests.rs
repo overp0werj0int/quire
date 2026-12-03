@@ -1,13 +1,18 @@
 //! Structural Axiomatic Design guardrails (`docs/axiomatic-design.md`).
 //!
-//! These tests enforce the lower-triangular module boundaries established in the desktop app so
-//! cyclic imports, controller-to-UI inversions, upward Mindmap-to-Board coupling, and scattered
-//! mode-toggle omissions fail CI immediately.
+//! These tests enforce the lower-triangular module boundaries established across the
+//! `quire-core` / `desktop` workspace so cyclic imports, UI leakage into `quire-core`,
+//! controller-to-UI inversions, upward Mindmap-to-Board coupling, and scattered mode-toggle
+//! omissions fail CI immediately.
 
 use std::path::{Path, PathBuf};
 
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn core_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("crates/quire-core")
 }
 
 /// Returns the production (non-`#[cfg(test)]`) portion of a Rust source file.
@@ -25,44 +30,75 @@ fn prod_source(path: &Path) -> String {
     out
 }
 
-fn assert_no_tokens(rel: &str, forbidden: &[&str]) {
-    let path = src_dir().join(rel);
+fn assert_no_tokens_in(root: &Path, label: &str, rel: &str, forbidden: &[&str]) {
+    let path = root.join(rel);
     let body = prod_source(&path);
     for (idx, line) in body.lines().enumerate() {
         let code = line.split("//").next().unwrap_or("");
         for tok in forbidden {
             assert!(
                 !code.contains(tok),
-                "{rel}:{} violates lower-triangular boundary by referencing `{tok}`:\n  {line}",
+                "{label}/{rel}:{} violates lower-triangular boundary by referencing `{tok}`:\n  {line}",
                 idx + 1,
             );
         }
     }
 }
 
+fn assert_no_tokens(rel: &str, forbidden: &[&str]) {
+    assert_no_tokens_in(&src_dir(), "desktop/src", rel, forbidden);
+}
+
+fn assert_no_core_tokens(rel: &str, forbidden: &[&str]) {
+    assert_no_tokens_in(&core_dir().join("src"), "crates/quire-core/src", rel, forbidden);
+}
+
 #[test]
-fn layer0_pure_models_are_acyclic_and_ui_free() {
-    assert_no_tokens("front_matter.rs", &["crate::"]);
-    assert_no_tokens("md.rs", &["crate::blocks", "crate::ui::"]);
-    assert_no_tokens("map_fold.rs", &["crate::map_layout", "crate::ui::"]);
+fn quire_core_is_strictly_ui_and_rune_free() {
+    let cargo_toml = std::fs::read_to_string(core_dir().join("Cargo.toml")).expect("read crates/quire-core/Cargo.toml");
+    for forbidden_dep in ["rune", "winit", "wgpu", "accesskit", "limn-hl", "html5ever"] {
+        assert!(
+            !cargo_toml.contains(forbidden_dep),
+            "crates/quire-core/Cargo.toml must stay UI-free (found `{forbidden_dep}`)"
+        );
+    }
 
     for rel in [
+        "lib.rs",
         "front_matter.rs",
         "md.rs",
         "blocks.rs",
-        "export_html.rs",
-        "map.rs",
-        "map_fold.rs",
-        "map_layout.rs",
-        "map_geom.rs",
-        "board.rs",
-        "writer.rs",
         "format.rs",
+        "writer.rs",
+        "map.rs",
+        "map_geom.rs",
+        "map_fold.rs",
+        "board.rs",
+        "lock.rs",
+        "vault.rs",
+        "sync/mod.rs",
+        "sync/store.rs",
+        "sync/sign.rs",
+        "sync/crypto.rs",
+    ] {
+        assert_no_core_tokens(rel, &["rune::", "winit::", "wgpu::", "crate::ui::"]);
+    }
+}
+
+#[test]
+fn layer0_pure_models_are_acyclic_and_ui_free() {
+    assert_no_core_tokens("front_matter.rs", &["crate::"]);
+    assert_no_core_tokens("md.rs", &["crate::blocks", "crate::ui::"]);
+    assert_no_core_tokens("map_fold.rs", &["crate::map_layout", "crate::ui::"]);
+
+    for rel in [
+        "export_html.rs",
+        "map_layout.rs",
+        "writer.rs",
         "page.rs",
         "search.rs",
         "keymap.rs",
         "reveal.rs",
-        "lock.rs",
         "vault.rs",
         "store.rs",
         "crash.rs",
@@ -76,9 +112,6 @@ fn layer0_pure_models_are_acyclic_and_ui_free() {
 fn core_controllers_and_sync_have_no_ui_inversions() {
     for rel in [
         "sync/mod.rs",
-        "sync/store.rs",
-        "sync/sign.rs",
-        "sync/crypto.rs",
         "sync/app.rs",
         "lock_app.rs",
         "layer.rs",
@@ -97,11 +130,11 @@ fn core_controllers_and_sync_have_no_ui_inversions() {
 
 #[test]
 fn mindmap_has_no_upward_board_dependency() {
+    for rel in ["map.rs", "map_fold.rs", "map_geom.rs"] {
+        assert_no_core_tokens(rel, &["crate::board", "self.board", "Mode::Board"]);
+    }
     for rel in [
-        "map.rs",
-        "map_fold.rs",
         "map_layout.rs",
-        "map_geom.rs",
         "map_app.rs",
         "map_drag.rs",
         "map_find.rs",

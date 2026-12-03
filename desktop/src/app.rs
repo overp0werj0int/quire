@@ -31,6 +31,41 @@ pub enum Drawer {
 pub enum Screen {
     Welcome,
     Vault,
+    /// Live native Rune component gallery (`quire --components`, `P-ENG-08`).
+    Components,
+}
+
+/// Interactive state for the live Rune component gallery (`ui/gallery.rs`).
+pub struct GalleryState {
+    pub search: TextEdit,
+    pub input_text: TextEdit,
+    pub switch_on: bool,
+    pub checkbox_on: bool,
+    pub toggle_active: bool,
+    pub seg_idx: usize,
+    pub choice_idx: usize,
+    pub stepper_val: i32,
+    pub show_toast: bool,
+    pub press_count: usize,
+    pub tag_removed: bool,
+}
+
+impl Default for GalleryState {
+    fn default() -> Self {
+        Self {
+            search: TextEdit::new(""),
+            input_text: TextEdit::new("Design tokens v2"),
+            switch_on: true,
+            checkbox_on: true,
+            toggle_active: true,
+            seg_idx: 0,
+            choice_idx: 0,
+            stepper_val: 16,
+            show_toast: true,
+            press_count: 0,
+            tag_removed: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -978,6 +1013,8 @@ pub struct App {
     /// Per-vault conflict lookup and inline diff cache so `ui/editor.rs` never scans every vault
     /// key or runs O(N*M) LCS diff on every frame.
     conflict_cache: std::cell::RefCell<ConflictCache>,
+    /// Interactive state for the live native Rune component gallery (`quire --components`).
+    pub gallery: GalleryState,
 }
 
 /// An external on-disk change detected while a tab had unsaved local edits in Quire.
@@ -1235,8 +1272,13 @@ pub fn init() -> App {
         external_conflicts: HashMap::new(),
         conflict_diff: None,
         conflict_cache: Default::default(),
+        gallery: GalleryState::default(),
     };
     crate::theme::reload_omarchy();
+    if crate::cli::wants_components() {
+        app.screen = Screen::Components;
+        return app;
+    }
     // The remote folder used to be one value for every notes folder. Each folder has its own now.
     for c in app.persist.settings.sync.cfg.values_mut() {
         c.remove("prefix");
