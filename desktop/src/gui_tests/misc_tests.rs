@@ -895,6 +895,107 @@ mod edit_menu_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// P-KEY-03: Fresh Ctrl+A in Preview selects all rendered prose (without prior click/drag),
+    /// Ctrl+C copies it cleanly while Ctrl+Shift+A stays one-shot Copy All Markdown, Ctrl+A in
+    /// Find selects only the find query, and Reader Help surfaces Shift+F10 alongside Right-click.
+    #[test]
+    fn p_key_03_ctrl_a_selects_preview_and_help_surfaces_shift_f10() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pkey03-{}", std::process::id()));
+        let md = "# Heading One\n\nFirst **bold** paragraph.\n\n## Section Two\n\nClosing line here.\n";
+        let (mut rt, _) = crate::bench::open(&dir, md, crate::app::Mode::Preview);
+        rt.on_key = Some(crate::keys::on_key);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        let cmd = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..rune::Mods::default() };
+        let cmd_shift = rune::Mods { shift: true, ..cmd };
+
+        // 1. Fresh Ctrl+A with nothing clicked or dragged selects all rendered prose.
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        let mut sel = None;
+        rt.update_if(|_, tx| {
+            sel = tx.text_selection().map(|s| s.text().to_string());
+            false
+        });
+        let selected = sel.as_deref().expect("Ctrl+A selects all preview prose");
+        assert!(
+            selected.contains("Heading One") && selected.contains("First bold paragraph.") && selected.contains("Closing line here."),
+            "selected text covers all rendered prose: {selected:?}"
+        );
+        assert!(!selected.contains("**"), "rendered prose selection omits raw Markdown markers: {selected:?}");
+
+        // 2. Ctrl+C copies the selected prose with "Copied" toast.
+        rt.key(rune::KeyEvent { key: rune::Key::Command('c'), mods: cmd });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Copied"));
+
+        // 3. Ctrl+Shift+A keeps one-shot Copy All Markdown ("Copied the whole note").
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd_shift });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Copied the whole note"));
+
+        // 4. Esc clears selection; Ctrl+A inside Find selects only the Find query, not preview prose.
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Command('f'), mods: cmd });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Text("bold".into()), mods: rune::Mods::default() });
+        rt.key(rune::KeyEvent { key: rune::Key::Right, mods: rune::Mods::default() });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        let mut find_and_preview_sel = ((0, 0), true);
+        rt.update_if(|s, tx| {
+            find_and_preview_sel = ((s.reader.find.q.anchor, s.reader.find.q.focus), tx.text_selection().is_some());
+            false
+        });
+        assert_eq!(find_and_preview_sel, ((0, 4), false), "Ctrl+A in Find selects query without selecting preview prose");
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+
+        // 5. Reader Help displays Ctrl+A Select all and Shift+F10 alongside Right-click on reader.block-menu.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("?".into()), mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+        for _ in 0..5 {
+            rt.frame(DT);
+        }
+        let find_copy_labels: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.contains("/help-Find & copy/"))
+            .filter_map(|e| {
+                if e.role == "kbd" {
+                    e.label
+                } else {
+                    e.text
+                }
+            })
+            .collect();
+        let ctrl_a = crate::keymap::label_of("Ctrl+A");
+        assert!(find_copy_labels.iter().any(|s| s == &ctrl_a), "Reader Help shows {ctrl_a}: {find_copy_labels:?}");
+        assert!(find_copy_labels.iter().any(|s| s == "Select all"), "Reader Help shows Select all: {find_copy_labels:?}");
+        assert!(find_copy_labels.iter().any(|s| s == "Right-click"), "Reader Help shows Right-click: {find_copy_labels:?}");
+        assert!(find_copy_labels.iter().any(|s| s == "⇧ F10"), "Reader Help shows ⇧ F10 alongside Right-click: {find_copy_labels:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// WR-135: a right-click with no selection moves the caret to the click and opens Quire's
     /// menu with Cut and Copy off; one in the selection keeps it, Cut takes the text out, and
     /// focus is back in the editor after.

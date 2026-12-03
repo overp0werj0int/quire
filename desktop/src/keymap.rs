@@ -130,8 +130,9 @@ pub const TABLE: &[Action] = &[
     a(34, "reader.find-previous", "Previous match", &[Reader], Adapted, &["N", "Shift+F3", "Ctrl+Shift+G"]),
     a(35, "reader.copy-selection", "Copy the selection", &[Reader], In, &["Ctrl+C"]),
     a(36, "reader.copy-block-under-pointer", "Copy the block's Markdown", &[Reader], In, &["Ctrl+Shift+C"]),
+    a(257, "reader.select-all", "Select all", &[Reader], Quire, &["Ctrl+A"]),
     a(37, "reader.copy-all", "Copy the whole note", &[Reader], In, &["Ctrl+Shift+A"]),
-    a(38, "reader.block-menu", "Copy or edit a block", &[Reader], In, &["Right-click"]),
+    a(38, "reader.block-menu", "Copy or edit a block", &[Reader], Adapted, &["Right-click", "Shift+F10"]),
     a(41, "reader.edit-block", "Edit this block", &[Reader], In, &["e"]),
     a(42, "reader.edit-section", "Edit this section", &[Reader], In, &["E"]),
     a(184, "reader.undo", "Undo", &[Reader], Quire, &["Ctrl+Z"]),
@@ -1014,6 +1015,9 @@ mod tests {
         assert_eq!(ids(&km, Reader, &ev(Key::Text("G".into()), false, true)), ["reader.bottom"]);
         assert_eq!(ids(&km, Reader, &ev(Key::Text("?".into()), false, true)), ["reader.help"]);
         assert_eq!(ids(&km, Reader, &ev(Key::Text(" ".into()), false, true)), ["reader.page-up"]);
+        assert_eq!(ids(&km, Reader, &ev(Key::Command('a'), true, false)), ["reader.select-all"]);
+        assert_eq!(ids(&km, Reader, &ev(Key::Command('a'), true, true)), ["reader.copy-all"]);
+        assert_eq!(ids(&km, Reader, &ev(Key::Function(10), false, true)), ["reader.block-menu"]);
         // AltGr on Windows arrives as Key::Text with ctrl+alt: must never fire Ctrl+Alt+digit.
         assert!(ids(&km, Writer, &ev_alt(Key::Text("1".into()), true, true, false)).is_empty(), "AltGr text never fires Ctrl+Alt+1");
         assert_eq!(ids(&km, Writer, &ev_alt(Key::Command('1'), true, true, false)), ["writer.heading-1"]);

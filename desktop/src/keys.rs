@@ -51,9 +51,9 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
     if vault && s.is_attachments_tab() && stop.is_none() && !field && s.attachments_key(ev, tx) {
         return true;
     }
-    // The Menu key or Shift+F10 on the note: the page's block menu, as Rune opens a focused
-    // control's (a sidebar row's, say).
-    if vault && s.mode == crate::app::Mode::Preview && crate::focus::on_note(tx) && menu_key(ev) {
+    // The Menu key on the note in Preview opens the page's block menu (Shift+F10 routes through
+    // `reader.block-menu` in `Ctx::Reader` so it is discoverable and rebindable).
+    if vault && s.mode == crate::app::Mode::Preview && crate::focus::on_note(tx) && matches!(ev.key, rune::Key::ContextMenu) && !crate::focus::chord(ev) {
         s.block_menu_here(tx);
         return true;
     }
@@ -113,6 +113,9 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
             // note is open (empty vault, no tab, locked note), nothing at the note's caret does
             // (so Tab/Shift+Tab/Enter reach Rune's focus traversal cleanly, `FOCUSMODEL`).
             if (!vault && !matches!(a.id, "app.escape" | "app.quit")) || ((field || !writing) && crate::focus::at_caret(a)) {
+                continue;
+            }
+            if a.id == "reader.block-menu" && !crate::focus::on_note(tx) {
                 continue;
             }
             if a.id == "app.escape" {
@@ -528,9 +531,11 @@ pub fn handler(id: &str) -> Option<Run> {
         "find.previous" => |s, tx| s.find_step(false, tx),
         "find.close" => |s, tx| s.close_find(tx),
         "find.select-all" => |s, tx| s.open_find(tx),
+        "reader.select-all" => |s, tx| s.select_all_preview(tx),
         "reader.copy-selection" => |s, tx| s.copy_selection(tx),
         "reader.copy-block-under-pointer" => |s, tx| s.copy_block_here(tx),
         "reader.copy-all" | "map.copy-all" | "board.copy-all" => |s, tx| s.copy_all(tx),
+        "reader.block-menu" => |s, tx| s.block_menu_here(tx),
         "reader.edit-block" => |s, tx| s.open_sheet(crate::sheet::Scope::Block, tx),
         "reader.edit-section" => |s, tx| s.open_sheet(crate::sheet::Scope::Section, tx),
         "reader.undo" => |s, tx| s.reader_undo(false, tx),

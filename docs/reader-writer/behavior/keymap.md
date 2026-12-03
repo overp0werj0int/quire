@@ -93,8 +93,9 @@ Notes on reading this file:
 - **KEY-34** [adapted: 0003] [verify: unit, script] reader.find-previous (reader): `N`, `Shift+F3` or `Ctrl+Shift+G`. Goes to the previous match; `N` acts only while a query exists (RD-58).
 - **KEY-35** [in] [verify: unit, script] reader.copy-selection (reader): `Ctrl+C`. Copies the selected page text and toasts "Copied" (RD-67).
 - **KEY-36** [in] [verify: unit, script] reader.copy-block-under-pointer (reader): `Ctrl+Shift+C`. Copies the Markdown source of the block under the pointer (RD-69, RD-100).
+- **KEY-257** [quire] [verify: -] reader.select-all (reader): `Ctrl+A`. Selects all rendered prose on the preview page so `Ctrl+C` copies it cleanly, keeping `Ctrl+Shift+A` for one-shot Copy All Markdown.
 - **KEY-37** [in] [verify: unit, script] reader.copy-all (reader): `Ctrl+Shift+A`. Copies the whole note and toasts "Copied the whole note" (RD-70).
-- **KEY-38** [in] [verify: unit, script] reader.block-menu (reader): `Right-click`. Opens the clicked block's menu; from the keyboard the Menu key or Shift+F10 opens it while the note holds focus (RD-68, KEY-95).
+- **KEY-38** [adapted: 0003] [verify: unit, script] reader.block-menu (reader): `Right-click` or `Shift+F10`. Opens the clicked block's menu; from the keyboard `Shift+F10` or the Menu key opens it while the note holds focus (RD-68, KEY-95).
 - **KEY-41** [in] [verify: unit, script] reader.edit-block (reader): `e`. Opens the edit sheet on one block (RD-78, SHEET-001, SHEET-002).
 - **KEY-42** [in] [verify: unit, script] reader.edit-section (reader): `E`. Opens the edit sheet on the block's section (RD-78, SHEET-001, SHEET-009).
 - **KEY-184** [quire] [verify: -] reader.undo (reader): `Ctrl+Z`. Undoes the last edit to the active note from Preview.

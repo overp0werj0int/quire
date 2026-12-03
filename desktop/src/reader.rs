@@ -1360,6 +1360,13 @@ impl App {
         self.toast("Exported HTML", tx);
     }
 
+    pub fn select_all_preview(&mut self, tx: &mut Tx) {
+        if self.mode != Mode::Preview || self.active.is_none() || self.active_locked() {
+            return;
+        }
+        tx.select_all_text("preview");
+    }
+
     pub fn copy_selection(&mut self, tx: &mut Tx) {
         if let Some(t) = tx.text_selection().map(|s| s.text().to_string()).filter(|t| !t.is_empty()) {
             tx.copy(t);

@@ -88,6 +88,7 @@ const READER: &[Group] = &[
             h("Close find or clear the selection", &["reader.escape", "app.escape"]),
             k("Copy or edit a block", &["reader.block-menu"]),
             k("Copy the block under the mouse", &["reader.copy-block-under-pointer"]),
+            h("Select all", &["reader.select-all"]),
             h("Copy the selection", &["reader.copy-selection"]),
             h("Copy the whole note", &["reader.copy-all"]),
         ],
@@ -678,6 +679,11 @@ mod tests {
         // Secondary chords are searchable and visible too.
         let by_secondary = filter(&km, Mode::Preview, "down");
         assert!(by_secondary.iter().flat_map(|(_, r)| r.iter().map(|r| r.what)).any(|w| w == "Scroll"));
+        let by_select_all = filter(&km, Mode::Preview, "ctrl+a");
+        assert!(by_select_all.iter().flat_map(|(_, r)| r.iter().map(|r| r.what)).any(|w| w == "Select all"));
+        let by_block_menu = filter(&km, Mode::Preview, "shift+f10");
+        assert!(by_block_menu.iter().flat_map(|(_, r)| r.iter().map(|r| r.what)).any(|w| w == "Copy or edit a block"));
+        assert_eq!(chords(&km, "reader.block-menu"), vec!["Right-click", "⇧ F10"]);
         assert!(filter(&km, Mode::Map, "zzz").is_empty());
     }
 

@@ -397,7 +397,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                 if idx == 1 && crate::help::is_range(r.ids[0], id) {
                     keys = keys.child(text("\u{2013}").font(sans(12.0, 400.0)).color(help_muted));
                 }
-                if matches!(*id, "map.node-menu" | "reader.block-menu") {
+                if *id == "map.node-menu" {
                     keys = keys
                         .child(kbd(v.p, "Shift+F10"))
                         .child(text("or right-click").font(styles::small()).color(help_muted));
