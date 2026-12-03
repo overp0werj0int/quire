@@ -713,10 +713,17 @@ mod tests {
 
     #[test]
     fn dirty_open_tab_surfaces_conflict_banner_instead_of_clobbering_mcp_edit() {
-        let root = std::env::temp_dir().join(format!("quire-dirty-conflict-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-dirty-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("notes");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("Notes.md"), "# Notes\nInitial line.\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -822,7 +829,7 @@ mod tests {
         assert!(rt.state.external_conflicts.is_empty());
         assert!(!rt.state.files().contains_key("Notes.md"));
 
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 
@@ -958,11 +965,18 @@ mod tests {
     /// deleted entry back into `.trash/`.
     #[test]
     fn trash_inline_undo_reverses_restore_and_permanent_delete() {
-        let root = std::env::temp_dir().join(format!("quire-trash-inline-undo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-trash-inline-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("notes");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("One.md"), "# One\nBody one.\n").unwrap();
         std::fs::write(root.join("Two.md"), "# Two\nBody two.\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -1020,7 +1034,7 @@ mod tests {
             assert_eq!(s.trash_entries.len(), 2, "Undo on Trash Delete should recreate Two.md in .trash");
             assert!(s.trash_entries.iter().any(|e| e.original_rel == "Two.md"));
         });
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 

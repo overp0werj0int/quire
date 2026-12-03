@@ -4027,16 +4027,23 @@ mod tests {
     /// slot, clicking Undo restores the card cleanly, and any subsequent edit invalidates it.
     #[test]
     fn board_inline_undo_restores_deleted_card_and_clears_on_edit() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("quire-board-inline-undo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
         let src = "---\nkanban-plugin: board\n---\n# Sprint\n\n## Todo\n\n- [ ] First task\n- [ ] Second task\n\n## Done\n\n- [x] Shipped\n";
-        std::fs::write(dir.join("Board.md"), src).unwrap();
+        std::fs::write(root.join("Board.md"), src).unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
-            s.open_vault(dir.clone(), tx);
+            s.open_vault(root.clone(), tx);
             s.open_file("Board.md", None, tx);
             s.poll(1.0, tx);
             assert_eq!(s.mode, Mode::Board);
