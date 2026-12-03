@@ -44,6 +44,8 @@ pub struct Settings {
     pub update_links: bool,
     /// Minutes of inactivity before unlocked notes automatically re-lock (`0` = Off).
     pub auto_lock_mins: u32,
+    /// Days to keep items in `.trash/` before automatic purge (`0` = Off, `7`, `14`, `30`).
+    pub trash_expiry_days: u16,
     /// The sidebar's and menus' family, with no row in Settings (SB-07): `inter`, Inter Variable
     /// (default; older `"quattro"` values upgrade automatically), or `mono`, the system's monospace.
     pub panel_font: String,
@@ -72,10 +74,18 @@ impl Default for Settings {
             toolbar: true,
             update_links: true,
             auto_lock_mins: 15,
+            trash_expiry_days: 0,
             panel_font: "inter".into(),
             sync: Sync::default(),
             mcp: Mcp::default(),
         }
+    }
+}
+
+impl Settings {
+    /// Automatic Trash expiry window in seconds, or `None` when disabled (`0`).
+    pub fn trash_expiry_secs(&self) -> Option<u64> {
+        (self.trash_expiry_days > 0).then(|| self.trash_expiry_days as u64 * 86_400)
     }
 }
 
@@ -244,6 +254,11 @@ impl Default for Persist {
 
 pub fn dirs() -> Option<rune::dirs::AppDirs> {
     rune::dirs::AppDirs::new("quire")
+}
+
+/// Application data directory (`$XDG_DATA_HOME/quire` on Linux, respecting `HOME`).
+pub fn data_dir() -> Option<PathBuf> {
+    dirs().map(|d| d.data().to_path_buf())
 }
 
 fn state_path() -> Option<PathBuf> {
@@ -463,5 +478,21 @@ mod tests {
         let json = serde_json::to_string(&custom).unwrap();
         let back: super::Settings = serde_json::from_str(&json).unwrap();
         assert!(!back.quiet_while_typing);
+    }
+
+    /// P-ENG-05: `trash_expiry_days` defaults to `0` (Off) on legacy configs and persists cleanly.
+    #[test]
+    fn trash_expiry_days_defaults_off_and_roundtrips() {
+        let old: super::Settings = serde_json::from_str(r#"{"font":"plex"}"#).unwrap();
+        assert_eq!(old.trash_expiry_days, 0);
+        assert_eq!(old.trash_expiry_secs(), None);
+        assert_eq!(super::Settings::default().trash_expiry_days, 0);
+
+        let mut custom = old;
+        custom.trash_expiry_days = 14;
+        assert_eq!(custom.trash_expiry_secs(), Some(14 * 86_400));
+        let json = serde_json::to_string(&custom).unwrap();
+        let back: super::Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.trash_expiry_days, 14);
     }
 }

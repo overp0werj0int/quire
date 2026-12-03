@@ -5,7 +5,7 @@ use rune::{Color, El, Key, ScrollSpec, Tx, col, el, row, text, text_input};
 use super::V;
 use super::components::{
     Button, ButtonVariant, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded,
-    kbd, label, section_header, seg, settings_seg, stepper, switch, tag_badge,
+    kbd, label, section_header, seg, segmented_sm, settings_seg, stepper, switch, tag_badge,
 };
 use super::layer::Card;
 use super::tokens::{radius, size, space};
@@ -448,6 +448,10 @@ fn files(v: V) -> El {
     let upd = s.settings().update_links;
     let al = s.settings().auto_lock_mins;
     let al_opt = |mins: u32, lbl: &str| seg(lbl, al == mins, move |s, _| s.settings_mut().auto_lock_mins = mins);
+    let te = s.settings().trash_expiry_days;
+    let te_opt = |days: u16, key: &'static str, lbl: &str| {
+        seg(lbl, te == days, move |s, _| s.set_trash_expiry_days(days)).key(key)
+    };
     let inv = s.attachments_inventory();
     let unlinked_n = inv.unlinked_count;
     let clean_desc = if s.note_mode() {
@@ -497,8 +501,31 @@ fn files(v: V) -> El {
             Some("Re-locks unlocked notes after a period of inactivity."),
             settings_seg(v, "set-autolock", vec![al_opt(0, "Off"), al_opt(5, "5m"), al_opt(15, "15m"), al_opt(30, "30m")]),
         ))
+        .child(row_(
+            v,
+            "trash-expiry",
+            "Trash auto-expiry",
+            Some("Automatically remove items from .trash after the chosen number of days."),
+            segmented_sm(
+                p,
+                "set-trash-expiry",
+                "Trash auto-expiry",
+                vec![
+                    te_opt(0, "set-trash-expiry-off", "Off"),
+                    te_opt(7, "set-trash-expiry-7d", "7d"),
+                    te_opt(14, "set-trash-expiry-14d", "14d"),
+                    te_opt(30, "set-trash-expiry-30d", "30d"),
+                ],
+            ),
+        ))
         .child(row_(v, "clean-attachments", "Unused attachments", Some(&clean_desc), clean_btn))
-        .child(row_(v, "sample", "Sample notes", Some("Put Field Notes back the way it started."), Button::outline(p, "restore", "Restore").on_press(|s, tx| s.reset_sample(tx))))
+        .child(row_(
+            v,
+            "sample",
+            "Sample notes",
+            Some("Create a fresh Field Notes (sample) folder without overwriting your existing notes."),
+            Button::outline(p, "restore", "Restore").on_press(|s, tx| s.reset_sample(tx)),
+        ))
 }
 
 struct ShortcutGroup {

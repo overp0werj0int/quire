@@ -15,6 +15,7 @@ mod board_app;
 mod board_drag;
 mod cli;
 mod commands;
+mod crash;
 mod export_html;
 mod focus;
 mod folders;
@@ -135,6 +136,7 @@ fn default_smoothing() -> rune::FontSmoothing {
 }
 
 fn main() {
+    crash::install_panic_hook();
     if cli::run_subcommand() {
         return;
     }

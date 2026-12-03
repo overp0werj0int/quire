@@ -525,6 +525,72 @@ pub fn list_trash(root: &Path) -> Vec<TrashEntry> {
     out
 }
 
+/// Permanently removes entries inside `<root>/.trash/` whose `.meta.json` `deleted_at` timestamp
+/// (or fallback filesystem modification/creation time) is at least `max_age_secs` older than
+/// `now_secs`. Keeps `.trash/.meta.json` consistent and returns the number of entries removed.
+pub fn purge_expired_trash(root: &Path, max_age_secs: u64, now_secs: u64) -> std::io::Result<usize> {
+    if max_age_secs == 0 {
+        return Ok(0);
+    }
+    let dir = root.join(".trash");
+    let rd = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let max_age_ns = (max_age_secs as u128).saturating_mul(1_000_000_000);
+    let now_ns = (now_secs as u128).saturating_mul(1_000_000_000);
+    let mut meta = read_trash_meta(root);
+    let mut meta_dirty = false;
+    let mut purged = 0usize;
+    let mut present = std::collections::HashSet::new();
+
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        let is_dir = ft.is_dir();
+        if !is_dir && !ft.is_file() {
+            continue;
+        }
+        let deleted_at_ns = meta.get(&name).and_then(TrashMetaEntry::deleted_at).or_else(|| {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().or_else(|_| m.created()).ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .filter(|&ns| ns > 0)
+        });
+        if let Some(ts_ns) = deleted_at_ns
+            && now_ns.saturating_sub(ts_ns) >= max_age_ns
+        {
+            let target = entry.path();
+            let removed = if is_dir { std::fs::remove_dir_all(&target) } else { std::fs::remove_file(&target) };
+            if removed.is_ok() {
+                purged += 1;
+                if meta.remove(&name).is_some() {
+                    meta_dirty = true;
+                }
+                continue;
+            }
+        }
+        present.insert(name);
+    }
+
+    let before_len = meta.len();
+    meta.retain(|k, _| present.contains(k));
+    if meta.len() != before_len {
+        meta_dirty = true;
+    }
+    if meta_dirty {
+        write_trash_meta(root, &meta);
+    }
+    Ok(purged)
+}
+
 /// Scans `<root>/.trash/` recursively for `.md` files (both top-level trashed notes and notes
 /// inside trashed folders) and returns `(original_rel, text)` pairs so attachment unlinked
 /// detection never flags or cleans files still referenced by a trashed note (`P-ATT-03`).
@@ -721,6 +787,9 @@ pub enum Op {
     DeleteTrashItem { root: PathBuf, trash_name: String },
     /// Permanently removes every entry inside `<root>/.trash/` and posts `TrashEvent::Emptied`.
     EmptyTrash { root: PathBuf },
+    /// Permanently removes `.trash/` entries older than `max_age_secs` off the UI thread and posts
+    /// `TrashEvent::Listed` with the remaining entries (`P-ENG-05`).
+    PurgeExpiredTrash { root: PathBuf, max_age_secs: u64 },
     Mkdir { root: PathBuf, rel: String },
     SaveState(Box<crate::store::Persist>),
     /// Answers once every operation sent before it is done.
@@ -883,6 +952,24 @@ impl Writer {
                         }
                         continue;
                     }
+                    if let Op::PurgeExpiredTrash { root, max_age_secs } = &op {
+                        let now_secs = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs());
+                        if let Err(e) = purge_expired_trash(root, *max_age_secs, now_secs) {
+                            failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            if let Ok(mut v) = errs.lock() {
+                                v.push(format!("Could not expire old trash items: {e}"));
+                            }
+                        }
+                        trash.retain(|_, v| v.exists());
+                        let entries = list_trash(root);
+                        if let Ok(mut q) = tev.lock() {
+                            q.push(TrashEvent::Listed { root: root.clone(), entries });
+                        }
+                        wake();
+                        continue;
+                    }
                     if let Err(e) = apply(&op, &mut trash) {
                         failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         let what = match &op {
@@ -892,7 +979,13 @@ impl Writer {
                             Op::RestoreBatch { .. } => "put back cleaned attachments".into(),
                             Op::Rename { from, .. } => format!("save {from}"),
                             Op::SaveState(_) => "save settings".into(),
-                            Op::Barrier(_) | Op::SaveSyncBase { .. } | Op::ListTrash { .. } | Op::RestoreTrash { .. } | Op::DeleteTrashItem { .. } | Op::EmptyTrash { .. } => "save".into(),
+                            Op::Barrier(_)
+                            | Op::SaveSyncBase { .. }
+                            | Op::ListTrash { .. }
+                            | Op::RestoreTrash { .. }
+                            | Op::DeleteTrashItem { .. }
+                            | Op::EmptyTrash { .. }
+                            | Op::PurgeExpiredTrash { .. } => "save".into(),
                         };
                         if let Ok(mut v) = errs.lock() {
                             v.push(format!("Could not {what}: {e}"));
@@ -1076,7 +1169,13 @@ fn apply(op: &Op, trash: &mut Trash) -> std::io::Result<()> {
         Op::RestoreBatch { root, rels } => restore_files_batch(root, rels, trash),
         Op::Mkdir { root, rel } => std::fs::create_dir_all(root.join(rel)),
         Op::SaveState(p) => crate::store::save(p),
-        Op::Barrier(_) | Op::SaveSyncBase { .. } | Op::ListTrash { .. } | Op::RestoreTrash { .. } | Op::DeleteTrashItem { .. } | Op::EmptyTrash { .. } => Ok(()),
+        Op::Barrier(_)
+        | Op::SaveSyncBase { .. }
+        | Op::ListTrash { .. }
+        | Op::RestoreTrash { .. }
+        | Op::DeleteTrashItem { .. }
+        | Op::EmptyTrash { .. }
+        | Op::PurgeExpiredTrash { .. } => Ok(()),
     }
 }
 
@@ -1704,5 +1803,122 @@ mod tests {
         assert!(list_trash(&root).is_empty());
         assert!(!root.join(".trash/.meta.json").exists(), "empty manifest cleaned up");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn purge_expired_trash_removes_old_files_and_folders_and_keeps_meta_consistent() {
+        let root = std::env::temp_dir().join(format!("quire-trash-expiry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let trash_dir = root.join(".trash");
+        std::fs::create_dir_all(trash_dir.join("OldFolder")).unwrap();
+        std::fs::write(trash_dir.join("OldFolder/Inner.md"), "# Old\n").unwrap();
+        std::fs::write(trash_dir.join("Expired.md"), "# Expired\n").unwrap();
+        std::fs::write(trash_dir.join("Fresh.md"), "# Fresh\n").unwrap();
+        std::fs::write(trash_dir.join("Future.md"), "# Future\n").unwrap();
+
+        let now_secs: u64 = 1_800_000_000;
+        let day: u64 = 86_400;
+        let ns = |s: u64| s * 1_000_000_000;
+        let mut meta = BTreeMap::new();
+        meta.insert("Expired.md".into(), TrashMetaEntry::Full { orig: "Expired.md".into(), deleted_at: ns(now_secs - 10 * day) });
+        meta.insert("OldFolder".into(), TrashMetaEntry::Full { orig: "Archive/OldFolder".into(), deleted_at: ns(now_secs - 8 * day) });
+        meta.insert("Fresh.md".into(), TrashMetaEntry::Full { orig: "Fresh.md".into(), deleted_at: ns(now_secs - 2 * day) });
+        meta.insert("Future.md".into(), TrashMetaEntry::Full { orig: "Future.md".into(), deleted_at: ns(now_secs + day) });
+        meta.insert("StaleMissing.md".into(), TrashMetaEntry::Full { orig: "StaleMissing.md".into(), deleted_at: ns(now_secs - day) });
+        write_trash_meta(&root, &meta);
+
+        // Off (`max_age_secs == 0`) deletes nothing.
+        assert_eq!(purge_expired_trash(&root, 0, now_secs).unwrap(), 0);
+        assert!(trash_dir.join("Expired.md").is_file());
+
+        // 7-day expiry purges Expired.md (10d) and OldFolder (8d), preserves Fresh.md (2d) and Future.md.
+        assert_eq!(purge_expired_trash(&root, 7 * day, now_secs).unwrap(), 2);
+        assert!(!trash_dir.join("Expired.md").exists());
+        assert!(!trash_dir.join("OldFolder").exists());
+        assert!(trash_dir.join("Fresh.md").is_file());
+        assert!(trash_dir.join("Future.md").is_file());
+
+        let meta_after = read_trash_meta(&root);
+        assert_eq!(meta_after.len(), 2, "stale and expired keys pruned: {meta_after:?}");
+        assert!(meta_after.contains_key("Fresh.md"));
+        assert!(meta_after.contains_key("Future.md"));
+
+        // 1-day expiry later removes Fresh.md, leaving only Future.md; then advancing clock clears manifest.
+        assert_eq!(purge_expired_trash(&root, day, now_secs).unwrap(), 1);
+        assert!(!trash_dir.join("Fresh.md").exists());
+        assert_eq!(purge_expired_trash(&root, day, now_secs + 3 * day).unwrap(), 1);
+        assert!(!trash_dir.join("Future.md").exists());
+        assert!(!trash_dir.join(TRASH_META).exists(), "empty manifest removed once all items expire");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writer_purge_expired_trash_and_non_destructive_sample_restore() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let work = std::env::temp_dir().join(format!("quire-eng05-flow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let home = work.join("home");
+        let docs = home.join("Documents");
+        let vault_root = work.join("vault");
+        std::fs::create_dir_all(docs.join(crate::sample::NAME)).unwrap();
+        std::fs::create_dir_all(vault_root.join(".trash")).unwrap();
+        std::fs::write(docs.join(crate::sample::NAME).join("Welcome.md"), "# User edited Field Notes\nKeep this!\n").unwrap();
+        std::fs::write(vault_root.join("Home.md"), "# Home\n").unwrap();
+        std::fs::write(vault_root.join(".trash/Old.md"), "# Old\n").unwrap();
+        std::fs::write(vault_root.join(".trash/New.md"), "# New\n").unwrap();
+        let mut meta = BTreeMap::new();
+        meta.insert("Old.md".into(), TrashMetaEntry::Full { orig: "Old.md".into(), deleted_at: 1_000_000_000 });
+        meta.insert("New.md".into(), TrashMetaEntry::Full { orig: "New.md".into(), deleted_at: now_ns_epoch() });
+        write_trash_meta(&vault_root, &meta);
+
+        let prev_home = std::env::var_os("HOME");
+        let prev_cfg = std::env::var_os("XDG_CONFIG_HOME");
+        let prev_data = std::env::var_os("XDG_DATA_HOME");
+        // SAFETY: guarded by ENV lock.
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+            std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(vault_root.clone(), tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(0.5, tx);
+            assert_eq!(s.trash_entries.len(), 2, "default Off preserves both trashed notes");
+            s.set_trash_expiry_days(7);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(1.0, tx);
+            assert_eq!(s.trash_entries.len(), 1, "enabling 7d expiry purges Old.md");
+            assert_eq!(s.trash_entries[0].original_rel, "New.md");
+            assert!(!vault_root.join(".trash/Old.md").exists());
+            assert!(vault_root.join(".trash/New.md").is_file());
+
+            // Non-destructive sample restore: creates Field Notes (sample), then (sample 2).
+            s.reset_sample(tx);
+            assert_eq!(s.vault.as_ref().unwrap().path, docs.join("Field Notes (sample)"));
+            s.reset_sample(tx);
+            assert_eq!(s.vault.as_ref().unwrap().path, docs.join("Field Notes (sample 2)"));
+        });
+        assert_eq!(
+            std::fs::read_to_string(docs.join(crate::sample::NAME).join("Welcome.md")).unwrap(),
+            "# User edited Field Notes\nKeep this!\n",
+            "existing Field Notes edits must never be overwritten",
+        );
+        assert!(docs.join("Field Notes (sample)/Welcome.md").is_file());
+        assert!(docs.join("Field Notes (sample 2)/Welcome.md").is_file());
+
+        unsafe {
+            match prev_home { Some(v) => std::env::set_var("HOME", v), None => std::env::remove_var("HOME") }
+            match prev_cfg { Some(v) => std::env::set_var("XDG_CONFIG_HOME", v), None => std::env::remove_var("XDG_CONFIG_HOME") }
+            match prev_data { Some(v) => std::env::set_var("XDG_DATA_HOME", v), None => std::env::remove_var("XDG_DATA_HOME") }
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

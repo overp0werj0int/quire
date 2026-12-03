@@ -475,8 +475,12 @@ def answer(what, els, home):
         return "nodes: %s" % " ".join(e["key"][9:] for e in els if e.get("key", "").startswith("map-node:"))
     if what.startswith("file:"):
         import glob
+        pat = what[5:]
+        if pat.startswith("~/"):
+            hits = sorted(glob.glob(os.path.join(home, pat[2:])))
+            return "%s: %s" % (what, ", ".join("~/%s (%d bytes)" % (os.path.relpath(h, home), os.path.getsize(h)) for h in hits) or "none")
         notes = os.path.join(os.path.dirname(home), "notes")
-        hits = sorted(glob.glob(os.path.join(notes, what[5:])))
+        hits = sorted(glob.glob(os.path.join(notes, pat)))
         return "%s: %s" % (what, ", ".join("%s (%d bytes)" % (os.path.relpath(h, notes), os.path.getsize(h)) for h in hits) or "none")
     if what.startswith("state:"):
         import glob

@@ -141,6 +141,10 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
     } else {
         Button::outline(p, "trash-close", "Close").on_press(|s, tx| s.close_layer(tx))
     };
+    let head_desc = match v.s.settings().trash_expiry_days {
+        0 => "Deleted notes and folders stay in .trash until you restore them or empty the trash.".to_string(),
+        days => format!("Deleted notes and folders are removed automatically after {days} days, or when you empty the trash."),
+    };
     let panel = dialog_frame(p, "trash-dialog", Some(size::DIALOG_W_MD))
         .role("dialog")
         .label("Trash")
@@ -159,14 +163,7 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
                                 .child(icon(&TRASH, 18.0).color(p.mute))
                                 .child(label(head_title, styles::title(), p.ink)),
                         )
-                        .child(
-                            label(
-                                "Deleted notes and folders stay in .trash until you restore them or empty the trash.",
-                                styles::desc(),
-                                p.mute,
-                            )
-                            .wrap(),
-                        ),
+                        .child(label(head_desc, styles::desc(), p.mute).wrap()),
                 )
                 .child(body)
                 .child(

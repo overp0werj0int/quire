@@ -106,3 +106,13 @@ debug = false
 lto = "thin"
 codegen-units = 4
 strip = "symbols"
+
+# Distribution release builds: fat LTO, single codegen unit, stripped symbols, and packed
+# split-debuginfo (`line-tables-only`) for offline crash symbolication (`P-ENG-05`).
+[profile.dist]
+inherits = "release"
+debug = "line-tables-only"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+split-debuginfo = "packed"

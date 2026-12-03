@@ -65,6 +65,7 @@ fn layer0_pure_models_are_acyclic_and_ui_free() {
         "lock.rs",
         "vault.rs",
         "store.rs",
+        "crash.rs",
         "mcp.rs",
     ] {
         assert_no_tokens(rel, &["crate::ui::"]);

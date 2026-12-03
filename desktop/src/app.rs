@@ -1261,6 +1261,24 @@ pub fn sample_path() -> PathBuf {
     fallback.unwrap_or(docs)
 }
 
+/// Writes a fresh non-destructive sample folder (`Field Notes (sample)`, `Field Notes (sample 2)`, …)
+/// in `~/Documents`, falling back to Quire's data folder if `~/Documents` is not writable (`P-ENG-05`).
+fn create_fresh_sample_folder() -> std::io::Result<PathBuf> {
+    let primary = crate::sample::fresh_restore_path(&store::documents_dir());
+    match vault::write_sample(&primary) {
+        Ok(()) => Ok(primary),
+        Err(first_err) => {
+            if let Some(data) = store::data_dir() {
+                let fallback = crate::sample::fresh_restore_path(&data);
+                if vault::write_sample(&fallback).is_ok() {
+                    return Ok(fallback);
+                }
+            }
+            Err(first_err)
+        }
+    }
+}
+
 fn seed_sample(p: &mut Persist) {
     if p.seeded {
         return;
@@ -2633,7 +2651,7 @@ impl App {
         // Paths name notes only within one vault: a note unlocked in the last one locks again.
         self.unlocked.clear();
         self.rebuild_names();
-        self.refresh_trash();
+        self.purge_and_refresh_trash();
         if self.waker.is_some() {
             self.watch_vault();
         }
@@ -2745,18 +2763,18 @@ impl App {
     }
 
     pub fn reset_sample(&mut self, tx: &mut Tx) {
-        let path = sample_path();
-        if let Err(e) = vault::write_sample(&path) {
-            self.notice = Some(format!("Could not restore the sample notes: {e}"));
-            return;
-        }
+        let path = match create_fresh_sample_folder() {
+            Ok(p) => p,
+            Err(e) => {
+                self.notice = Some(format!("Could not restore the sample notes: {e}"));
+                return;
+            }
+        };
         let tabs: Vec<String> = crate::sample::TABS.iter().map(|s| s.to_string()).collect();
         self.persist.sessions.insert(
             path.to_string_lossy().into_owned(),
             Session { tabs: tabs.clone(), active: Some(tabs[0].clone()), recent: tabs, expanded: vec!["Drafts".into(), "Journal".into()], ..Default::default() },
         );
-        // Load without storing the current session over the one just written.
-        self.vault = None;
         self.open_vault(path, tx);
         if let Some(e) = self.cur_edit_opt() {
             e.set_selection(0, 0);
@@ -3260,6 +3278,30 @@ impl App {
     pub fn refresh_trash(&self) {
         if let Some(v) = self.vault.as_ref().filter(|v| v.scope == Scope::Folder) {
             self.writer.send(Op::ListTrash { root: v.path.clone() });
+        }
+    }
+
+    /// Purges expired `.trash/` entries when Trash auto-expiry is enabled, then refreshes the
+    /// sidebar Trash count and modal entries off the UI thread (`P-ENG-05`).
+    pub fn purge_and_refresh_trash(&self) {
+        if let Some(v) = self.vault.as_ref().filter(|v| v.scope == Scope::Folder) {
+            if let Some(max_age_secs) = self.settings().trash_expiry_secs() {
+                self.writer.send(Op::PurgeExpiredTrash { root: v.path.clone(), max_age_secs });
+            } else {
+                self.writer.send(Op::ListTrash { root: v.path.clone() });
+            }
+        }
+    }
+
+    /// Persists Trash auto-expiry (`0` = Off, `7`, `14`, `30` days) and triggers an immediate
+    /// background purge when enabled (`P-ENG-05`).
+    pub fn set_trash_expiry_days(&mut self, days: u16) {
+        if self.settings().trash_expiry_days == days {
+            return;
+        }
+        self.settings_mut().trash_expiry_days = days;
+        if days > 0 {
+            self.purge_and_refresh_trash();
         }
     }
 

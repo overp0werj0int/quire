@@ -1,10 +1,31 @@
 //! The "Field Notes" sample folder. Quire writes it on first launch and on "Restore".
 
+use std::path::{Path, PathBuf};
+
 use crate::keymap::default_label;
 
 pub const NAME: &str = "Field Notes";
+pub const RESTORE_NAME: &str = "Field Notes (sample)";
 pub const FOLDERS: [&str; 4] = ["Docs", "Drafts", "Journal", "Projects"];
 pub const TABS: [&str; 3] = ["Drafts/On slow software.md", "Journal/2026-11-12.md", "Welcome.md"];
+
+/// Picks a fresh non-destructive folder path inside `parent` for `"Restore sample notes"`
+/// (`Field Notes (sample)`, then `Field Notes (sample 2)`, `Field Notes (sample 3)`, …)
+/// so restoring never overwrites an existing `Field Notes` folder or prior user edits (`P-ENG-05`).
+pub fn fresh_restore_path(parent: &Path) -> PathBuf {
+    let first = parent.join(RESTORE_NAME);
+    if !first.exists() {
+        return first;
+    }
+    let mut n = 2u32;
+    loop {
+        let candidate = parent.join(format!("{NAME} (sample {n})"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
 
 /// The sample is written once, using the default keymap's labels.
 pub fn files() -> Vec<(&'static str, String)> {
@@ -245,5 +266,25 @@ mod tests {
             let line = if says.starts_with(' ') { format!("{key}{says}") } else { format!("{says}{key}") };
             assert!(welcome.contains(&line), "{line:?} missing from the Welcome note");
         }
+    }
+
+    #[test]
+    fn fresh_restore_path_never_collides_with_existing_folders() {
+        let dir = std::env::temp_dir().join(format!("quire-sample-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(NAME)).unwrap();
+
+        let p1 = fresh_restore_path(&dir);
+        assert_eq!(p1, dir.join("Field Notes (sample)"));
+
+        std::fs::create_dir_all(&p1).unwrap();
+        let p2 = fresh_restore_path(&dir);
+        assert_eq!(p2, dir.join("Field Notes (sample 2)"));
+
+        std::fs::create_dir_all(&p2).unwrap();
+        let p3 = fresh_restore_path(&dir);
+        assert_eq!(p3, dir.join("Field Notes (sample 3)"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
