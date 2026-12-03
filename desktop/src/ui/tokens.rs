@@ -575,7 +575,15 @@ mod tests {
     #[test]
     fn dark_elevations_use_neutral_black_shadows() {
         let ink = theme_pal("ink", true);
-        for elev in [Elevation::Toolbar, Elevation::Popup, Elevation::Dialog, Elevation::Segment, Elevation::Knob, Elevation::SelectionGlass] {
+        for elev in [
+            Elevation::Toolbar,
+            Elevation::Card,
+            Elevation::Popup,
+            Elevation::Dialog,
+            Elevation::Segment,
+            Elevation::Knob,
+            Elevation::SelectionGlass,
+        ] {
             for sh in elev.shadows(ink, 1.0) {
                 assert_eq!((sh.color.r, sh.color.g, sh.color.b), (0.0, 0.0, 0.0), "{elev:?} dark shadow should be neutral black");
             }
@@ -1098,6 +1106,79 @@ mod tests {
         assert!(
             missing.is_empty(),
             "Every component in src/ui/components/ must be declared in DESIGN.md, build.py, and verified in desktop/tests/component_fsm.py:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    /// Hard gate (P-MOT-06): every `Elevation` variant in `src/ui/tokens.rs` must be documented
+    /// in `design/system/DESIGN.md`'s `## Elevation` section and exported as a shadow token in
+    /// `design/system/tokens.json` (regenerated from `scales.json` via `design/system/build.py`).
+    #[test]
+    fn every_elevation_documented_in_design_system() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest.parent().unwrap();
+        let tokens_rs = std::fs::read_to_string(manifest.join("src/ui/tokens.rs")).unwrap();
+        let design_md = std::fs::read_to_string(root.join("design/system/DESIGN.md")).unwrap();
+        let tokens_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("design/system/tokens.json")).unwrap()).unwrap();
+
+        let lines: Vec<&str> = tokens_rs.lines().collect();
+        let mut variants = Vec::new();
+        let mut idx = 0;
+        while idx < lines.len() {
+            let line = lines[idx].trim();
+            if line == "#[cfg(test)]" {
+                break;
+            }
+            if line.starts_with("pub enum Elevation ") || line == "pub enum Elevation {" {
+                let mut j = idx + 1;
+                while j < lines.len() {
+                    let vline = lines[j].trim();
+                    if vline.starts_with('}') {
+                        break;
+                    }
+                    let code = vline.split("//").next().unwrap_or("").trim();
+                    if !code.is_empty() && !code.starts_with('#') {
+                        let vname = code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+                        if !vname.is_empty() {
+                            variants.push(vname.to_string());
+                        }
+                    }
+                    j += 1;
+                }
+                break;
+            }
+            idx += 1;
+        }
+        assert!(variants.len() >= 7, "expected at least 7 Elevation variants in tokens.rs, found: {variants:?}");
+
+        let elev_section = design_md
+            .split("## Elevation")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("design/system/DESIGN.md must contain a `## Elevation` section");
+
+        let shadows = tokens_json["shadow"].as_array().expect("design/system/tokens.json must contain a `shadow` array");
+        let mut missing = Vec::new();
+        for variant in &variants {
+            let md_token = format!("`{variant}`");
+            let md_qual = format!("Elevation::{variant}");
+            if !elev_section.contains(&md_token) && !elev_section.contains(&md_qual) {
+                missing.push(format!("design/system/DESIGN.md `## Elevation` does not document `Elevation::{variant}`"));
+            }
+            let in_json = shadows.iter().any(|entry| {
+                entry["name"].as_str().is_some_and(|n| n.starts_with("--q-sh-"))
+                    && entry["note"].as_str().is_some_and(|note| note.contains(&md_qual))
+            });
+            if !in_json {
+                missing.push(format!(
+                    "design/system/tokens.json `shadow` does not declare a `--q-sh-*` token referencing `{md_qual}`"
+                ));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Every Elevation variant in ui/tokens.rs must be synced across DESIGN.md and tokens.json (run `python3 design/system/build.py`):\n{}",
             missing.join("\n")
         );
     }

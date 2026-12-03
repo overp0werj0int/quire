@@ -92,15 +92,18 @@ All tokens live in `desktop/src/ui/tokens.rs`:
 
 ## Elevation
 
-`tokens::Elevation` defines six theme-aware elevations (warm brown on light themes, neutral
+`tokens::Elevation` defines seven theme-aware elevations (warm brown on light themes, neutral
 black on dark themes): `Toolbar` (compact soft blur for mini-bars, formatting toolbar, zen pill,
-toasts, tooltips), `Popup` (menus, find bar, layout picker), `Dialog` (Settings, Lock, Trash,
-Palette, Help, Edit sheet, Lightbox), `Segment` (raised segment), `Knob` (switch knob), and
-`SelectionGlass` (tight soft lift for spatial canvas/picker selection on Map, Board, and Map Layout
-Picker only). Panels have no shadow, only a hairline. Floating minibars apply `group_opacity`
-directly on the pill rather than on a clipped ancestor wrapper so opacity fades never clip their
-shadow into a rectangle. Overflowing board columns, swimlanes, and 3+ line cards use native alpha
-fades (`El::scroll_fade`, `El::clip_fade_linear`) rather than painted opaque gradient slabs.
+toasts, tooltips, canvas HUDs), `Card` (two-layer warm-brown / dark-neutral lift for elevated inset
+panel cards such as the docked sidebar Open tabs shelf), `Popup` (menus, find bar, layout picker,
+Zen floating tabs card), `Dialog` (Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox),
+`Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (tight soft lift for spatial
+canvas/picker selection on Map, Board, and Map Layout Picker only). Side panels themselves have no
+shadow, only a hairline (while the docked Open tabs shelf inset card inside the sidebar uses
+`Elevation::Card`). Floating minibars apply `group_opacity` directly on the pill rather than on a
+clipped ancestor wrapper so opacity fades never clip their shadow into a rectangle. Overflowing
+board columns, swimlanes, and 3+ line cards use native alpha fades (`El::scroll_fade`,
+`El::clip_fade_linear`) rather than painted opaque gradient slabs.
 
 ## Motion
 

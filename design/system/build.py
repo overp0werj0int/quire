@@ -313,7 +313,7 @@ def components():
         [("Primitives", "selection_bar (floating multi-select bar), selection_overlay (accent multi-select highlight), drop_zone (animated dashed target), fold_pill (branch collapse counter), task_hover_bar (hover mini-bar)"),
          ("Used by", "Kanban Board (ui/board/*) and Mind Map (ui/map.rs)")]))
     c.append(comp("panel.card", "Panel card, headers and indicator bars", "ui/components/panel_card.rs panel_card / panel_scroll / section_header / active_bar / branch_bar",
-        '<span class="q-panel" style="width:220px;border:1px solid var(--q-line);border-radius:12px;padding:8px 0"><span class="q-slabel">Open<b>2</b></span>'
+        '<span class="q-panel" style="width:220px;border:1px solid var(--q-line);border-radius:12px;padding:8px 0;box-shadow:var(--q-sh-card)"><span class="q-slabel">Open<b>2</b></span>'
         '<span class="q-row q-tab is-current" style="border-left:2px solid var(--q-acc)"><span>Field notes<small>Journal</small></span></span></span>',
         [("panel_card", "p.side fill, radius::DIALOG, 1 pt panel hairline, rounded inner clip: docked Open-notes shelf (Elevation::Card) & Zen floating card (Elevation::Popup)"),
          ("panel_scroll", "Unified vertical scroll container with SCROLL_FADE_PANEL and RING_ROOM margin"),
