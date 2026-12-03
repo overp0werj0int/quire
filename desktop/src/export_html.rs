@@ -95,6 +95,11 @@ fn plain_block(b: &Block) -> String {
         Kind::Heading { runs, .. } | Kind::Paragraph { runs } => blocks::plain(runs),
         Kind::List(list) => plain_list(list, 0),
         Kind::Quote { blocks } | Kind::Alert { blocks, .. } => plain_text_blocks(blocks),
+        Kind::Details { summary, blocks, .. } => {
+            let head = blocks::plain(summary);
+            let body = plain_text_blocks(blocks);
+            if body.is_empty() { head } else if head.is_empty() { body } else { format!("{head}\n\n{body}") }
+        }
         Kind::Code { text, .. } | Kind::Diff { text, .. } | Kind::Html { text } => text.clone(),
         Kind::Table(table) => table.to_tsv(),
         Kind::Rule => "---".into(),
@@ -231,6 +236,17 @@ a {{ color: var(--link); text-decoration: underline; text-decoration-thickness: 
 a.wikilink {{ text-decoration-style: dotted; }}\n\
 .tag {{ display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--code-bg); color: var(--accent); font-size: 0.88em; }}\n\
 mark {{ background: var(--mark-bg); color: inherit; padding: 0 3px; border-radius: 3px; }}\n\
+kbd {{ font-family: var(--font-code); font-size: 0.84em; background: var(--surface); color: var(--strong); border: 1px solid var(--hairline); border-radius: 4px; padding: 1px 5px; box-shadow: inset 0 -1px 0 var(--hairline); }}\n\
+sub, sup {{ font-size: 0.75em; line-height: 0; position: relative; vertical-align: baseline; }}\n\
+sup {{ top: -0.45em; }}\n\
+sub {{ bottom: -0.25em; }}\n\
+details {{ margin: 1.15em 0; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); padding: 0; }}\n\
+details > summary {{ cursor: pointer; font-weight: 500; padding: 8px 12px; color: var(--strong); }}\n\
+details[open] > summary {{ border-bottom: 1px solid var(--hairline-soft); }}\n\
+details > :not(summary) {{ margin-left: 12px; margin-right: 12px; }}\n\
+details > :last-child {{ margin-bottom: 10px; }}\n\
+.mermaid-diagram {{ margin: 1.15em 0; padding: 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--hairline-soft); overflow-x: auto; text-align: center; }}\n\
+.mermaid-diagram svg {{ max-width: 100%; height: auto; }}\n\
 del {{ color: var(--dim); }}\n\
 code {{ font-family: var(--font-code); font-size: 0.88em; background: var(--code-bg); color: var(--code-text); padding: 0.12em 0.36em; border-radius: 4px; }}\n\
 pre.code-block {{ background: var(--panel); border: 1px solid var(--hairline-soft); border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 1.15em 0; line-height: 1.52; }}\n\
@@ -452,6 +468,15 @@ impl<'a> RenderCtx<'a> {
                 if matches!(low.as_str(), "math" | "latex" | "tex") {
                     self.has_math = true;
                     render_display_math(text.trim(), out);
+                } else if low == "mermaid" {
+                    let style = rune_mermaid::DiagramStyle::neutral(self.opts.pal.dark);
+                    if let Some(svg) = rune_mermaid::render_svg_bare(text, &style) {
+                        out.push_str("<figure class=\"mermaid-diagram\">");
+                        out.push_str(&svg);
+                        out.push_str("</figure>\n");
+                    } else {
+                        self.render_code_block(lang, text, out);
+                    }
                 } else {
                     self.render_code_block(lang, text, out);
                 }
@@ -503,6 +528,18 @@ impl<'a> RenderCtx<'a> {
                 out.push_str("<pre class=\"code-block raw-html\"><code>");
                 push_escaped(out, text);
                 out.push_str("</code></pre>\n");
+            }
+            Kind::Details { summary, open, blocks, .. } => {
+                if *open {
+                    out.push_str("<details open>\n");
+                } else {
+                    out.push_str("<details>\n");
+                }
+                out.push_str("  <summary>");
+                self.render_runs(summary, out);
+                out.push_str("</summary>\n");
+                self.render_blocks(blocks, out);
+                out.push_str("</details>\n");
             }
             Kind::Footnotes { items } => {
                 out.push_str("<section class=\"footnotes\">\n<hr>\n<ol>\n");
@@ -707,6 +744,12 @@ impl<'a> RenderCtx<'a> {
         if run.mark {
             out.push_str("<mark>");
         }
+        if run.sub {
+            out.push_str("<sub>");
+        }
+        if run.sup {
+            out.push_str("<sup>");
+        }
         if run.s {
             out.push_str("<del>");
         }
@@ -721,6 +764,10 @@ impl<'a> RenderCtx<'a> {
             out.push_str("<code>");
             push_escaped(out, &run.t);
             out.push_str("</code>");
+        } else if run.kbd {
+            out.push_str("<kbd>");
+            push_escaped(out, &run.t);
+            out.push_str("</kbd>");
         } else if run.raw {
             out.push_str("<code class=\"raw-html\">");
             push_escaped(out, &run.t);
@@ -739,6 +786,12 @@ impl<'a> RenderCtx<'a> {
         }
         if run.s {
             out.push_str("</del>");
+        }
+        if run.sup {
+            out.push_str("</sup>");
+        }
+        if run.sub {
+            out.push_str("</sub>");
         }
         if run.mark {
             out.push_str("</mark>");
@@ -987,7 +1040,7 @@ pub(crate) fn push_escaped(out: &mut String, s: &str) {
 
 /// Recognizes a display math paragraph (`$$...$$` on one or multiple lines).
 fn display_math_paragraph(runs: &[Run]) -> Option<String> {
-    if runs.iter().any(|r| r.code || r.link.is_some() || r.img.is_some() || r.note || r.b || r.i || r.s || r.mark) {
+    if runs.iter().any(|r| r.code || r.kbd || r.link.is_some() || r.img.is_some() || r.note || r.b || r.i || r.s || r.mark || r.sub || r.sup) {
         return None;
     }
     let joined = blocks::plain(runs);
@@ -1548,5 +1601,18 @@ mod tests {
         let html = render_document(&doc, &opts(theme_pal("paper", false)));
         assert!(!html.contains("<script>"), "raw script tag must be escaped");
         assert!(!html.contains("href=\"javascript:"), "javascript href must be stripped");
+    }
+
+    #[test]
+    fn exports_sub_sup_kbd_mark_details_and_mermaid_svg() {
+        let md = "H~2~O and x^2^ with <kbd>Ctrl</kbd>+<kbd>K</kbd> and <mark>key</mark>.\n\n<details open>\n<summary>Info</summary>\n\nBody.\n\n</details>\n\n```mermaid\nflowchart LR\n  A --> B\n```\n";
+        let doc = blocks::build(md);
+        let html = render_document(&doc, &opts(theme_pal("paper", false)));
+        assert!(html.contains("H<sub>2</sub>O"), "sub exported: {html}");
+        assert!(html.contains("x<sup>2</sup>"), "sup exported: {html}");
+        assert!(html.contains("<kbd>Ctrl</kbd>+<kbd>K</kbd>"), "kbd exported: {html}");
+        assert!(html.contains("<mark>key</mark>"), "mark exported: {html}");
+        assert!(html.contains("<details open>\n  <summary>Info</summary>"), "details exported: {html}");
+        assert!(html.contains("class=\"mermaid-diagram\"") && html.contains("<svg"), "mermaid exported as inline SVG: {html}");
     }
 }

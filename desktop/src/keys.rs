@@ -340,6 +340,27 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    if kind == Kind::Mermaid {
+        let plain = ev.mods == rune::Mods::default();
+        let shift_only = ev.mods == rune::Mods { shift: true, ..Default::default() };
+        if plain || shift_only {
+            match &ev.key {
+                rune::Key::Text(t) if t == "+" || t == "=" => {
+                    s.mermaid_modal_zoom(0.25);
+                    return true;
+                }
+                rune::Key::Text(t) if t == "-" || t == "_" => {
+                    s.mermaid_modal_zoom(-0.25);
+                    return true;
+                }
+                rune::Key::Text(t) if t == "0" => {
+                    s.mermaid_modal_zoom_reset();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+    }
     if kind.light() {
         if matches!(ev.key, rune::Key::Escape) {
             if !s.esc_takes_notice() {

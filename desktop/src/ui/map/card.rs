@@ -30,6 +30,7 @@ pub(super) fn lite(cx: &Cx, bl: &Block, w: f32, h: f32, tail: &str) -> El {
         Kind::Table(_) => "TABLE",
         Kind::Quote { .. } => "QUOTE",
         Kind::Alert { .. } => "ALERT",
+        Kind::Details { .. } => "DETAILS",
         Kind::Html { .. } => "HTML",
         Kind::Image { .. } => "IMAGE",
         Kind::Gallery { .. } => "GALLERY",
@@ -75,6 +76,10 @@ pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, chip_compact: Opti
             capped(cx, cx.quote(blocks, tone), [w, h], cap_h, i, tail, chip_compact)
         }
         Kind::Alert { kind, blocks } => alert(cx, *kind, blocks, tone, i, tail, chip_compact),
+        Kind::Details { summary, blocks, .. } => {
+            let [w, h] = cx.details_size(summary, blocks, tone, max);
+            capped(cx, cx.details_static(summary, blocks, tone), [w, h], cap_h, i, tail, chip_compact)
+        }
         Kind::Html { text } => {
             let [w, h] = cx.html_size(text, max);
             capped(cx, cx.html(text), [w, h], cap_h, i, tail, chip_compact)

@@ -1,0 +1,53 @@
+Preview renders ==highlight==, <mark>, ~sub~, ^sup^, <kbd>, collapsible <details>, and rune-mermaid diagrams (with Source/Diagram toggle, zoomable MiniCard expand, and invalid-diagram code fallback) while keeping inline code literal and not breaking footnotes or strikethrough.
+state: {"mode": "preview", "left_open": false, "right_open": false}
+events: tap:details-toggle:4@0.2 hover:mermaid-card:10@0.6 tap:mermaid-toggle:10@0.9 tap:mermaid-toggle:10@1.2 tap:mermaid-expand:10@1.5 key:+@1.8
+at: 2.2
+expect: focus: mermaid-modal-focus (no ring)
+expect: text:preview: 'Inline & Diagram Showcase # Keep important text and marked text vivid, with H2O, mc2, struck, and \xa0Ctrl\xa0 + \xa0K\xa0. Keep \xa0==code==\xa0 literal. Release notes Hidden details with inside highlight. Draft Preview mermaid not a valid mermaid diagram %%% mermaid'
+expect: text:code: 'not a valid mermaid diagram %%%'
+expect: rect:details:4: [351.0, 196.0, 579.0, 82.0]
+expect: rect:details-body:4: [351.0, 234.0, 579.0, 44.0]
+expect: text:details:4: 'Release notes Hidden details with inside highlight.'
+expect: rect:mermaid-card:10: [351.0, 296.0, 579.0, 90.0]
+expect: rect:mermaid-drawing:10: [546.09, 332.0, 188.81, 39.0]
+expect: rect:mermaid-modal-card: [380.0, 305.52, 520.0, 188.97]
+expect: rect:mermaid-modal-drawing: [505.53, 361.52, 268.94, 80.97]
+expect: text:mermaid-modal-zoom: '125%'
+--- before
+# Inline & Diagram Showcase
+
+Keep ==important text== and <mark>marked text</mark> vivid, with H~2~O, mc^2^, ~~struck~~, and <kbd>Ctrl</kbd> + <kbd>K</kbd>. Keep `==code==` literal.
+
+<details>
+<summary>Release notes</summary>
+
+Hidden **details** with ==inside highlight==.
+</details>
+
+```mermaid
+flowchart LR
+  A[Draft] --> B[Preview]
+```
+
+```mermaid
+not a valid mermaid diagram %%%
+```
+--- after
+# Inline & Diagram Showcase
+
+Keep ==important text== and <mark>marked text</mark> vivid, with H~2~O, mc^2^, ~~struck~~, and <kbd>Ctrl</kbd> + <kbd>K</kbd>. Keep `==code==` literal.
+
+<details>
+<summary>Release notes</summary>
+
+Hidden **details** with ==inside highlight==.
+</details>
+
+```mermaid
+flowchart LR
+  A[Draft] --> B[Preview]
+```
+
+```mermaid
+not a valid mermaid diagram %%%
+```

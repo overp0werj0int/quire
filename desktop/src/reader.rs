@@ -414,6 +414,10 @@ pub struct Reader {
     positions: HashMap<String, f32>,
     /// Tabs whose top front-matter block is unfolded to the full tonal property grid (`P-PRV-01`).
     pub(crate) fm_expanded: HashSet<String>,
+    /// Per-note `<details>` open/closed overrides keyed by `(note_path, block_start_line)` (`P-MD-06`).
+    pub(crate) details_open: HashMap<(String, usize), bool>,
+    /// Per-note Mermaid code blocks toggled to raw source view keyed by `(note_path, block_start_line)` (`P-MD-06`).
+    pub(crate) mermaid_source: HashSet<(String, usize)>,
     /// The active note's blocks, kept until its `TextKey` changes, with a monotonic version id.
     doc: RefCell<Option<(crate::app::TextKey, u64, Rc<Doc>)>>,
     doc_ver: std::cell::Cell<u64>,
@@ -434,6 +438,26 @@ impl Reader {
         }
         if self.fm_expanded.remove(from) {
             self.fm_expanded.insert(to.to_string());
+        }
+        let moved_details: Vec<(usize, bool)> = self
+            .details_open
+            .iter()
+            .filter(|((p, _), _)| p == from)
+            .map(|((_, l), &v)| (*l, v))
+            .collect();
+        self.details_open.retain(|(p, _), _| p != from);
+        for (l, v) in moved_details {
+            self.details_open.insert((to.to_string(), l), v);
+        }
+        let moved_mermaid: Vec<usize> = self
+            .mermaid_source
+            .iter()
+            .filter(|(p, _)| p == from)
+            .map(|(_, l)| *l)
+            .collect();
+        self.mermaid_source.retain(|(p, _)| p != from);
+        for l in moved_mermaid {
+            self.mermaid_source.insert((to.to_string(), l));
         }
     }
 }
@@ -473,6 +497,8 @@ impl Default for Reader {
             glide: None,
             positions: HashMap::new(),
             fm_expanded: HashSet::new(),
+            details_open: HashMap::new(),
+            mermaid_source: HashSet::new(),
             doc: RefCell::new(None),
             doc_ver: std::cell::Cell::new(0),
             row_keys: None,
@@ -1325,7 +1351,9 @@ impl App {
                 return false;
             }
             if bl.lines.start > lo && bl.lines.start < hi {
-                matches!(bl.kind, blocks::Kind::Table(_)) || block_has_bloom_link(bl)
+                matches!(bl.kind, blocks::Kind::Table(_) | blocks::Kind::Details { .. })
+                    || matches!(&bl.kind, blocks::Kind::Code { lang, .. } if lang.trim().eq_ignore_ascii_case("mermaid"))
+                    || block_has_bloom_link(bl)
             } else if !back && bl.lines.start == cur_line {
                 block_has_bloom_link(bl)
             } else {
@@ -1686,6 +1714,34 @@ impl App {
         }
         self.open_layer(crate::layer::Layer::Table(crate::layer::ExpandedTable { line }), tx);
         tx.focus("table-modal-focus", false);
+    }
+
+    /// Opens the expanded zoomable Mermaid diagram modal (`MiniCard`, `Layer::Mermaid`) for the
+    /// mermaid fence starting at source `line` (`P-MD-06`).
+    pub fn open_mermaid_modal(&mut self, line: usize, tx: &mut Tx) {
+        let doc = self.doc();
+        if blocks::find_code_at(&doc.blocks, line)
+            .is_none_or(|(_, lang, _)| !lang.trim().eq_ignore_ascii_case("mermaid"))
+        {
+            return;
+        }
+        self.open_layer(crate::layer::Layer::Mermaid(crate::layer::ExpandedMermaid { line, zoom: 1.0 }), tx);
+        tx.focus("mermaid-modal-focus", false);
+    }
+
+    /// Adjusts the open Mermaid `MiniCard` modal's zoom by `delta`, clamped to `0.5..=3.0`.
+    pub fn mermaid_modal_zoom(&mut self, delta: f32) {
+        if let Some(crate::layer::Layer::Mermaid(em)) = self.layers.last_mut().map(|o| &mut o.layer) {
+            em.zoom = ((em.zoom + delta) * 100.0).round() / 100.0;
+            em.zoom = em.zoom.clamp(0.5, 3.0);
+        }
+    }
+
+    /// Resets the open Mermaid `MiniCard` modal's zoom to `1.0`.
+    pub fn mermaid_modal_zoom_reset(&mut self) {
+        if let Some(crate::layer::Layer::Mermaid(em)) = self.layers.last_mut().map(|o| &mut o.layer) {
+            em.zoom = 1.0;
+        }
     }
 
     pub fn copy_all(&mut self, tx: &mut Tx) {
@@ -2854,6 +2910,42 @@ impl App {
         }
     }
 
+    /// Whether the `<details>` block starting at `line` in the active note is currently open (`P-MD-06`).
+    pub fn details_is_open(&self, line: usize, default_open: bool) -> bool {
+        let Some(active) = self.active.as_deref() else { return default_open };
+        self.reader
+            .details_open
+            .iter()
+            .find(|((p, l), _)| p == active && *l == line)
+            .map_or(default_open, |(_, &v)| v)
+    }
+
+    /// Toggles the `<details>` block starting at `line` in the active note (`P-MD-06`).
+    pub fn toggle_details(&mut self, line: usize, default_open: bool) {
+        let Some(active) = self.active.clone() else { return };
+        let next = !self.details_is_open(line, default_open);
+        if next == default_open {
+            self.reader.details_open.remove(&(active, line));
+        } else {
+            self.reader.details_open.insert((active, line), next);
+        }
+    }
+
+    /// Whether the ```` ```mermaid ```` block starting at `line` is toggled to raw source view (`P-MD-06`).
+    pub fn mermaid_shows_source(&self, line: usize) -> bool {
+        let Some(active) = self.active.as_deref() else { return false };
+        self.reader.mermaid_source.iter().any(|(p, l)| p == active && *l == line)
+    }
+
+    /// Toggles the ```` ```mermaid ```` block starting at `line` between diagram and raw source (`P-MD-06`).
+    pub fn toggle_mermaid_source(&mut self, line: usize) {
+        let Some(active) = self.active.clone() else { return };
+        let key = (active, line);
+        if !self.reader.mermaid_source.remove(&key) {
+            self.reader.mermaid_source.insert(key);
+        }
+    }
+
     /// A link in the page (RD-62 to RD-66).
     pub fn follow(&mut self, url: &str, tx: &mut Tx) {
         let (Some(note), Some(root)) = (self.active.clone(), self.vault.as_ref().map(|v| v.path.clone())) else { return };
@@ -3263,6 +3355,7 @@ fn block_has_bloom_link(bl: &blocks::Block) -> bool {
         blocks::Kind::Heading { runs, .. } | blocks::Kind::Paragraph { runs } => runs_have(runs),
         blocks::Kind::List(l) => l.items.iter().any(|it| it.blocks.iter().any(block_has_bloom_link)),
         blocks::Kind::Quote { blocks: bs } | blocks::Kind::Alert { blocks: bs, .. } => bs.iter().any(block_has_bloom_link),
+        blocks::Kind::Details { summary, blocks: bs, .. } => runs_have(summary) || bs.iter().any(block_has_bloom_link),
         blocks::Kind::Table(t) => t.header.iter().any(|c| runs_have(c)) || t.rows.iter().any(|rw| rw.iter().any(|c| runs_have(c))),
         _ => false,
     }
@@ -3363,6 +3456,10 @@ fn collect_excerpt_parts(blocks: &[blocks::Block], budget: usize, out: &mut Vec<
                 }
             }
             blocks::Kind::Quote { blocks: bs } | blocks::Kind::Alert { blocks: bs, .. } => {
+                collect_excerpt_parts(bs, budget, out, total);
+            }
+            blocks::Kind::Details { summary, blocks: bs, .. } => {
+                push_excerpt_line(&blocks::plain(summary), out, total);
                 collect_excerpt_parts(bs, budget, out, total);
             }
             blocks::Kind::Code { text, .. } | blocks::Kind::Diff { text, .. } => {

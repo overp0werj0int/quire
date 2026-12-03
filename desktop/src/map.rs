@@ -39,6 +39,7 @@ pub enum BlockKind {
     Quote,
     Alert,
     Html,
+    Details,
 }
 
 /// What a node draws (MAP-038, MAP-046 to MAP-052).
@@ -386,6 +387,7 @@ fn summary(bl: &Block) -> (BlockKind, String) {
         Kind::Gallery { items } => (BlockKind::Gallery, format!("gallery · {}", plural(items.len(), "image"))),
         Kind::Quote { blocks } => (BlockKind::Quote, format!("quote · {}", first_text(blocks)).trim_end_matches([' ', '·']).to_string()),
         Kind::Alert { kind, blocks } => (BlockKind::Alert, format!("{} · {}", kind.title(), first_text(blocks)).trim_end_matches([' ', '·']).to_string()),
+        Kind::Details { summary, .. } => (BlockKind::Details, format!("details · {}", blocks::plain(summary).trim()).trim_end_matches([' ', '·']).to_string()),
         Kind::Html { text } => (BlockKind::Html, format!("html · {}", plural(n_lines(text), "line"))),
         Kind::List(_) | Kind::Heading { .. } | Kind::FrontMatter { .. } | Kind::Rule | Kind::Footnotes { .. } => (BlockKind::Paragraph, String::new()),
     }

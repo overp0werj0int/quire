@@ -4,6 +4,7 @@
 pub(super) mod code;
 mod front;
 mod list;
+pub(super) mod mermaid;
 pub(super) mod table;
 
 use std::borrow::Cow;
@@ -125,7 +126,7 @@ impl Rich {
         let a = self.text.len();
         self.text.push_str(s);
         let b = self.text.len();
-        if a < b && (sp.weight.is_some() || sp.italic || sp.color.is_some() || sp.size.is_some() || sp.mono || sp.bg.is_some()) {
+        if a < b && (sp.weight.is_some() || sp.italic || sp.color.is_some() || sp.size.is_some() || sp.mono || sp.bg.is_some() || sp.sup) {
             self.spans.push(Span { start: a as u32, end: b as u32, ..sp });
         }
     }
@@ -144,16 +145,34 @@ impl Rich {
                 continue;
             }
             let linked = matches!(run.link, Some(Link::Url(_) | Link::Wiki(_) | Link::Anchor(_))) && run.img.is_none();
+            let mark_wash = c.accent.alpha(look.ld(0.22, 0.28));
+            let mark_surf = run.mark.then(|| c.on_page(mark_wash));
+            let base_color = if run.b && !linked {
+                Some(match mark_surf {
+                    Some(ms) => Roles::readable_on(c.strong, ms, 4.8),
+                    None => c.strong,
+                })
+            } else {
+                mark_surf.map(|ms| Roles::readable_on(tone.color, ms, 4.8))
+            };
+            let script_size = (run.sup || run.sub).then(|| r(tone.size * 0.72).max(9.0));
             let base = Span {
                 weight: run.b.then_some(if look.family == theme::SANS { super::styles::weight::SEMIBOLD } else { 700.0 }),
                 italic: run.i,
-                color: if run.b && !linked { Some(c.strong) } else { None },
-                bg: run.mark.then_some(c.accent.alpha(0.22)),
+                color: base_color,
+                size: script_size,
+                sup: run.sup,
+                bg: run.mark.then_some(mark_wash),
                 bg_pad: if run.mark { 1.5 } else { 0.0 },
                 ..Span::default()
             };
             if run.code {
                 self.chip(&run.t, code, tone.size, look, Some(c.code_text));
+                continue;
+            }
+            if run.kbd {
+                let kbd_size = r(look.b * 0.82).max(10.0);
+                self.kbd_chip(&run.t, kbd_size, tone.size, look);
                 continue;
             }
             if run.raw {
@@ -226,6 +245,30 @@ impl Rich {
         self.chips.push((a, d, look.c.chip_edge));
         self.uncopied.push(a..b);
         self.uncopied.push(c..d);
+    }
+
+    /// Inline `<kbd>` keycap badge (`P-MD-06`): raised surface fill, crisp 1 pt hairline border,
+    /// medium-weight monospace ink readable at WCAG AA on every theme, uncopied side padding.
+    fn kbd_chip(&mut self, t: &str, size: f32, around: f32, look: &Look) {
+        let c = &look.c;
+        let bg = c.on_page(c.raised);
+        let edge = Roles::readable_on(c.on_page(c.hairline), c.bg, 3.0);
+        let ink = Roles::readable_on(c.strong, bg, 4.8);
+        let pad_y = ((r(size * 1.48) - (look.mono_asc + look.mono_desc) * size) / 2.0).max(0.5);
+        let side = 0.28 * around / look.mono_w;
+        let a = self.text.len();
+        self.text.push('\u{a0}');
+        let b = self.text.len();
+        self.text.push_str(t);
+        let c_idx = self.text.len();
+        self.text.push('\u{a0}');
+        let d = self.text.len();
+        self.spans.push(Span { mono: true, size: Some(side), bg: Some(bg), bg_pad: pad_y, ..Span::new(a, b) });
+        self.spans.push(Span { mono: true, weight: Some(super::styles::weight::MEDIUM), size: Some(size), color: Some(ink), bg: Some(bg), bg_pad: pad_y, ..Span::new(b, c_idx) });
+        self.spans.push(Span { mono: true, size: Some(side), bg: Some(bg), bg_pad: pad_y, ..Span::new(c_idx, d) });
+        self.chips.push((a, d, edge));
+        self.uncopied.push(a..b);
+        self.uncopied.push(c_idx..d);
     }
 
     pub(super) fn el(self, style: TextStyle, color: Color, sel: Option<Color>) -> El {
@@ -445,13 +488,27 @@ pub fn preview(v: V) -> El {
                 let fold = folds.heads.get(&i).copied();
                 let gap = gaps.get(i).copied().unwrap_or(0.0);
                 let key = s.row_key(&doc, i);
-                let row_ver = if matches!(bl.kind, Kind::FrontMatter { .. }) {
+                let mut row_ver = if matches!(bl.kind, Kind::FrontMatter { .. }) {
                     version ^ (fm_expanded as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 } else if table_copy_open.is_some_and(|l| bl.lines.start <= l && l < bl.lines.end) {
                     version ^ (table_copy_open.unwrap() as u64 + 1).wrapping_mul(0x517c_c1b7_2722_0a95)
                 } else {
                     version
                 };
+                if let Some(active) = s.active.as_deref() {
+                    for ((p_path, l), &open) in &s.reader.details_open {
+                        if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
+                            row_ver ^= ((*l as u64) + 1)
+                                .wrapping_mul(0x2545_f491_4f6c_dd1d)
+                                .wrapping_add(u64::from(open));
+                        }
+                    }
+                    for (p_path, l) in &s.reader.mermaid_source {
+                        if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
+                            row_ver ^= ((*l as u64) + 1).wrapping_mul(0x94d0_49bb_1331_11eb);
+                        }
+                    }
+                }
                 rune::memo(key.clone(), row_ver, || {
                     let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true };
                     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: false, quote_depth: 0 };
@@ -804,6 +861,7 @@ impl Cx<'_> {
             Kind::Image { img, .. } => self.image(img, bl.lines.clone()),
             Kind::Gallery { items } => self.gallery(items, bl.lines.clone()),
             Kind::Html { text: t } => self.html(t),
+            Kind::Details { summary, open, blocks, summary_pid } => self.details(summary, *open, blocks, *summary_pid, tone, bl.lines.start),
             Kind::Footnotes { items } => self.footnotes(items),
         }
     }
@@ -1004,6 +1062,121 @@ impl Cx<'_> {
         (isz, TextStyle::new(ts, 700.0).family(look.mono).lh(line(ts, 1.3)).tracking(r(b * 0.08)), (isz * 1.32).ceil())
     }
 
+    /// Safe `<details><summary>...</summary>...</details>` collapsible disclosure block (`P-MD-06`).
+    /// Reuses canonical `IconButton::disclosure` and `tokens::motion::slide_reversible(Travel::Down)`
+    /// with per-block open state in `Reader::details_open`.
+    fn details(&self, summary: &[Run], default_open: bool, blocks: &[Block], summary_pid: Option<usize>, tone: Tone, at: usize) -> El {
+        use super::components::{IconButton};
+        use super::tokens::{Zone, motion, space};
+
+        let look = self.look;
+        let c = &look.c;
+        let b = look.b;
+        let interactive = self.selectable && self.doc.is_some();
+        let is_open = if interactive { self.v.s.details_is_open(at, default_open) } else { default_open };
+        let pad_x = r(b * 0.85);
+        let pad_y = r(b * 0.5);
+        let summary_style = look.prose_weighted(b, 510.0, 1.5);
+        let summary_rich = self.rich_at(summary, Tone { size: b, lead: 1.5, ..tone }, summary_pid);
+        let summary_text = summary_rich.el(summary_style, c.strong, self.sel()).grow(1.0).min_w(0.0);
+
+        let head = if interactive {
+            let tip = if is_open { "Collapse details" } else { "Expand details" };
+            let chev = IconButton::disclosure(self.v.p, format!("details-toggle:{at}"), is_open, tip)
+                .zone(Zone::Page)
+                .cursor_pointer(true)
+                .focus_stop()
+                .on_press(move |s: &mut App, _| s.toggle_details(at, default_open));
+            row()
+                .key(format!("details-head:{at}"))
+                .w_full()
+                .px(pad_x)
+                .py(pad_y)
+                .gap(space::PX_6)
+                .center_y()
+                .child(chev)
+                .child(
+                    el().key(format!("details-summary:{at}"))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press(move |s: &mut App| s.toggle_details(at, default_open))
+                        .child(summary_text),
+                )
+        } else {
+            let chev_ic = if is_open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
+            row()
+                .w_full()
+                .px(pad_x)
+                .py(pad_y)
+                .gap(space::PX_6)
+                .center_y()
+                .child(icon(chev_ic, 12.0).color(c.readable_dim()))
+                .child(summary_text)
+        };
+
+        let inner_tone = Tone { color: c.text, size: b, contained: true, ..tone };
+        let glide = if crate::motion::reduced() { rune::Spring::NONE } else { motion::layout_glide_spring() };
+        let t = motion::slide_reversible(motion::Travel::Down, glide, true);
+        let body_wrap = (is_open && !blocks.is_empty()).then(|| {
+            el().key(format!("details-body:{at}"))
+                .w_full()
+                .px(r(b * 1.05))
+                .py(r(b * 0.8))
+                .border_sides([1.0, 0.0, 0.0, 0.0], c.hairline_soft)
+                .transition(t)
+                .child(self.stack(blocks, inner_tone, false).w_full())
+        });
+        let body_clip = if interactive {
+            el().key(format!("details-clip:{at}"))
+                .w_full()
+                .clip_soft(0.0)
+                .motion(glide)
+                .child_exit(t)
+                .children(body_wrap)
+        } else {
+            el().w_full().children(body_wrap)
+        };
+
+        let card = col()
+            .key(format!("details:{at}"))
+            .w_full()
+            .radius(4.0)
+            .fill(c.card)
+            .border(1.0, c.on_page(c.hairline))
+            .child(head)
+            .child(body_clip);
+        el().w_full().child(card)
+    }
+
+    /// Static (non-interactive) details rendering for Map cards (`ui/map/card.rs`).
+    pub(super) fn details_static(&self, summary: &[Run], blocks: &[Block], tone: Tone) -> El {
+        self.details(summary, true, blocks, None, tone, 0)
+    }
+
+    /// Natural size of a `<details>` card for Map mode (`ui/map/card.rs`), at most `max_w` wide.
+    pub(super) fn details_size(&self, summary: &[Run], blocks: &[Block], tone: Tone, max_w: f32) -> [f32; 2] {
+        let b = self.look.b;
+        let pad_x = r(b * 0.85);
+        let pad_y = r(b * 0.5);
+        let body_px = r(b * 1.05);
+        let body_py = r(b * 0.8);
+        let summary_style = self.look.prose_weighted(b, 510.0, 1.5);
+        let summary_rich = self.rich(summary, Tone { size: b, lead: 1.5, ..tone });
+        let head_nat = 2.0 * pad_x + 18.0 + rune::text::measure(&summary_rich.text, &summary_rich.spans, summary_style, None).0;
+        let inner = Tone { size: b, contained: true, ..tone };
+        let w = self
+            .stack_w(blocks, inner)
+            .map_or(max_w, |bw| (2.0 * body_px + bw).max(head_nat).ceil().min(max_w));
+        let head_h = 2.0 * pad_y + rune::text::measure(&summary_rich.text, &summary_rich.spans, summary_style, Some((w - 2.0 * pad_x - 18.0).max(40.0))).1;
+        let body_h = if blocks.is_empty() {
+            0.0
+        } else {
+            1.0 + 2.0 * body_py + self.stack_h(blocks, inner, (w - 2.0 * body_px).max(40.0))
+        };
+        [w, (head_h + body_h + 2.0).ceil()]
+    }
+
     /// Raw HTML, shown literally (BLK-76).
     pub(super) fn html(&self, t: &str) -> El {
         let look = self.look;
@@ -1054,6 +1227,7 @@ impl Cx<'_> {
                     let (_, inset, inner) = self.quote_parts(tone);
                     self.stack_h_in(blocks, inner, (w - inset).max(1.0), false)
                 }
+                Kind::Details { summary, blocks, .. } => self.details_size(summary, blocks, tone, w)[1],
                 _ => match self.text_block(bl, tone) {
                     Some((rich, style)) => rune::text::measure_with(if rich.text.is_empty() { " " } else { &rich.text }, &rich.spans, style, Some(w), anywhere).1,
                     None => bl.lines.len() as f32 * line(tone.size, tone.lead),
@@ -2286,6 +2460,100 @@ Body paragraph.
             s.sel_new_task(tx);
         });
         assert_eq!(rt.state.files().get("Locked.md").map(String::as_str), Some(locked_md), "locked note untouched by Highlight/New task");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn p_md_06_details_toggle_and_inline_highlight_contrast_across_themes() {
+        use crate::roles::Roles;
+        use crate::theme::{THEMES, contrast, theme_pal};
+
+        // 1. Highlight wash and <kbd> keycap inks meet WCAG AA (>= 4.5:1) on every built-in theme.
+        for t in THEMES {
+            let p = theme_pal(t.id, t.dark);
+            let c = Roles::new(p);
+            let wash = c.accent.alpha(if p.dark { 0.28 } else { 0.22 });
+            let mark_surf = c.on_page(wash);
+            let mark_ink = Roles::readable_on(c.text, mark_surf, 4.8);
+            assert!(
+                contrast(mark_ink, mark_surf) >= 4.5,
+                "{}: highlight ink contrast {:.2}:1 < 4.5",
+                t.id,
+                contrast(mark_ink, mark_surf)
+            );
+            let kbd_bg = c.on_page(c.raised);
+            let kbd_ink = Roles::readable_on(c.strong, kbd_bg, 4.8);
+            let kbd_edge = Roles::readable_on(c.on_page(c.hairline), c.bg, 3.0);
+            assert!(contrast(kbd_ink, kbd_bg) >= 4.5, "{}: kbd ink contrast < 4.5", t.id);
+            assert!(contrast(kbd_edge, c.bg) >= 3.0, "{}: kbd border contrast < 3.0", t.id);
+        }
+
+        // 2. Headless Preview: ==highlight==, <mark>, ~sub~, ^sup^, <kbd>, and <details> toggle.
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pmd06-preview-{}", std::process::id()));
+        let md = "\
+# Syntax Showcase
+
+Read ==highlighted== and <mark>marked</mark> with H~2~O, mc^2^, and <kbd>Ctrl</kbd>+<kbd>K</kbd>.
+
+<details>
+<summary>More details</summary>
+
+Hidden body paragraph.
+
+</details>
+
+Trailing paragraph.
+";
+        let (mut rt, _) = crate::bench::open(&dir, md, crate::app::Mode::Preview);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s, t, tx| s.poll(t, tx));
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        rt.set_full_keyboard_access(true);
+        let dt = 1.0 / 60.0;
+        for _ in 0..12 {
+            rt.frame(dt);
+        }
+
+        let els = rt.elements();
+        let para_txt = els
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .find(|t| t.contains("highlighted"))
+            .expect("inline syntax paragraph rendered");
+        assert!(!para_txt.contains("=="), "raw == marks must not appear: {para_txt:?}");
+        assert!(!para_txt.contains("<mark>"), "raw <mark> must not appear: {para_txt:?}");
+        assert!(!para_txt.contains("<kbd>"), "raw <kbd> must not appear: {para_txt:?}");
+        assert!(para_txt.contains("H2O") && para_txt.contains("mc2"), "sub/sup plain text rendered: {para_txt:?}");
+
+        let toggle = els.iter().find(|e| e.key.as_deref() == Some("details-toggle:4")).expect("details disclosure toggle");
+        assert_eq!(toggle.expanded, Some(false), "details starts collapsed");
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("details-body:4")), "details body hidden while collapsed");
+
+        // Focus disclosure button and press Enter to expand.
+        rt.update(|_, tx| tx.focus("details-toggle:4", true));
+        for _ in 0..4 {
+            rt.frame(dt);
+        }
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        for _ in 0..24 {
+            rt.frame(dt);
+        }
+        let els_open = rt.elements();
+        let toggle_open = els_open.iter().find(|e| e.key.as_deref() == Some("details-toggle:4")).expect("details toggle open");
+        assert_eq!(toggle_open.expanded, Some(true), "Enter opens details");
+        assert!(toggle_open.focused, "Enter preserves focus on disclosure button");
+        let body = els_open.iter().find(|e| !e.exiting && e.key.as_deref() == Some("details-body:4")).expect("details body mounted");
+        assert!(body.rect[3] > 20.0, "details body has non-zero height: {:?}", body.rect);
+
+        // Esc returns focus cleanly to note-keys.
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        for _ in 0..4 {
+            rt.frame(dt);
+        }
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some(crate::focus::NOTE), "Esc returns focus from details-toggle to note");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

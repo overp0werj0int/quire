@@ -47,6 +47,7 @@ fn layer(v: V, open: &Open, out: &mut Vec<El>) {
         Layer::Menu(m) => Some(super::menu::menu(v, m, source)),
         Layer::Lightbox(lb) => Some(super::map::lightbox(v, lb)),
         Layer::Table(et) => Some(super::preview::table::expanded_card(v, et)),
+        Layer::Mermaid(em) => Some(super::preview::mermaid::expanded_card(v, em)),
         Layer::Layouts => Some(super::map::layouts(v, source)),
     };
     let Some(card) = card else { return };
@@ -107,6 +108,7 @@ fn plane(kind: Kind) -> (&'static str, i16) {
         Kind::Menu => ("", 80),
         Kind::Lightbox => ("lightbox-scrim", 50),
         Kind::Table => ("table-scrim", 50),
+        Kind::Mermaid => ("mermaid-scrim", 50),
         Kind::Layouts => ("", 80),
     }
 }

@@ -28,6 +28,7 @@ fn name(k: &Kind) -> &'static str {
         Kind::Image { .. } => "image",
         Kind::Gallery { .. } => "gallery",
         Kind::Html { .. } => "html",
+        Kind::Details { .. } => "details",
         Kind::Footnotes { .. } => "footnotes",
     }
 }
@@ -693,4 +694,112 @@ fn table_find_and_raw_markdown_for_nested_table() {
         tbl.serialize(TableFormat::Markdown, raw.as_deref()),
         "| Col | Val |\n| --- | --- |\n| **k** | 1 |"
     );
+}
+
+#[test]
+fn p_md_06_highlight_sub_sup_kbd_and_mark_allowlist() {
+    let md = "Water is H~2~O, energy is mc^2^, ~~struck~~ stays struck, footnote[^1] works, <mark>marked</mark>, ==washed==, and press <kbd>Ctrl</kbd>+<kbd>K</kbd>.\n\n[^1]: Note text.\n";
+    let d = build(md);
+    let r = runs(&d.blocks[0]);
+    assert!(r.iter().any(|x| x.t == "2" && x.sub && !x.s && !x.sup), "H~2~O parses as sub, not strike: {r:?}");
+    assert!(r.iter().any(|x| x.t == "2" && x.sup && !x.note), "mc^2^ parses as sup, not footnote: {r:?}");
+    assert!(r.iter().any(|x| x.t == "struck" && x.s && !x.sub), "~~struck~~ stays strikethrough: {r:?}");
+    assert!(r.iter().any(|x| x.t == "1" && x.note && x.link == Some(Link::Anchor("fn-1".into()))), "[^1] stays footnote: {r:?}");
+    assert!(r.iter().any(|x| x.t == "marked" && x.mark && !x.raw), "<mark> parses as mark: {r:?}");
+    assert!(r.iter().any(|x| x.t == "washed" && x.mark && !x.raw), "==washed== parses as mark: {r:?}");
+    assert!(r.iter().any(|x| x.t == "Ctrl" && x.kbd && !x.raw), "<kbd>Ctrl</kbd> parses as kbd: {r:?}");
+    assert!(r.iter().any(|x| x.t == "K" && x.kbd && !x.raw), "<kbd>K</kbd> parses as kbd: {r:?}");
+    assert_eq!(plain(r), "Water is H2O, energy is mc2, struck stays struck, footnote1 works, marked, washed, and press Ctrl+K.");
+
+    // Triple `===` and setext headings never accidentally trigger highlight marks, and unsafe or
+    // unclosed inline HTML stays literal `raw: true`.
+    let edge = "Setext Heading\n===\n\nKeep ===foo=== and a === b and ==== and <kbd>==</kbd> and <mark onclick=\"x\">no</mark> and <kbd>unclosed.\n";
+    let de = build(edge);
+    assert_eq!(name(&de.blocks[0].kind), "heading", "setext === stays heading");
+    let re = runs(&de.blocks[1]);
+    assert!(!re.iter().any(|x| x.mark), "=== / ==== / unsafe <mark onclick> must not highlight: {re:?}");
+    assert!(re.iter().any(|x| x.t == "==" && x.kbd), "<kbd>==</kbd> preserves == inside keycap: {re:?}");
+    assert!(re.iter().any(|x| x.raw && x.t.contains("onclick")), "unsafe attributes stay raw: {re:?}");
+    assert!(re.iter().any(|x| x.raw && x.t == "<kbd>"), "unclosed <kbd> stays raw: {re:?}");
+
+    // HTML <sub> / <sup> allowlist tags also work cleanly.
+    let html_sub_sup = build("CO<sub>2</sub> and 10<sup>6</sup>.\n");
+    let rhs = runs(&html_sub_sup.blocks[0]);
+    assert!(rhs.iter().any(|x| x.t == "2" && x.sub && !x.raw));
+    assert!(rhs.iter().any(|x| x.t == "6" && x.sup && !x.raw));
+}
+
+#[test]
+fn p_md_06_details_single_multi_open_and_safe_fallback() {
+    let md = "\
+<details>
+<summary>Quick **summary**</summary>
+Hidden inline `code` and ==mark==.
+</details>
+
+<details open>
+<summary>Expanded section</summary>
+
+First paragraph.
+
+- [ ] Inner task
+</details>
+
+<details>
+<summary>Unclosed stays raw</summary>
+Never closed.
+
+<details onclick=\"alert(1)\">
+<summary>Unsafe</summary>
+Nope
+</details>
+";
+    let d = build(md);
+    assert_eq!(types(&d), vec!["details", "details", "html", "html"]);
+
+    let Kind::Details { summary: s0, open: o0, blocks: b0, summary_pid: sp0 } = &d.blocks[0].kind else { panic!("expected details 0") };
+    assert!(!o0, "closed by default");
+    assert!(sp0.is_some(), "summary indexed for Find");
+    assert!(s0.iter().any(|r| r.t == "summary" && r.b), "summary parses inline Markdown");
+    assert_eq!(b0.len(), 1);
+    assert!(runs(&b0[0]).iter().any(|r| r.t == "mark" && r.mark));
+
+    let Kind::Details { summary: s1, open: o1, blocks: b1, .. } = &d.blocks[1].kind else { panic!("expected details 1") };
+    assert!(*o1, "<details open> starts open");
+    assert_eq!(plain(s1), "Expanded section");
+    assert_eq!(b1.len(), 2, "paragraph + list inside multi-block details: {b1:?}");
+    assert_eq!(name(&b1[0].kind), "paragraph");
+    assert_eq!(name(&b1[1].kind), "list");
+    assert_eq!(b1[1].lines.start, 10, "inner list keeps true document line number");
+
+    // Find searches both summary and inner blocks.
+    assert!(!find_all(&d, "Expanded section").is_empty());
+    assert!(!find_all(&d, "Inner task").is_empty());
+}
+
+#[test]
+fn find_code_at_locates_top_level_and_nested_mermaid_blocks() {
+    let md = "\
+```mermaid
+flowchart LR
+  A --> B
+```
+
+<details open>
+<summary>Nested</summary>
+
+```mermaid
+pie
+  \"A\" : 1
+```
+
+</details>
+";
+    let d = build(md);
+    let (_, l0, t0) = find_code_at(&d.blocks, 0).expect("top-level mermaid");
+    assert_eq!(l0, "mermaid");
+    assert!(t0.contains("A --> B"));
+    let (_, l1, t1) = find_code_at(&d.blocks, 8).expect("nested mermaid inside details");
+    assert_eq!(l1, "mermaid");
+    assert!(t1.contains("pie"));
 }

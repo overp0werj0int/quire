@@ -76,6 +76,8 @@ pub enum Layer {
     Lightbox(Lightbox),
     /// Expanded full-width scrollable Preview table in a `MiniCard` (`P-PRV-04`).
     Table(ExpandedTable),
+    /// Expanded zoomable Mermaid diagram in a `MiniCard` (`P-MD-06`).
+    Mermaid(ExpandedMermaid),
     /// The map's layout picker, under its button in the title bar (MAP-089).
     Layouts,
 }
@@ -83,6 +85,13 @@ pub enum Layer {
 /// Expanded full-width table modal (`Layer::Table`, `P-PRV-04`), identified by its first source line.
 pub struct ExpandedTable {
     pub line: usize,
+}
+
+/// Expanded zoomable Mermaid diagram modal (`Layer::Mermaid`, `P-MD-06`), identified by its first
+/// source line and current zoom multiplier (`0.5..=3.0`).
+pub struct ExpandedMermaid {
+    pub line: usize,
+    pub zoom: f32,
 }
 
 /// The lightbox's image (or gallery of images), and the source lines its Edit Markdown button opens.
@@ -238,6 +247,7 @@ pub enum Kind {
     Menu,
     Lightbox,
     Table,
+    Mermaid,
     Layouts,
 }
 
@@ -255,6 +265,7 @@ impl Layer {
             Layer::Menu(_) => Kind::Menu,
             Layer::Lightbox(_) => Kind::Lightbox,
             Layer::Table(_) => Kind::Table,
+            Layer::Mermaid(_) => Kind::Mermaid,
             Layer::Layouts => Kind::Layouts,
         }
     }
@@ -944,7 +955,7 @@ impl App {
         let gone = |o: &Open| match o.layer {
             Layer::Drawer(d) => !self.drawer_fits(d),
             Layer::Menu(_) => o.size != size,
-            Layer::Table(_) => o.over.note != now.note || o.over.mode != now.mode || now.locked,
+            Layer::Table(_) | Layer::Mermaid(_) => o.over.note != now.note || o.over.mode != now.mode || now.locked,
             _ => false,
         };
         let stale = |o: &Open| o.over.screen != now.screen || o.over.folder != now.folder || (o.layer.kind().light() && o.over != now) || gone(o);

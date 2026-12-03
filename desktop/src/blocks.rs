@@ -20,8 +20,14 @@ pub struct Run {
     pub b: bool,
     pub i: bool,
     pub s: bool,
-    /// `==highlighted text==` inline mark.
+    /// `==highlighted text==` or `<mark>...</mark>` inline mark.
     pub mark: bool,
+    /// `~subscript~` or `<sub>...</sub>` inline run.
+    pub sub: bool,
+    /// `^superscript^` or `<sup>...</sup>` inline run.
+    pub sup: bool,
+    /// `<kbd>...</kbd>` inline keycap badge.
+    pub kbd: bool,
     pub code: bool,
     /// Raw inline HTML, shown literally (PAGE-80).
     pub raw: bool,
@@ -42,13 +48,13 @@ impl Run {
     fn text(t: impl Into<String>) -> Run {
         Run { t: t.into(), ..Run::default() }
     }
-    /// Plain prose: no code, HTML, break, citation, image or link, so typographer, autolinks
-    /// and tags may touch it.
+    /// Plain prose: no code, HTML, keycap, break, citation, image or link, so typographer,
+    /// autolinks and tags may touch it.
     fn plain(&self) -> bool {
-        !self.code && !self.raw && !self.br && !self.soft && !self.note && self.img.is_none() && self.anchor.is_none() && self.link.is_none()
+        !self.code && !self.raw && !self.kbd && !self.br && !self.soft && !self.note && self.img.is_none() && self.anchor.is_none() && self.link.is_none()
     }
     fn same_style(&self, o: &Run) -> bool {
-        self.b == o.b && self.i == o.i && self.s == o.s && self.mark == o.mark
+        self.b == o.b && self.i == o.i && self.s == o.s && self.mark == o.mark && self.sub == o.sub && self.sup == o.sup
     }
 }
 
@@ -97,6 +103,8 @@ pub enum Kind {
     Gallery { items: Vec<GalleryItem> },
     /// Raw HTML, shown literally. Comments are dropped.
     Html { text: String },
+    /// Safe `<details><summary>...</summary>...</details>` collapsible disclosure block (`P-MD-06`).
+    Details { summary: Vec<Run>, open: bool, blocks: Vec<Block>, summary_pid: Option<usize> },
     Footnotes { items: Vec<Footnote> },
 }
 
@@ -407,11 +415,21 @@ pub struct Doc {
 
 // ---------- Building ----------
 
+fn parser_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_SUBSCRIPT
+        | Options::ENABLE_SUPERSCRIPT
+        | Options::ENABLE_SMART_PUNCTUATION
+        | Options::ENABLE_WIKILINKS
+}
+
 pub fn build(src: &str) -> Doc {
     let line_count = src.split('\n').count();
     let fm = crate::front_matter::split(src);
     let body = fm.as_ref().map_or(src, |f| f.body.as_str());
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_SMART_PUNCTUATION | Options::ENABLE_WIKILINKS;
+    let opts = parser_options();
     let ev: Vec<(Event, Range<usize>)> = Parser::new_ext(body, opts).into_offset_iter().collect();
     let mut w = Walker { src: body, ev, i: 0, starts: line_starts(body), cites: Vec::new(), defs: Vec::new() };
     let mut blocks = w.collect(0);
@@ -444,8 +462,14 @@ struct Walker<'a> {
 fn is_inline(e: &Event) -> bool {
     match e {
         Event::Text(_) | Event::Code(_) | Event::InlineHtml(_) | Event::FootnoteReference(_) | Event::SoftBreak | Event::HardBreak => true,
-        Event::Start(t) => matches!(t, Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. }),
-        Event::End(t) => matches!(t, TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image),
+        Event::Start(t) => matches!(
+            t,
+            Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Subscript | Tag::Superscript | Tag::Link { .. } | Tag::Image { .. }
+        ),
+        Event::End(t) => matches!(
+            t,
+            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Subscript | TagEnd::Superscript | TagEnd::Link | TagEnd::Image
+        ),
         _ => false,
     }
 }
@@ -537,6 +561,9 @@ impl<'a> Walker<'a> {
             Tag::HtmlBlock => {
                 self.i += 1;
                 let text = self.text_until_end();
+                if let Some(details) = self.try_details(&text, &r) {
+                    return Some(details);
+                }
                 html(text.trim_end()).map(|k| self.block(k, &r))
             }
             Tag::Table(aligns) => Some(self.table(aligns, &r)),
@@ -643,14 +670,16 @@ impl<'a> Walker<'a> {
     /// Inline events from here to the first block event, as runs, and the byte range they span.
     fn inline(&mut self) -> (Vec<Run>, Range<usize>) {
         let mut out: Vec<(Run, bool)> = Vec::new();
-        let (mut b, mut it, mut s) = (0, 0, 0);
+        let (mut b, mut it, mut s, mut sub, mut sup) = (0, 0, 0, 0, 0);
         let mut links: Vec<Link> = Vec::new();
         let start = self.ev.get(self.i).map_or(0, |e| e.1.start);
         let mut end = start;
-        let push = |out: &mut Vec<(Run, bool)>, mut r: Run, escaped_eq: bool, b: i32, it: i32, s: i32, links: &[Link]| {
+        let push = |out: &mut Vec<(Run, bool)>, mut r: Run, escaped_eq: bool, b: i32, it: i32, s: i32, sub: i32, sup: i32, links: &[Link]| {
             r.b = b > 0;
             r.i = it > 0;
             r.s = s > 0;
+            r.sub = sub > 0;
+            r.sup = sup > 0;
             if r.link.is_none() {
                 r.link = links.last().cloned();
             }
@@ -669,25 +698,25 @@ impl<'a> Walker<'a> {
                         k -= 1;
                     }
                     let leading_esc = self.src.as_bytes().get(r.start) == Some(&b'\\') || bs % 2 == 1;
-                    if leading_esc && t.starts_with('=') {
-                        push(&mut out, Run::text("="), true, b, it, s, &links);
+                    if leading_esc && let Some(ch) = t.chars().next().filter(|c| matches!(c, '=' | '~' | '^')) {
+                        push(&mut out, Run::text(ch.to_string()), true, b, it, s, sub, sup, &links);
                         if t.len() > 1 {
-                            push(&mut out, Run::text(t[1..].to_string()), false, b, it, s, &links);
+                            push(&mut out, Run::text(t[1..].to_string()), false, b, it, s, sub, sup, &links);
                         }
                     } else {
-                        push(&mut out, Run::text(t.to_string()), false, b, it, s, &links);
+                        push(&mut out, Run::text(t.to_string()), false, b, it, s, sub, sup, &links);
                     }
                 }
-                Event::Code(t) => push(&mut out, Run { t: t.to_string(), code: true, ..Run::default() }, false, b, it, s, &links),
-                Event::SoftBreak => push(&mut out, Run { t: " ".into(), soft: true, ..Run::default() }, false, b, it, s, &links),
-                Event::HardBreak => push(&mut out, Run { t: "\n".into(), br: true, ..Run::default() }, false, b, it, s, &links),
+                Event::Code(t) => push(&mut out, Run { t: t.to_string(), code: true, ..Run::default() }, false, b, it, s, sub, sup, &links),
+                Event::SoftBreak => push(&mut out, Run { t: " ".into(), soft: true, ..Run::default() }, false, b, it, s, sub, sup, &links),
+                Event::HardBreak => push(&mut out, Run { t: "\n".into(), br: true, ..Run::default() }, false, b, it, s, sub, sup, &links),
                 Event::InlineHtml(h) => {
                     let h = h.trim();
                     if h.starts_with("<!--") {
                     } else if is_br(h) {
-                        push(&mut out, Run { t: "\n".into(), br: true, ..Run::default() }, false, b, it, s, &links);
+                        push(&mut out, Run { t: "\n".into(), br: true, ..Run::default() }, false, b, it, s, sub, sup, &links);
                     } else {
-                        push(&mut out, Run { t: h.to_string(), raw: true, ..Run::default() }, false, b, it, s, &links);
+                        push(&mut out, Run { t: h.to_string(), raw: true, ..Run::default() }, false, b, it, s, sub, sup, &links);
                     }
                 }
                 Event::FootnoteReference(label) => {
@@ -700,9 +729,9 @@ impl<'a> Walker<'a> {
                         }
                     };
                     self.cites[n].1 += 1;
-                    let (num, sub) = (n + 1, self.cites[n].1);
-                    let r = Run { t: num.to_string(), note: true, anchor: Some(format!("fnref-{num}-{sub}")), link: Some(Link::Anchor(format!("fn-{num}"))), ..Run::default() };
-                    push(&mut out, r, false, b, it, s, &links);
+                    let (num, sub_n) = (n + 1, self.cites[n].1);
+                    let r = Run { t: num.to_string(), note: true, anchor: Some(format!("fnref-{num}-{sub_n}")), link: Some(Link::Anchor(format!("fn-{num}"))), ..Run::default() };
+                    push(&mut out, r, false, b, it, s, sub, sup, &links);
                 }
                 Event::Start(Tag::Strong) => b += 1,
                 Event::End(TagEnd::Strong) => b = (b - 1).max(0),
@@ -710,6 +739,10 @@ impl<'a> Walker<'a> {
                 Event::End(TagEnd::Emphasis) => it = (it - 1).max(0),
                 Event::Start(Tag::Strikethrough) => s += 1,
                 Event::End(TagEnd::Strikethrough) => s = (s - 1).max(0),
+                Event::Start(Tag::Subscript) => sub += 1,
+                Event::End(TagEnd::Subscript) => sub = (sub - 1).max(0),
+                Event::Start(Tag::Superscript) => sup += 1,
+                Event::End(TagEnd::Superscript) => sup = (sup - 1).max(0),
                 Event::Start(Tag::Link { link_type, dest_url, .. }) => links.push(match link_type {
                     LinkType::WikiLink { .. } => Link::Wiki(dest_url.to_string()),
                     LinkType::Email => Link::Url(format!("mailto:{dest_url}")),
@@ -728,16 +761,16 @@ impl<'a> Walker<'a> {
                         Some(img) => {
                             let link = links.last().cloned().or_else(|| Some(Link::Url(img.src.clone())));
                             let t = if alt.is_empty() { "image".to_string() } else { alt };
-                            push(&mut out, Run { t, img: Some(img), link, ..Run::default() }, false, b, it, s, &links);
+                            push(&mut out, Run { t, img: Some(img), link, ..Run::default() }, false, b, it, s, sub, sup, &links);
                         }
                         // `![[Note]]`, an embed of a note: its link.
-                        None => push(&mut out, Run { t: dest_url.to_string(), link: Some(Link::Wiki(dest_url.to_string())), ..Run::default() }, false, b, it, s, &links),
+                        None => push(&mut out, Run { t: dest_url.to_string(), link: Some(Link::Wiki(dest_url.to_string())), ..Run::default() }, false, b, it, s, sub, sup, &links),
                     }
                 }
                 _ => {}
             }
         }
-        (finish(apply_highlights(out)), start..end)
+        (finish(apply_scripts(apply_highlights(apply_inline_html(out)))), start..end)
     }
 
     fn list(&mut self, start: Option<u64>, depth: usize, r: &Range<usize>) -> Block {
@@ -835,6 +868,249 @@ impl<'a> Walker<'a> {
         self.block(Kind::Table(Table { aligns, header, rows, numeric, header_pids: Vec::new(), row_pids: Vec::new() }), r)
     }
 
+    /// Parses a safe `<details><summary>...</summary>...</details>` disclosure block (`P-MD-06`),
+    /// handling both self-contained single `HtmlBlock`s and multi-block sections across blank lines
+    /// (including `</details>` tucked onto the end of a paragraph without a blank line before it).
+    /// Unclosed `<details>` or tags carrying unsafe attributes fall back to `None` (literal HTML).
+    fn try_details(&mut self, open_text: &str, open_range: &Range<usize>) -> Option<Block> {
+        let trimmed_lead = open_text.len() - open_text.trim_start().len();
+        let after_lead = &open_text[trimmed_lead..];
+        let tag_end_rel = find_tag_end(after_lead)?;
+        let open_tag = &after_lead[..tag_end_rel];
+        let open = parse_details_open_tag(open_tag)?;
+        let open_end = trimmed_lead + tag_end_rel;
+        let base_line = self.line(open_range.start);
+
+        // Case 1: matching `</details>` sits inside the same HTML block.
+        if let Some((close_start, _close_end)) = find_matching_details_close(open_text, open_end) {
+            let inner = &open_text[open_end..close_start];
+            let (summary, body, body_rel) = self.split_details_summary(inner);
+            let body_line = base_line + count_newlines(&open_text[..open_end + body_rel]);
+            let blocks = self.parse_fragment(body, body_line);
+            return Some(self.block(Kind::Details { summary, open, blocks, summary_pid: None }, open_range));
+        }
+
+        // Case 2: multi-block `<details>` separated by blank lines. Look ahead at container depth 0
+        // for the matching closing `</details>` (either its own `HtmlBlock` or a paragraph ending in
+        // `</details>`), so an unclosed `<details>` never swallows the rest of the note.
+        let close_target = self.find_details_close_event()?;
+        let (summary, lead_body, lead_rel) = self.split_details_summary(&open_text[open_end..]);
+        let lead_line = base_line + count_newlines(&open_text[..open_end + lead_rel]);
+        let mut blocks = self.parse_fragment(lead_body, lead_line);
+
+        let end_byte = match close_target {
+            DetailsClose::HtmlBlock(close_idx) => {
+                while self.i < close_idx {
+                    let e = &self.ev[self.i].0;
+                    if is_inline(e) {
+                        let r0 = self.ev[self.i].1.clone();
+                        let (runs, r1) = self.inline();
+                        blocks.push(self.block(Kind::Paragraph { runs }, &(r0.start..r1.end)));
+                    } else if matches!(e, Event::Start(_)) {
+                        if let Some(b) = self.one(0) {
+                            blocks.push(b);
+                        }
+                    } else if matches!(e, Event::Rule) {
+                        let r = self.ev[self.i].1.clone();
+                        self.i += 1;
+                        blocks.push(self.block(Kind::Rule, &r));
+                    } else {
+                        self.i += 1;
+                    }
+                }
+                let close_range = self.ev[self.i].1.clone();
+                self.i += 1;
+                let close_text = self.text_until_end();
+                if let Some((close_at, _)) = find_matching_details_close(&close_text, 0) {
+                    let before_close = &close_text[..close_at];
+                    if !before_close.trim().is_empty() {
+                        let before_line = self.line(close_range.start);
+                        blocks.extend(self.parse_fragment(before_close, before_line));
+                    }
+                }
+                close_range.end
+            }
+            DetailsClose::ParagraphEnd(para_idx) => {
+                while self.i < para_idx {
+                    let e = &self.ev[self.i].0;
+                    if is_inline(e) {
+                        let r0 = self.ev[self.i].1.clone();
+                        let (runs, r1) = self.inline();
+                        blocks.push(self.block(Kind::Paragraph { runs }, &(r0.start..r1.end)));
+                    } else if matches!(e, Event::Start(_)) {
+                        if let Some(b) = self.one(0) {
+                            blocks.push(b);
+                        }
+                    } else if matches!(e, Event::Rule) {
+                        let r = self.ev[self.i].1.clone();
+                        self.i += 1;
+                        blocks.push(self.block(Kind::Rule, &r));
+                    } else {
+                        self.i += 1;
+                    }
+                }
+                let para_range = self.ev[self.i].1.clone();
+                if let Some(mut b) = self.one(0) {
+                    if let Kind::Paragraph { runs } = &mut b.kind {
+                        if runs.last().is_some_and(|r| r.raw && is_details_close_tag(&r.t)) {
+                            runs.pop();
+                            if runs.last().is_some_and(|r| r.soft || r.br) {
+                                runs.pop();
+                            }
+                        }
+                        if !runs.is_empty() {
+                            blocks.push(b);
+                        }
+                    } else {
+                        blocks.push(b);
+                    }
+                }
+                para_range.end
+            }
+        };
+
+        Some(self.block(Kind::Details { summary, open, blocks, summary_pid: None }, &(open_range.start..end_byte)))
+    }
+
+    fn find_details_close_event(&self) -> Option<DetailsClose> {
+        let mut j = self.i;
+        let mut container_depth = 0usize;
+        let mut details_depth = 1usize;
+        while j < self.ev.len() {
+            match &self.ev[j].0 {
+                Event::Start(Tag::HtmlBlock) if container_depth == 0 => {
+                    let start_j = j;
+                    j += 1;
+                    let mut raw = String::new();
+                    while j < self.ev.len() {
+                        match &self.ev[j].0 {
+                            Event::Html(t) | Event::Text(t) | Event::InlineHtml(t) => raw.push_str(t),
+                            Event::End(TagEnd::HtmlBlock) => {
+                                j += 1;
+                                break;
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let (opens, closes) = count_details_tags(&raw);
+                    details_depth += opens;
+                    if closes >= details_depth {
+                        return Some(DetailsClose::HtmlBlock(start_j));
+                    }
+                    details_depth -= closes;
+                    continue;
+                }
+                Event::Start(Tag::Paragraph) if container_depth == 0 => {
+                    let start_j = j;
+                    j += 1;
+                    let mut last_non_ws_close = false;
+                    while j < self.ev.len() && !matches!(self.ev[j].0, Event::End(TagEnd::Paragraph)) {
+                        match &self.ev[j].0 {
+                            Event::InlineHtml(h) => {
+                                let t = h.trim();
+                                if is_any_details_open_tag(t) {
+                                    details_depth += 1;
+                                    last_non_ws_close = false;
+                                } else if is_details_close_tag(t) {
+                                    last_non_ws_close = true;
+                                } else {
+                                    last_non_ws_close = false;
+                                }
+                            }
+                            Event::Text(t) if t.trim().is_empty() => {}
+                            Event::SoftBreak | Event::HardBreak => {}
+                            _ => last_non_ws_close = false,
+                        }
+                        j += 1;
+                    }
+                    if j < self.ev.len() {
+                        j += 1;
+                    }
+                    if last_non_ws_close {
+                        details_depth -= 1;
+                        if details_depth == 0 {
+                            return Some(DetailsClose::ParagraphEnd(start_j));
+                        }
+                    }
+                    continue;
+                }
+                Event::Start(_) => container_depth += 1,
+                Event::End(_) => {
+                    if container_depth == 0 {
+                        return None;
+                    }
+                    container_depth -= 1;
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    }
+
+    fn split_details_summary<'b>(&mut self, s: &'b str) -> (Vec<Run>, &'b str, usize) {
+        let lead = s.len() - s.trim_start().len();
+        let after = &s[lead..];
+        if let Some(tag_end) = find_tag_end(after)
+            && is_summary_open_tag(&after[..tag_end])
+            && let Some((close_start, close_end)) = find_summary_close(after, tag_end)
+        {
+            let summary_src = after[tag_end..close_start].trim();
+            let runs = if summary_src.is_empty() {
+                vec![Run::text("Details")]
+            } else {
+                let parsed = self.parse_inline_fragment(summary_src);
+                if parsed.is_empty() { vec![Run::text("Details")] } else { parsed }
+            };
+            let rest_offset = lead + close_end;
+            return (runs, &s[rest_offset..], rest_offset);
+        }
+        (vec![Run::text("Details")], s, 0)
+    }
+
+    fn parse_inline_fragment(&mut self, md_slice: &str) -> Vec<Run> {
+        let ev: Vec<(Event, Range<usize>)> = Parser::new_ext(md_slice, parser_options()).into_offset_iter().collect();
+        let cites = std::mem::take(&mut self.cites);
+        let defs = std::mem::take(&mut self.defs);
+        let mut sub = Walker { src: md_slice, ev, i: 0, starts: line_starts(md_slice), cites, defs };
+        let blocks = sub.collect(0);
+        self.cites = sub.cites;
+        self.defs = sub.defs;
+        match blocks.into_iter().next().map(|b| b.kind) {
+            Some(Kind::Paragraph { runs } | Kind::Heading { runs, .. }) => runs,
+            _ => vec![Run::text(md_slice)],
+        }
+    }
+
+    fn parse_fragment(&mut self, md_slice: &str, base_line: usize) -> Vec<Block> {
+        let mut lead_nl = 0usize;
+        let mut start = 0usize;
+        for (idx, ch) in md_slice.char_indices() {
+            if ch == '\n' {
+                lead_nl += 1;
+                start = idx + 1;
+            } else if ch == ' ' || ch == '\t' || ch == '\r' {
+                continue;
+            } else {
+                break;
+            }
+        }
+        let body = md_slice[start..].trim_end();
+        if body.is_empty() {
+            return Vec::new();
+        }
+        let ev: Vec<(Event, Range<usize>)> = Parser::new_ext(body, parser_options()).into_offset_iter().collect();
+        let cites = std::mem::take(&mut self.cites);
+        let defs = std::mem::take(&mut self.defs);
+        let mut sub = Walker { src: body, ev, i: 0, starts: line_starts(body), cites, defs };
+        let mut blocks = sub.collect(0);
+        self.cites = sub.cites;
+        self.defs = sub.defs;
+        shift_lines(&mut blocks, base_line + lead_nl);
+        blocks
+    }
+
     /// The footnotes block: cited notes in order of first citation, then the rest as written.
     fn footnotes(&mut self) -> Option<Block> {
         if self.defs.is_empty() {
@@ -854,6 +1130,189 @@ impl<'a> Walker<'a> {
         let items = picked.into_iter().enumerate().map(|(k, (label, refs, blocks, lines))| Footnote { number: k + 1, label, anchor: format!("fn-{}", k + 1), refs, blocks, lines }).collect();
         Some(Block { kind: Kind::Footnotes { items }, lines: start..end, key: (0, 0), pid: None })
     }
+}
+
+enum DetailsClose {
+    HtmlBlock(usize),
+    ParagraphEnd(usize),
+}
+
+fn count_newlines(s: &str) -> usize {
+    s.bytes().filter(|&b| b == b'\n').count()
+}
+
+fn shift_lines(blocks: &mut [Block], delta: usize) {
+    if delta == 0 {
+        return;
+    }
+    for b in blocks {
+        b.lines.start += delta;
+        b.lines.end += delta;
+        match &mut b.kind {
+            Kind::List(l) => {
+                for it in &mut l.items {
+                    it.line += delta;
+                    shift_lines(&mut it.blocks, delta);
+                }
+            }
+            Kind::Quote { blocks } | Kind::Alert { blocks, .. } | Kind::Details { blocks, .. } => shift_lines(blocks, delta),
+            Kind::Footnotes { items } => {
+                for it in items {
+                    it.lines.start += delta;
+                    it.lines.end += delta;
+                    shift_lines(&mut it.blocks, delta);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Byte offset immediately after the `>` closing the tag starting at byte 0 of `s`.
+fn find_tag_end(s: &str) -> Option<usize> {
+    if !s.starts_with('<') {
+        return None;
+    }
+    let mut quote: Option<char> = None;
+    for (k, ch) in s[1..].char_indices() {
+        match (quote, ch) {
+            (None, '"' | '\'') => quote = Some(ch),
+            (Some(q), c) if c == q => quote = None,
+            (None, '>') => return Some(k + 2),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses a safe `<details>` or `<details open>` opening tag, returning its initial open state.
+/// Any unknown or event-handler attribute is rejected (`None`).
+fn parse_details_open_tag(tag: &str) -> Option<bool> {
+    let inner = tag.strip_prefix('<')?.strip_suffix('>')?.trim();
+    if inner.starts_with('/') {
+        return None;
+    }
+    let name_len = inner.bytes().take_while(|b| b.is_ascii_alphabetic()).count();
+    if !inner[..name_len].eq_ignore_ascii_case("details") {
+        return None;
+    }
+    let rest = inner[name_len..].trim();
+    if rest.is_empty() {
+        return Some(false);
+    }
+    if rest.eq_ignore_ascii_case("open") {
+        return Some(true);
+    }
+    if let Some(eq) = rest.find('=') {
+        let key = rest[..eq].trim();
+        let val = rest[eq + 1..].trim();
+        if key.eq_ignore_ascii_case("open") {
+            let unquoted = val
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| val.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+                .unwrap_or(val);
+            if unquoted.is_empty() || unquoted.eq_ignore_ascii_case("open") {
+                return Some(true);
+            }
+        }
+    }
+    None
+}
+
+fn is_any_details_open_tag(tag: &str) -> bool {
+    let Some(inner) = tag.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    let inner = inner.trim();
+    if inner.starts_with('/') {
+        return false;
+    }
+    let name_len = inner.bytes().take_while(|b| b.is_ascii_alphabetic()).count();
+    inner[..name_len].eq_ignore_ascii_case("details")
+        && inner[name_len..].bytes().next().is_none_or(|b| b.is_ascii_whitespace() || b == b'/')
+}
+
+fn is_details_close_tag(tag: &str) -> bool {
+    let Some(inner) = tag.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    inner.trim().strip_prefix('/').is_some_and(|rest| rest.trim().eq_ignore_ascii_case("details"))
+}
+
+fn is_summary_open_tag(tag: &str) -> bool {
+    let Some(inner) = tag.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    inner.trim().eq_ignore_ascii_case("summary")
+}
+
+fn is_summary_close_tag(tag: &str) -> bool {
+    let Some(inner) = tag.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    inner.trim().strip_prefix('/').is_some_and(|rest| rest.trim().eq_ignore_ascii_case("summary"))
+}
+
+fn find_summary_close(s: &str, from: usize) -> Option<(usize, usize)> {
+    let mut i = from;
+    while let Some(rel) = s[i..].find('<') {
+        let lt = i + rel;
+        if let Some(end_rel) = find_tag_end(&s[lt..]) {
+            let tag = &s[lt..lt + end_rel];
+            if is_summary_close_tag(tag) {
+                return Some((lt, lt + end_rel));
+            }
+            i = lt + end_rel;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+/// Finds the matching `</details>` closing tag in `s[from..]`, tracking nested `<details>` depth.
+fn find_matching_details_close(s: &str, from: usize) -> Option<(usize, usize)> {
+    let mut depth = 1usize;
+    let mut i = from;
+    while let Some(rel) = s[i..].find('<') {
+        let lt = i + rel;
+        if let Some(end_rel) = find_tag_end(&s[lt..]) {
+            let tag = &s[lt..lt + end_rel];
+            if is_any_details_open_tag(tag) {
+                depth += 1;
+            } else if is_details_close_tag(tag) {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((lt, lt + end_rel));
+                }
+            }
+            i = lt + end_rel;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn count_details_tags(s: &str) -> (usize, usize) {
+    let (mut opens, mut closes) = (0usize, 0usize);
+    let mut i = 0;
+    while let Some(rel) = s[i..].find('<') {
+        let lt = i + rel;
+        if let Some(end_rel) = find_tag_end(&s[lt..]) {
+            let tag = &s[lt..lt + end_rel];
+            if is_any_details_open_tag(tag) {
+                opens += 1;
+            } else if is_details_close_tag(tag) {
+                closes += 1;
+            }
+            i = lt + end_rel;
+        } else {
+            break;
+        }
+    }
+    (opens, closes)
 }
 
 fn is_br(h: &str) -> bool {
@@ -884,11 +1343,122 @@ fn own_number(s: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-// ---------- Runs: highlights, merge, typographer, autolinks, tags ----------
+// ---------- Runs: inline HTML allowlist, highlights, merge, typographer, autolinks, tags ----------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InlineTag {
+    Mark,
+    Kbd,
+    Sub,
+    Sup,
+}
+
+/// Matches a bare safe inline HTML allowlist tag (`<mark>`, `<kbd>`, `<sub>`, `<sup>` and their
+/// closing counterparts). Tags with attributes or unknown names return `None` and stay literal raw HTML.
+fn parse_inline_tag(h: &str) -> Option<(InlineTag, bool)> {
+    let inner = h.strip_prefix('<')?.strip_suffix('>')?.trim();
+    let (closing, name) = match inner.strip_prefix('/') {
+        Some(rest) => (true, rest.trim()),
+        None => (false, inner),
+    };
+    let tag = if name.eq_ignore_ascii_case("mark") {
+        InlineTag::Mark
+    } else if name.eq_ignore_ascii_case("kbd") {
+        InlineTag::Kbd
+    } else if name.eq_ignore_ascii_case("sub") {
+        InlineTag::Sub
+    } else if name.eq_ignore_ascii_case("sup") {
+        InlineTag::Sup
+    } else {
+        return None;
+    };
+    Some((tag, closing))
+}
+
+/// Resolves paired allowlisted inline HTML tags (`<mark>`, `<kbd>`, `<sub>`, `<sup>`) into styled
+/// runs. Unclosed tags, empty `<kbd></kbd>`, and non-allowlisted tags stay literal `raw` HTML.
+fn apply_inline_html(items: Vec<(Run, bool)>) -> Vec<(Run, bool)> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut i = 0;
+    while i < items.len() {
+        let (r, esc) = &items[i];
+        if r.raw
+            && let Some((tag, false)) = parse_inline_tag(&r.t)
+        {
+            let mut depth = 1usize;
+            let mut close = None;
+            for j in (i + 1)..items.len() {
+                let candidate = &items[j].0;
+                if candidate.br && tag != InlineTag::Mark {
+                    break;
+                }
+                if candidate.raw
+                    && let Some((t2, is_close)) = parse_inline_tag(&candidate.t)
+                    && t2 == tag
+                {
+                    if is_close {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(j);
+                            break;
+                        }
+                    } else {
+                        depth += 1;
+                    }
+                }
+            }
+            if let Some(j) = close {
+                let inner_slice = items[i + 1..j].to_vec();
+                match tag {
+                    InlineTag::Kbd => {
+                        let text: String = inner_slice.iter().map(|(x, _)| x.t.as_str()).collect();
+                        if !text.trim().is_empty() {
+                            out.push((
+                                Run {
+                                    t: text,
+                                    kbd: true,
+                                    b: r.b,
+                                    i: r.i,
+                                    s: r.s,
+                                    mark: r.mark,
+                                    sub: r.sub,
+                                    sup: r.sup,
+                                    link: r.link.clone(),
+                                    ..Run::default()
+                                },
+                                false,
+                            ));
+                            i = j + 1;
+                            continue;
+                        }
+                    }
+                    InlineTag::Mark | InlineTag::Sub | InlineTag::Sup => {
+                        let resolved = apply_inline_html(inner_slice);
+                        for (mut ir, iesc) in resolved {
+                            match tag {
+                                InlineTag::Mark => ir.mark = true,
+                                InlineTag::Sub => ir.sub = true,
+                                InlineTag::Sup => ir.sup = true,
+                                InlineTag::Kbd => {}
+                            }
+                            out.push((ir, iesc));
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push((r.clone(), *esc));
+        i += 1;
+    }
+    out
+}
 
 /// Parses `==highlighted text==` spans across non-code, non-escaped runs (skipping inline code
 /// and backslash-escaped `\==`, and requiring non-whitespace just inside both `==` marks).
-fn apply_highlights(items: Vec<(Run, bool)>) -> Vec<Run> {
+/// Preserves the per-run escape flag so downstream `apply_scripts` still respects `\~` and `\^`.
+fn apply_highlights(items: Vec<(Run, bool)>) -> Vec<(Run, bool)> {
     // Merge adjacent plain non-escaped runs of identical style first so pulldown-cmark splits on
     // unescaped `=` recombine, while escaped `\=` stays isolated and cannot form `==`.
     let mut coalesced: Vec<(Run, bool)> = Vec::with_capacity(items.len());
@@ -908,27 +1478,40 @@ fn apply_highlights(items: Vec<(Run, bool)>) -> Vec<Run> {
 
     enum Piece {
         Mark(Run),
-        Run(Run),
+        Run(Run, bool),
     }
 
     let mut pieces: Vec<Piece> = Vec::with_capacity(coalesced.len());
     for (r, esc) in coalesced {
         if esc || !r.plain() || !r.t.contains("==") {
-            pieces.push(Piece::Run(r));
+            pieces.push(Piece::Run(r, esc));
             continue;
         }
         let s = r.t.as_str();
+        let bytes = s.as_bytes();
         let mut at = 0;
-        while let Some(rel) = s[at..].find("==") {
-            let pos = at + rel;
-            if pos > at {
-                pieces.push(Piece::Run(Run { t: s[at..pos].to_string(), ..r.clone() }));
+        let mut k = 0;
+        while k + 1 < bytes.len() {
+            if bytes[k] == b'=' && bytes[k + 1] == b'=' {
+                let mut end = k + 2;
+                while end < bytes.len() && bytes[end] == b'=' {
+                    end += 1;
+                }
+                // Only an exact `==` pair opens/closes a highlight (never `===` or longer).
+                if end - k == 2 {
+                    if k > at {
+                        pieces.push(Piece::Run(Run { t: s[at..k].to_string(), ..r.clone() }, false));
+                    }
+                    pieces.push(Piece::Mark(Run { t: "==".to_string(), ..r.clone() }));
+                    at = end;
+                }
+                k = end;
+            } else {
+                k += 1;
             }
-            pieces.push(Piece::Mark(Run { t: "==".to_string(), ..r.clone() }));
-            at = pos + 2;
         }
         if at < s.len() {
-            pieces.push(Piece::Run(Run { t: s[at..].to_string(), ..r }));
+            pieces.push(Piece::Run(Run { t: s[at..].to_string(), ..r }, false));
         }
     }
 
@@ -936,24 +1519,24 @@ fn apply_highlights(items: Vec<(Run, bool)>) -> Vec<Run> {
     let mut i = 0;
     while i < pieces.len() {
         match &pieces[i] {
-            Piece::Run(r) => {
-                out.push(r.clone());
+            Piece::Run(r, esc) => {
+                out.push((r.clone(), *esc));
                 i += 1;
             }
             Piece::Mark(open) => {
                 // Must have non-whitespace immediately inside the opening `==`.
                 let open_ok = match pieces.get(i + 1) {
-                    Some(Piece::Run(r)) => !r.br && !r.soft && r.t.chars().next().is_some_and(|c| !c.is_whitespace()),
+                    Some(Piece::Run(r, _)) => !r.br && !r.soft && r.t.chars().next().is_some_and(|c| !c.is_whitespace()),
                     _ => false,
                 };
                 let close = if open_ok {
                     let mut found = None;
                     for j in (i + 2)..pieces.len() {
                         match &pieces[j] {
-                            Piece::Run(r) if r.br => break,
+                            Piece::Run(r, _) if r.br => break,
                             Piece::Mark(_) => {
                                 let close_ok = match &pieces[j - 1] {
-                                    Piece::Run(r) => !r.br && !r.soft && r.t.chars().next_back().is_some_and(|c| !c.is_whitespace()),
+                                    Piece::Run(r, _) => !r.br && !r.soft && r.t.chars().next_back().is_some_and(|c| !c.is_whitespace()),
                                     _ => false,
                                 };
                                 if close_ok {
@@ -970,21 +1553,102 @@ fn apply_highlights(items: Vec<(Run, bool)>) -> Vec<Run> {
                 };
                 if let Some(j) = close {
                     for p in &pieces[i + 1..j] {
-                        let mut r = match p {
-                            Piece::Run(r) | Piece::Mark(r) => r.clone(),
+                        let (mut r, esc) = match p {
+                            Piece::Run(r, esc) => (r.clone(), *esc),
+                            Piece::Mark(r) => (r.clone(), false),
                         };
                         r.mark = true;
-                        out.push(r);
+                        out.push((r, esc));
                     }
                     i = j + 1;
                 } else {
-                    out.push(open.clone());
+                    out.push((open.clone(), false));
                     i += 1;
                 }
             }
         }
     }
     out
+}
+
+/// Parses intraword `~sub~` and `^sup^` runs (e.g. `H~2~O`, `mc^2^`, `2^nd^`) that pulldown-cmark's
+/// non-intraword delimiter rules leave literal, while keeping `~~strikethrough~~`, `[^1]` footnotes,
+/// backslash-escaped `\~` / `\^`, inline code, and spaced `~` / `^` untouched.
+fn apply_scripts(items: Vec<(Run, bool)>) -> Vec<Run> {
+    let mut coalesced: Vec<(Run, bool)> = Vec::with_capacity(items.len());
+    for (r, esc) in items {
+        if !esc
+            && r.plain()
+            && let Some((last, last_esc)) = coalesced.last_mut()
+            && !*last_esc
+            && last.plain()
+            && last.same_style(&r)
+        {
+            last.t.push_str(&r.t);
+            continue;
+        }
+        coalesced.push((r, esc));
+    }
+
+    let mut out = Vec::with_capacity(coalesced.len());
+    for (r, esc) in coalesced {
+        if esc || !r.plain() || (!r.t.contains('~') && !r.t.contains('^')) {
+            out.push(r);
+            continue;
+        }
+        split_scripts_in_run(&r, &mut out);
+    }
+    out
+}
+
+fn split_scripts_in_run(r: &Run, out: &mut Vec<Run>) {
+    let s = r.t.as_str();
+    let b = s.as_bytes();
+    let mut at = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        let ch = b[i];
+        if (ch == b'~' || ch == b'^')
+            && (i == 0 || b[i - 1] != ch)
+            && b.get(i + 1) != Some(&ch)
+        {
+            // Scan forward for a matching single `ch` with non-empty, non-whitespace content.
+            let mut j = i + 1;
+            let mut close = None;
+            while j < b.len() {
+                let c = s[j..].chars().next().unwrap();
+                if c.is_whitespace() {
+                    break;
+                }
+                if b[j] == ch {
+                    if b.get(j + 1) != Some(&ch) && j > i + 1 {
+                        close = Some(j);
+                    }
+                    break;
+                }
+                j += c.len_utf8();
+            }
+            if let Some(end) = close {
+                if i > at {
+                    out.push(Run { t: s[at..i].to_string(), ..r.clone() });
+                }
+                let mut inner = Run { t: s[i + 1..end].to_string(), ..r.clone() };
+                if ch == b'~' {
+                    inner.sub = true;
+                } else {
+                    inner.sup = true;
+                }
+                out.push(inner);
+                at = end + 1;
+                i = end + 1;
+                continue;
+            }
+        }
+        i += s[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    if at < s.len() {
+        out.push(Run { t: s[at..].to_string(), ..r.clone() });
+    }
 }
 
 /// Joins neighbouring plain runs of one style, then applies the typographer's remaining
@@ -1576,6 +2240,10 @@ fn cited(b: &Block, top: usize, out: &mut HashMap<String, usize>) {
         Kind::Paragraph { runs: rs } | Kind::Heading { runs: rs, .. } => runs(rs),
         Kind::Table(t) => t.header.iter().chain(t.rows.iter().flatten()).for_each(|c| runs(c)),
         Kind::Quote { blocks } | Kind::Alert { blocks, .. } => blocks.iter().for_each(|c| cited(c, top, out)),
+        Kind::Details { summary, blocks, .. } => {
+            runs(summary);
+            blocks.iter().for_each(|c| cited(c, top, out));
+        }
         Kind::List(l) => l.items.iter().flat_map(|it| &it.blocks).for_each(|c| cited(c, top, out)),
         _ => {}
     }
@@ -1591,6 +2259,10 @@ fn stamp(b: &mut Block, top: usize, out: &mut Vec<Piece>) {
         Kind::Code { text, .. } | Kind::Diff { text, .. } => b.pid = Some(add(text.clone(), out)),
         Kind::List(l) => l.items.iter_mut().flat_map(|it| &mut it.blocks).for_each(|c| stamp(c, top, out)),
         Kind::Quote { blocks } | Kind::Alert { blocks, .. } => blocks.iter_mut().for_each(|c| stamp(c, top, out)),
+        Kind::Details { summary, blocks, summary_pid, .. } => {
+            *summary_pid = Some(add(plain(summary), out));
+            blocks.iter_mut().for_each(|c| stamp(c, top, out));
+        }
         Kind::Footnotes { items } => items.iter_mut().flat_map(|it| &mut it.blocks).for_each(|c| stamp(c, top, out)),
         Kind::Table(t) => {
             t.header_pids = t.header.iter().map(|c| add(plain(c), out)).collect();
@@ -1607,6 +2279,10 @@ pub fn pieces_in(bl: &Block, out: &mut Vec<(usize, String)>) {
         Kind::Code { text, .. } | Kind::Diff { text, .. } => out.extend(bl.pid.map(|p| (p, text.clone()))),
         Kind::List(l) => l.items.iter().flat_map(|it| &it.blocks).for_each(|c| pieces_in(c, out)),
         Kind::Quote { blocks } | Kind::Alert { blocks, .. } => blocks.iter().for_each(|c| pieces_in(c, out)),
+        Kind::Details { summary, blocks, summary_pid, .. } => {
+            out.extend(summary_pid.map(|p| (p, plain(summary))));
+            blocks.iter().for_each(|c| pieces_in(c, out));
+        }
         Kind::Footnotes { items } => items.iter().flat_map(|it| &it.blocks).for_each(|c| pieces_in(c, out)),
         Kind::Table(t) => {
             out.extend(t.header_pids.iter().zip(&t.header).map(|(&p, c)| (p, plain(c))));
@@ -1730,7 +2406,7 @@ pub fn item_content_blocks(blocks: &[Block], line: usize) -> Option<&[Block]> {
                     }
                 }
             }
-            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => {
+            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => {
                 if let Some(found) = item_content_blocks(inner, line) {
                     return Some(found);
                 }
@@ -1756,7 +2432,7 @@ pub fn item_first_paragraph(blocks: &[Block], line: usize) -> Option<&Block> {
                     }
                 }
             }
-            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => {
+            Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => {
                 if let Some(found) = item_first_paragraph(inner, line) {
                     return Some(found);
                 }
@@ -1782,7 +2458,7 @@ pub fn find_blocks_in_span(blocks: &[Block], span: &Range<usize>) -> Vec<Block> 
                     .iter()
                     .flat_map(|it| find_blocks_in_span(&it.blocks, span))
                     .collect(),
-                Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => {
+                Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => {
                     find_blocks_in_span(inner, span)
                 }
                 Kind::Footnotes { items } => items
@@ -1812,7 +2488,7 @@ pub fn find_table_at(blocks: &[Block], line: usize) -> Option<(&Block, &Table, b
             if bl.lines.start <= line && line < bl.lines.end {
                 let found = match &bl.kind {
                     Kind::List(l) => l.items.iter().find_map(|it| walk(&it.blocks, line, false)),
-                    Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } => walk(inner, line, false),
+                    Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => walk(inner, line, false),
                     Kind::Footnotes { items } => items.iter().find_map(|it| walk(&it.blocks, line, false)),
                     _ => None,
                 };
@@ -1824,6 +2500,30 @@ pub fn find_table_at(blocks: &[Block], line: usize) -> Option<(&Block, &Table, b
         None
     }
     walk(blocks, line, true)
+}
+
+/// Finds the code block starting at source `line` (searching top-level blocks and nested list,
+/// quote, alert, details, and footnote children), returning `(block, lang, text)`.
+pub fn find_code_at(blocks: &[Block], line: usize) -> Option<(&Block, &str, &str)> {
+    for bl in blocks {
+        if let Kind::Code { lang, text } = &bl.kind
+            && bl.lines.start == line
+        {
+            return Some((bl, lang.as_str(), text.as_str()));
+        }
+        if bl.lines.start <= line && line < bl.lines.end {
+            let found = match &bl.kind {
+                Kind::List(l) => l.items.iter().find_map(|it| find_code_at(&it.blocks, line)),
+                Kind::Quote { blocks: inner } | Kind::Alert { blocks: inner, .. } | Kind::Details { blocks: inner, .. } => find_code_at(inner, line),
+                Kind::Footnotes { items } => items.iter().find_map(|it| find_code_at(&it.blocks, line)),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+    }
+    None
 }
 
 /// Extracts a table's raw Markdown source lines from `doc_text`, preserving exact source lines

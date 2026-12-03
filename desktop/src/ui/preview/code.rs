@@ -95,7 +95,7 @@ pub(in crate::ui) fn copied(cx: &Cx, at: usize) -> bool {
 
 /// Floating top-right action bar for a code or diff block: Edit (when unlocked) and Copy,
 /// using the shared uniform icon-only mini-bar with tooltips (BLK-51).
-fn action_bar(cx: &Cx, bar_key: &str, copy_key: &str, code: String, at: usize) -> El {
+fn action_bar(cx: &Cx, bar_key: &str, copy_key: &str, code: String, at: usize, extra_btns: Vec<El>) -> El {
     use crate::ui::components::{mini_bar, mini_button};
     let p = cx.v.p;
     let c = &cx.look.c;
@@ -114,10 +114,20 @@ fn action_bar(cx: &Cx, bar_key: &str, copy_key: &str, code: String, at: usize) -
             .on_press_tx(move |s: &mut crate::app::App, tx| s.open_sheet_at(Some(at), crate::sheet::Scope::Block, tx));
         bar = bar.child(edit_btn);
     }
+    for btn in extra_btns {
+        bar = bar.child(btn);
+    }
     bar.child(copy_btn).group_opacity(if is_copied { 1.0 } else { 0.0 }, 1.0)
 }
 
 pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize) -> El {
+    if cx.page_chrome && super::mermaid::is_mermaid(lang) {
+        return super::mermaid::block(cx, src, pid, at);
+    }
+    code_raw(cx, lang, src, pid, at, Vec::new())
+}
+
+pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, extra_btns: Vec<El>) -> El {
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
@@ -146,7 +156,7 @@ pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
     // Over the block the badge gives way to the floating action bar, which stays while Copied.
     let copied = copied(cx, at);
-    let bar = action_bar(cx, "code-actions", "copy", copy, at).pin(None, Some(top), Some(pad_r - 6.0), None);
+    let bar = action_bar(cx, "code-actions", "copy", copy, at, extra_btns).pin(None, Some(top), Some(pad_r - 6.0), None);
     let mut out = el().w_full().hover_group().hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12)).radius(4.0).fill(c.panel).child(body);
     if !lang.is_empty() {
         out = out.child(badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
@@ -224,7 +234,7 @@ pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
     }
     let bar_top = ((head_h - crate::ui::components::MINI_BAR_H) / 2.0).max(2.0);
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let bar = action_bar(cx, "diff-actions", &copy_key, expand_tabs(src), at).pin(None, Some(bar_top), Some(pad_r - 6.0), None);
+    let bar = action_bar(cx, "diff-actions", &copy_key, expand_tabs(src), at, Vec::new()).pin(None, Some(bar_top), Some(pad_r - 6.0), None);
     el().w_full()
         .hover_group()
         .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))

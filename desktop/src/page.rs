@@ -98,6 +98,13 @@ fn match_line_in(b: f32, block: &crate::blocks::Block, pid: usize, container: u8
     match &block.kind {
         Kind::Quote { blocks } => blocks.iter().find_map(|c| match_line_in(b, c, pid, 1)),
         Kind::Alert { blocks, .. } => blocks.iter().find_map(|c| match_line_in(b, c, pid, 0)),
+        Kind::Details { blocks, summary_pid, .. } => {
+            if *summary_pid == Some(pid) {
+                Some(line(b, 1.6))
+            } else {
+                blocks.iter().find_map(|c| match_line_in(b, c, pid, 0))
+            }
+        }
         Kind::List(l) => l.items.iter().flat_map(|it| &it.blocks).find_map(|c| match_line_in(b, c, pid, container)),
         Kind::Footnotes { items } => items.iter().flat_map(|it| &it.blocks).find_map(|c| match_line_in(b, c, pid, 2)),
         Kind::Table(t) => {
@@ -197,7 +204,7 @@ pub fn rk(k: &crate::blocks::Kind) -> Rk {
         Kind::Rule => Rk::Rule,
         Kind::FrontMatter { .. } => Rk::FrontMatter,
         Kind::Footnotes { .. } => Rk::Footnotes,
-        Kind::Code { .. } | Kind::Diff { .. } | Kind::Table(_) | Kind::Alert { .. } | Kind::Image { .. } | Kind::Gallery { .. } | Kind::Quote { .. } => Rk::Framed,
+        Kind::Code { .. } | Kind::Diff { .. } | Kind::Table(_) | Kind::Alert { .. } | Kind::Details { .. } | Kind::Image { .. } | Kind::Gallery { .. } | Kind::Quote { .. } => Rk::Framed,
         Kind::List(_) => Rk::List,
         Kind::Paragraph { .. } | Kind::Html { .. } => Rk::Other,
     }
