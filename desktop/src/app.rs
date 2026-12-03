@@ -799,6 +799,9 @@ pub struct App {
     /// True after an in-tab mode switch (`Source`/`Preview`/`Map`) so mode content plays `WR-109`
     /// `swap()` fade, and false on a tab switch so the sliding page mounts at full 100% opacity.
     pub(crate) mode_swapped: bool,
+    /// Input modality of the latest mode switch (`P-MOT-04`, `P-MOT-01`): pointer clicks glide
+    /// the raised titlebar mode indicator on `TAB_SLIDE_SPRING`; keyboard switches snap instantly.
+    pub(crate) mode_source: crate::motion::InputSource,
     /// User keybinding overrides loaded from `~/.config/quire/keybindings.json`.
     pub keymap: crate::keymap::Overrides,
     /// Active keybinding capture row in Settings → Shortcuts.
@@ -1052,6 +1055,7 @@ pub fn init() -> App {
         tab_gen: 0,
         tab_slide: 0,
         mode_swapped: false,
+        mode_source: crate::motion::InputSource::Keyboard,
         keymap: crate::keymap::Overrides::load(),
         key_edit: None,
         keys_query: TextEdit::new(""),
@@ -2735,6 +2739,7 @@ impl App {
         self.tab_gen = self.tab_gen.wrapping_add(1);
         self.tab_slide = dir;
         self.mode_swapped = false;
+        self.mode_source = crate::motion::InputSource::Keyboard;
         self.outline_query = TextEdit::new("");
     }
 
@@ -3452,13 +3457,13 @@ impl App {
             }
             Mode::Source => "paragraph-focus",
             Mode::Map => {
-                if self.active_locked() { "mode-source" } else { "map-layout" }
+                if self.active_locked() { "mode-map" } else { "map-layout" }
             }
             Mode::Board => {
                 if !self.active_locked() {
                     return "board-add-column";
                 }
-                "mode-source"
+                "help"
             }
         }
     }
@@ -3479,6 +3484,7 @@ impl App {
             return;
         }
         self.mode_swapped = true;
+        self.mode_source = crate::motion::InputSource::from_tx(tx);
         if self.mode == Mode::Board {
             self.leave_board(to, tx);
         } else if to == Mode::Board {

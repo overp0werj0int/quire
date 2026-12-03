@@ -4,7 +4,7 @@
 use rune::{El, Tx, el, row};
 
 use super::V;
-use super::components::{IconButton, IconButtonSize, ToggleKind};
+use super::components::{IconButton, IconButtonSize, ToggleKind, seg_icon, segmented_toolbar};
 use super::icons::{
     CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, PLUS, ROWS,
     SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, icon_of,
@@ -259,11 +259,14 @@ fn actions(v: V, mut r: El) -> El {
     }
 
     // 2. Mode switches (middle section: Source, Preview, Map, and Board on kanban notes).
-    // Uses `role("group")` + `ToggleKind::Switch` (not `radiogroup` / `radio`) so Left/Right
-    // arrow navigation inside `right-zone` moves the highlight without auto-switching modes;
-    // Enter, Space, or click activates the focused mode.
-    let mut modes = row().key("modes").gap(4.0).center_y().role("group").label("Mode");
+    // Uses `segmented_toolbar` (`role("group")` + `role("switch")`, not `radiogroup` / `radio`)
+    // so Left/Right arrow navigation inside `right-zone` moves the highlight without auto-switching
+    // modes; pointer clicks glide the raised indicator + clipped active-ink sweep on
+    // `TAB_SLIDE_SPRING`, keyboard switches snap instantaneously (`P-MOT-04`, `P-MOT-01`), and
+    // locked notes disable inactive modes with an explanatory `disabled_reason` tooltip.
+    let locked = s.active_locked();
     let is_kanban = s.active_is_kanban();
+    let mut mode_segs = Vec::with_capacity(4);
     for (m, key, glyph, name) in [
         (Mode::Source, "mode-source", &CODE, "Source"),
         (Mode::Preview, "mode-preview", &EYE, "Preview"),
@@ -275,9 +278,15 @@ fn actions(v: V, mut r: El) -> El {
         }
         let on = s.mode == m;
         let help = if on { name.to_string() } else { tip(crate::commands::show_name(m), crate::commands::mode_action(m)) };
-        modes = modes.child(bar_toggle(p, key, glyph, &help, on, act(crate::commands::show(m))));
+        let disabled_reason = (locked && !on).then_some("Unlock note to switch mode");
+        mode_segs.push(
+            seg_icon(glyph, on, act(crate::commands::show(m)))
+                .key(key)
+                .help(help)
+                .disabled_reason(disabled_reason),
+        );
     }
-    r = r.child(modes);
+    r = r.child(segmented_toolbar(p, "modes", "Mode", mode_segs, s.mode_source));
     r = r.child(super::components::bar_sep(p, "bar-sep-global", 16.0));
 
     // 3. Global all-mode actions (right section: Find, Help, Zen, Outline).

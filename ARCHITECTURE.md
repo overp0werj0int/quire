@@ -70,7 +70,12 @@ edge on a critically damped 180 ms ease-out spring (`ui::tab_transition`) whenev
 tab changes (`App::tab_gen`, `App::tab_slide`), keeping incoming content at full opacity and
 placing new Map tabs synchronously (`App::place_due`) so tab switches never flash a blank screen
 or double-expose text. In-tab mode switches (`Source`, `Preview`, `Map`, `Board`) keep the same
-`tab-page` key and play the `WR-109` 160 ms fade (`ui::swap`).
+`tab-page` key and play the `WR-109` 160 ms fade (`ui::swap`), while recording their input
+modality (`App::mode_source`, `P-MOT-04`) so the titlebar's segmented mode switcher
+(`ui::components::segmented_toolbar`) glides its raised indicator and clipped active-ink sweep on
+`motion::TAB_SLIDE_SPRING` for pointer clicks, snaps instantaneously for keyboard mode switches
+(`P-MOT-01`) and reduced motion, and disables inactive modes on locked notes with a
+`disabled_reason` tooltip.
 
 Map mode is the third value of `App::mode`, beside Source and Preview. A note's front matter
 says how its map grows (`markmap: layout`, `map::Layout`: both sides, right, left, down or up,

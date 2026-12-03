@@ -81,7 +81,10 @@ pub use picker_modal::{PICKER_FOOTER_H, PICKER_SCROLL_FADE, PICKER_TOP_FRAC, Pic
 #[allow(unused_imports)]
 pub use search_field::{SearchField, SearchFieldVariant};
 #[allow(unused_imports)]
-pub use segmented::{Seg, SegAction, SegmentedSize, seg, segmented, segmented_sm, settings_seg, settings_seg_literal};
+pub use segmented::{
+    Seg, SegAction, SegmentedSize, seg, seg_icon, segmented, segmented_sm, segmented_toolbar, settings_seg,
+    settings_seg_literal,
+};
 #[allow(unused_imports)]
 pub use selection::{drop_zone, fold_pill, selection_bar, selection_overlay, task_hover_bar};
 #[allow(unused_imports)]

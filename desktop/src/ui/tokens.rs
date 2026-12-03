@@ -324,6 +324,17 @@ pub mod motion {
         };
         overlay_slide(travel, drawer_spring(), true, source)
     }
+
+    /// Sliding indicator animation for segmented controls and mode switchers (`P-MOT-04`,
+    /// `P-MOT-01`): pointer clicks glide on `tab_spring()` (`TAB_SLIDE_SPRING`), while keyboard
+    /// switches and reduced motion snap immediately (`Anim::INSTANT`).
+    pub fn segment_indicator_anim(source: InputSource) -> Anim {
+        if source.is_keyboard() || crate::motion::reduced() {
+            Anim::INSTANT
+        } else {
+            tab_spring().into()
+        }
+    }
 }
 
 /// Theme-aware elevations. Light themes cast warm brown shadows; dark themes cast deep neutral
@@ -858,11 +869,14 @@ mod tests {
             motion::overlay_slide_pair(motion::Travel::Left, ts, motion::InputSource::Keyboard),
             (Transition::none(), Transition::none()),
         );
+        assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::from(ts));
+        assert_eq!(motion::segment_indicator_anim(motion::InputSource::Keyboard), Anim::INSTANT);
 
         crate::motion::set(true);
         assert_eq!(motion::modal_fade(motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide(motion::Travel::Left, ds, false, motion::InputSource::Pointer), Transition::none());
         assert_eq!(motion::overlay_slide_pair(motion::Travel::Right, ts, motion::InputSource::Pointer), (Transition::none(), Transition::none()));
+        assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::INSTANT);
         crate::motion::set(was_reduced);
     }
 

@@ -1830,6 +1830,7 @@ impl App {
         tx.clear_text_selection();
         let span = self.place_span_now();
         self.map.back = self.linear_back_mode();
+        self.mode_source = crate::motion::InputSource::from_tx(tx);
         self.mode = Mode::Map;
         self.close_find(tx);
         self.keys_to_note(tx);
@@ -1845,6 +1846,7 @@ impl App {
             return;
         }
         let line = if self.active_locked() { 0 } else { self.current_source_line() };
+        self.mode_source = crate::motion::InputSource::from_tx(tx);
         self.mode = to;
         self.map.glide = None;
         if to == Mode::Source {
