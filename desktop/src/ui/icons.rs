@@ -146,6 +146,24 @@ phosphor!(ARROW_RIGHT, "M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H4
 phosphor!(LOCK_OPEN, "M208,80H96V56a32,32,0,0,1,32-32c15.37,0,29.2,11,32.16,25.59a8,8,0,0,0,15.68-3.18C171.32,24.15,151.2,8,128,8A48.05,48.05,0,0,0,80,56V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80Zm0,128H48V96H208V208Z");
 // key (regular)
 phosphor!(KEY, "M216.57,39.43A80,80,0,0,0,83.91,120.78L28.69,176A15.86,15.86,0,0,0,24,187.31V216a16,16,0,0,0,16,16H72a8,8,0,0,0,8-8V208H96a8,8,0,0,0,8-8V184h16a8,8,0,0,0,5.66-2.34l9.56-9.57A79.73,79.73,0,0,0,160,176h.1A80,80,0,0,0,216.57,39.43ZM224,98.1c-1.09,34.09-29.75,61.86-63.89,61.9H160a63.7,63.7,0,0,1-23.65-4.51,8,8,0,0,0-8.84,1.68L116.69,168H96a8,8,0,0,0-8,8v16H72a8,8,0,0,0-8,8v16H40V187.31l58.83-58.82a8,8,0,0,0,1.68-8.84A63.72,63.72,0,0,1,96,95.92c0-34.14,27.81-62.8,61.9-63.89A64,64,0,0,1,224,98.1ZM192,76a12,12,0,1,1-12-12A12,12,0,0,1,192,76Z");
+// push-pin (regular outline, 16-unit stroke on 256×256)
+pub static PIN: Icon = Icon {
+    name: "PIN",
+    view: 256.0,
+    body: r#"<path d="M144,40 L216,112 M152,48 L108,92 C92,88 74,92 62,104 L152,194 C164,182 168,164 164,148 L208,104 M107,149 L48,208" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+// arrows-down-up (regular outline, 16-unit stroke on 256×256)
+pub static SORT: Icon = Icon {
+    name: "SORT",
+    view: 256.0,
+    body: r#"<path d="M88,48 V208 M56,176 L88,208 L120,176 M168,208 V48 M136,80 L168,48 L200,80" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+// clock (regular outline, 16-unit stroke on 256×256)
+pub static CLOCK: Icon = Icon {
+    name: "CLOCK",
+    view: 256.0,
+    body: r#"<path d="M216,128 A88,88 0 1,1 40,128 A88,88 0 1,1 216,128 M128,76 V128 L168,148" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 
 // Keycap symbols from Phosphor Regular (256×256 viewBox), optically centered at y=128.
 // control (regular, shifted down 44 units to center chevron vertically on y=128)
@@ -271,7 +289,7 @@ mod tests {
     #[test]
     fn every_phosphor_icon_rasterizes() {
         let all: &[&Icon] = &[
-            &LAYOUT_RIGHT, &LAYOUT_LEFT, &LAYOUT_BOTH, &LAYOUT_DOWN, &LAYOUT_UP, &SIDEBAR_LEFT, &SIDEBAR_RIGHT, &SEARCH, &PLUS, &MINUS, &CLOSE, &CHEVRON_DOWN, &CHEVRON_UP, &CHEVRON_RIGHT, &CHEVRON_LEFT, &EXTERNAL, &FOLDER, &FOLDER_OPEN, &TAG, &GEAR, &EYE, &CODE, &MAP, &KANBAN, &ROWS, &CIRCLE_DASHED, &GRIP, &FOCUS, &WIDEN, &NARROW, &HELP, &FIT, &RESET, &COPY, &PARAGRAPH, &TYPEWRITER, &FONT, &BOLD, &ITALIC, &STRIKE, &HEADING, &LINK, &WIKI, &BULLETS, &NUMBERS, &TASK, &QUOTE, &IMAGE, &LOCK, &INFO, &LIGHT_BULB, &IMPORTANT, &WARNING, &CAUTION, &CALENDAR, &CHECK, &PENCIL, &EXPAND, &TRASH, &FILE_TEXT, &SCISSORS, &CLIPBOARD, &REDO, &SELECTION_ALL, &FILE_PLUS, &FOLDER_PLUS, &ARROW_RIGHT, &LOCK_OPEN, &KEY,
+            &LAYOUT_RIGHT, &LAYOUT_LEFT, &LAYOUT_BOTH, &LAYOUT_DOWN, &LAYOUT_UP, &SIDEBAR_LEFT, &SIDEBAR_RIGHT, &SEARCH, &PLUS, &MINUS, &CLOSE, &CHEVRON_DOWN, &CHEVRON_UP, &CHEVRON_RIGHT, &CHEVRON_LEFT, &EXTERNAL, &FOLDER, &FOLDER_OPEN, &TAG, &GEAR, &EYE, &CODE, &MAP, &KANBAN, &ROWS, &CIRCLE_DASHED, &GRIP, &FOCUS, &WIDEN, &NARROW, &HELP, &FIT, &RESET, &COPY, &PARAGRAPH, &TYPEWRITER, &FONT, &BOLD, &ITALIC, &STRIKE, &HEADING, &LINK, &WIKI, &BULLETS, &NUMBERS, &TASK, &QUOTE, &IMAGE, &LOCK, &INFO, &LIGHT_BULB, &IMPORTANT, &WARNING, &CAUTION, &CALENDAR, &CHECK, &PENCIL, &EXPAND, &TRASH, &FILE_TEXT, &SCISSORS, &CLIPBOARD, &REDO, &SELECTION_ALL, &FILE_PLUS, &FOLDER_PLUS, &ARROW_RIGHT, &LOCK_OPEN, &KEY, &PIN, &SORT, &CLOCK,
             &KEY_CTRL, &KEY_CMD, &KEY_ALT, &KEY_SHIFT, &KEY_ENTER, &KEY_TAB, &KEY_BACKSPACE, &KEY_DELETE, &KEY_UP, &KEY_DOWN, &KEY_LEFT, &KEY_HOME, &KEY_END, &KEY_PGUP, &KEY_PGDN, &KEY_ESC, &KEY_SPACE,
         ];
         for ic in all {

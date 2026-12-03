@@ -46,6 +46,8 @@ pub enum CmdIcon {
     TaskOpen,
     TaskDone,
     Plus,
+    Pin,
+    Sort,
 }
 
 pub struct Cmd {
@@ -187,6 +189,22 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         v.push(cmd("Use dark theme", "", CmdIcon::Theme, &["dark mode", "night mode", "appearance", "colors"], |s, _| s.set_theme("dark")));
     }
     if has {
+        if !s.note_mode()
+            && let Some(a) = s.active.as_deref()
+        {
+            let pinned = s.is_pinned(a);
+            v.push(cmd(
+                if pinned { "Unpin note" } else { "Pin note" },
+                "",
+                CmdIcon::Pin,
+                &["pin", "favorite", "star", "sidebar", "bookmark"],
+                |s, _| {
+                    if let Some(a) = s.active.clone() {
+                        s.toggle_pin(&a);
+                    }
+                },
+            ));
+        }
         v.push(cmd("Rename note", "", CmdIcon::Pencil, &["title", "retitle", "mv"], |s, tx| s.start_rename(tx)));
         v.push(cmd("Move to folder…", "", CmdIcon::FolderOpen, &["refile", "organize", "directory"], |s, tx| {
             if let Some(a) = s.active.clone() {
@@ -208,6 +226,20 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     }
     if !s.note_mode() {
         v.push(cmd("Collapse all folders", "", CmdIcon::Collapse, &["fold", "fold all", "close folders", "tree"], |s, _| s.collapse_all_folders()));
+        for (sort, lbl, kw) in [
+            (crate::sidebar::NoteSort::Name, "Sort notes: A–Z", &["sort", "alphabetical", "name", "order", "sidebar"][..]),
+            (crate::sidebar::NoteSort::Modified, "Sort notes: Modified", &["sort", "recent", "updated", "mtime", "order", "sidebar"][..]),
+            (crate::sidebar::NoteSort::Created, "Sort notes: Created", &["sort", "newest", "born", "ctime", "order", "sidebar"][..]),
+        ] {
+            if s.note_sort != sort {
+                let run: Run = match sort {
+                    crate::sidebar::NoteSort::Name => |s, _| s.set_note_sort(crate::sidebar::NoteSort::Name),
+                    crate::sidebar::NoteSort::Modified => |s, _| s.set_note_sort(crate::sidebar::NoteSort::Modified),
+                    crate::sidebar::NoteSort::Created => |s, _| s.set_note_sort(crate::sidebar::NoteSort::Created),
+                };
+                v.push(cmd(lbl, "", CmdIcon::Sort, kw, run));
+            }
+        }
     }
     if !s.closed_tabs.is_empty() || !s.note_mode() {
         v.push(cmd("Reopen closed tab", "app.reopen-tab", CmdIcon::Reset, &["undo close", "restore tab"], |s, tx| s.reopen_tab(tx)));

@@ -38,7 +38,6 @@ pub const MENU_SEP_H: f32 = space::PX_4 + space::PX_1 + space::PX_4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCheck {
     /// Exclusive radio option (`role="menuitemradio"`, trailing `CHECK` in fixed `16 pt` slot).
-    #[allow(dead_code)]
     Radio(bool),
     /// Toggleable checkbox option (`role="menuitemcheckbox"`, trailing `CHECK` in fixed `16 pt` slot).
     Checkbox(bool),

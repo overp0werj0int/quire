@@ -570,11 +570,15 @@ fn a_name_tooltip_shows_only_when_the_name_is_cut() {
     for _ in 0..5 {
         rt.frame(crate::bench::DT);
     }
-    // The tooltips under a row, excluding its action buttons (close, outline chevron).
+    // The tooltips under a row, excluding its action buttons (close, outline chevron, hover pin).
     let tips = |rt: &Runtime<crate::app::App>, row: &str| -> Vec<String> {
         rt.elements()
             .into_iter()
-            .filter(|e| e.path.split('/').any(|seg| seg == row) && !e.path.ends_with("/x") && !e.key.as_deref().is_some_and(|k| k.starts_with("tab-chev:")))
+            .filter(|e| {
+                e.path.split('/').any(|seg| seg == row)
+                    && !e.path.ends_with("/x")
+                    && !e.key.as_deref().is_some_and(|k| k.starts_with("tab-chev:") || k.starts_with("pin-btn:"))
+            })
             .filter_map(|e| e.help)
             .collect()
     };

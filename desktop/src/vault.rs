@@ -27,8 +27,15 @@ pub struct Vault {
     /// invariant while editing only `active`.
     note_writes: std::collections::HashMap<String, u64>,
     /// Creation order of each note (file birth time, else modification time), for lists the
-    /// design keeps in the order notes were made, such as backlinks.
+    /// design keeps in the order notes were made, such as backlinks and Created sort (`P-SIDE-03`).
     pub born: std::collections::HashMap<String, u128>,
+    /// Last modification time of each note (mtime, else birth time), cached on load/write/outside
+    /// change so sidebar Modified sorting never touches the filesystem during render (`P-SIDE-03`).
+    pub modified: std::collections::HashMap<String, u128>,
+    /// Bumped whenever `born` changes, so `NoteSort::Created` caches invalidate cleanly.
+    born_gen: u64,
+    /// Bumped whenever `modified` changes, so `NoteSort::Modified` caches invalidate cleanly.
+    modified_gen: u64,
     pub scope: Scope,
 }
 
@@ -48,10 +55,35 @@ fn skip(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
+fn meta_times(meta: Option<std::fs::Metadata>) -> (u128, u128) {
+    let to_ns = |t: std::io::Result<std::time::SystemTime>| -> Option<u128> {
+        t.ok().and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos())
+    };
+    let Some(m) = meta else { return (0, 0) };
+    let mtime = to_ns(m.modified());
+    let ctime = to_ns(m.created());
+    let born = ctime.or(mtime).unwrap_or(0);
+    let modified = mtime.or(ctime).unwrap_or(0);
+    (born, modified)
+}
+
+/// Reads `(born, modified)` nanoseconds since epoch for `path`, falling back to `fallback` when
+/// metadata cannot be read.
+pub fn file_times(path: &Path, fallback: u128) -> (u128, u128) {
+    match std::fs::metadata(path).ok() {
+        Some(m) => {
+            let (b, mod_t) = meta_times(Some(m));
+            (if b > 0 { b } else { fallback }, if mod_t > 0 { mod_t } else { fallback })
+        }
+        None => (fallback, fallback),
+    }
+}
+
 /// Reads every `.md` file under `root`. Hidden folders (`.git`, `.trash`) stay out.
 pub fn load(root: &Path) -> std::io::Result<Vault> {
     let mut files = BTreeMap::new();
     let mut born = std::collections::HashMap::new();
+    let mut modified = std::collections::HashMap::new();
     let mut folders = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     let mut count = 0usize;
@@ -77,10 +109,9 @@ pub fn load(root: &Path) -> std::io::Result<Vault> {
                     continue;
                 }
                 if let Ok(t) = std::fs::read_to_string(entry.path()) {
-                    let meta = entry.metadata().ok();
-                    let when = meta.and_then(|m| m.created().or_else(|_| m.modified()).ok());
-                    let ns = when.and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-                    born.insert(child.clone(), ns);
+                    let (born_ns, mod_ns) = meta_times(entry.metadata().ok());
+                    born.insert(child.clone(), born_ns);
+                    modified.insert(child.clone(), mod_ns);
                     files.insert(child, t.replace("\r\n", "\n"));
                 }
             }
@@ -88,7 +119,22 @@ pub fn load(root: &Path) -> std::io::Result<Vault> {
     }
     folders.sort();
     let name = root.file_name().map_or_else(|| root.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
-    Ok(Vault { name, path: root.to_path_buf(), folders, files, born, scope: Scope::Folder, id: next_id(), writes: 0, paths: 0, ver: Default::default(), note_writes: Default::default() })
+    Ok(Vault {
+        name,
+        path: root.to_path_buf(),
+        folders,
+        files,
+        born,
+        modified,
+        born_gen: 0,
+        modified_gen: 0,
+        scope: Scope::Folder,
+        id: next_id(),
+        writes: 0,
+        paths: 0,
+        ver: Default::default(),
+        note_writes: Default::default(),
+    })
 }
 
 /// Reads one note for Note mode (`Scope::Note`): the vault's root is the note's folder and its
@@ -98,15 +144,16 @@ pub fn load_one(file: &Path) -> std::io::Result<Vault> {
     let root = file.parent().ok_or_else(bad)?;
     let rel = file.file_name().ok_or_else(bad)?.to_string_lossy().into_owned();
     let text = std::fs::read_to_string(file)?.replace("\r\n", "\n");
-    let meta = std::fs::metadata(file).ok();
-    let when = meta.and_then(|m| m.created().or_else(|_| m.modified()).ok());
-    let ns = when.and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let (born_ns, mod_ns) = meta_times(std::fs::metadata(file).ok());
     let name = root.file_name().map_or_else(|| root.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
     Ok(Vault {
         name,
         path: root.to_path_buf(),
         folders: Vec::new(),
-        born: [(rel.clone(), ns)].into(),
+        born: [(rel.clone(), born_ns)].into(),
+        modified: [(rel.clone(), mod_ns)].into(),
+        born_gen: 0,
+        modified_gen: 0,
         files: [(rel, text)].into(),
         scope: Scope::Note,
         id: next_id(),
@@ -189,10 +236,69 @@ impl Vault {
         self.ver.get(path).copied().unwrap_or(0)
     }
 
+    /// Monotonic counter bumped whenever `born` changes.
+    pub fn born_gen(&self) -> u64 {
+        self.born_gen
+    }
+
+    /// Monotonic counter bumped whenever `modified` changes.
+    pub fn modified_gen(&self) -> u64 {
+        self.modified_gen
+    }
+
+    /// Records the creation timestamp for `path` (nanoseconds since epoch).
+    pub fn set_born(&mut self, path: impl Into<String>, ns: u128) {
+        self.born.insert(path.into(), ns);
+        self.born_gen = self.born_gen.wrapping_add(1);
+    }
+
+    /// Records the modification timestamp for `path` (nanoseconds since epoch).
+    pub fn set_modified(&mut self, path: impl Into<String>, ns: u128) {
+        self.modified.insert(path.into(), ns);
+        self.modified_gen = self.modified_gen.wrapping_add(1);
+    }
+
+    /// Preserves cached creation and modification timestamps across a rename or move.
+    pub fn remap_times(&mut self, from: &str, to: &str) {
+        if let Some(b) = self.born.remove(from) {
+            self.born.insert(to.to_string(), b);
+            self.born_gen = self.born_gen.wrapping_add(1);
+        }
+        if let Some(m) = self.modified.remove(from) {
+            self.modified.insert(to.to_string(), m);
+            self.modified_gen = self.modified_gen.wrapping_add(1);
+        }
+    }
+
+    /// Drops cached timestamps for a removed note.
+    pub fn remove_times(&mut self, path: &str) {
+        if self.born.remove(path).is_some() {
+            self.born_gen = self.born_gen.wrapping_add(1);
+        }
+        if self.modified.remove(path).is_some() {
+            self.modified_gen = self.modified_gen.wrapping_add(1);
+        }
+    }
+
     /// A vault of `files` with no folder on disk, for tests.
     #[cfg(test)]
     pub fn for_tests(files: BTreeMap<String, String>) -> Vault {
-        Vault { name: "test".into(), path: PathBuf::new(), folders: Vec::new(), files, born: Default::default(), scope: Scope::Folder, id: next_id(), writes: 0, paths: 0, ver: Default::default(), note_writes: Default::default() }
+        Vault {
+            name: "test".into(),
+            path: PathBuf::new(),
+            folders: Vec::new(),
+            files,
+            born: Default::default(),
+            modified: Default::default(),
+            born_gen: 0,
+            modified_gen: 0,
+            scope: Scope::Folder,
+            id: next_id(),
+            writes: 0,
+            paths: 0,
+            ver: Default::default(),
+            note_writes: Default::default(),
+        }
     }
 }
 
@@ -245,7 +351,7 @@ pub enum TrashEvent {
         root: PathBuf,
         original_rel: String,
         label: String,
-        files: Vec<(String, String, u128)>,
+        files: Vec<(String, String, u128, u128)>,
         folders: Vec<String>,
         open_rel: Option<String>,
         entries: Vec<TrashEntry>,
@@ -515,7 +621,7 @@ fn trash_note_snippet(path: &Path) -> String {
 }
 
 /// Reads restored `.md` files and subfolders rooted at `root/dest_rel`.
-fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, String, u128)>, Vec<String>) {
+fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, String, u128, u128)>, Vec<String>) {
     let mut files = Vec::new();
     let mut folders = Vec::new();
     let dst = root.join(dest_rel);
@@ -528,12 +634,8 @@ fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, 
         if dest_rel.to_lowercase().ends_with(".md")
             && let Ok(t) = std::fs::read_to_string(&dst)
         {
-            let ns = std::fs::metadata(&dst)
-                .ok()
-                .and_then(|m| m.created().or_else(|_| m.modified()).ok())
-                .and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            files.push((dest_rel.to_string(), t.replace("\r\n", "\n"), ns));
+            let (born_ns, mod_ns) = meta_times(std::fs::metadata(&dst).ok());
+            files.push((dest_rel.to_string(), t.replace("\r\n", "\n"), born_ns, mod_ns));
         }
         return (files, folders);
     }
@@ -559,13 +661,8 @@ fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, 
                 && name.to_lowercase().ends_with(".md")
                 && let Ok(t) = std::fs::read_to_string(entry.path())
             {
-                let ns = entry
-                    .metadata()
-                    .ok()
-                    .and_then(|m| m.created().or_else(|_| m.modified()).ok())
-                    .and_then(|w| w.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                files.push((child, t.replace("\r\n", "\n"), ns));
+                let (born_ns, mod_ns) = meta_times(entry.metadata().ok());
+                files.push((child, t.replace("\r\n", "\n"), born_ns, mod_ns));
             }
         }
     }
@@ -839,7 +936,7 @@ fn restore_from_trash(root: &Path, trash_name: &str, trash: &mut Trash) -> std::
     remove_trash_meta(root, trash_name);
     trash.retain(|_, v| v != &src);
     let (files, folders) = collect_restored(root, &dest_rel, is_dir);
-    let open_rel = files.first().map(|(p, _, _)| p.clone());
+    let open_rel = files.first().map(|(p, _, _, _)| p.clone());
     let label = if is_dir {
         dest_rel.rsplit('/').next().unwrap_or(&dest_rel).to_string()
     } else {

@@ -55,6 +55,8 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("toc:", Pane::Sidebar),
     ("note:", Pane::Sidebar),
     ("label-", Pane::Sidebar),
+    ("notes-sort", Pane::Sidebar),
+    ("pin:", Pane::Sidebar),
     ("vault-switcher", Pane::Sidebar),
     ("new-note", Pane::Sidebar),
     ("empty-", Pane::Sidebar),

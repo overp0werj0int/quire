@@ -49,7 +49,7 @@ architecture.
   there. A click on a section label, a sidebar button or a sidebar row does not take the
   keyboard from the note. A focused stop in a side pane owns the keyboard (see Focus).
 - The side panels' lists (`ui::lists`) are Rune focus groups, built by one helper: the file
-  tree, the Open list, the search results, and the outline's headings and backlinks. Each is one Tab stop. The arrows move, Enter does what a click does, and a row
+  tree, the Open list, the `PINNED · N` list (`pinned-notes`), the search results, and the outline's headings and backlinks. Each is one Tab stop. The arrows move, Enter does what a click does, and a row
   that shows a note then gives the keyboard to the note (`App::keys_to_note`), closing the
   drawer it is in, even when that note was open already. A search result opens in the
   current mode (`App::open_result`): a text result in the writer puts the caret at the
@@ -288,7 +288,7 @@ runs it and no window opens.
 Everything that opens over the page goes through one model, in `desktop/src/layer.rs`. That
 covers the palette and the quick switcher, Settings, the lock dialog, the Trash recovery modal (`Layer::Trash`), help, the edit sheet,
 the sidebar and outline drawers, the map's image lightbox, the expanded Preview table modal (`Layer::Table`), the map's layout picker, and every menu: the folder's, the
-tree's, the editor's, the block menu, the table copy menu (`MenuOf::TableCopy`), the map's node menu and the board's card menu (`MenuOf::BoardCard`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
+tree's, the sidebar sort picker (`MenuOf::NoteSort`), the editor's, the block menu, the table copy menu (`MenuOf::TableCopy`), the map's node menu and the board's card menu (`MenuOf::BoardCard`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
 `Layer` (which overlay, with its own state), its opening `motion::InputSource` (`Pointer` or
 `Keyboard`, `P-MOT-01`), the element focus goes back to, and what the page showed when it opened.
 Overlay transitions pass that `InputSource` to `ui::tokens::motion` helpers (`modal_fade`,
@@ -430,7 +430,7 @@ or the outline. A test checks that every focusable element in the panes is in it
   sidebar's stop (`App::sidebar_stop`: the filled result while search shows, else the
   active tab, else the tree's current row, else the search field), the note, the outline's
   current heading. Tab moves across composite stops in visual tree order: Sidebar header
-  (`toggle-left` → `vault-switcher` → `new-note`), Open tabs (`open-notes`), Vault tree (`tree`),
+  (`toggle-left` → `vault-switcher` → `new-note`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
   Search (`search`), Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`), Topbar right zone
   (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll) or Kanban stops
   (`board-title-fold` → `board-columns` → `board-folded`), and Outline filter (`outline-filter`,
@@ -484,7 +484,7 @@ flowchart LR
   Disk -->|"load on open"| App
 ```
 
-Settings, the list of known folders and each folder's open tabs live in `state.json` in the
+Settings, the list of known folders and each folder's open tabs, pinned note paths (`Session::pinned`), and sidebar note sort order (`Session::sort`: `Name` / `Modified` / `Created`, cached in `Vault::modified` and `Vault::born` without per-frame disk metadata calls) live in `state.json` in the
 config folder (`~/.config/quire/` on Linux). See `Persist` in `desktop/src/store.rs`. Nothing
 of Quire's own goes into a notes folder, except `.trash` and `attachments/`.
 

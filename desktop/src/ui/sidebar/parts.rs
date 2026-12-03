@@ -59,9 +59,13 @@ fn label_parts(p: &Pal, out: El, name: &str, count: String) -> El {
 
 /// A section's label keyed `key`: `lead` (a chevron, for a label that folds), then `name` in
 /// small capitals and `count` at the right, in faint (SB-05). Clickable labels keep `LABEL_H`
-/// (24 pt, SB-08).
-pub(super) fn label_row(p: &Pal, key: &str, lead: Option<El>, name: &str, count: String) -> El {
-    let out = row().key(key).h(LABEL_H).mx(INSET).px(ROW_PX).gap(6.0).center_y().radius(RADIUS);
+/// (24 pt, SB-08). When `inset` is true it applies `mx(INSET)`; pass false when an outer row
+/// already provides horizontal inset (such as the vault header row with its sort trigger).
+pub(super) fn label_row(p: &Pal, key: &str, lead: Option<El>, name: &str, count: String, inset: bool) -> El {
+    let mut out = row().key(key).h(LABEL_H).px(ROW_PX).gap(6.0).center_y().radius(RADIUS);
+    if inset {
+        out = out.mx(INSET);
+    }
     let out = match lead {
         Some(lead) => out.child(lead),
         None => out,

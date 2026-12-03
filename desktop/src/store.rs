@@ -185,6 +185,12 @@ pub struct Session {
     /// Explicit per-note mode overrides (so kanban notes without saved state auto-enter Board).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub note_modes: BTreeMap<String, String>,
+    /// Pinned note paths for this folder, in pin order (`P-SIDE-03`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned: Vec<String>,
+    /// Sidebar note sort order for this folder (`P-SIDE-03`).
+    #[serde(default, skip_serializing_if = "crate::sidebar::NoteSort::is_default")]
+    pub sort: crate::sidebar::NoteSort,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -417,5 +423,25 @@ mod tests {
         assert_eq!((zoom_step(15, true), zoom_step(15, false)), (16, 14));
         assert_eq!((zoom_step(32, true), zoom_step(9, false)), (32, 9), "the ends hold");
         assert_eq!((zoom_step(11, true), zoom_step(11, false)), (12, 10));
+    }
+
+    /// P-SIDE-03: old sessions without `pinned`/`sort` default cleanly, and non-default values
+    /// round-trip through `state.json`.
+    #[test]
+    fn session_pinned_and_sort_backwards_compat_and_roundtrip() {
+        use crate::sidebar::NoteSort;
+        let old: super::Session = serde_json::from_str(r#"{"tabs":["Note.md"],"active":"Note.md"}"#).unwrap();
+        assert!(old.pinned.is_empty());
+        assert_eq!(old.sort, NoteSort::Name);
+        let default_json = serde_json::to_string(&old).unwrap();
+        assert!(!default_json.contains("pinned") && !default_json.contains("sort"), "defaults omit extra keys: {default_json}");
+
+        let mut ses = old;
+        ses.pinned = vec!["Board.md".into(), "Docs/Index.md".into()];
+        ses.sort = NoteSort::Modified;
+        let json = serde_json::to_string(&ses).unwrap();
+        let back: super::Session = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.pinned, vec!["Board.md", "Docs/Index.md"]);
+        assert_eq!(back.sort, NoteSort::Modified);
     }
 }

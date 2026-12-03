@@ -220,6 +220,8 @@ pub enum MenuOf {
     Tab(crate::app::Shelved),
     /// Copy-format picker for a Preview or expanded table (`Markdown`, `CSV`, `TSV`, `P-PRV-04`).
     TableCopy(usize),
+    /// Sidebar note sort order picker (`A–Z`, `Modified`, `Created`, `P-SIDE-03`).
+    NoteSort,
 }
 
 /// Which layer, without its state: what a key toggles.

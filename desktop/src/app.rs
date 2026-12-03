@@ -639,6 +639,10 @@ pub struct App {
     pub active: Option<String>,
     pub recent: Vec<String>,
     pub expanded: BTreeSet<String>,
+    /// Pinned note paths for the active folder vault, in pin order (`P-SIDE-03`).
+    pub pinned: Vec<String>,
+    /// Active sidebar tree sort mode for the active folder vault (`P-SIDE-03`).
+    pub note_sort: crate::sidebar::NoteSort,
     pub mode: Mode,
     pub query: TextEdit,
     /// Live heading/column filter input at the top of the right Outline panel (`P-SIDE-02`).
@@ -981,6 +985,8 @@ pub fn init() -> App {
         active: None,
         recent: Vec::new(),
         expanded: BTreeSet::new(),
+        pinned: Vec::new(),
+        note_sort: crate::sidebar::NoteSort::Name,
         mode: Mode::Source,
         query: TextEdit::new(""),
         outline_query: TextEdit::new(""),
@@ -1348,6 +1354,8 @@ impl App {
             recent: self.recent.iter().take(30).cloned().collect(),
             expanded: self.expanded.iter().cloned().collect(),
             note_modes,
+            pinned: self.pinned.iter().filter(|p| self.files().contains_key(p.as_str())).cloned().collect(),
+            sort: self.note_sort,
         }
     }
 
@@ -1653,6 +1661,7 @@ impl App {
             if let Some(v) = &mut self.vault
                 && v.take(&rel).is_some()
             {
+                v.remove_times(&rel);
                 any = true;
                 names_changed = true;
             }
@@ -1660,6 +1669,7 @@ impl App {
                 self.close_tab(&rel);
             }
             self.recent.retain(|x| x != &rel);
+            self.pinned.retain(|x| x != &rel);
         }
         if names_changed {
             self.rebuild_names();
@@ -1726,8 +1736,10 @@ impl App {
             e.set_selection(a, b);
         }
         if let Some(v) = &mut self.vault {
+            let now = now_ns();
+            let (born_ns, mod_ns) = vault::file_times(&v.path.join(rel), now);
             if old.is_none() {
-                v.born.insert(rel.to_string(), now_ns());
+                v.set_born(rel.to_string(), born_ns);
                 if ensure_folders {
                     let mut d = md::dir(rel).to_string();
                     while !d.is_empty() {
@@ -1739,6 +1751,7 @@ impl App {
                     v.folders.sort();
                 }
             }
+            v.set_modified(rel.to_string(), mod_ns);
             v.put(rel.to_string(), text);
         }
         if let Some(old) = old
@@ -2079,6 +2092,7 @@ impl App {
         }
         if let Some(v) = &mut self.vault {
             v.put(rel.to_string(), text);
+            v.set_modified(rel.to_string(), now_ns());
         }
         self.mark_dirty(rel);
     }
@@ -2431,6 +2445,17 @@ impl App {
         }
         self.attachments.reset();
         self.expanded = ses.expanded.into_iter().collect();
+        self.pinned.clear();
+        if v.scope == Scope::Folder {
+            for p in ses.pinned {
+                if v.files().contains_key(&p) && !self.pinned.contains(&p) {
+                    self.pinned.push(p);
+                }
+            }
+            self.note_sort = ses.sort;
+        } else {
+            self.note_sort = crate::sidebar::NoteSort::Name;
+        }
         self.board.expanded.clear();
         self.reader.fm_expanded.clear();
         self.outline_query = TextEdit::new("");
@@ -2680,7 +2705,11 @@ impl App {
         let changed = self.edits.get(&a).is_some_and(|e| self.vault.as_ref().is_some_and(|v| v.files().get(&a).map(String::as_str) != Some(e.text.as_str())));
         if changed && let Some(text) = self.edits.get(&a).map(|e| e.text.clone()) {
             let old_key = self.active_text_key().to_owned();
-            let old_text = self.vault.as_mut().and_then(|v| v.replace(a.clone(), text));
+            let old_text = self.vault.as_mut().and_then(|v| {
+                let prev = v.replace(a.clone(), text);
+                v.set_modified(a.clone(), now_ns());
+                prev
+            });
             if self.vault.is_some() {
                 self.mark_dirty(&a);
             }
@@ -3077,10 +3106,11 @@ impl App {
         self.external_conflicts.remove(&p);
         let Some(v) = &mut self.vault else { return };
         v.take(&p);
-        v.born.remove(&p);
+        v.remove_times(&p);
         let root = v.path.clone();
         self.writer.send(Op::Delete { root, rel: p.clone() });
         self.recent.retain(|x| x != &p);
+        self.pinned.retain(|x| x != &p);
         self.close_tab(&p);
         self.focus = false;
         self.rebuild_names();
@@ -3261,7 +3291,7 @@ impl App {
                     if let Some(d) = &mut self.deleted {
                         d.attachments.retain(|a| a.rel != original_rel);
                         let drop_toast = d.rel == original_rel
-                            || files.iter().any(|(p, _, _)| p == &d.rel)
+                            || files.iter().any(|(p, _, _, _)| p == &d.rel)
                             || folders.iter().any(|f| f == &d.rel)
                             || (d.rel.is_empty() && d.attachments.is_empty() && d.moved.is_none());
                         if drop_toast {
@@ -3275,9 +3305,10 @@ impl App {
                             }
                         }
                         v.folders.sort();
-                        for (rel, text, born) in files {
+                        for (rel, text, born, modified) in files {
                             self.disk_rev.insert(rel.clone(), vault::content_rev(&text));
-                            v.born.insert(rel.clone(), born);
+                            v.set_born(rel.clone(), born);
+                            v.set_modified(rel.clone(), modified);
                             v.put(rel, text);
                         }
                     }
@@ -3328,7 +3359,9 @@ impl App {
                 let c = format!("# {}\n\n#journal\n\n", long_date(now.year, now.month, now.day));
                 if let Some(v) = &mut self.vault {
                     v.put(p.clone(), c.clone());
-                    v.born.insert(p.clone(), now_ns());
+                    let now = now_ns();
+                    v.set_born(p.clone(), now);
+                    v.set_modified(p.clone(), now);
                     if !v.folders.iter().any(|f| f == "Journal") {
                         v.folders.push("Journal".into());
                         v.folders.sort();
@@ -3430,9 +3463,7 @@ impl App {
         let root = v.path.clone();
         let text = v.take(&old).unwrap_or_default();
         v.put(np.clone(), text);
-        if let Some(b) = v.born.remove(&old) {
-            v.born.insert(np.clone(), b);
-        }
+        v.remap_times(&old, &np);
         let mut rewritten = Vec::new();
         if update {
             let changed: Vec<(String, String)> = v.files().iter().filter_map(|(p, t)| {
@@ -3465,7 +3496,7 @@ impl App {
             let t = self.files().get(&p).cloned().unwrap_or_default();
             self.set_text(&p, t);
         }
-        for t in self.tabs.iter_mut().chain(self.recent.iter_mut()) {
+        for t in self.tabs.iter_mut().chain(self.recent.iter_mut()).chain(self.pinned.iter_mut()) {
             if *t == old {
                 *t = np.clone();
             }
@@ -3911,9 +3942,56 @@ impl App {
         tx.focus("search", false);
     }
 
-    /// The vault's tree, folders and notes in the tree's order, with each folder's count.
+    /// The vault's tree, folders and notes in the active sort order, with each folder's count.
     pub fn vault_tree(&self) -> Option<std::rc::Rc<crate::folders::Folder>> {
-        self.vault.as_ref().map(|v| self.tree.borrow_mut().of(v))
+        self.vault.as_ref().map(|v| self.tree.borrow_mut().of_sorted(v, self.note_sort))
+    }
+
+    /// Whether `path` is currently pinned in the active folder vault (`P-SIDE-03`).
+    pub fn is_pinned(&self, path: &str) -> bool {
+        self.pinned.iter().any(|p| p == path)
+    }
+
+    /// Valid pinned note paths currently present in the vault, preserving pin order (`P-SIDE-03`).
+    pub fn pinned_notes(&self) -> Vec<&str> {
+        let files = self.files();
+        self.pinned.iter().map(String::as_str).filter(|p| files.contains_key(*p)).collect()
+    }
+
+    /// Pins or unpins `path` in `state.json` (never writing hidden files into the vault, `P-SIDE-03`).
+    pub fn toggle_pin(&mut self, path: &str) {
+        if self.refuse_in_note_mode() {
+            return;
+        }
+        if let Some(idx) = self.pinned.iter().position(|p| p == path) {
+            self.pinned.remove(idx);
+            self.persist_later();
+        } else if self.files().contains_key(path) {
+            self.pinned.push(path.to_string());
+            self.persist_later();
+        }
+    }
+
+    /// Changes the sidebar note tree sort order (`A–Z`, `Modified`, `Created`) and persists it to
+    /// `state.json` (`P-SIDE-03`).
+    pub fn set_note_sort(&mut self, sort: crate::sidebar::NoteSort) {
+        if self.refuse_in_note_mode() || self.note_sort == sort {
+            return;
+        }
+        self.note_sort = sort;
+        self.persist_later();
+    }
+
+    /// Opens or toggles the compact sidebar note sort picker menu anchored at `pos`.
+    pub fn toggle_note_sort_menu(&mut self, pos: (f32, f32), tx: &mut Tx) {
+        if self.refuse_in_note_mode() {
+            return;
+        }
+        if self.menu().is_some_and(|m| matches!(m.of, crate::layer::MenuOf::NoteSort)) {
+            self.close_layer(tx);
+        } else {
+            self.open_menu(crate::layer::MenuOf::NoteSort, pos, tx);
+        }
     }
 
     /// Search's results for the field's query, or None while it holds only spaces, when the
@@ -4332,7 +4410,9 @@ impl App {
         } else {
             if let Some(v) = &mut self.vault {
                 v.put(orig.to_string(), text);
-                v.born.insert(orig.to_string(), now_ns());
+                let now = now_ns();
+                v.set_born(orig.to_string(), now);
+                v.set_modified(orig.to_string(), now);
                 let mut d = md::dir(orig).to_string();
                 while !d.is_empty() {
                     if !v.folders.contains(&d) {

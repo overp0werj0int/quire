@@ -7,7 +7,7 @@ use super::super::V;
 use super::super::lists::{self, Branch};
 use super::super::panel;
 use super::super::styles::{medium, nav};
-use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, IMAGE, PLUS};
+use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, IMAGE, PIN, PLUS};
 use super::super::components::{
     Button, EmptyState, IconButton, IconButtonSize, active_bar, input_focus_ring, label, name_tip, note_status_icons,
     popup_frame,
@@ -35,6 +35,11 @@ pub(super) fn tree(v: V) -> El {
         return build_tree(v, true);
     }
     let Some(vault) = &s.vault else { return col() };
+    let time_gen = match s.note_sort {
+        crate::sidebar::NoteSort::Name => 0,
+        crate::sidebar::NoteSort::Modified => vault.modified_gen(),
+        crate::sidebar::NoteSort::Created => vault.born_gen(),
+    };
     let version = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -43,6 +48,9 @@ pub(super) fn tree(v: V) -> El {
             vault.paths(),
             &vault.folders,
             &s.expanded,
+            &s.pinned,
+            s.note_sort,
+            time_gen,
             s.active.as_deref(),
             s.attachments.scan_gen,
             v.p as *const crate::theme::Pal as usize,
@@ -310,13 +318,70 @@ fn attachments_folder_row(v: V, f: &Folder, depth: usize, on: bool, att_count: u
     r.child(head).child(row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count))
 }
 
+/// The `PINNED · N` list rendered cleanly between the Open shelf and the vault tree (`P-SIDE-03`).
+/// Pinned rows show zero clutter at rest; hovering reveals a quiet unpin button and right-click
+/// opens the note's context menu with `Unpin note`.
+pub(super) fn pinned_list(v: V, paths: &[&str]) -> El {
+    let rows = paths.iter().map(|path| pinned_row(v, path));
+    lists::list(col().key("pinned-notes").w_full().gap(GAP), "list").children(rows)
+}
+
+fn pinned_row(v: V, path: &str) -> El {
+    let c = Roles::panel(v.p);
+    let on = v.s.active.as_deref() == Some(path);
+    let key = row_key("pin", path);
+    let mut r = shade(v, &key).hover_group().role("listitem").label(md::base(path).to_string());
+    if on {
+        r = r.child(active_bar("active-pin-bar", v.p.acc, 6.0));
+    }
+    let locked = v.s.is_locked(path);
+    let unlocked = v.s.note_unlocked(path);
+    let conflict = md::conflict_origin(path).is_some();
+    let head = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .center_y()
+        .clip_rounded(0.0)
+        .child(el().w(TEXT_X - INSET))
+        .child(name(md::base(path), path, nav(ROW_TEXT, on), if on { c.text } else { c.dim }));
+    let unpin_path = path.to_string();
+    let unpin_right = if locked || conflict { BUTTON_END + 20.0 } else { BUTTON_END };
+    let unpin_btn = IconButton::new(v.p, row_key("unpin-btn", path), &PIN, "Unpin note")
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
+        .inner_radius()
+        .tint(c.faint, c.text)
+        .group_opacity(0.0, 1.0)
+        .on_press_pointer(move |s: &mut App, _| s.toggle_pin(&unpin_path))
+        .pin(None, Some((ROW_H - TARGET) / 2.0), Some(unpin_right), None);
+    let row_el = if locked || conflict {
+        r.gap(6.0)
+            .child(head)
+            .children(note_status_icons(v.p, "pin", path, conflict, locked.then_some(unlocked)))
+            .child(unpin_btn)
+    } else {
+        r.child(head).child(unpin_btn)
+    };
+    let open_path = path.to_string();
+    let menu_path = path.to_string();
+    lists::opener(row_el, v.p, on, move |s: &mut App, tx| s.open_file(&open_path, None, tx))
+        .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Note(menu_path.clone())), (at.x, at.y), tx))
+}
+
 /// A note's row: its name, where a folder's icon starts at its level, in Text. The active
 /// tab's note is semibold in strong with a 2 pt left accent tick and no background fill: the
-/// tab remains the one filled row (SB-03, SB-55).
+/// tab remains the one filled row (SB-03, SB-55). Unpinned rows reveal a faint outline pin icon
+/// strictly on hover (`P-SIDE-03`), while pinned rows stay clutter-free at rest and on hover.
 fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
     let c = Roles::panel(v.p);
     let key = row_key("file", path);
+    let pinned = v.s.is_pinned(path);
     let mut r = shade(v, &key).role("treeitem").label(md::base(path).to_string());
+    if !pinned {
+        r = r.hover_group();
+    }
     if on {
         r = r.child(active_bar("active-tree-bar", v.p.acc, 6.0));
     }
@@ -335,10 +400,25 @@ fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
         .clip_rounded(0.0)
         .child(el().w(lead(depth) - INSET))
         .child(name(md::base(path), path, nav(ROW_TEXT, on), if on { c.text } else { c.dim }));
+    let pin_btn = (!pinned).then(|| {
+        let pin_path = path.to_string();
+        let pin_right = if locked || conflict { BUTTON_END + 20.0 } else { BUTTON_END };
+        IconButton::new(v.p, row_key("pin-btn", path), &PIN, "Pin note")
+            .size(IconButtonSize::Sm)
+            .zone(Zone::Panel)
+            .inner_radius()
+            .tint(c.faint, c.text)
+            .group_opacity(0.0, 1.0)
+            .on_press_pointer(move |s: &mut App, _| s.toggle_pin(&pin_path))
+            .pin(None, Some((ROW_H - TARGET) / 2.0), Some(pin_right), None)
+    });
     if locked || conflict {
-        r.gap(6.0).child(head).children(note_status_icons(v.p, "tree", path, conflict, locked.then_some(unlocked)))
+        r.gap(6.0)
+            .child(head)
+            .children(note_status_icons(v.p, "tree", path, conflict, locked.then_some(unlocked)))
+            .children(pin_btn)
     } else {
-        r.child(head)
+        r.child(head).children(pin_btn)
     }
 }
 

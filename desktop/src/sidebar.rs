@@ -13,6 +13,32 @@ pub enum Section {
     Vault,
 }
 
+/// How notes inside each folder of the sidebar tree are ordered (`P-SIDE-03`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NoteSort {
+    #[default]
+    Name,
+    Modified,
+    Created,
+}
+
+impl NoteSort {
+    /// Display label used in the compact sidebar sort trigger and sort menu.
+    pub const fn label(self) -> &'static str {
+        match self {
+            NoteSort::Name => "A–Z",
+            NoteSort::Modified => "Modified",
+            NoteSort::Created => "Created",
+        }
+    }
+
+    /// True when `self` is the default alphabetical order (`skip_serializing_if` helper).
+    pub const fn is_default(&self) -> bool {
+        matches!(self, NoteSort::Name)
+    }
+}
+
 /// What `state.json` keeps of the sidebar, once for the app (SB-46, SB-47).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -237,5 +263,22 @@ mod tests {
         r.drag(2.0);
         assert_eq!(r.lifted(), Some(2), "once lifted it stays lifted");
         assert_eq!(r.end(), None, "dropped in its own place");
+    }
+
+    #[test]
+    fn note_sort_defaults_to_name_and_roundtrips() {
+        assert_eq!(NoteSort::default(), NoteSort::Name);
+        assert!(NoteSort::Name.is_default());
+        assert!(!NoteSort::Modified.is_default());
+        assert!(!NoteSort::Created.is_default());
+        for (sort, lbl, json) in [
+            (NoteSort::Name, "A–Z", "\"name\""),
+            (NoteSort::Modified, "Modified", "\"modified\""),
+            (NoteSort::Created, "Created", "\"created\""),
+        ] {
+            assert_eq!(sort.label(), lbl);
+            assert_eq!(serde_json::to_string(&sort).unwrap(), json);
+            assert_eq!(serde_json::from_str::<NoteSort>(json).unwrap(), sort);
+        }
     }
 }

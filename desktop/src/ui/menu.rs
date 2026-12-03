@@ -115,6 +115,7 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
         MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
         MenuOf::TableCopy(line) => list(v, "table-copy-menu", m.at, 168.0, None, 0.0, table_copy(*line)),
+        MenuOf::NoteSort => list(v, "sort-menu", m.at, 160.0, None, 0.0, note_sort_menu(v)),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -358,6 +359,18 @@ fn tab_menu(v: V, t: &crate::app::Shelved, _at: (f32, f32)) -> Vec<Entry> {
         key: Some("menu-tab-copy-path"),
         ..item(&icons::COPY, "Copy path", Box::new(move |s, tx| s.copy_shelved_path(&t1, tx)))
     }));
+    if let crate::app::Shelved::Tab(p) = t {
+        let pinned = v.s.is_pinned(p);
+        let pin_path = p.clone();
+        entries.push(entry(Item {
+            key: Some("menu-tab-pin"),
+            ..item(
+                &icons::PIN,
+                if pinned { "Unpin note" } else { "Pin note" },
+                Box::new(move |s, _| s.toggle_pin(&pin_path)),
+            )
+        }));
+    }
     let lock_items = match t {
         crate::app::Shelved::Tab(p) => lock_menu_items(v, p),
         crate::app::Shelved::Attachments => Vec::new(),
@@ -460,6 +473,18 @@ fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
                         export_entries(&n, "menu-export"),
                     )
                 }),
+                {
+                    let pinned = v.s.is_pinned(&n);
+                    let pin_path = n.clone();
+                    entry(Item {
+                        key: Some("menu-pin-note"),
+                        ..item(
+                            &icons::PIN,
+                            if pinned { "Unpin note" } else { "Pin note" },
+                            Box::new(move |s, _| s.toggle_pin(&pin_path)),
+                        )
+                    })
+                },
             ];
             let lock_items = lock_menu_items(v, &n);
             if !lock_items.is_empty() {
@@ -575,6 +600,30 @@ fn table_copy(line: usize) -> Vec<Entry> {
         entry(Item {
             key: Some("menu-table-copy-tsv"),
             ..item(&icons::ROWS, "TSV", Box::new(move |s, tx| s.copy_table(line, TableFormat::Tsv, tx)))
+        }),
+    ]
+}
+
+/// The sidebar note tree sort menu (`P-SIDE-03`): A–Z, Modified, and Created with radio indicators.
+fn note_sort_menu(v: V) -> Vec<Entry> {
+    use super::components::MenuCheck;
+    use crate::sidebar::NoteSort;
+    let cur = v.s.note_sort;
+    vec![
+        entry(Item {
+            key: Some("menu-sort-name"),
+            check: Some(MenuCheck::Radio(cur == NoteSort::Name)),
+            ..item(&icons::SORT, NoteSort::Name.label(), Box::new(|s, _| s.set_note_sort(NoteSort::Name)))
+        }),
+        entry(Item {
+            key: Some("menu-sort-modified"),
+            check: Some(MenuCheck::Radio(cur == NoteSort::Modified)),
+            ..item(&icons::CLOCK, NoteSort::Modified.label(), Box::new(|s, _| s.set_note_sort(NoteSort::Modified)))
+        }),
+        entry(Item {
+            key: Some("menu-sort-created"),
+            check: Some(MenuCheck::Radio(cur == NoteSort::Created)),
+            ..item(&icons::CALENDAR, NoteSort::Created.label(), Box::new(|s, _| s.set_note_sort(NoteSort::Created)))
         }),
     ]
 }

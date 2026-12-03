@@ -40,9 +40,10 @@ pub struct Deleted {
     pub at: f64,
     pub(crate) rel: String,
     folder: bool,
-    notes: Vec<(String, String, Option<u128>)>,
+    notes: Vec<(String, String, Option<u128>, Option<u128>)>,
     folders: Vec<String>,
     tabs: Vec<(usize, String)>,
+    pinned: Vec<(usize, String)>,
     pub(crate) active: Option<String>,
     expanded: Vec<String>,
     /// Optional original note overwritten alongside the trash move (`(orig_rel, prev_content)`),
@@ -79,6 +80,7 @@ impl Deleted {
             notes: Vec::new(),
             folders: Vec::new(),
             tabs: Vec::new(),
+            pinned: Vec::new(),
             active: None,
             expanded: Vec::new(),
             overwrite: None,
@@ -122,8 +124,24 @@ pub struct Folder {
 }
 
 impl Folder {
-    /// The tree of `notes`, by path, and `folders`, which names the empty ones too.
+    /// The tree of `notes`, by path, and `folders`, which names the empty ones too, with notes
+    /// ordered alphabetically (`NoteSort::Name`).
+    #[cfg(test)]
     pub fn tree<'a>(notes: impl IntoIterator<Item = &'a String>, folders: &[String]) -> Folder {
+        let empty = std::collections::HashMap::new();
+        Self::tree_sorted(notes, folders, crate::sidebar::NoteSort::Name, &empty, &empty)
+    }
+
+    /// The tree of `notes` and `folders`, keeping folders A–Z first and ordering notes within
+    /// each folder according to `sort` (newest first for `Modified` / `Created`, A–Z tiebreaker).
+    pub fn tree_sorted<'a>(
+        notes: impl IntoIterator<Item = &'a String>,
+        folders: &[String],
+        sort: crate::sidebar::NoteSort,
+        modified: &std::collections::HashMap<String, u128>,
+        born: &std::collections::HashMap<String, u128>,
+    ) -> Folder {
+        use crate::sidebar::NoteSort;
         #[derive(Default)]
         struct Node {
             folders: std::collections::BTreeMap<String, Node>,
@@ -135,11 +153,38 @@ impl Folder {
             }
             n
         }
-        fn finish(n: Node, path: String) -> Folder {
-            let mut folders: Vec<Folder> = n.folders.into_iter().map(|(name, child)| finish(child, md::join(&path, &name))).collect();
+        fn finish(
+            n: Node,
+            path: String,
+            sort: NoteSort,
+            modified: &std::collections::HashMap<String, u128>,
+            born: &std::collections::HashMap<String, u128>,
+        ) -> Folder {
+            let mut folders: Vec<Folder> = n
+                .folders
+                .into_iter()
+                .map(|(name, child)| finish(child, md::join(&path, &name), sort, modified, born))
+                .collect();
             folders.sort_by(|a, b| natural(a.name(), b.name()));
             let mut notes = n.notes;
-            notes.sort_by(|a, b| natural(md::base(a), md::base(b)));
+            match sort {
+                NoteSort::Name => notes.sort_by(|a, b| natural(md::base(a), md::base(b))),
+                NoteSort::Modified => notes.sort_by(|a, b| {
+                    modified
+                        .get(b)
+                        .copied()
+                        .unwrap_or(0)
+                        .cmp(&modified.get(a).copied().unwrap_or(0))
+                        .then_with(|| natural(md::base(a), md::base(b)))
+                }),
+                NoteSort::Created => notes.sort_by(|a, b| {
+                    born.get(b)
+                        .copied()
+                        .unwrap_or(0)
+                        .cmp(&born.get(a).copied().unwrap_or(0))
+                        .then_with(|| natural(md::base(a), md::base(b)))
+                }),
+            }
             let count = notes.len() + folders.iter().map(|f| f.count).sum::<usize>();
             Folder { path, folders, notes, count }
         }
@@ -152,7 +197,7 @@ impl Folder {
             let n = if d.is_empty() { &mut root } else { dig(&mut root, d) };
             n.notes.push(p.clone());
         }
-        finish(root, String::new())
+        finish(root, String::new(), sort, modified, born)
     }
 
     /// The folder's own name, the last part of its path.
@@ -166,20 +211,32 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
 
-/// The vault's tree, kept until a note is added or taken out or the folders change, so the
-/// view does not sort every note and count the folders each time it is built.
+/// The vault's tree, kept until a note is added or taken out, folders change, the sort mode
+/// changes, or relevant timestamps change, so the view does not re-sort on every frame.
 #[derive(Default)]
 pub struct Tree {
-    at: Option<(u64, u64, Vec<String>)>,
+    at: Option<(u64, u64, Vec<String>, crate::sidebar::NoteSort, u64)>,
     root: std::rc::Rc<Folder>,
 }
 
 impl Tree {
+    #[cfg(test)]
     pub fn of(&mut self, v: &crate::vault::Vault) -> std::rc::Rc<Folder> {
-        let fresh = self.at.as_ref().is_some_and(|(id, paths, folders)| *id == v.id() && *paths == v.paths() && *folders == v.folders);
+        self.of_sorted(v, crate::sidebar::NoteSort::Name)
+    }
+
+    pub fn of_sorted(&mut self, v: &crate::vault::Vault, sort: crate::sidebar::NoteSort) -> std::rc::Rc<Folder> {
+        let time_gen = match sort {
+            crate::sidebar::NoteSort::Name => 0,
+            crate::sidebar::NoteSort::Modified => v.modified_gen(),
+            crate::sidebar::NoteSort::Created => v.born_gen(),
+        };
+        let fresh = self.at.as_ref().is_some_and(|(id, paths, folders, s, tg)| {
+            *id == v.id() && *paths == v.paths() && *folders == v.folders && *s == sort && *tg == time_gen
+        });
         if !fresh {
-            self.root = std::rc::Rc::new(Folder::tree(v.files().keys(), &v.folders));
-            self.at = Some((v.id(), v.paths(), v.folders.clone()));
+            self.root = std::rc::Rc::new(Folder::tree_sorted(v.files().keys(), &v.folders, sort, &v.modified, &v.born));
+            self.at = Some((v.id(), v.paths(), v.folders.clone(), sort, time_gen));
         }
         self.root.clone()
     }
@@ -245,7 +302,9 @@ impl App {
         let content = if name.is_some() { format!("# {bn}\n\n") } else { String::new() };
         if let Some(v) = &mut self.vault {
             v.put(p.clone(), content.clone());
-            v.born.insert(p.clone(), crate::app::now_ns());
+            let now = crate::app::now_ns();
+            v.set_born(p.clone(), now);
+            v.set_modified(p.clone(), now);
             let mut d = folder.clone();
             while !d.is_empty() {
                 if !v.folders.contains(&d) {
@@ -409,9 +468,7 @@ impl App {
         for (from, to) in &moved {
             let text = v.take(from).unwrap_or_default();
             v.put(to.clone(), text);
-            if let Some(b) = v.born.remove(from) {
-                v.born.insert(to.clone(), b);
-            }
+            v.remap_times(from, to);
         }
         let mut rewritten = Vec::new();
         if update && !moved.is_empty() {
@@ -439,7 +496,7 @@ impl App {
             let t = self.files().get(&p).cloned().unwrap_or_default();
             self.set_text(&p, t);
         }
-        for t in self.tabs.iter_mut().chain(self.recent.iter_mut()).chain(self.closed_tabs.iter_mut()) {
+        for t in self.tabs.iter_mut().chain(self.recent.iter_mut()).chain(self.closed_tabs.iter_mut()).chain(self.pinned.iter_mut()) {
             if let Some(nt) = remap(t) {
                 *t = nt;
             }
@@ -475,9 +532,7 @@ impl App {
         let root = v.path.clone();
         let text = v.take(from).unwrap_or_default();
         v.put(to.clone(), text);
-        if let Some(b) = v.born.remove(from) {
-            v.born.insert(to.clone(), b);
-        }
+        v.remap_times(from, &to);
         self.writer.send(Op::Rename { root, from: from.to_string(), to: to.clone() });
         // Links by note name still find it. Links that spell out the old folder follow it.
         let mut rewritten = Vec::new();
@@ -515,7 +570,7 @@ impl App {
             let t = self.files().get(&p).cloned().unwrap_or_default();
             self.set_text(&p, t);
         }
-        for t in self.tabs.iter_mut().chain(self.recent.iter_mut()) {
+        for t in self.tabs.iter_mut().chain(self.recent.iter_mut()).chain(self.pinned.iter_mut()) {
             if t == from {
                 *t = to.clone();
             }
@@ -537,6 +592,7 @@ impl App {
             notes: Vec::new(),
             folders: Vec::new(),
             tabs: Vec::new(),
+            pinned: Vec::new(),
             active: None,
             expanded: Vec::new(),
             overwrite: None,
@@ -638,7 +694,7 @@ impl App {
         let gone: Vec<String> = v.files().keys().filter(|p| inside(p)).cloned().collect();
         for p in &gone {
             v.take(p);
-            v.born.remove(p);
+            v.remove_times(p);
         }
         v.folders.retain(|f| !inside(f));
         self.writer.send(Op::DeleteFolder { root, rel: folder.to_string() });
@@ -650,6 +706,7 @@ impl App {
             self.external_conflicts.remove(p);
         }
         self.recent.retain(|p| !inside(p));
+        self.pinned.retain(|p| !inside(p));
         self.unlocked.retain(|p, _| !inside(p));
         self.expanded.retain(|p| !inside(p));
         if self.new_folder.as_ref().is_some_and(|nf| inside(&nf.parent)) {
@@ -672,7 +729,12 @@ impl App {
         let pre = format!("{rel}/");
         let inside = |p: &str| p == rel || (folder && p.starts_with(&pre));
         let (notes, folders) = self.vault.as_ref().map_or_else(Default::default, |v| {
-            let notes = v.files().iter().filter(|(p, _)| inside(p)).map(|(p, t)| (p.clone(), t.clone(), v.born.get(p).copied())).collect();
+            let notes = v
+                .files()
+                .iter()
+                .filter(|(p, _)| inside(p))
+                .map(|(p, t)| (p.clone(), t.clone(), v.born.get(p).copied(), v.modified.get(p).copied()))
+                .collect();
             (notes, v.folders.iter().filter(|f| inside(f)).cloned().collect())
         });
         let name = if folder { rel.rsplit('/').next().unwrap_or(rel) } else { md::base(rel) };
@@ -685,6 +747,7 @@ impl App {
             notes,
             folders,
             tabs: self.tabs.iter().enumerate().filter(|(_, t)| inside(t)).map(|(i, t)| (i, t.clone())).collect(),
+            pinned: self.pinned.iter().enumerate().filter(|(_, p)| inside(p)).map(|(i, p)| (i, p.clone())).collect(),
             active: self.active.clone().filter(|a| inside(a)),
             expanded: self.expanded.iter().filter(|e| inside(e)).cloned().collect(),
             overwrite: None,
@@ -705,9 +768,7 @@ impl App {
             let root = v.path.clone();
             let text = v.take(&mv.to).unwrap_or_default();
             v.put(mv.from.clone(), text);
-            if let Some(b) = v.born.remove(&mv.to) {
-                v.born.insert(mv.from.clone(), b);
-            }
+            v.remap_times(&mv.to, &mv.from);
             self.writer.send(Op::Rename { root, from: mv.to.clone(), to: mv.from.clone() });
             if let Some(u) = self.unlocked.remove(&mv.to) {
                 self.unlocked.insert(mv.from.clone(), u);
@@ -727,7 +788,7 @@ impl App {
                     self.set_text(&target, old_t);
                 }
             }
-            for t in self.tabs.iter_mut().chain(self.recent.iter_mut()) {
+            for t in self.tabs.iter_mut().chain(self.recent.iter_mut()).chain(self.pinned.iter_mut()) {
                 if t == &mv.to {
                     *t = mv.from.clone();
                 }
@@ -783,15 +844,18 @@ impl App {
             self.sync_after_save();
             return;
         }
-        if d.notes.iter().any(|(p, _, _)| v.files().contains_key(p)) || (d.folder && v.folders.contains(&d.rel)) {
+        if d.notes.iter().any(|(p, _, _, _)| v.files().contains_key(p)) || (d.folder && v.folders.contains(&d.rel)) {
             self.notice = Some(format!("Could not put back {}: something else has its name", d.name));
             return;
         }
         let root = v.path.clone();
         self.writer.send(Op::Restore { root: root.clone(), rel: d.rel.clone() });
-        for (p, text, born) in d.notes {
+        for (p, text, born, modified) in d.notes {
             if let Some(b) = born {
-                v.born.insert(p.clone(), b);
+                v.set_born(p.clone(), b);
+            }
+            if let Some(m) = modified {
+                v.set_modified(p.clone(), m);
             }
             self.disk_rev.insert(p.clone(), crate::vault::content_rev(&text));
             v.put(p, text);
@@ -818,9 +882,10 @@ impl App {
                     self.disk_rev.remove(&orig);
                     self.external_conflicts.remove(&orig);
                     v.take(&orig);
-                    v.born.remove(&orig);
+                    v.remove_times(&orig);
                     self.edits.remove(&orig);
                     self.tabs.retain(|t| t != &orig);
+                    self.pinned.retain(|p| p != &orig);
                     if self.active.as_deref() == Some(orig.as_str()) {
                         self.active = None;
                     }
@@ -832,6 +897,12 @@ impl App {
             let i = i.min(self.tabs.len());
             if !self.tabs.contains(&t) {
                 self.tabs.insert(i, t);
+            }
+        }
+        for (i, p) in d.pinned {
+            let i = i.min(self.pinned.len());
+            if !self.pinned.contains(&p) {
+                self.pinned.insert(i, p);
             }
         }
         self.expanded.extend(d.expanded);
@@ -999,6 +1070,113 @@ mod tests {
                 s.files().get("Index.md").map(String::as_str),
                 Some("Link [[Vaulted/Old]] and [[Vaulted/Sub/Deep]]")
             );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-SIDE-03: `Folder::tree_sorted` keeps folders A–Z first and orders notes inside each
+    /// folder by `Name`, `Modified`, or `Created` (newest first, A–Z tiebreaker); `Tree` only
+    /// invalidates on timestamp updates relevant to the active sort mode.
+    #[test]
+    fn tree_sorted_orders_by_name_modified_and_created_with_az_tiebreaker() {
+        use crate::sidebar::NoteSort;
+        let mut v = crate::vault::Vault::for_tests(
+            [
+                ("Charlie.md".into(), "C".into()),
+                ("Alpha.md".into(), "A".into()),
+                ("Bravo.md".into(), "B".into()),
+                ("Docs/Zeta.md".into(), "Z".into()),
+                ("Docs/Beta.md".into(), "D".into()),
+            ]
+            .into(),
+        );
+        v.folders = vec!["Docs".into(), "Archive".into()];
+        // Modified: Bravo newest (300), Alpha & Charlie tied (100 -> A-Z tiebreaker).
+        v.set_modified("Alpha.md", 100);
+        v.set_modified("Bravo.md", 300);
+        v.set_modified("Charlie.md", 100);
+        v.set_modified("Docs/Zeta.md", 500);
+        v.set_modified("Docs/Beta.md", 200);
+        // Created: Charlie newest (900), Alpha (600), Bravo (300).
+        v.set_born("Charlie.md", 900);
+        v.set_born("Alpha.md", 600);
+        v.set_born("Bravo.md", 300);
+        v.set_born("Docs/Beta.md", 800);
+        v.set_born("Docs/Zeta.md", 100);
+
+        let mut tree = Tree::default();
+        let by_name = tree.of_sorted(&v, NoteSort::Name);
+        assert_eq!(names(&by_name), (vec!["Archive", "Docs"], vec!["Alpha", "Bravo", "Charlie"]));
+        assert_eq!(names(&by_name.folders[1]), (vec![], vec!["Beta", "Zeta"]));
+        // Updating modified in Name mode does not invalidate the cached tree.
+        v.set_modified("Alpha.md", 100);
+        assert!(std::rc::Rc::ptr_eq(&by_name, &tree.of_sorted(&v, NoteSort::Name)));
+
+        let by_mod = tree.of_sorted(&v, NoteSort::Modified);
+        assert_eq!(names(&by_mod), (vec!["Archive", "Docs"], vec!["Bravo", "Alpha", "Charlie"]));
+        assert_eq!(names(&by_mod.folders[1]), (vec![], vec!["Zeta", "Beta"]));
+
+        // Bumping Charlie's modified time moves it to the top immediately.
+        v.set_modified("Charlie.md", 999);
+        let by_mod2 = tree.of_sorted(&v, NoteSort::Modified);
+        assert_eq!(names(&by_mod2).1, vec!["Charlie", "Bravo", "Alpha"]);
+
+        let by_created = tree.of_sorted(&v, NoteSort::Created);
+        assert_eq!(names(&by_created), (vec!["Archive", "Docs"], vec!["Charlie", "Alpha", "Bravo"]));
+        assert_eq!(names(&by_created.folders[1]), (vec![], vec!["Beta", "Zeta"]));
+    }
+
+    /// P-SIDE-03: pinned note paths follow rename, move, folder rename, delete, and undo cleanly,
+    /// and stale paths are dropped when reading `pinned_notes()`.
+    #[test]
+    fn pinned_notes_follow_rename_move_delete_and_undo() {
+        let dir = std::env::temp_dir().join(format!("quire-pinned-life-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Work")).unwrap();
+        std::fs::write(dir.join("Index.md"), "# Index\n").unwrap();
+        std::fs::write(dir.join("Daily.md"), "# Daily\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.toggle_pin("Index.md");
+            s.toggle_pin("Daily.md");
+            assert_eq!(s.pinned_notes(), vec!["Index.md", "Daily.md"]);
+
+            // Rename active note -> pinned entry remaps in place.
+            s.open_file("Index.md", None, tx);
+            s.start_rename(tx);
+            if let Some(e) = s.renaming.as_mut() {
+                *e = TextEdit::new("Home");
+            }
+            s.commit_rename_inline();
+            assert_eq!(s.pinned_notes(), vec!["Home.md", "Daily.md"]);
+
+            // Move note into folder -> pinned entry remaps; undo move restores original path.
+            s.move_note("Home.md", "Work", tx);
+            assert_eq!(s.pinned_notes(), vec!["Work/Home.md", "Daily.md"]);
+            s.undo_delete(tx);
+            assert_eq!(s.pinned_notes(), vec!["Home.md", "Daily.md"]);
+
+            // Move again + rename folder -> pinned entry follows folder rename.
+            s.move_note("Home.md", "Work", tx);
+            s.start_rename_folder("Work", tx);
+            if let Some(rf) = s.renaming_folder.as_mut() {
+                rf.edit = TextEdit::new("Projects");
+            }
+            s.end_rename_folder(true, tx);
+            assert_eq!(s.pinned_notes(), vec!["Projects/Home.md", "Daily.md"]);
+
+            // Delete pinned note -> removed; Undo restores it at its original index.
+            s.delete_path("Projects/Home.md");
+            assert_eq!(s.pinned_notes(), vec!["Daily.md"]);
+            s.undo_delete(tx);
+            assert_eq!(s.pinned_notes(), vec!["Projects/Home.md", "Daily.md"]);
+
+            // Stale path in `pinned` is ignored by `pinned_notes()`.
+            s.pinned.push("Ghost.md".into());
+            assert_eq!(s.pinned_notes(), vec!["Projects/Home.md", "Daily.md"]);
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

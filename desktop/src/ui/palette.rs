@@ -68,6 +68,8 @@ fn cmd_icon(ic: CmdIcon) -> &'static rune::Icon {
         CmdIcon::TaskOpen => &icons::CIRCLE_DASHED,
         CmdIcon::TaskDone => &icons::TASK,
         CmdIcon::Plus => &icons::PLUS,
+        CmdIcon::Pin => &icons::PIN,
+        CmdIcon::Sort => &icons::SORT,
     }
 }
 

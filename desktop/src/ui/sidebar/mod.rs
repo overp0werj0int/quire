@@ -672,4 +672,135 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// P-SIDE-03: PINNED · N section renders between Open shelf and Notes tree with zero clutter
+    /// at rest, unpinned tree rows reveal a faint outline pin button strictly on hover, context
+    /// menu offers Pin/Unpin note, and the right-aligned sort control switches A–Z / Modified /
+    /// Created while persisting exclusively to `state.json` (zero hidden vault files).
+    #[test]
+    fn pinned_section_hover_pin_context_menu_and_sort_picker() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rt, dir) = open_vault("side-03", Mode::Preview, true);
+        let notes = dir.join("notes");
+
+        let rect_of = |rt: &Runtime<App>, k: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .map(|e| e.rect)
+        };
+        let opacity_of = |rt: &Runtime<App>, k: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .map(|e| e.opacity)
+        };
+
+        // 1. At rest with nothing pinned: no pinned-section; unpinned tree row's pin button is invisible.
+        assert!(rect_of(&rt, "pinned-section").is_none());
+        assert_eq!(opacity_of(&rt, "pin-btn:Alpha.md"), Some(0.0), "pin icon stays hidden at rest");
+
+        // 2. Hovering an unpinned row reveals pin-btn, and clicking it pins Alpha.md.
+        let alpha_r = rect_of(&rt, "file:Alpha.md").expect("file:Alpha.md");
+        rt.pointer_move(alpha_r[0] + 20.0, alpha_r[1] + alpha_r[3] / 2.0);
+        settle(&mut rt);
+        assert_eq!(opacity_of(&rt, "pin-btn:Alpha.md"), Some(1.0), "pin icon reveals on row hover");
+        let pin_r = rect_of(&rt, "pin-btn:Alpha.md").expect("pin-btn:Alpha.md");
+        let (px, py) = (pin_r[0] + pin_r[2] / 2.0, pin_r[1] + pin_r[3] / 2.0);
+        rt.pointer_move(px, py);
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        settle(&mut rt);
+
+        assert_eq!(rt.state.pinned, vec!["Alpha.md"]);
+        assert!(rect_of(&rt, "pinned-section").is_some(), "PINNED section appears");
+        assert!(rect_of(&rt, "pin:Alpha.md").is_some(), "pinned row mounts");
+        assert!(rect_of(&rt, "pin-btn:Alpha.md").is_none(), "already-pinned tree row hides hover pin button");
+        let pinned_lbl = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.contains("/label-pinned/") && e.text.is_some())
+            .and_then(|e| e.text);
+        assert_eq!(pinned_lbl.as_deref(), Some("PINNED · 1"));
+
+        // Pinned section sits strictly between Open shelf and Vault tree (after layout glide settles).
+        for _ in 0..24 {
+            rt.frame(DT);
+        }
+        let r_shelf = rect_of(&rt, "shelf").expect("shelf");
+        let r_pinned = rect_of(&rt, "pinned-section").expect("pinned-section");
+        let r_vault = rect_of(&rt, "vault").expect("vault");
+        assert!(
+            r_pinned[1] >= r_shelf[1] + r_shelf[3] - 0.5,
+            "PINNED sits below OPEN shelf: shelf={r_shelf:?} pinned={r_pinned:?}"
+        );
+        assert!(
+            r_vault[1] >= r_pinned[1] + r_pinned[3] - 0.5,
+            "NOTES tree sits below PINNED: pinned={r_pinned:?} vault={r_vault:?}"
+        );
+
+        // Move pointer off sidebar -> pinned row shows zero clutter at rest.
+        rt.pointer_move(700.0, 400.0);
+        settle(&mut rt);
+        assert_eq!(opacity_of(&rt, "unpin-btn:Alpha.md"), Some(0.0), "pinned row has zero clutter at rest");
+
+        // 3. Right-click context menu on Beta.md offers Pin note; clicking it pins Beta.md.
+        let beta_r = rect_of(&rt, "file:Beta.md").expect("file:Beta.md");
+        rt.secondary_down(beta_r[0] + 20.0, beta_r[1] + beta_r[3] / 2.0);
+        rt.secondary_up(beta_r[0] + 20.0, beta_r[1] + beta_r[3] / 2.0);
+        settle(&mut rt);
+        let pin_item_txt = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("lbl:menu-pin-note"))
+            .and_then(|e| e.text);
+        assert_eq!(pin_item_txt.as_deref(), Some("Pin note"));
+        let mi = rect_of(&rt, "menu-pin-note").expect("menu-pin-note");
+        rt.pointer_move(mi[0] + 20.0, mi[1] + mi[3] / 2.0);
+        rt.pointer_down(mi[0] + 20.0, mi[1] + mi[3] / 2.0);
+        rt.pointer_up(mi[0] + 20.0, mi[1] + mi[3] / 2.0);
+        settle(&mut rt);
+        assert_eq!(rt.state.pinned, vec!["Alpha.md", "Beta.md"]);
+
+        // 4. Sort control on vault header switches A–Z -> Modified -> Created and reorders tree.
+        rt.update(|s, _| {
+            if let Some(v) = s.vault.as_mut() {
+                v.set_modified("Gamma.md", 900);
+                v.set_modified("Beta.md", 500);
+                v.set_modified("Alpha.md", 200);
+                v.set_modified("Home.md", 100);
+                v.set_born("Home.md", 900);
+                v.set_born("Beta.md", 600);
+                v.set_born("Gamma.md", 300);
+                v.set_born("Alpha.md", 100);
+            }
+        });
+        settle(&mut rt);
+        let sort_r = rect_of(&rt, "notes-sort").expect("notes-sort");
+        rt.pointer_move(sort_r[0] + sort_r[2] / 2.0, sort_r[1] + sort_r[3] / 2.0);
+        rt.pointer_down(sort_r[0] + sort_r[2] / 2.0, sort_r[1] + sort_r[3] / 2.0);
+        rt.pointer_up(sort_r[0] + sort_r[2] / 2.0, sort_r[1] + sort_r[3] / 2.0);
+        settle(&mut rt);
+        assert!(rect_of(&rt, "sort-menu").is_some(), "sort-menu opens on click");
+        let mod_r = rect_of(&rt, "menu-sort-modified").expect("menu-sort-modified");
+        rt.pointer_move(mod_r[0] + 20.0, mod_r[1] + mod_r[3] / 2.0);
+        rt.pointer_down(mod_r[0] + 20.0, mod_r[1] + mod_r[3] / 2.0);
+        rt.pointer_up(mod_r[0] + 20.0, mod_r[1] + mod_r[3] / 2.0);
+        settle(&mut rt);
+        assert_eq!(rt.state.note_sort, crate::sidebar::NoteSort::Modified);
+        let gamma_y = rect_of(&rt, "file:Gamma.md").unwrap()[1];
+        let alpha_y = rect_of(&rt, "file:Alpha.md").unwrap()[1];
+        assert!(gamma_y < alpha_y, "Modified sort places newest-modified Gamma above Alpha");
+
+        // Flush state -> written strictly to state.json, ZERO hidden files inside vault folder.
+        rt.update(|s, _| s.flush_all());
+        let hidden_in_vault: Vec<_> = std::fs::read_dir(&notes)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(hidden_in_vault.is_empty(), "zero hidden files inside vault folder: {hidden_in_vault:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
