@@ -28,7 +28,8 @@ EVENTS is a JSON file of script events, or `-` for stdin, or a short form:
     drop:FILE[,FILE...]>WHERE@T     image files from another app, held over WHERE (a KEY or
                       X,Y) for 0.4 s, then dropped; FILE is a path from desktop/
     pastepng:FILE@T   a paste of a copied image: FILE's PNG bytes on the clipboard
-    pick:FILE@T       FILE picked in the open file dialog
+    pastehtml:HTML@T  a paste of HTML clipboard content (use _ for space, or notes/FILE)
+    pick:FILE@T       FILE picked in the open/save file dialog (notes/NAME resolves in the temp notes dir)
     write:NAME@T      another app writes NAME in the notes folder (its text from --outside)
     delete:NAME@T     another app deletes NAME from the notes folder
 
@@ -117,7 +118,7 @@ def parse_events(arg):
         return d["events"] if isinstance(d, dict) else d
     events = []
     for tok in arg.split():
-        m = re.fullmatch(r"(tap|rtap|hover|key|type|pastepng|paste|pick|scroll|drag|wheel|pinch|swipe|drop|write|delete):(.*)@([0-9.]+)", tok)
+        m = re.fullmatch(r"(tap|rtap|hover|key|type|pastepng|pastehtml|paste|pick|scroll|drag|wheel|pinch|swipe|drop|write|delete):(.*)@([0-9.]+)", tok)
         if not m:
             raise SystemExit("probe: cannot read %r (see --help)" % tok)
         kind, body, t = m.group(1), m.group(2), float(m.group(3))
@@ -173,11 +174,20 @@ def parse_events(arg):
             spec.update({"key": place["key"]} if "key" in place else {"at": [place["x"], place["y"]]})
             events.append({"t": t, "drop_files": spec})
         elif kind == "pick":
-            events.append({"t": t, "type": "file-dialog", "path": os.path.abspath(body)})
+            if body.startswith("notes/"):
+                events.append({"t": t, "type": "file-dialog", "note_path": body[6:]})
+            else:
+                events.append({"t": t, "type": "file-dialog", "path": os.path.abspath(body)})
         elif kind in ("write", "delete"):
             events.append({"t": t, "type": "mark", "name": "probe-%s:%s" % (kind, body)})
         elif kind == "pastepng":
             events.append({"t": t, "type": "paste", "png": os.path.abspath(body)})
+        elif kind == "pastehtml":
+            if body.startswith("notes/"):
+                events.append({"t": t, "paste_note_html": body[6:]})
+            else:
+                html = body.replace("_", " ").replace("\\n", "\n")
+                events.append({"t": t, "paste": {"text": html, "html": html}})
         elif kind == "paste":
             events.append({"t": t, "type": "paste", "text": body.replace("_", " ").replace("\\n", "\n")})
         else:
@@ -255,8 +265,21 @@ def replay(binary, events, at, size, scale, theme, work, snap=None, note=None, f
     tree = os.path.join(work, "tree.json")
     last = max([e.get("t", 0) for e in events] or [0])
     at = last + 0.8 if at is None else at
+    notes_dir = os.path.join(work, "notes")
+    resolved_events = []
+    for e in events:
+        if "note_path" in e:
+            ev = dict(e)
+            ev["path"] = os.path.join(notes_dir, ev.pop("note_path"))
+            resolved_events.append(ev)
+        elif "paste_note_html" in e:
+            rel = e["paste_note_html"]
+            raw = (extra or {}).get(rel, b"").decode("utf-8", errors="replace")
+            resolved_events.append({"t": e["t"], "paste": {"text": "plain fallback", "html": raw}})
+        else:
+            resolved_events.append(e)
     with open(script, "w") as f:
-        json.dump({"events": events + [{"t": max(at, last) + 0.1, "type": "mark", "name": "probe-end"}]}, f)
+        json.dump({"events": resolved_events + [{"t": max(at, last) + 0.1, "type": "mark", "name": "probe-end"}]}, f)
     cmd = [binary, "--script", script, "--tree", tree, "--at", "%.3f" % at, "--size", size, "--scale", str(scale)]
     if theme:
         cmd += ["--theme", theme]

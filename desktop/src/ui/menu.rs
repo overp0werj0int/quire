@@ -523,11 +523,19 @@ fn edit(v: V) -> Vec<Entry> {
         entry(Item { keys: Some(keymap::cmd_label('x')), enabled: selected, ..item(&icons::SCISSORS, "Cut", send('x', false)) }),
         entry(Item { keys: Some(keymap::cmd_label('c')), enabled: selected, ..item(&icons::COPY, "Copy", send('c', false)) }),
         entry(Item { keys: Some(keymap::cmd_label('v')), ..item(&icons::CLIPBOARD, "Paste", send('v', false)) }),
+    ];
+    if v.s.writing() {
+        entries.push(entry(Item {
+            key: Some("menu-copy-html"),
+            ..item(&icons::CODE, "Copy as rich text / HTML", Box::new(App::copy_selection_or_note_rich_html))
+        }));
+    }
+    entries.extend([
         Entry::Sep,
         entry(Item { keys: Some(keymap::cmd_label('z')), ..item(&icons::RESET, "Undo", send('z', false)) }),
         entry(Item { keys: Some(keymap::label_of("Ctrl+Shift+Z")), ..item(&icons::REDO, "Redo", send('z', true)) }),
         entry(Item { keys: Some(keymap::cmd_label('a')), ..item(&icons::SELECTION_ALL, "Select all", send('a', false)) }),
-    ];
+    ]);
     let in_source_editor = v.s.sheet().is_none() && v.s.mode == crate::app::Mode::Source;
     if in_source_editor {
         let key_of = |id: &str| Some(v.s.keymap.label(id)).filter(|k| !k.is_empty());
@@ -581,6 +589,11 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         push_sep(&mut entries);
         entries.push(with(&icons::PENCIL, "Edit block", keys("reader.edit-block"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Block, tx))));
         entries.push(with(&icons::EXPAND, "Edit section", keys("reader.edit-section"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Section, tx))));
+        push_sep(&mut entries);
+        entries.push(entry(Item {
+            key: Some("menu-copy-block-html"),
+            ..item(&icons::CODE, "Copy as rich text / HTML", Box::new(move |s, tx| s.copy_block_html(line, tx)))
+        }));
     }
     entries
 }
@@ -1072,8 +1085,19 @@ mod tests {
 
     #[test]
     fn export_html_converts_markdown_cleanly() {
-        let html = crate::reader::markdown_to_html("---\ntitle: T\n---\n# Title\n\nHello **world** & `code` <x>.\n");
-        assert!(html.contains("<h1>Title</h1>"), "got: {html}");
+        let doc = crate::blocks::build("---\ntitle: T\n---\n# Title\n\nHello **world** & `code` <x>.\n");
+        let opts = crate::export_html::ExportOpts {
+            title: "T",
+            pal: crate::theme::theme_pal("paper", false),
+            prose_font: "iA Writer Quattro S",
+            code_font: "iA Writer Mono S",
+            font_size: 16,
+            vault_root: None,
+            note_dir: "",
+            embed_images: false,
+        };
+        let html = crate::export_html::render_document(&doc, &opts);
+        assert!(html.contains("<h1 id=\"title\">Title</h1>"), "got: {html}");
         assert!(html.contains("<strong>world</strong>"), "got: {html}");
         assert!(html.contains("<code>code</code>"), "got: {html}");
         assert!(html.contains("&amp;"), "got: {html}");
@@ -1162,14 +1186,21 @@ mod tests {
         assert_eq!(opacity_of(&rt, "menu-export-sub"), None, "ArrowLeft closes submenu immediately");
         assert_eq!(focused(&rt), Some(("menu-export".into(), true)), "ArrowLeft returns focus to trigger row");
 
-        // Re-open Export › and pick HTML via keyboard Enter -> toast confirms HTML export.
+        // Re-open Export › and pick HTML via keyboard Enter -> save dialog writes standalone HTML
+        // and toast confirms HTML export.
         rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
         rt.frame(DT);
         rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
         rt.frame(DT);
         rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
         rt.frame(DT);
+        assert!(rt.file_dialog().is_some(), "Export › HTML opens save dialog");
+        let out_html = dir.join("Alpha.html");
+        rt.resolve_file_dialog(Some(out_html.clone())).unwrap();
+        rt.frame(DT);
         assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Exported HTML"));
+        let exported = std::fs::read_to_string(&out_html).expect("exported HTML file written");
+        assert!(exported.starts_with("<!DOCTYPE html>"), "standalone HTML exported");
 
         // Pointer hover + hover-intent safe-triangle grace: hover Move to ›, then move diagonally
         // across Export › inside the triangle -> Move to › stays open while crossing!

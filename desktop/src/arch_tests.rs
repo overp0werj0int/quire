@@ -50,6 +50,7 @@ fn layer0_pure_models_are_acyclic_and_ui_free() {
         "front_matter.rs",
         "md.rs",
         "blocks.rs",
+        "export_html.rs",
         "map.rs",
         "map_fold.rs",
         "map_layout.rs",

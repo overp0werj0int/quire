@@ -1578,6 +1578,15 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.scroll_page(matches!(ev.key, Key::PageDown), tx);
         return true;
     }
+    if (ev.mods.cmd || ev.mods.ctrl)
+        && ev.mods.shift
+        && !ev.mods.alt
+        && !ev.mods.logo
+        && (matches!(&ev.key, Key::Command('v')) || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("v")))
+    {
+        s.paste_plain(tx);
+        return true;
+    }
     if (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo && matches!(ev.key, Key::Home | Key::End) {
         let end = matches!(ev.key, Key::End);
         let pos = if end { s.active_text().len() } else { 0 };

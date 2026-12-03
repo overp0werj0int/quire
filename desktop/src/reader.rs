@@ -1706,14 +1706,157 @@ impl App {
         self.toast("Exported Markdown", tx);
     }
 
-    /// Renders the note at `path` to semantic HTML and copies it (`Export › HTML`, `P-MOT-02`).
+    /// Renders the note at `path` as a standalone, self-contained HTML5 document themed with the
+    /// active Quire palette and opens a Save dialog (`Export › HTML` and Command Palette
+    /// `"Export as HTML…"`, `P-MD-05`).
     pub fn export_note_html(&mut self, path: &str, tx: &mut Tx) {
-        let Some(md) = self.note_text(path).map(str::to_string) else {
+        let Some(html) = self.render_note_html_document(path, true) else {
             self.toast("Unlock note to export", tx);
             return;
         };
-        tx.copy(markdown_to_html(&md));
-        self.toast("Exported HTML", tx);
+        let default_dir = self
+            .vault
+            .as_ref()
+            .map(|v| {
+                let d = crate::md::dir(path);
+                if d.is_empty() { v.path.clone() } else { v.path.join(d) }
+            })
+            .unwrap_or_else(crate::store::documents_dir);
+        let file_name = format!("{}.html", crate::md::base(path));
+        let options = rune::FileDialogOptions {
+            title: "Export as HTML".into(),
+            directory: Some(default_dir),
+            file_name: Some(file_name),
+            ..Default::default()
+        }
+        .filter("HTML", &["html", "htm"]);
+        tx.save_file(options, move |s: &mut App, result, tx| match result {
+            Ok(Some(dest)) => {
+                if let Err(e) = crate::vault::write_atomic(&dest, html.as_bytes()) {
+                    s.notice = Some(format!("Could not export HTML: {e}"));
+                } else {
+                    s.toast("Exported HTML", tx);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => s.notice = Some(format!("Could not show the save dialog: {e}")),
+        });
+    }
+
+    /// Renders `path` to a standalone themed HTML document using `crate::export_html`.
+    pub fn render_note_html_document(&self, path: &str, embed_images: bool) -> Option<String> {
+        let md = self.note_text(path)?;
+        let doc = if self.active.as_deref() == Some(path) {
+            self.doc()
+        } else {
+            Rc::new(blocks::build(md))
+        };
+        let pal = self.palette(self.sys_dark.get());
+        let set = self.settings();
+        let prose_font = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font).name;
+        let code_font = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font).name;
+        let vault_root = self.vault.as_ref().map(|v| v.path.as_path());
+        let note_dir = crate::md::dir(path);
+        let title = doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.kind {
+                blocks::Kind::FrontMatter { title, .. } if !title.is_empty() => Some(title.as_str()),
+                blocks::Kind::Heading { level: 1, text, .. } if !text.is_empty() => Some(text.as_str()),
+                _ => None,
+            })
+            .unwrap_or_else(|| crate::md::base(path));
+        let opts = crate::export_html::ExportOpts {
+            title,
+            pal,
+            prose_font,
+            code_font,
+            font_size: set.size,
+            vault_root,
+            note_dir,
+            embed_images,
+        };
+        Some(crate::export_html::render_document(&doc, &opts))
+    }
+
+    /// Copies the current Source/Sheet selection (when non-empty) or else the whole active note as
+    /// rich HTML + plain text fallback (`"Copy as rich text / HTML"`, `P-MD-05`).
+    pub fn copy_selection_or_note_rich_html(&mut self, tx: &mut Tx) {
+        let Some(path) = self.active.clone() else {
+            return;
+        };
+        if self.active_locked() {
+            self.toast("Unlock note to copy", tx);
+            return;
+        }
+        let selected_md = if self.writing() {
+            let e = self.target_edit();
+            let (lo, hi) = (e.anchor.min(e.focus).min(e.text.len()), e.anchor.max(e.focus).min(e.text.len()));
+            (lo < hi && e.text.is_char_boundary(lo) && e.text.is_char_boundary(hi))
+                .then(|| e.text[lo..hi].to_string())
+                .filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+        let doc = match &selected_md {
+            Some(sel) => Rc::new(blocks::build(sel)),
+            None => self.doc(),
+        };
+        let pal = self.palette(self.sys_dark.get());
+        let set = self.settings();
+        let prose_font = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font).name;
+        let code_font = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font).name;
+        let vault_root = self.vault.as_ref().map(|v| v.path.as_path());
+        let note_dir = crate::md::dir(&path);
+        let opts = crate::export_html::ExportOpts {
+            title: crate::md::base(&path),
+            pal,
+            prose_font,
+            code_font,
+            font_size: set.size,
+            vault_root,
+            note_dir,
+            embed_images: false,
+        };
+        let html = crate::export_html::render_fragment(&doc, &opts);
+        let plain = crate::export_html::plain_text(&doc);
+        tx.copy_rich(rune::ClipboardContent::new(plain).with_html(html));
+        self.toast("Copied as rich text / HTML", tx);
+    }
+
+    /// Copies the preview block starting at `line` as rich HTML + plain text fallback (`P-MD-05`).
+    pub fn copy_block_html(&mut self, line: usize, tx: &mut Tx) {
+        let Some(path) = self.active.clone() else {
+            return;
+        };
+        if self.active_locked() {
+            return;
+        }
+        let doc = self.doc();
+        let Some(b) = doc.blocks.iter().find(|b| b.lines.start == line) else {
+            return;
+        };
+        let pal = self.palette(self.sys_dark.get());
+        let set = self.settings();
+        let prose_font = crate::theme::pick(&crate::theme::PROSE_FONTS, &set.preview_font).name;
+        let code_font = crate::theme::pick(&crate::theme::CODE_FONTS, &set.code_font).name;
+        let vault_root = self.vault.as_ref().map(|v| v.path.as_path());
+        let note_dir = crate::md::dir(&path);
+        let opts = crate::export_html::ExportOpts {
+            title: crate::md::base(&path),
+            pal,
+            prose_font,
+            code_font,
+            font_size: set.size,
+            vault_root,
+            note_dir,
+            embed_images: false,
+        };
+        let slice = std::slice::from_ref(b);
+        let html = crate::export_html::render_blocks_fragment(slice, &opts);
+        let plain = crate::export_html::plain_text_blocks(slice);
+        tx.copy_rich(rune::ClipboardContent::new(plain).with_html(html));
+        self.toast("Copied the block as HTML", tx);
     }
 
     pub fn select_all_preview(&mut self, tx: &mut Tx) {
@@ -3105,154 +3248,6 @@ fn lcs_block_hashes(old: &[blocks::Block], new: &[blocks::Block]) -> Vec<(usize,
         pairs.push((m - 1 - k, n - 1 - k));
     }
     pairs
-}
-
-/// Renders Markdown to standalone semantic HTML for `Export › HTML` (`P-MOT-02`).
-pub(crate) fn markdown_to_html(md: &str) -> String {
-    use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-
-    fn push_escaped(out: &mut String, s: &str) {
-        for ch in s.chars() {
-            match ch {
-                '&' => out.push_str("&amp;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
-                '"' => out.push_str("&quot;"),
-                _ => out.push(ch),
-            }
-        }
-    }
-
-    let opts = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_FOOTNOTES;
-    let split = crate::front_matter::split(md);
-    let body = split.as_ref().map_or(md, |s| s.body.as_str());
-    let mut out = String::with_capacity(body.len() + 64);
-    let mut in_image = false;
-    for ev in Parser::new_ext(body, opts) {
-        match ev {
-            Event::Start(tag) => match tag {
-                Tag::Paragraph => out.push_str("<p>"),
-                Tag::Heading { level, .. } => {
-                    let n = match level {
-                        HeadingLevel::H1 => 1,
-                        HeadingLevel::H2 => 2,
-                        HeadingLevel::H3 => 3,
-                        HeadingLevel::H4 => 4,
-                        HeadingLevel::H5 => 5,
-                        HeadingLevel::H6 => 6,
-                    };
-                    out.push_str(&format!("<h{n}>"));
-                }
-                Tag::BlockQuote(_) => out.push_str("<blockquote>\n"),
-                Tag::CodeBlock(kind) => match kind {
-                    CodeBlockKind::Fenced(lang) if !lang.trim().is_empty() => {
-                        out.push_str("<pre><code class=\"language-");
-                        push_escaped(&mut out, lang.trim());
-                        out.push_str("\">");
-                    }
-                    _ => out.push_str("<pre><code>"),
-                },
-                Tag::List(Some(1)) => out.push_str("<ol>\n"),
-                Tag::List(Some(start)) => out.push_str(&format!("<ol start=\"{start}\">\n")),
-                Tag::List(None) => out.push_str("<ul>\n"),
-                Tag::Item => out.push_str("<li>"),
-                Tag::Emphasis => out.push_str("<em>"),
-                Tag::Strong => out.push_str("<strong>"),
-                Tag::Strikethrough => out.push_str("<del>"),
-                Tag::Link { dest_url, title, .. } => {
-                    out.push_str("<a href=\"");
-                    push_escaped(&mut out, &dest_url);
-                    out.push('"');
-                    if !title.is_empty() {
-                        out.push_str(" title=\"");
-                        push_escaped(&mut out, &title);
-                        out.push('"');
-                    }
-                    out.push('>');
-                }
-                Tag::Image { dest_url, title, .. } => {
-                    in_image = true;
-                    out.push_str("<img src=\"");
-                    push_escaped(&mut out, &dest_url);
-                    out.push('"');
-                    if !title.is_empty() {
-                        out.push_str(" title=\"");
-                        push_escaped(&mut out, &title);
-                        out.push('"');
-                    }
-                    out.push_str(" alt=\"");
-                }
-                Tag::Table(_) => out.push_str("<table>\n"),
-                Tag::TableHead => out.push_str("<thead><tr>"),
-                Tag::TableRow => out.push_str("<tr>"),
-                Tag::TableCell => out.push_str("<td>"),
-                _ => {}
-            },
-            Event::End(tag) => match tag {
-                TagEnd::Paragraph => out.push_str("</p>\n"),
-                TagEnd::Heading(level) => {
-                    let n = match level {
-                        HeadingLevel::H1 => 1,
-                        HeadingLevel::H2 => 2,
-                        HeadingLevel::H3 => 3,
-                        HeadingLevel::H4 => 4,
-                        HeadingLevel::H5 => 5,
-                        HeadingLevel::H6 => 6,
-                    };
-                    out.push_str(&format!("</h{n}>\n"));
-                }
-                TagEnd::BlockQuote(_) => out.push_str("</blockquote>\n"),
-                TagEnd::CodeBlock => out.push_str("</code></pre>\n"),
-                TagEnd::List(true) => out.push_str("</ol>\n"),
-                TagEnd::List(false) => out.push_str("</ul>\n"),
-                TagEnd::Item => out.push_str("</li>\n"),
-                TagEnd::Emphasis => out.push_str("</em>"),
-                TagEnd::Strong => out.push_str("</strong>"),
-                TagEnd::Strikethrough => out.push_str("</del>"),
-                TagEnd::Link => out.push_str("</a>"),
-                TagEnd::Image => {
-                    in_image = false;
-                    out.push_str("\" />");
-                }
-                TagEnd::Table => out.push_str("</tbody></table>\n"),
-                TagEnd::TableHead => out.push_str("</tr></thead>\n<tbody>\n"),
-                TagEnd::TableRow => out.push_str("</tr>\n"),
-                TagEnd::TableCell => out.push_str("</td>"),
-                _ => {}
-            },
-            Event::Text(t) => push_escaped(&mut out, &t),
-            Event::Code(t) => {
-                if in_image {
-                    push_escaped(&mut out, &t);
-                } else {
-                    out.push_str("<code>");
-                    push_escaped(&mut out, &t);
-                    out.push_str("</code>");
-                }
-            }
-            Event::Html(h) | Event::InlineHtml(h) => out.push_str(&h),
-            Event::SoftBreak => out.push('\n'),
-            Event::HardBreak => out.push_str("<br />\n"),
-            Event::Rule => out.push_str("<hr />\n"),
-            Event::TaskListMarker(done) => {
-                out.push_str(if done {
-                    "<input type=\"checkbox\" disabled checked /> "
-                } else {
-                    "<input type=\"checkbox\" disabled /> "
-                });
-            }
-            Event::FootnoteReference(label) => {
-                out.push_str("<sup>");
-                push_escaped(&mut out, &label);
-                out.push_str("</sup>");
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Whether `bl` (or any nested block inside it) contains a footnote citation or wikilink that can

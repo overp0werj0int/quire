@@ -15,6 +15,7 @@ mod board_app;
 mod board_drag;
 mod cli;
 mod commands;
+mod export_html;
 mod focus;
 mod folders;
 mod format;

@@ -48,6 +48,8 @@ pub enum CmdIcon {
     Plus,
     Pin,
     Sort,
+    Copy,
+    Export,
 }
 
 pub struct Cmd {
@@ -261,6 +263,35 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     }
     if has {
         v.push(cmd(INSERT_IMAGE, "app.insert-image", CmdIcon::Image, &["picture", "photo", "attach", "media"], |s, tx| s.pick_image(tx)));
+    }
+    if has && !s.active_locked() {
+        v.push(cmd(
+            "Export as HTML…",
+            "",
+            CmdIcon::Export,
+            &["export", "html", "webpage", "save html", "standalone", "publish"],
+            |s, tx| {
+                if let Some(a) = s.active.clone() {
+                    s.export_note_html(&a, tx);
+                }
+            },
+        ));
+        v.push(cmd(
+            "Copy as rich text / HTML",
+            "",
+            CmdIcon::Copy,
+            &["copy html", "rich text", "rtf", "formatted", "word", "google docs", "clipboard"],
+            |s, tx| s.copy_selection_or_note_rich_html(tx),
+        ));
+        if s.writing() {
+            v.push(cmd(
+                "Paste as plain text",
+                "",
+                CmdIcon::Copy,
+                &["paste plain", "unformatted", "strip formatting", "raw paste"],
+                |s, tx| s.paste_plain(tx),
+            ));
+        }
     }
     if let Some(a) = has.then(|| s.active.as_deref()).flatten() {
         if s.note_unlocked(a) {

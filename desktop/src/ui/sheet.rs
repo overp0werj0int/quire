@@ -717,6 +717,15 @@ fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.sheet_escape(tx);
         return true;
     }
+    if (ev.mods.cmd || ev.mods.ctrl)
+        && ev.mods.shift
+        && !ev.mods.alt
+        && !ev.mods.logo
+        && (matches!(&ev.key, Key::Command('v')) || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("v")))
+    {
+        s.paste_plain(tx);
+        return true;
+    }
     let m = ev.mods;
     let plain = m == rune::Mods::default();
     let shift_only = m == rune::Mods { shift: true, ..Default::default() };

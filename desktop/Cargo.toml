@@ -47,6 +47,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 limn-hl = { git = "https://github.com/ekesti/limn", rev = "8d72aa65fdb7475417f4d29ca0aa3bcae83e1f30", default-features = false, features = ["all-langs", "detect"] }
 # Regex search & capture replacement in Find & Replace (`P-MD-03`), guarded by `size_limit` and `dfa_size_limit`.
 regex = "1"
+# HTML / Word-to-Markdown paste (`P-MD-05`).
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
 
 [features]
 # Phase timings (view, layout, text, paint) in the benches (`src/bench.rs`).
