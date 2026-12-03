@@ -1,0 +1,25 @@
+Ctrl+PageDown wraps forward in Preview and Ctrl+PageUp wraps backward in Source through open tabs (P-KEY-05).
+note: Alpha.md
+state: {"mode": "preview", "left_open": true, "right_open": false}
+events: tap:file:Beta.md@0.15 tap:file:Gamma.md@0.35
+events: key:PageDown+cmd@0.6 key:e+cmd@0.85 key:End+cmd@1.05 type:fwd@1.2 key:Enter@1.4 key:s+cmd@1.55
+events: key:PageUp+cmd@1.8 key:PageUp+cmd@2.05
+expect: text:crumb-file: 'Beta .md'
+expect: focus: editor (no ring)
+--- before
+# Alpha
+
+First note body.
+--- after
+# Alpha
+
+First note body.
+fwd
+--- file Beta.md
+# Beta
+
+Second note body.
+--- file Gamma.md
+# Gamma
+
+Third note body.

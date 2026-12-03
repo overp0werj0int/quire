@@ -45,14 +45,35 @@ pub struct Action {
     pub ctx: &'static [Ctx],
     pub status: Status,
     pub chords: &'static [&'static str],
+    /// macOS default chords when they differ from `chords` (e.g. `Cmd+Shift+]` / `[` tab cycling).
+    pub macos_chords: Option<&'static [&'static str]>,
     /// Two actions may share a chord in one context only when both have guards and the guards
     /// exclude each other. The conflict test reads it; the feature checks the condition.
     #[cfg_attr(not(test), allow(dead_code))]
     pub guard: Option<&'static str>,
 }
 
+impl Action {
+    /// Default chords for the requested platform (`macos` vs Linux/Windows).
+    pub const fn chords_for(&self, macos: bool) -> &'static [&'static str] {
+        if macos {
+            match self.macos_chords {
+                Some(c) => c,
+                None => self.chords,
+            }
+        } else {
+            self.chords
+        }
+    }
+
+    /// Default chords for the current target platform.
+    pub const fn default_chords(&self) -> &'static [&'static str] {
+        self.chords_for(cfg!(target_os = "macos"))
+    }
+}
+
 const fn a(item: u16, id: &'static str, name: &'static str, ctx: &'static [Ctx], status: Status, chords: &'static [&'static str]) -> Action {
-    Action { item, id, name, ctx, status, chords, guard: None }
+    Action { item, id, name, ctx, status, chords, macos_chords: None, guard: None }
 }
 
 use Ctx::*;
@@ -101,8 +122,14 @@ pub const TABLE: &[Action] = &[
     a(99, "app.tab-7", "Tab 7", &[Global], Quire, &["Ctrl+7"]),
     a(99, "app.tab-8", "Tab 8", &[Global], Quire, &["Ctrl+8"]),
     a(99, "app.tab-9", "Tab 9", &[Global], Quire, &["Ctrl+9"]),
-    a(100, "app.next-tab", "Next tab", &[Global], Quire, &["Ctrl+Tab"]),
-    a(101, "app.previous-tab", "Previous tab", &[Global], Quire, &["Ctrl+Shift+Tab"]),
+    Action {
+        macos_chords: Some(&["Ctrl+Tab", "Ctrl+PageDown", "Ctrl+Shift+]"]),
+        ..a(100, "app.next-tab", "Next tab", &[Global], Quire, &["Ctrl+Tab", "Ctrl+PageDown"])
+    },
+    Action {
+        macos_chords: Some(&["Ctrl+Shift+Tab", "Ctrl+PageUp", "Ctrl+Shift+["]),
+        ..a(101, "app.previous-tab", "Previous tab", &[Global], Quire, &["Ctrl+Shift+Tab", "Ctrl+PageUp"])
+    },
     a(186, "app.nav-back", "Go back", &[Reader, Writer], Quire, &["Alt+Left"]),
     a(187, "app.nav-forward", "Go forward", &[Reader, Writer], Quire, &["Alt+Right"]),
     a(188, "note.lock", "Lock or lock now", &[Global], Quire, &["Ctrl+Alt+L"]),
@@ -137,7 +164,10 @@ pub const TABLE: &[Action] = &[
     a(42, "reader.edit-section", "Edit this section", &[Reader], In, &["E"]),
     a(184, "reader.undo", "Undo", &[Reader], Quire, &["Ctrl+Z"]),
     a(185, "reader.redo", "Redo", &[Reader], Quire, &["Ctrl+Shift+Z", "Ctrl+Y"]),
-    a(194, "reader.toggle-fold", "Fold or unfold section", &[Reader], Quire, &["Ctrl+Shift+["]),
+    Action {
+        macos_chords: Some(&["Ctrl+Alt+["]),
+        ..a(194, "reader.toggle-fold", "Fold or unfold section", &[Reader], Quire, &["Ctrl+Shift+["])
+    },
     a(43, "reader.help", "Keyboard help", &[Reader], Adapted, &["?"]),
     a(44, "reader.close-tab", "Close tab", &[Reader], Dropped, &[]),
     a(45, "reader.escape", "Close find or clear the selection", &[Reader], Adapted, &["Esc"]),
@@ -371,7 +401,7 @@ impl Overrides {
                 continue;
             }
             let valid: Vec<String> = chords.into_iter().filter(|s| parse(s).is_some()).collect();
-            let def: Vec<String> = act.chords.iter().map(|s| (*s).to_string()).collect();
+            let def: Vec<String> = act.default_chords().iter().map(|s| (*s).to_string()).collect();
             if valid != def {
                 bindings.insert(id, valid);
             }
@@ -395,11 +425,11 @@ impl Overrides {
         self.bindings.contains_key(id)
     }
 
-    /// Effective chord specs for `a`: user override if set, else `a.chords`.
+    /// Effective chord specs for `a`: user override if set, else `a.default_chords()`.
     pub fn action_chords<'a>(&'a self, a: &'static Action) -> Vec<&'a str> {
         match self.bindings.get(a.id) {
             Some(v) => v.iter().map(String::as_str).collect(),
-            None => a.chords.to_vec(),
+            None => a.default_chords().to_vec(),
         }
     }
 
@@ -411,7 +441,7 @@ impl Overrides {
     pub fn set(&mut self, id: &str, chords: Vec<String>) {
         let Some(act) = action(id) else { return };
         let valid: Vec<String> = chords.into_iter().filter(|s| parse(s).is_some()).collect();
-        let def: Vec<String> = act.chords.iter().map(|s| (*s).to_string()).collect();
+        let def: Vec<String> = act.default_chords().iter().map(|s| (*s).to_string()).collect();
         if valid == def {
             self.bindings.remove(id);
         } else {
@@ -629,14 +659,43 @@ fn unshift_digit(ch: char) -> Option<char> {
     })
 }
 
+/// US-layout shifted punctuation back to its base key, so `Ctrl+Shift+[` / `Ctrl+Shift+]`
+/// match both `Key::Command('[')` / `Key::Command(']')` and live US `Key::Command('{')` /
+/// `Key::Command('}')`.
+fn unshift_symbol(ch: char) -> Option<char> {
+    Some(match ch {
+        '{' => '[',
+        '}' => ']',
+        '_' => '-',
+        '+' => '=',
+        '|' => '\\',
+        ':' => ';',
+        '"' => '\'',
+        '<' => ',',
+        '>' => '.',
+        '?' => '/',
+        '~' => '`',
+        _ => return None,
+    })
+}
+
 /// Whether `ev` is `c`, by KEY-03's rules.
 pub fn matches(c: &Chord, ev: &KeyEvent) -> bool {
+    matches_for(c, ev, cfg!(target_os = "macos"))
+}
+
+fn matches_for(c: &Chord, ev: &KeyEvent, macos: bool) -> bool {
     let m = ev.mods;
     // Alt never joins a chord that does not name it, so AltGr types text.
-    if m.alt != c.alt || (m.logo && !cfg!(target_os = "macos")) {
+    if m.alt != c.alt || (m.logo && !macos) {
         return false;
     }
-    let ctrl_ok = m.cmd == c.ctrl || (cfg!(target_os = "macos") && c.key == K::Tab && c.ctrl && m.ctrl && !m.cmd);
+    let macos_phys_ctrl = macos && matches!(c.key, K::Tab | K::PageUp | K::PageDown);
+    let ctrl_ok = if c.ctrl {
+        m.cmd || (macos_phys_ctrl && m.ctrl && !m.cmd)
+    } else {
+        !m.cmd && !(macos && m.ctrl)
+    };
     if !ctrl_ok {
         return false;
     }
@@ -667,6 +726,8 @@ pub fn matches(c: &Chord, ev: &KeyEvent) -> bool {
                         got == if c.shift { want.to_ascii_uppercase() } else { want }
                     }
                 }
+            } else if c.ctrl && c.shift {
+                m.shift && (got == want || unshift_symbol(got) == Some(want))
             } else {
                 // A symbol is the character the key types, whatever Shift did to get it.
                 got == want
@@ -683,7 +744,7 @@ pub fn format_event(ev: &KeyEvent) -> Option<String> {
     if m.logo && !cfg!(target_os = "macos") {
         return None;
     }
-    let ctrl = m.cmd || (cfg!(target_os = "macos") && m.ctrl && matches!(ev.key, Key::Tab));
+    let ctrl = m.cmd || (cfg!(target_os = "macos") && m.ctrl && matches!(ev.key, Key::Tab | Key::PageUp | Key::PageDown));
     let mut parts: Vec<String> = Vec::new();
     if ctrl {
         parts.push("Ctrl".into());
@@ -736,6 +797,12 @@ pub fn format_event(ev: &KeyEvent) -> Option<String> {
                 parts.push(raw.to_ascii_uppercase().to_string());
                 return Some(parts.join("+"));
             }
+            if matches!(raw, '[' | ']' | '{' | '}') {
+                let base = unshift_symbol(raw).unwrap_or(raw);
+                parts.push("Shift".into());
+                parts.push(base.to_string());
+                return Some(parts.join("+"));
+            }
         }
         let key_str = if raw.is_ascii_alphabetic() { raw.to_ascii_uppercase().to_string() } else { raw.to_string() };
         parts.push(key_str);
@@ -758,7 +825,7 @@ pub fn format_event(ev: &KeyEvent) -> Option<String> {
 /// Default-table label for places with no `App` (such as the sample vault note).
 pub fn default_label(id: &str) -> String {
     action(id)
-        .and_then(|a| a.chords.iter().find(|s| !is_display_alias(s)).copied())
+        .and_then(|a| a.default_chords().iter().find(|s| !is_display_alias(s)).copied())
         .map(label_of)
         .unwrap_or_default()
 }
@@ -878,10 +945,10 @@ mod tests {
         !matches!(a.status, Dropped)
     }
 
-    fn by_chord() -> HashMap<(Ctx, Vec<Chord>), Vec<&'static Action>> {
+    fn by_chord(macos: bool) -> HashMap<(Ctx, Vec<Chord>), Vec<&'static Action>> {
         let mut m: HashMap<(Ctx, Vec<Chord>), Vec<&'static Action>> = HashMap::new();
         for a in TABLE.iter().filter(|a| live(a)) {
-            for s in a.chords {
+            for s in a.chords_for(macos) {
                 let Some(seq) = parse(s) else { continue };
                 for c in a.ctx {
                     m.entry((*c, seq.clone())).or_default().push(a);
@@ -893,9 +960,11 @@ mod tests {
 
     #[test]
     fn every_chord_parses() {
-        for a in TABLE {
-            for s in a.chords {
-                assert!(parse(s).is_some() || s.contains("click"), "{} {s}", a.id);
+        for macos in [false, true] {
+            for a in TABLE {
+                for s in a.chords_for(macos) {
+                    assert!(parse(s).is_some() || s.contains("click"), "{} {s}", a.id);
+                }
             }
         }
         assert_eq!(parse("G"), Some(vec![Chord { ctrl: false, shift: true, alt: false, key: K::Char('g') }]));
@@ -908,10 +977,12 @@ mod tests {
     /// Checks: no context binds one chord to two actions, unless both have guards that differ.
     #[test]
     fn no_chord_does_two_things() {
-        for ((ctx, seq), acts) in by_chord() {
-            if acts.len() > 1 {
-                let guarded = acts.iter().all(|a| a.guard.is_some()) && acts[0].guard != acts[1].guard;
-                assert!(guarded && acts.len() == 2, "{ctx:?} {seq:?}: {:?}", acts.iter().map(|a| a.id).collect::<Vec<_>>());
+        for macos in [false, true] {
+            for ((ctx, seq), acts) in by_chord(macos) {
+                if acts.len() > 1 {
+                    let guarded = acts.iter().all(|a| a.guard.is_some()) && acts[0].guard != acts[1].guard;
+                    assert!(guarded && acts.len() == 2, "macos={macos} {ctx:?} {seq:?}: {:?}", acts.iter().map(|a| a.id).collect::<Vec<_>>());
+                }
             }
         }
     }
@@ -919,20 +990,24 @@ mod tests {
     /// Checks: every live action has a chord, apart from mouse-only and dropped ones.
     #[test]
     fn every_action_has_a_chord() {
-        for a in TABLE.iter().filter(|a| live(a)) {
-            assert!(!a.chords.is_empty(), "{} has no chord", a.id);
+        for macos in [false, true] {
+            for a in TABLE.iter().filter(|a| live(a)) {
+                assert!(!a.chords_for(macos).is_empty(), "macos={macos} {} has no chord", a.id);
+            }
         }
     }
 
     /// Checks: no chord in a context that falls through to global shadows a global chord.
     #[test]
     fn no_context_shadows_a_global_chord() {
-        let m = by_chord();
-        for ((ctx, seq), acts) in &m {
-            if !falls_to_global(*ctx) || seq[0].key == K::Esc {
-                continue;
+        for macos in [false, true] {
+            let m = by_chord(macos);
+            for ((ctx, seq), acts) in &m {
+                if !falls_to_global(*ctx) || seq[0].key == K::Esc {
+                    continue;
+                }
+                assert!(!m.contains_key(&(Global, seq.clone())), "macos={macos} {ctx:?} {} shadows a global chord", acts[0].id);
             }
-            assert!(!m.contains_key(&(Global, seq.clone())), "{ctx:?} {} shadows a global chord", acts[0].id);
         }
     }
 
@@ -940,11 +1015,13 @@ mod tests {
     /// keys to Rune (KEY-06), apart from the palette's Up and Down.
     #[test]
     fn text_field_keys_stay_with_the_field() {
-        for a in TABLE.iter().filter(|a| live(a)) {
-            for &ctx in a.ctx {
-                for &s in a.chords {
-                    if is_reserved_field_key(ctx, s) {
-                        assert!(matches!(a.id, "palette.next" | "palette.previous"), "{} takes a field key {s}", a.id);
+        for macos in [false, true] {
+            for a in TABLE.iter().filter(|a| live(a)) {
+                for &ctx in a.ctx {
+                    for &s in a.chords_for(macos) {
+                        if is_reserved_field_key(ctx, s) {
+                            assert!(matches!(a.id, "palette.next" | "palette.previous"), "macos={macos} {} takes a field key {s}", a.id);
+                        }
                     }
                 }
             }
@@ -1047,10 +1124,60 @@ mod tests {
     }
 
     #[test]
+    fn tab_cycling_aliases_cross_platform_and_macos() {
+        let lookup_for = |macos: bool, ctx: Ctx, e: &KeyEvent| -> Vec<&'static str> {
+            TABLE
+                .iter()
+                .filter(|a| a.ctx.contains(&ctx) && !matches!(a.status, Deferred | Dropped))
+                .filter(|a| a.chords_for(macos).iter().filter_map(|s| parse(s)).any(|seq| seq.len() == 1 && matches_for(&seq[0], e, macos)))
+                .map(|a| a.id)
+                .collect()
+        };
+
+        // Linux / Windows: Ctrl+PageDown / Ctrl+PageUp cycle tabs; Ctrl+Shift+[ folds in Reader.
+        let lin_ctrl = Mods { cmd: true, ctrl: true, ..Default::default() };
+        let lin_ctrl_shift = Mods { cmd: true, ctrl: true, shift: true, ..Default::default() };
+        assert_eq!(lookup_for(false, Global, &KeyEvent { key: Key::PageDown, mods: lin_ctrl }), ["app.next-tab"]);
+        assert_eq!(lookup_for(false, Global, &KeyEvent { key: Key::PageUp, mods: lin_ctrl }), ["app.previous-tab"]);
+        assert!(lookup_for(false, Global, &KeyEvent { key: Key::PageDown, mods: lin_ctrl_shift }).is_empty());
+        assert!(lookup_for(false, Reader, &KeyEvent { key: Key::PageDown, mods: lin_ctrl }).is_empty());
+        assert!(lookup_for(false, Global, &KeyEvent { key: Key::Command(']'), mods: lin_ctrl_shift }).is_empty());
+        assert!(lookup_for(false, Global, &KeyEvent { key: Key::Command('['), mods: lin_ctrl_shift }).is_empty());
+        assert_eq!(lookup_for(false, Reader, &KeyEvent { key: Key::Command('['), mods: lin_ctrl_shift }), ["reader.toggle-fold"]);
+        assert_eq!(lookup_for(false, Reader, &KeyEvent { key: Key::Command('{'), mods: lin_ctrl_shift }), ["reader.toggle-fold"]);
+        assert!(lookup_for(false, Reader, &KeyEvent { key: Key::Command('['), mods: lin_ctrl }).is_empty());
+
+        // macOS: physical Ctrl+PageDown/PageUp and Cmd+Shift+]/[ cycle tabs; Cmd+Alt+[ folds in Reader.
+        let mac_phys_ctrl = Mods { ctrl: true, ..Default::default() };
+        let mac_cmd = Mods { cmd: true, ..Default::default() };
+        let mac_cmd_shift = Mods { cmd: true, shift: true, ..Default::default() };
+        let mac_cmd_alt = Mods { cmd: true, alt: true, ..Default::default() };
+        let mac_ctrl_shift = Mods { ctrl: true, shift: true, ..Default::default() };
+        assert_eq!(lookup_for(true, Global, &KeyEvent { key: Key::PageDown, mods: mac_phys_ctrl }), ["app.next-tab"]);
+        assert_eq!(lookup_for(true, Global, &KeyEvent { key: Key::PageUp, mods: mac_phys_ctrl }), ["app.previous-tab"]);
+        assert!(lookup_for(true, Reader, &KeyEvent { key: Key::PageDown, mods: mac_phys_ctrl }).is_empty(), "physical Ctrl+PageDown never fires reader.page-down on macOS");
+        assert!(lookup_for(true, Writer, &KeyEvent { key: Key::Tab, mods: mac_phys_ctrl }).is_empty(), "physical Ctrl+Tab never fires writer.indent on macOS");
+        assert_eq!(lookup_for(true, Global, &KeyEvent { key: Key::Command(']'), mods: mac_cmd_shift }), ["app.next-tab"]);
+        assert_eq!(lookup_for(true, Global, &KeyEvent { key: Key::Command('}'), mods: mac_cmd_shift }), ["app.next-tab"]);
+        assert_eq!(lookup_for(true, Global, &KeyEvent { key: Key::Command('['), mods: mac_cmd_shift }), ["app.previous-tab"]);
+        assert_eq!(lookup_for(true, Global, &KeyEvent { key: Key::Command('{'), mods: mac_cmd_shift }), ["app.previous-tab"]);
+        assert!(lookup_for(true, Reader, &KeyEvent { key: Key::Command('['), mods: mac_cmd_shift }).is_empty(), "Cmd+Shift+[ does not shadow previous-tab in Reader on macOS");
+        assert_eq!(lookup_for(true, Reader, &KeyEvent { key: Key::Command('['), mods: mac_cmd_alt }), ["reader.toggle-fold"]);
+        assert!(lookup_for(true, Global, &KeyEvent { key: Key::Command(']'), mods: mac_cmd }).is_empty());
+        assert!(lookup_for(true, Global, &KeyEvent { key: Key::Command(']'), mods: mac_ctrl_shift }).is_empty());
+    }
+
+    #[test]
     fn format_event_round_trips() {
         assert_eq!(format_event(&ev(Key::Command('k'), true, false)).as_deref(), Some("Ctrl+K"));
         assert_eq!(format_event(&ev(Key::Command('&'), true, true)).as_deref(), Some("Ctrl+Shift+7"));
         assert_eq!(format_event(&ev_alt(Key::Command('1'), true, true, false)).as_deref(), Some("Ctrl+Alt+1"));
+        assert_eq!(format_event(&ev(Key::PageDown, true, false)).as_deref(), Some("Ctrl+PageDown"));
+        assert_eq!(format_event(&ev(Key::PageUp, true, false)).as_deref(), Some("Ctrl+PageUp"));
+        assert_eq!(format_event(&ev(Key::Command('['), true, true)).as_deref(), Some("Ctrl+Shift+["));
+        assert_eq!(format_event(&ev(Key::Command('{'), true, true)).as_deref(), Some("Ctrl+Shift+["));
+        assert_eq!(format_event(&ev(Key::Command(']'), true, true)).as_deref(), Some("Ctrl+Shift+]"));
+        assert_eq!(format_event(&ev(Key::Command('}'), true, true)).as_deref(), Some("Ctrl+Shift+]"));
         assert_eq!(format_event(&ev(Key::Function(9), false, false)).as_deref(), Some("F9"));
         assert_eq!(format_event(&ev(Key::Text("b".into()), false, false)).as_deref(), Some("b"));
         assert_eq!(format_event(&ev(Key::Text("G".into()), false, true)).as_deref(), Some("G"));

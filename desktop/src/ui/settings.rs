@@ -672,7 +672,7 @@ fn keys(v: V) -> El {
         c = c.child(section_header(p, title, false).key(format!("keys-{title}")).pt(18.0).pb(6.0));
         for a in shown {
             let id = a.id;
-            let mouse_only = a.chords.iter().all(|s| s.contains("click"));
+            let mouse_only = a.default_chords().iter().all(|s| s.contains("click"));
             let is_editing = editing.is_some_and(|e| e.action_id == id);
             let err = editing.filter(|e| e.action_id == id).and_then(|e| e.error.as_deref());
             let custom = km.is_custom(id);
@@ -839,6 +839,8 @@ mod tests {
         assert!(ids_for("f3").contains(&"reader.find-next"));
         assert!(ids_for("ctrl+g").contains(&"writer.find-next"));
         assert!(ids_for("pagedown").contains(&"reader.page-down"));
+        assert!(ids_for("ctrl+pagedown").contains(&"app.next-tab"));
+        assert!(ids_for("ctrl+pageup").contains(&"app.previous-tab"));
         assert!(ids_for("shift+f10").contains(&"reader.block-menu"));
 
         let sb_lists = filter_sidebar_shortcuts(&shortcut_query_words("lists"));

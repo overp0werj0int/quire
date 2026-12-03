@@ -715,7 +715,7 @@ mod tests {
                 shown.contains(&id) || id.rsplit_once('-').is_some_and(|(stem, n)| n.parse::<u8>().is_ok() && shown.contains(&format!("{stem}-1").as_str()))
             };
             for a in TABLE.iter().filter(|a| a.ctx.iter().any(|c| ctxs.contains(c)) && !matches!(a.status, Status::Deferred | Status::Dropped)) {
-                if !a.chords.is_empty() && !covers(a.id) {
+                if !a.default_chords().is_empty() && !covers(a.id) {
                     missing.push(format!("{mode:?}: {} ({})", a.id, a.name));
                 }
             }
@@ -902,5 +902,13 @@ mod tests {
             row_tokens(&km, find_row(Mode::Source, "Bold / italic")),
             vec![KeyToken::Kbd(format!("{primary} B")), KeyToken::Kbd(format!("{primary} I"))],
         );
+
+        // Next / previous tab exposes Ctrl+PageDown / Ctrl+PageUp alongside Ctrl+Tab / Ctrl+Shift+Tab.
+        let tab_tokens = row_tokens(&km, find_row(Mode::Preview, "Next / previous tab"));
+        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇥"))));
+        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇟"))));
+        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇧ ⇥"))));
+        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇞"))));
+        assert!(tab_tokens.contains(&KeyToken::Sep("/")));
     }
 }

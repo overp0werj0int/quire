@@ -4028,6 +4028,8 @@ fn chord_event(c: &crate::keymap::Chord) -> KeyEvent {
         K::Down => Key::Down,
         K::Left => Key::Left,
         K::Right => Key::Right,
+        K::PageUp => Key::PageUp,
+        K::PageDown => Key::PageDown,
         K::F(n) => Key::Function(n),
         other => panic!("no key event for {other:?}"),
     };
@@ -4199,7 +4201,7 @@ fn every_stop_follows_the_focus_rule() {
             if matches!(a.status, crate::keymap::Status::Deferred | crate::keymap::Status::Dropped) || matches!(a.id, "app.quit" | "app.insert-image") {
                 continue;
             }
-            for c in a.chords.iter().filter_map(|s| crate::keymap::parse(s)).filter(|seq| seq.len() == 1).map(|seq| seq[0]) {
+            for c in a.default_chords().iter().filter_map(|s| crate::keymap::parse(s)).filter(|seq| seq.len() == 1).map(|seq| seq[0]) {
                 if (c.ctrl || c.alt) && !chords.iter().any(|(_, d)| *d == c) {
                     chords.push((a.id, c));
                 }
