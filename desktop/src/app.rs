@@ -830,6 +830,8 @@ pub struct App {
     pub(crate) now: std::cell::Cell<f64>,
     /// Note counts for the welcome screen's recent list, read once per visit.
     pub counts: HashMap<PathBuf, usize>,
+    /// Existing Obsidian and Logseq vaults detected read-only on Welcome init (`P-SIDE-04`).
+    pub detected_vaults: Vec<vault::DetectedVault>,
     /// Set by a view that wants the editor focused once it exists.
     pub want_editor_focus: bool,
     /// Heading or section ref from a startup `quire://open?doc=...&heading=...` link, jumped once laid out.
@@ -1147,6 +1149,7 @@ pub fn init() -> App {
         state_at: None,
         now: std::cell::Cell::new(0.0),
         counts: HashMap::new(),
+        detected_vaults: Vec::new(),
         want_editor_focus: false,
         pending_heading: None,
         sys_dark: std::cell::Cell::new(false),
@@ -2253,6 +2256,12 @@ impl App {
 
     pub fn refresh_counts(&mut self) {
         self.counts = self.persist.vaults.iter().map(|v| (v.path.clone(), vault::count_notes(&v.path))).collect();
+        self.refresh_detected_vaults();
+    }
+
+    pub fn refresh_detected_vaults(&mut self) {
+        let known: Vec<PathBuf> = self.persist.vaults.iter().map(|v| v.path.clone()).collect();
+        self.detected_vaults = vault::detect_existing_vaults(&known);
     }
 
     pub fn load_vault(&mut self, path: &Path) -> std::io::Result<()> {
@@ -2756,6 +2765,7 @@ impl App {
         self.persist.vaults.retain(|v| v.path != path);
         self.persist_later();
         if self.screen == Screen::Welcome {
+            self.refresh_detected_vaults();
             let target = match (idx, self.persist.vaults.len()) {
                 (Some(i), n) if n > 0 => format!("recent-{}", i.min(n - 1)),
                 _ => "create".to_string(),

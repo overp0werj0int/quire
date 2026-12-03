@@ -325,6 +325,478 @@ pub fn count_notes(root: &Path) -> usize {
     n
 }
 
+/// External plain-Markdown app whose vault config Quire detected read-only on disk (`P-SIDE-04`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DetectedSource {
+    Obsidian,
+    Logseq,
+}
+
+impl DetectedSource {
+    pub const fn label(self) -> &'static str {
+        match self {
+            DetectedSource::Obsidian => "Obsidian",
+            DetectedSource::Logseq => "Logseq",
+        }
+    }
+}
+
+/// An existing Obsidian or Logseq vault directory discovered read-only on disk (`P-SIDE-04`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetectedVault {
+    pub name: String,
+    pub path: PathBuf,
+    pub source: DetectedSource,
+}
+
+/// Safety cap for reading external JSON/EDN config files (never read large binary/DB files).
+const MAX_EXTERNAL_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// Discovers existing Obsidian and Logseq vaults strictly read-only from the current environment
+/// (`HOME` / `USERPROFILE`, `XDG_CONFIG_HOME`, Windows `APPDATA`), excluding folders already known
+/// to Quire and deduplicating by canonical path (`P-SIDE-04`).
+pub fn detect_existing_vaults(known: &[PathBuf]) -> Vec<DetectedVault> {
+    let home = std::env::var_os("HOME")
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|s| !s.is_empty()))
+        .map(PathBuf::from);
+    let xdg_config = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    #[cfg(target_os = "windows")]
+    let appdata = std::env::var_os("APPDATA").filter(|s| !s.is_empty()).map(PathBuf::from);
+    #[cfg(not(target_os = "windows"))]
+    let appdata: Option<PathBuf> = None;
+    detect_existing_vaults_in(home.as_deref(), xdg_config.as_deref(), appdata.as_deref(), known)
+}
+
+/// Pure, directory-parameterized vault discovery for Obsidian and Logseq (`P-SIDE-04`).
+pub fn detect_existing_vaults_in(
+    home: Option<&Path>,
+    xdg_config: Option<&Path>,
+    appdata: Option<&Path>,
+    known: &[PathBuf],
+) -> Vec<DetectedVault> {
+    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    for k in known {
+        seen.insert(std::fs::canonicalize(k).unwrap_or_else(|_| k.clone()));
+    }
+
+    let mut out = Vec::new();
+    let mut push_valid = |out: &mut Vec<DetectedVault>, path: PathBuf, source: DetectedSource| {
+        if !path.is_absolute() || !path.is_dir() || std::fs::read_dir(&path).is_err() {
+            return;
+        }
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen.insert(canon) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        out.push(DetectedVault { name, path, source });
+    };
+
+    // 1. Obsidian: $XDG_CONFIG_HOME/obsidian/obsidian.json (fallback ~/.config/obsidian/obsidian.json),
+    //    macOS ~/Library/Application Support/obsidian/obsidian.json, Windows %APPDATA%\obsidian\obsidian.json,
+    //    and Linux Flatpak ~/.var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json.
+    let mut obs_configs = Vec::new();
+    if let Some(xdg) = xdg_config {
+        obs_configs.push(xdg.join("obsidian").join("obsidian.json"));
+    } else if let Some(h) = home {
+        obs_configs.push(h.join(".config").join("obsidian").join("obsidian.json"));
+    }
+    if let Some(h) = home {
+        obs_configs.push(h.join("Library").join("Application Support").join("obsidian").join("obsidian.json"));
+        obs_configs.push(h.join(".var").join("app").join("md.obsidian.Obsidian").join("config").join("obsidian").join("obsidian.json"));
+    }
+    if let Some(ad) = appdata {
+        obs_configs.push(ad.join("obsidian").join("obsidian.json"));
+    }
+    let mut read_cfgs = std::collections::HashSet::new();
+    for cfg in obs_configs {
+        if !read_cfgs.insert(cfg.clone()) {
+            continue;
+        }
+        if let Some(text) = read_small_file(&cfg) {
+            for raw in parse_obsidian_json(&text) {
+                if let Some(p) = expand_home_path(&raw, home) {
+                    push_valid(&mut out, p, DetectedSource::Obsidian);
+                }
+            }
+        }
+    }
+
+    // 2. Logseq: ~/.logseq/preferences.json, ~/.logseq/config/, and ~/.logseq/graphs/.
+    if let Some(h) = home {
+        let logseq_dir = h.join(".logseq");
+        let mut logseq_candidates = Vec::new();
+        if let Some(text) = read_small_file(&logseq_dir.join("preferences.json")) {
+            logseq_candidates.extend(parse_logseq_json(&text, Some(h)));
+        }
+        collect_logseq_dir(&logseq_dir.join("config"), Some(h), false, &mut logseq_candidates);
+        collect_logseq_dir(&logseq_dir.join("graphs"), Some(h), true, &mut logseq_candidates);
+
+        let logseq_start = out.len();
+        for p in logseq_candidates {
+            push_valid(&mut out, p, DetectedSource::Logseq);
+        }
+        out[logseq_start..].sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+    }
+
+    out
+}
+
+fn read_small_file(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_EXTERNAL_CONFIG_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+fn expand_home_path(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s == "~" {
+        return home.map(Path::to_path_buf);
+    }
+    if let Some(rest) = s.strip_prefix("~/").or_else(|| s.strip_prefix("~\\")) {
+        return home.map(|h| h.join(rest));
+    }
+    Some(PathBuf::from(s))
+}
+
+fn parse_obsidian_json(text: &str) -> Vec<String> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let Some(vaults) = val.get("vaults").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<(bool, u64, String)> = Vec::new();
+    for v in vaults.values() {
+        let Some(obj) = v.as_object() else { continue };
+        let Some(path) = obj.get("path").and_then(|p| p.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let open = obj.get("open").and_then(|b| b.as_bool()).unwrap_or(false);
+        let ts = obj.get("ts").and_then(|t| t.as_u64()).unwrap_or(0);
+        entries.push((open, ts, path.to_string()));
+    }
+    entries.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.to_ascii_lowercase().cmp(&b.2.to_ascii_lowercase()))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    entries.into_iter().map(|(_, _, p)| p).collect()
+}
+
+fn collect_logseq_dir(dir: &Path, home: Option<&Path>, check_graph_filenames: bool, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (name, path) in entries {
+        let lower = name.to_ascii_lowercase();
+        if check_graph_filenames && let Some(stem) = lower.strip_suffix(".transit").map(|_| &name[..name.len() - 8]) {
+            if let Some(encoded) = stem.strip_prefix("logseq_local_")
+                && let Some(p) = decode_logseq_graph_name(encoded, home)
+            {
+                out.push(p);
+            }
+            continue;
+        }
+        if lower.ends_with(".edn") {
+            if check_graph_filenames
+                && let Some(encoded) = name[..name.len() - 4].strip_prefix("logseq_local_")
+                && let Some(p) = decode_logseq_graph_name(encoded, home)
+            {
+                out.push(p);
+            }
+            if let Some(text) = read_small_file(&path) {
+                out.extend(parse_logseq_edn(&text, home));
+            }
+        } else if lower.ends_with(".json")
+            && let Some(text) = read_small_file(&path)
+        {
+            out.extend(parse_logseq_json(&text, home));
+        }
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn has_windows_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
+}
+
+/// Resolves the encoded suffix of `logseq_local_<encoded>.transit` (both URL-encoded paths such as
+/// `%2Fhome%2Fuser%2Fgraph` / `~%2Fgraph` and Logseq's `+`-separated desktop naming such as
+/// `++home+user+graph` or `C++Users+user+graph`).
+fn decode_logseq_graph_name(encoded: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let encoded = encoded.strip_prefix("logseq_local_").unwrap_or(encoded);
+    let decoded = percent_decode(encoded);
+    let s = decoded.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s.starts_with('/') || s.starts_with("~/") || s.starts_with("~\\") || has_windows_drive(s) {
+        return expand_home_path(s, home);
+    }
+    if let Some(rest) = s.strip_prefix("++") {
+        let candidate = format!("/{}", rest.replace('+', "/"));
+        return expand_home_path(&candidate, home);
+    }
+    if let Some(rest) = s.strip_prefix('+') {
+        let candidate = format!("/{}", rest.replace('+', "/"));
+        return expand_home_path(&candidate, home);
+    }
+    let b = s.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && &s[1..3] == "++" {
+        let candidate = format!("{}:/{}", &s[..1], s[3..].replace('+', "/"));
+        return expand_home_path(&candidate, home);
+    }
+    expand_home_path(s, home)
+}
+
+fn parse_logseq_path_token(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s.strip_prefix("logseq_local_") {
+        decode_logseq_graph_name(rest, home)
+    } else {
+        expand_home_path(s, home)
+    }
+}
+
+fn parse_logseq_json(text: &str, home: Option<&Path>) -> Vec<PathBuf> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let Some(obj) = val.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    fn push_val(v: &serde_json::Value, home: Option<&Path>, out: &mut Vec<PathBuf>) {
+        match v {
+            serde_json::Value::String(s) => {
+                if let Some(p) = parse_logseq_path_token(s, home) {
+                    out.push(p);
+                }
+            }
+            serde_json::Value::Object(m) => {
+                for key in ["path", "graph-path", "url"] {
+                    if let Some(s) = m.get(key).and_then(|x| x.as_str())
+                        && let Some(p) = parse_logseq_path_token(s, home)
+                    {
+                        out.push(p);
+                    }
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                for item in arr {
+                    push_val(item, home, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    for key in ["local-graphs", "graph-paths", "externals", "recent", "path", "graph-path", "url"] {
+        if let Some(v) = obj.get(key) {
+            push_val(v, home, &mut out);
+        }
+    }
+    out
+}
+
+/// Extracts local graph path strings from small Logseq `.edn` config files (`:path`, `:graph-path`,
+/// `:url`, `:local-graphs [...]`, `:graph-paths [...]`, `:externals [...]`).
+fn parse_logseq_edn(text: &str, home: Option<&Path>) -> Vec<PathBuf> {
+    enum Tok {
+        Key(String),
+        Str(String),
+        LBrack,
+        RBrack,
+        LBrace,
+        RBrace,
+        Other,
+    }
+    let bytes = text.as_bytes();
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() || b == b',' {
+            i += 1;
+            continue;
+        }
+        if b == b';' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'[' {
+            toks.push(Tok::LBrack);
+            i += 1;
+            continue;
+        }
+        if b == b']' {
+            toks.push(Tok::RBrack);
+            i += 1;
+            continue;
+        }
+        if b == b'{' {
+            toks.push(Tok::LBrace);
+            i += 1;
+            continue;
+        }
+        if b == b'}' {
+            toks.push(Tok::RBrace);
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            i += 1;
+            let mut s = String::new();
+            while i < bytes.len() {
+                let c = bytes[i];
+                if c == b'\\' && i + 1 < bytes.len() {
+                    let next = bytes[i + 1];
+                    match next {
+                        b'n' => s.push('\n'),
+                        b'r' => s.push('\r'),
+                        b't' => s.push('\t'),
+                        _ => s.push(next as char),
+                    }
+                    i += 2;
+                    continue;
+                }
+                if c == b'"' {
+                    i += 1;
+                    break;
+                }
+                if let Some(ch) = text[i..].chars().next() {
+                    s.push(ch);
+                    i += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            toks.push(Tok::Str(s));
+            continue;
+        }
+        if b == b':' {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !matches!(bytes[i], b'[' | b']' | b'{' | b'}' | b'(' | b')' | b'"' | b',' | b';')
+            {
+                i += 1;
+            }
+            toks.push(Tok::Key(text[start..i].to_string()));
+            continue;
+        }
+        i += 1;
+        toks.push(Tok::Other);
+    }
+
+    let mut out = Vec::new();
+    let mut t = 0;
+    while t < toks.len() {
+        if let Tok::Key(k) = &toks[t] {
+            match k.as_str() {
+                ":path" | ":graph-path" | ":url" => {
+                    if let Some(Tok::Str(s)) = toks.get(t + 1)
+                        && let Some(p) = parse_logseq_path_token(s, home)
+                    {
+                        out.push(p);
+                        t += 2;
+                        continue;
+                    }
+                }
+                ":local-graphs" | ":graph-paths" | ":externals" | ":recent" => {
+                    if matches!(toks.get(t + 1), Some(Tok::LBrack)) {
+                        let mut depth = 1usize;
+                        let mut brace_depth = 0usize;
+                        t += 2;
+                        while t < toks.len() && depth > 0 {
+                            match &toks[t] {
+                                Tok::LBrack => depth += 1,
+                                Tok::RBrack => depth -= 1,
+                                Tok::LBrace => brace_depth += 1,
+                                Tok::RBrace => brace_depth = brace_depth.saturating_sub(1),
+                                Tok::Key(mk) if brace_depth > 0 && matches!(mk.as_str(), ":path" | ":graph-path" | ":url") => {
+                                    if let Some(Tok::Str(s)) = toks.get(t + 1)
+                                        && let Some(p) = parse_logseq_path_token(s, home)
+                                    {
+                                        out.push(p);
+                                        t += 2;
+                                        continue;
+                                    }
+                                }
+                                Tok::Str(s) if brace_depth == 0 => {
+                                    if let Some(p) = parse_logseq_path_token(s, home) {
+                                        out.push(p);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            t += 1;
+                        }
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        t += 1;
+    }
+    out
+}
+
 /// A trashed note or folder inside `<vault>/.trash/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrashEntry {
@@ -2139,5 +2611,252 @@ mod tests {
             assert!(s.trash_entries.iter().any(|e| e.original_rel == "Two.md"));
         });
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// P-SIDE-04: pure read-only discovery parses Obsidian (`obsidian.json` across XDG, fallback
+    /// `~/.config`, macOS `Library/Application Support`, Windows `APPDATA`) and Logseq
+    /// (`~/.logseq/graphs/*.transit` URL-encoded and `+`-encoded, `.edn`, `preferences.json`,
+    /// `~/.logseq/config/`), ignores invalid JSON/missing/file paths, deduplicates canonical paths,
+    /// and excludes already-known Quire folders.
+    #[test]
+    fn detect_existing_vaults_parses_obsidian_and_logseq_read_only() {
+        let root = std::env::temp_dir().join(format!("quire-detect-vaults-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let xdg = root.join("xdg");
+        let appdata = root.join("appdata");
+
+        // Vault directories on disk.
+        let obs_a = home.join("Vaults/Obsidian Work");
+        let obs_b = home.join("Vaults/Obsidian Personal");
+        let obs_mac = home.join("Vaults/MacVault");
+        let obs_win = home.join("Vaults/WinVault");
+        let known_dir = home.join("Vaults/AlreadyInQuire");
+        let ls_url = home.join("Graphs/Logseq URL");
+        let ls_plus = home.join("Graphs/LogseqPlus");
+        let ls_pref = home.join("Graphs/LogseqPref");
+        let ls_edn = home.join("Graphs/LogseqEdn");
+        let not_a_dir = home.join("Vaults/JustAFile.md");
+        for d in [&obs_a, &obs_b, &obs_mac, &obs_win, &known_dir, &ls_url, &ls_plus, &ls_pref, &ls_edn] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(&not_a_dir, "# not a dir\n").unwrap();
+
+        // 1. Obsidian XDG config with open/ts ordering, non-existent, file, relative, and known paths.
+        std::fs::create_dir_all(xdg.join("obsidian")).unwrap();
+        std::fs::write(
+            xdg.join("obsidian/obsidian.json"),
+            serde_json::json!({
+                "vaults": {
+                    "b": { "path": obs_b.to_string_lossy(), "ts": 100, "open": false },
+                    "a": { "path": obs_a.to_string_lossy(), "ts": 200, "open": true },
+                    "missing": { "path": home.join("Vaults/DoesNotExist").to_string_lossy(), "ts": 999 },
+                    "file": { "path": not_a_dir.to_string_lossy(), "ts": 999 },
+                    "rel": { "path": "relative/path", "ts": 999 },
+                    "known": { "path": known_dir.to_string_lossy(), "ts": 999 },
+                    "dup": { "path": format!("{}/.", obs_a.to_string_lossy()), "ts": 50 },
+                    "bad": "not-an-object"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // macOS and Windows Obsidian config paths.
+        std::fs::create_dir_all(home.join("Library/Application Support/obsidian")).unwrap();
+        std::fs::write(
+            home.join("Library/Application Support/obsidian/obsidian.json"),
+            serde_json::json!({ "vaults": { "m": { "path": "~/Vaults/MacVault", "ts": 50 } } }).to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(appdata.join("obsidian")).unwrap();
+        std::fs::write(
+            appdata.join("obsidian/obsidian.json"),
+            serde_json::json!({ "vaults": { "w": { "path": obs_win.to_string_lossy(), "ts": 40 } } }).to_string(),
+        )
+        .unwrap();
+
+        // 2. Logseq configs: graphs/*.transit (URL-encoded + `+`-encoded), graphs/*.edn,
+        //    preferences.json, and config/config.edn, plus duplicate of obs_a and corrupt JSON.
+        let ls_graphs = home.join(".logseq/graphs");
+        let ls_config = home.join(".logseq/config");
+        std::fs::create_dir_all(&ls_graphs).unwrap();
+        std::fs::create_dir_all(&ls_config).unwrap();
+
+        let pct_url = ls_url
+            .to_string_lossy()
+            .replace('/', "%2F")
+            .replace(' ', "%20");
+        std::fs::write(ls_graphs.join(format!("logseq_local_{pct_url}.transit")), "not-read-binary").unwrap();
+
+        let plus_encoded = format!(
+            "++{}",
+            ls_plus
+                .to_string_lossy()
+                .trim_start_matches('/')
+                .replace('/', "+")
+        );
+        std::fs::write(ls_graphs.join(format!("logseq_local_{plus_encoded}.transit")), "not-read-binary").unwrap();
+
+        std::fs::write(
+            ls_graphs.join("custom.edn"),
+            format!(
+                ";; comment :path \"/should/ignore\"\n{{:path \"{}\" :name \"Ignored\"}}\n",
+                ls_edn.to_string_lossy()
+            ),
+        )
+        .unwrap();
+
+        std::fs::write(
+            home.join(".logseq/preferences.json"),
+            serde_json::json!({
+                "local-graphs": [
+                    "~/Graphs/LogseqPref",
+                    obs_a.to_string_lossy(),
+                    home.join("Graphs/MissingGraph").to_string_lossy()
+                ],
+                "graph-paths": [{ "path": known_dir.to_string_lossy() }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        std::fs::write(ls_config.join("broken.json"), "{invalid json").unwrap();
+
+        let found = detect_existing_vaults_in(Some(&home), Some(&xdg), Some(&appdata), &[known_dir.clone()]);
+        let summary: Vec<(&str, DetectedSource)> = found.iter().map(|v| (v.name.as_str(), v.source)).collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Obsidian Work", DetectedSource::Obsidian),
+                ("Obsidian Personal", DetectedSource::Obsidian),
+                ("MacVault", DetectedSource::Obsidian),
+                ("WinVault", DetectedSource::Obsidian),
+                ("Logseq URL", DetectedSource::Logseq),
+                ("LogseqEdn", DetectedSource::Logseq),
+                ("LogseqPlus", DetectedSource::Logseq),
+                ("LogseqPref", DetectedSource::Logseq),
+            ],
+            "unexpected detected vaults: {found:#?}"
+        );
+
+        // Fallback to ~/.config/obsidian/obsidian.json when XDG_CONFIG_HOME is None.
+        std::fs::create_dir_all(home.join(".config/obsidian")).unwrap();
+        std::fs::write(home.join(".config/obsidian/obsidian.json"), "{broken json").unwrap();
+        let fallback_broken = detect_existing_vaults_in(Some(&home), None, None, &[known_dir.clone()]);
+        assert!(
+            fallback_broken.iter().any(|v| v.name == "MacVault")
+                && fallback_broken.iter().any(|v| v.name == "Logseq URL"),
+            "invalid obsidian.json must not fail other sources: {fallback_broken:#?}"
+        );
+
+        // Verify read-only: no files were created inside any discovered vault directory.
+        for d in [&obs_a, &obs_b, &ls_url, &ls_plus, &ls_pref, &ls_edn] {
+            assert_eq!(std::fs::read_dir(d).unwrap().count(), 0, "discovery must not touch {}", d.display());
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// P-SIDE-04: Welcome screen caches detected vaults on visit, hides the section when empty,
+    /// renders canonical `choice_card` rows with source badge and reassurance subtitle when found,
+    /// opens them in place on click without modifying Markdown files, and updates when forgotten.
+    #[test]
+    fn welcome_detected_vaults_render_and_open_in_place() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let work = std::env::temp_dir().join(format!("quire-wel-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let home = work.join("home");
+        let cfg = home.join(".config");
+        let data = home.join(".local/share");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let prev_home = std::env::var_os("HOME");
+        let prev_cfg = std::env::var_os("XDG_CONFIG_HOME");
+        let prev_data = std::env::var_os("XDG_DATA_HOME");
+        let prev_state = std::env::var_os("QUIRE_STATE");
+        // SAFETY: guarded by `scroll_tests::ENV`.
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("XDG_CONFIG_HOME", &cfg);
+            std::env::set_var("XDG_DATA_HOME", &data);
+            std::env::set_var("QUIRE_STATE", work.join("state.json"));
+        }
+
+        let settle = |rt: &mut rune::Runtime<crate::app::App>| {
+            for _ in 0..20 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+
+        // 1. Empty home: no detected-vaults section rendered on Welcome.
+        let mut rt = rune::Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| s.go_welcome(tx));
+        settle(&mut rt);
+        assert!(rt.state.detected_vaults.is_empty());
+        assert!(rt.find("detected-vaults").is_none(), "no detected section when nothing exists");
+
+        // 2. Add an Obsidian vault and a Logseq graph under isolated HOME.
+        let obs_dir = home.join("ObsidianVault");
+        let ls_dir = home.join("LogseqGraph");
+        std::fs::create_dir_all(&obs_dir).unwrap();
+        std::fs::create_dir_all(&ls_dir).unwrap();
+        let obs_note = "# Obsidian Note\nKept untouched.\n";
+        std::fs::write(obs_dir.join("Welcome.md"), obs_note).unwrap();
+        std::fs::write(ls_dir.join("Daily.md"), "# Daily\nLogseq entry.\n").unwrap();
+
+        std::fs::create_dir_all(cfg.join("obsidian")).unwrap();
+        std::fs::write(
+            cfg.join("obsidian/obsidian.json"),
+            serde_json::json!({ "vaults": { "v1": { "path": obs_dir.to_string_lossy(), "open": true, "ts": 100 } } }).to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.join(".logseq/graphs")).unwrap();
+        std::fs::write(
+            home.join(".logseq/graphs/logseq_local_~%2FLogseqGraph.transit"),
+            "",
+        )
+        .unwrap();
+
+        rt.update(|s, tx| s.go_welcome(tx));
+        settle(&mut rt);
+        assert_eq!(rt.state.detected_vaults.len(), 2);
+        let els = rt.elements();
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("detected-vaults")));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("detected-0") && e.focusable));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("detected-1") && e.focusable));
+        assert!(els.iter().any(|e| e.text.as_deref() == Some("Open in place — keeps plain Markdown untouched")));
+
+        // 3. Click `detected-0`: opens ObsidianVault in place without modifying files.
+        let (x, y) = rt.find("detected-0").expect("detected-0");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert_eq!(rt.state.screen, crate::app::Screen::Vault);
+        assert_eq!(rt.state.vault.as_ref().unwrap().name, "ObsidianVault");
+        assert!(rt.state.files().contains_key("Welcome.md"));
+        assert_eq!(std::fs::read_to_string(obs_dir.join("Welcome.md")).unwrap(), obs_note);
+        assert_eq!(std::fs::read_dir(&obs_dir).unwrap().count(), 1, "no metadata written into ObsidianVault");
+
+        // 4. Return to Welcome: ObsidianVault is now in recents and excluded from detected_vaults.
+        rt.update(|s, tx| s.go_welcome(tx));
+        settle(&mut rt);
+        assert_eq!(rt.state.detected_vaults.len(), 1);
+        assert_eq!(rt.state.detected_vaults[0].name, "LogseqGraph");
+
+        // 5. Forget ObsidianVault: it reappears in detected_vaults.
+        rt.update(|s, tx| s.forget_vault(&obs_dir, tx));
+        settle(&mut rt);
+        assert_eq!(rt.state.detected_vaults.len(), 2);
+
+        unsafe {
+            match prev_home { Some(v) => std::env::set_var("HOME", v), None => std::env::remove_var("HOME") }
+            match prev_cfg { Some(v) => std::env::set_var("XDG_CONFIG_HOME", v), None => std::env::remove_var("XDG_CONFIG_HOME") }
+            match prev_data { Some(v) => std::env::set_var("XDG_DATA_HOME", v), None => std::env::remove_var("XDG_DATA_HOME") }
+            match prev_state { Some(v) => std::env::set_var("QUIRE_STATE", v), None => std::env::remove_var("QUIRE_STATE") }
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

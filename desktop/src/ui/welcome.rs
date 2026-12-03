@@ -2,8 +2,11 @@
 
 use rune::{El, ScrollSpec, col, el, row, text, text_input};
 
-use super::components::{Button, Control, Highlight, MARK, MARK_ON_INK, action_card, dots, label};
-use super::tokens::Zone;
+use super::components::{
+    Button, Control, Highlight, MARK, MARK_ON_INK, TagBadge, TagTone, action_card, choice_card, dots, label,
+    section_header,
+};
+use super::tokens::{Zone, space};
 use super::{V, baseline_shift};
 use crate::app::App;
 use crate::store::tilde;
@@ -135,7 +138,39 @@ pub fn welcome(v: V) -> El {
         );
     }
 
-    let inner = col().key("welcome-inner").w_full().max_w(440.0).gap(40.0).child(title).child(actions).child(recent);
+    let mut inner = col().key("welcome-inner").w_full().max_w(440.0).gap(40.0).child(title).child(actions);
+    if !s.detected_vaults.is_empty() {
+        const SUBTITLE: &str = "Open in place — keeps plain Markdown untouched";
+        let mut detected = col()
+            .key("detected-vaults")
+            .gap(space::PX_8)
+            .child(section_header(p, "detected vaults", false).pb(space::PX_2));
+        for (i, d) in s.detected_vaults.iter().enumerate() {
+            let path = d.path.clone();
+            let row_key = format!("detected-{i}");
+            let aria = format!("{} ({}) — {SUBTITLE}", d.name, d.source.label());
+            let head = row()
+                .w_full()
+                .gap(space::PX_8)
+                .center_y()
+                .child(text(d.name.clone()).font(super::styles::row_title()).color(p.ink).truncate().shrink().min_w(0.0))
+                .child(TagBadge::new(p, d.source.label()).key(format!("detected-src-{i}")).tone(TagTone::Neutral).el())
+                .child(el().grow(1.0))
+                .child(label("→", sans(scale::PALETTE_INPUT, weight::REGULAR), p.mute));
+            let card = choice_card(p, row_key, aria, false, None, move |s: &mut App, tx| s.open_vault(path.clone(), tx))
+                .w_full()
+                .px(space::PX_16)
+                .py(space::PX_12)
+                .gap(space::GAP_MICRO)
+                .cursor(rune::Cursor::Pointer)
+                .child(head)
+                .child(text(tilde(&d.path)).font(small).color(p.mute).truncate().min_w(0.0))
+                .child(text(SUBTITLE).font(super::styles::desc()).color(p.mute).wrap());
+            detected = detected.child(card);
+        }
+        inner = inner.child(detected);
+    }
+    let inner = inner.child(recent);
     let content = col().key("welcome-content").w_full().min_h((v.vh - super::titlebar::BAR_H).max(0.0)).pt(24.0).px(24.0).pb(72.0).center().child(inner);
     col()
         .key("welcome")
