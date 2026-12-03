@@ -15,9 +15,10 @@ use rune::{Cursor, El, ScrollFade, ScrollSpec, Transition, col, el, icon, row, t
 
 use super::V;
 use super::components::{
-    Button, EmptyState, Highlight, OutlineConfig, TagBadge, TagTone, bar_sep, label, seg, segmented_sm,
+    Button, EmptyState, Highlight, IconButton, IconButtonSize, OutlineConfig, TagBadge, TagTone, ToggleKind, bar_sep,
+    label, seg, segmented_sm,
 };
-use super::icons::{FILE_TEXT, IMAGE};
+use super::icons::{FILE_TEXT, IMAGE, SIDEBAR_RIGHT};
 use super::styles::{INTER_FEATURES_TNUM, MONO_CODE_TNUM, control, control_medium, literal, sans, scale, small, weight};
 use super::tokens::{motion, radius, space};
 use crate::app::App;
@@ -148,7 +149,7 @@ pub(super) fn bar_tools(v: V) -> El {
         .key("right-zone")
         .h(super::titlebar::BAR_H)
         .pl(space::PX_6)
-        .pr(space::PX_12)
+        .pr(space::PX_8)
         .gap(space::PX_8)
         .center_y()
         .no_window_drag()
@@ -167,7 +168,15 @@ pub(super) fn bar_tools(v: V) -> El {
                 .shrink(),
         );
     }
-    r
+    let insp_open = v.right_visible() || v.right_over();
+    let insp_tip = if insp_open { "Hide inspector" } else { "Show inspector" };
+    let toggle_right = IconButton::new(p, "toggle-right", &SIDEBAR_RIGHT, insp_tip)
+        .size(IconButtonSize::Sm)
+        .toggle(ToggleKind::Switch(insp_open))
+        .focus_stop()
+        .keeps_text_selection()
+        .on_press(|s: &mut App, tx| s.toggle_right(tx));
+    r.child(bar_sep(p, "att-bar-sep-insp", 16.0)).child(toggle_right)
 }
 
 /// Main Gallery Tab body: responsive scrollable thumbnail grid with `Highlight::spatial` selection.

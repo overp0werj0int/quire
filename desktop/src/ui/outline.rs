@@ -5,8 +5,8 @@
 use rune::{El, Key, KeyEvent, Live, Mods, col, el, row, text, text_input};
 
 use super::components::{
-    IconButton, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill, count_pill_on, label, name_tip,
-    panel_scroll, section_header,
+    Button, IconButton, IconButtonSize, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill,
+    count_pill_on, label, name_tip, panel_scroll, section_header,
 };
 use super::editor::group;
 use super::tokens::{Zone, space};
@@ -28,6 +28,77 @@ const CHEVRON_W: f32 = super::tokens::size::CONTROL_BAR * CHEVRON_SCALE;
 /// row button site in `outline.rs`).
 fn outline_row_btn(shade: El, p: &crate::theme::Pal, on: bool, line: usize) -> El {
     lists::opener(shade.role("button"), p, on, move |s: &mut App, tx| s.jump(line, tx))
+}
+
+/// Shared clickable backlink row used by both note `Linked from` and attachment inspector
+/// `LINKED FROM · N` (keeps `outline.rs` within its canonical 2-site `.role("button")` ceiling).
+#[allow(clippy::too_many_arguments)]
+fn backlink_row(
+    p: &crate::theme::Pal,
+    c: &Roles,
+    row_key: String,
+    count_key: String,
+    snippet_key: String,
+    note_path: &str,
+    count: usize,
+    snippet: &str,
+    on_press: impl Fn(&mut App, &mut rune::Tx) + 'static,
+) -> El {
+    let name_style = styles::nav(panel::BODY, false);
+    let small = styles::nav(panel::CAPTION, false);
+    let shift = super::baseline_shift(name_style, small);
+    let mut head = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(
+            text(md::base(note_path))
+                .font(name_style)
+                .color(c.dim)
+                .group_color(c.text)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+                .help_when_truncated(name_tip(note_path)),
+        )
+        .child(
+            text(md::dir(note_path))
+                .font(small)
+                .color(c.faint)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .mt(shift)
+                .help_when_truncated(name_tip(note_path)),
+        );
+    if count > 1 {
+        head = head.child(count_pill(p, count_key, count));
+    }
+    let mut item_col = col().w_full().gap(2.0).child(head);
+    if !snippet.is_empty() {
+        item_col = item_col.child(
+            text(snippet.to_string())
+                .key(snippet_key)
+                .font(small)
+                .color(c.faint)
+                .truncate()
+                .w_full()
+                .help_when_truncated(snippet.to_string()),
+        );
+    }
+    let shade = col()
+        .key(row_key)
+        .mx(panel::INSET)
+        .px(panel::TEXT_X - panel::INSET)
+        .py(5.0)
+        .radius(6.0)
+        .hover(c.hover)
+        .hover_group()
+        .role("button")
+        .label(md::base(note_path).to_string())
+        .child(item_col);
+    lists::opener(shade, p, false, on_press)
 }
 
 /// Compact `28 pt` live filter bar at the top of the right Outline matching sidebar search styling
@@ -93,6 +164,9 @@ fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Optio
 }
 
 pub fn outline(v: V) -> El {
+    if v.is_attachments() {
+        return attachments_inspector(v);
+    }
     use std::hash::{Hash, Hasher};
     let p = v.p;
     let s = v.s;
@@ -409,46 +483,20 @@ pub fn outline(v: V) -> El {
         h.finish()
     };
     let links = rune::memo("outline-links", links_version, || {
-        let name_style = styles::nav(panel::BODY, false);
-        let small = styles::nav(panel::CAPTION, false);
-        let shift = super::baseline_shift(name_style, small);
         let mut links = lists::list(col().w_full().gap(2.0), "list");
         for (i, bl) in back.iter().enumerate() {
-            let bp = &bl.path;
-            let path = bp.clone();
-            let mut head = row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .child(text(md::base(bp)).font(name_style).color(c.dim).group_color(c.text).truncate().shrink().min_w(0.0).help_when_truncated(name_tip(bp)))
-                .child(text(md::dir(bp)).font(small).color(c.faint).truncate().grow(1.0).shrink().min_w(0.0).mt(shift).help_when_truncated(name_tip(bp)));
-            if bl.count > 1 {
-                head = head.child(count_pill(v.p, format!("bl-count-{i}"), bl.count));
-            }
-            let mut item_col = col().w_full().gap(2.0).child(head);
-            if !bl.snippet.is_empty() {
-                item_col = item_col.child(
-                    text(bl.snippet.clone())
-                        .key(format!("backlink-snip:{}", bp.replace('/', "|")))
-                        .font(small)
-                        .color(c.faint)
-                        .truncate()
-                        .w_full()
-                        .help_when_truncated(bl.snippet.clone()),
-                );
-            }
-            let shade = col()
-                .key(format!("bl-{i}"))
-                .mx(panel::INSET)
-                .px(panel::TEXT_X - panel::INSET)
-                .py(5.0)
-                .radius(6.0)
-                .hover(c.hover)
-                .hover_group()
-                .role("button")
-                .label(md::base(bp).to_string())
-                .child(item_col);
-            links = links.child(lists::opener(shade, v.p, false, move |s: &mut App, tx| s.open_file(&path, None, tx)));
+            let path = bl.path.clone();
+            links = links.child(backlink_row(
+                v.p,
+                &c,
+                format!("bl-{i}"),
+                format!("bl-count-{i}"),
+                format!("backlink-snip:{}", bl.path.replace('/', "|")),
+                &bl.path,
+                bl.count,
+                &bl.snippet,
+                move |s: &mut App, tx| s.open_file(&path, None, tx),
+            ));
         }
         links
     });
@@ -469,6 +517,180 @@ pub fn outline(v: V) -> El {
         .child(scroll)
         .child(counts(v))
         .children(footer(v, line_col))
+}
+
+/// Right `236 pt` inspector panel shown when the Attachments Gallery Tab is active (`P-ATT-02`):
+/// - Section 1 (`LINKED FROM · N`): clickable note rows with 1-line surrounding Markdown excerpts;
+///   clicking jumps straight to that note and scrolls to the image line.
+/// - Section 2 (`DETAILS`): compact two-column mono key/value table (`Dimensions`, `Size`,
+///   `Modified`, `Format`, `Path`, optional EXIF `Camera`/`Taken`), omitting empty keys.
+/// - Footer actions: `Copy link` outline button + external reveal-in-folder icon button.
+fn attachments_inspector(v: V) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::panel(p);
+    let selected = s.attachments_selected_item();
+
+    let (body, foot) = if let Some(item) = selected {
+        let linked_title = format!("Linked from · {}", item.backlinks.len());
+        let mut links = lists::list(col().key("insp-linked-list").w_full().gap(space::PX_2), "list");
+        for (i, bl) in item.backlinks.iter().enumerate() {
+            let note_path = bl.note_path.clone();
+            let line = bl.line;
+            links = links.child(backlink_row(
+                p,
+                &c,
+                format!("insp-bl-{i}"),
+                format!("insp-bl-count-{i}"),
+                format!("insp-bl-excerpt-{i}"),
+                &bl.note_path,
+                bl.count,
+                &bl.excerpt,
+                move |s: &mut App, tx| s.attachments_jump_to(&note_path, line, tx),
+            ));
+        }
+
+        let mut list = col()
+            .key("insp-body")
+            .w_full()
+            .pb(space::PX_12)
+            .child_exit(rune::Transition::none())
+            .child(
+                section_header(p, &linked_title, false)
+                    .key("insp-linked-header")
+                    .pl(panel::TEXT_X)
+                    .pt(space::PX_12)
+                    .pb(panel::CAPTION_GAP),
+            )
+            .child(links);
+        if item.backlinks.is_empty() {
+            list = list.child(
+                text("Not linked from any note.")
+                    .key("insp-linked-empty")
+                    .font(styles::nav(panel::BODY_SMALL, false))
+                    .color(c.faint)
+                    .pl(panel::TEXT_X)
+                    .pr(panel::RIGHT),
+            );
+        }
+
+        let details = s.attachment_details(&item);
+        let detail_rows = crate::attachments::attachment_detail_rows(&item, &details);
+        let mono_style = styles::literal(styles::scale::SMALL).features(styles::MONO_CODE_TNUM);
+        let mut table = col()
+            .key("insp-details")
+            .w_full()
+            .px(panel::TEXT_X)
+            .gap(space::PX_6);
+        for (k, val) in detail_rows {
+            let slug = k.to_ascii_lowercase();
+            table = table.child(
+                row()
+                    .key(format!("insp-detail-{slug}"))
+                    .w_full()
+                    .gap(space::PX_8)
+                    .center_y()
+                    .child(text(k).font(mono_style).color(c.faint).w(72.0))
+                    .child(
+                        text(val.clone())
+                            .key(format!("insp-val-{slug}"))
+                            .font(mono_style)
+                            .color(c.text)
+                            .truncate()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .help_when_truncated(val),
+                    ),
+            );
+        }
+
+        list = list
+            .child(
+                section_header(p, "Details", false)
+                    .key("insp-details-header")
+                    .pl(panel::TEXT_X)
+                    .pt(panel::CAPTION_Y + 6.0)
+                    .pb(panel::CAPTION_GAP),
+            )
+            .child(table);
+
+        let copy_btn = Button::outline(p, "insp-copy-link", "Copy link")
+            .sm()
+            .zone(Zone::Panel)
+            .focus_stop()
+            .keeps_text_selection()
+            .help("Copy Markdown link (Ctrl+C)")
+            .on_press(|s: &mut App, tx| s.attachments_copy_link(tx))
+            .grow(1.0);
+        let reveal_btn = IconButton::new(p, "insp-reveal", &super::icons::EXTERNAL, "Reveal in folder")
+            .size(IconButtonSize::Sm)
+            .zone(Zone::Panel)
+            .focus_stop()
+            .keeps_text_selection()
+            .on_press(|s: &mut App, tx| s.attachments_reveal_in_folder(tx));
+        let foot = row()
+            .key("insp-footer")
+            .h(super::tokens::size::FOOTER_H)
+            .w_full()
+            .px(PANEL_X)
+            .gap(space::PX_8)
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+            .border_layout()
+            .child(copy_btn)
+            .child(reveal_btn);
+        (list, foot)
+    } else {
+        let empty = col()
+            .key("insp-body")
+            .w_full()
+            .px(panel::TEXT_X)
+            .pt(space::PX_16)
+            .gap(space::PX_6)
+            .child(section_header(p, "Inspector", false))
+            .child(
+                text("Select an attachment to inspect its backlinks and file details.")
+                    .key("insp-empty")
+                    .font(styles::nav(panel::BODY_SMALL, false))
+                    .color(c.faint),
+            );
+        let copy_btn = Button::outline(p, "insp-copy-link", "Copy link")
+            .sm()
+            .zone(Zone::Panel)
+            .disabled(true)
+            .el()
+            .grow(1.0);
+        let reveal_btn = IconButton::new(p, "insp-reveal", &super::icons::EXTERNAL, "Reveal in folder")
+            .size(IconButtonSize::Sm)
+            .zone(Zone::Panel)
+            .disabled(true)
+            .el();
+        let foot = row()
+            .key("insp-footer")
+            .h(super::tokens::size::FOOTER_H)
+            .w_full()
+            .px(PANEL_X)
+            .gap(space::PX_8)
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+            .border_layout()
+            .child(copy_btn)
+            .child(reveal_btn);
+        (empty, foot)
+    };
+
+    let scroll = panel_scroll("outline-scroll", body).grow(1.0);
+    super::focus::pane(col(), crate::focus::Pane::Outline)
+        .key("outline")
+        .w(PANEL_W)
+        .h_full()
+        .min_h(0.0)
+        .fill(c.wash)
+        .border_sides([0.0, 0.0, 0.0, 1.0], v.p.line)
+        .border_layout()
+        .child(scroll)
+        .child(foot)
 }
 
 /// The word count and reading time, left-aligned under the outline's list at the same inset as

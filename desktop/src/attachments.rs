@@ -1,13 +1,14 @@
-//! Vault attachments gallery model: scanning `attachments/`, indexing note backlinks,
-//! filtering, sorting, middle-elision, and Gallery Tab state (`P-ATT-01`).
+//! Vault attachments gallery model: scanning `attachments/`, indexing note backlinks with line
+//! numbers and Markdown excerpts, lightweight image header & EXIF metadata, filtering, sorting,
+//! middle-elision, and Gallery Tab + Inspector state (`P-ATT-01`, `P-ATT-02`).
 //!
 //! Pure Layer 0 / state module with zero `crate::ui::` imports so `arch_tests` lower-triangular
-//! boundaries stay intact and follow-up cards (`P-ATT-02` inspector backlinks/dimensions,
-//! `P-ATT-03` unlinked badge/cleanup) can build directly on [`AttachmentItem`] and
-//! [`AttachmentsInventory`].
+//! boundaries stay intact and follow-up cards (`P-ATT-03` unlinked badge/cleanup) can build
+//! directly on [`AttachmentItem`] and [`AttachmentsInventory`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -78,6 +79,27 @@ pub struct ScannedAttachment {
     pub modified_ns: u128,
 }
 
+/// One backlink from an unlocked vault note to an attachment.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AttachmentBacklink {
+    /// Vault-relative path of the linking note (e.g. `"Docs/Sub.md"`).
+    pub note_path: String,
+    /// 0-based line number of the first reference to this attachment in `note_path`.
+    pub line: usize,
+    /// Total number of references to this attachment in `note_path`.
+    pub count: usize,
+    /// 1-line surrounding Markdown excerpt showing where the attachment is referenced.
+    pub excerpt: String,
+}
+
+/// Cached pixel dimensions and optional EXIF metadata read from an image file header.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct AttachmentDetails {
+    pub dimensions: Option<(u32, u32)>,
+    pub exif_camera: Option<String>,
+    pub exif_date: Option<String>,
+}
+
 /// One attachment item enriched with its linking notes across the vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentItem {
@@ -93,12 +115,12 @@ pub struct AttachmentItem {
     pub size: u64,
     /// Last modification timestamp in nanoseconds since UNIX_EPOCH.
     pub modified_ns: u128,
-    /// Vault-relative paths of unlocked notes linking to or embedding this file, sorted cleanly.
-    pub linked_notes: Vec<String>,
+    /// Unlocked notes linking to or embedding this file, sorted cleanly by path.
+    pub backlinks: Vec<AttachmentBacklink>,
 }
 
 impl AttachmentItem {
-    pub fn from_scanned(s: &ScannedAttachment, linked_notes: Vec<String>) -> Self {
+    pub fn from_scanned(s: &ScannedAttachment, backlinks: Vec<AttachmentBacklink>) -> Self {
         Self {
             rel: s.rel.clone(),
             name: s.name.clone(),
@@ -106,12 +128,12 @@ impl AttachmentItem {
             is_image: s.is_image,
             size: s.size,
             modified_ns: s.modified_ns,
-            linked_notes,
+            backlinks,
         }
     }
 
     pub fn is_unlinked(&self) -> bool {
-        self.linked_notes.is_empty()
+        self.backlinks.is_empty()
     }
 }
 
@@ -137,6 +159,8 @@ pub struct AttachmentsState {
     pub sort: AttachmentSort,
     /// Selected attachment by vault-relative path (`"attachments/..."`).
     pub selected: Option<String>,
+    /// Whether the `236 pt` right inspector panel is open when docked on the Gallery Tab (`P-ATT-02`).
+    pub inspector_open: bool,
     /// Most recent responsive grid column count written by `ui::attachments::gallery`.
     pub grid_cols: Cell<usize>,
     /// Monotonic counter bumped whenever files inside `attachments/` change on disk or via UI.
@@ -147,6 +171,9 @@ pub struct AttachmentsState {
     raw_cache: RefCell<Option<(u64, u64, Vec<ScannedAttachment>)>>,
     /// Cached full inventory with backlinks keyed by `(vault_id, vault_writes, scan_gen)`.
     inv_cache: RefCell<Option<(u64, u64, u64, Rc<AttachmentsInventory>)>>,
+    /// Cached image header / EXIF metadata keyed by `(vault_id, rel, modified_ns)` so rendering
+    /// frames performs zero disk I/O.
+    details_cache: RefCell<HashMap<(u64, String, u128), AttachmentDetails>>,
 }
 
 impl Default for AttachmentsState {
@@ -155,11 +182,13 @@ impl Default for AttachmentsState {
             filter: AttachmentFilter::All,
             sort: AttachmentSort::Name,
             selected: None,
+            inspector_open: true,
             grid_cols: Cell::new(1),
             scan_gen: 0,
             last_click: None,
             raw_cache: RefCell::new(None),
             inv_cache: RefCell::new(None),
+            details_cache: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -174,6 +203,7 @@ impl AttachmentsState {
         self.scan_gen = self.scan_gen.wrapping_add(1);
         *self.raw_cache.borrow_mut() = None;
         *self.inv_cache.borrow_mut() = None;
+        self.details_cache.borrow_mut().clear();
     }
 
     /// Marks the on-disk `attachments/` listing stale so the next access rescans it.
@@ -181,6 +211,7 @@ impl AttachmentsState {
         self.scan_gen = self.scan_gen.wrapping_add(1);
         *self.raw_cache.borrow_mut() = None;
         *self.inv_cache.borrow_mut() = None;
+        self.details_cache.borrow_mut().clear();
     }
 
     /// Optimistically removes `rel` from cached lists so UI updates immediately while `Writer`
@@ -194,6 +225,7 @@ impl AttachmentsState {
             *rev = self.scan_gen;
         }
         *self.inv_cache.borrow_mut() = None;
+        self.details_cache.borrow_mut().retain(|(vid, r, _), _| *vid != vault_id || r != rel);
     }
 
     /// Optimistically re-inserts a restored attachment while `Writer` executes `Op::Restore`.
@@ -251,6 +283,26 @@ impl AttachmentsState {
         *self.inv_cache.borrow_mut() = Some((vid, writes, rev, inv.clone()));
         inv
     }
+
+    /// Returns cached header/EXIF details for `item`, reading at most 128 KB once per
+    /// `(vault_id, rel, modified_ns)` so scrolling and re-rendering perform zero disk I/O.
+    pub fn details(&self, vault: &crate::vault::Vault, item: &AttachmentItem) -> AttachmentDetails {
+        if !item.is_image {
+            return AttachmentDetails::default();
+        }
+        let key = (vault.id(), item.rel.clone(), item.modified_ns);
+        if let Some(hit) = self.details_cache.borrow().get(&key) {
+            return hit.clone();
+        }
+        let path = vault.path.join(&item.rel);
+        let parsed = read_attachment_details(&path, &item.ext);
+        let mut cache = self.details_cache.borrow_mut();
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(key, parsed.clone());
+        parsed
+    }
 }
 
 /// Scans `<vault_root>/attachments/` recursively for non-hidden regular files.
@@ -300,11 +352,47 @@ pub fn scan_attachments_dir(root: &Path) -> Vec<ScannedAttachment> {
     out
 }
 
-/// Computes `attachment_rel -> sorted unique note paths` for all unlocked notes in `files`.
+/// Formats a 1-line surrounding Markdown excerpt for `line`, collapsing whitespace runs and
+/// centering around `needle_hint` when `line` is unusually long so the attachment link stays visible.
+pub fn format_backlink_excerpt(line: &str, needle_hint: &str) -> String {
+    let norm = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    const MAX_CHARS: usize = 120;
+    let chars: Vec<char> = norm.chars().collect();
+    if chars.len() <= MAX_CHARS {
+        return norm;
+    }
+    let hint_low = needle_hint.to_lowercase();
+    let hit_char = if !hint_low.is_empty() {
+        norm.to_lowercase()
+            .find(&hint_low)
+            .map(|byte_idx| norm[..byte_idx].chars().count())
+    } else {
+        None
+    };
+    let Some(pos) = hit_char else {
+        let head: String = chars[..MAX_CHARS - 1].iter().collect();
+        return format!("{head}…");
+    };
+    let start = pos.saturating_sub(36);
+    if start == 0 {
+        let head: String = chars[..MAX_CHARS - 1].iter().collect();
+        return format!("{head}…");
+    }
+    let end = (start + MAX_CHARS - 2).min(chars.len());
+    let slice: String = chars[start..end].iter().collect();
+    if end < chars.len() {
+        format!("…{slice}…")
+    } else {
+        format!("…{slice}")
+    }
+}
+
+/// Computes `attachment_rel -> sorted unique backlinks` (note path, first 0-based line number,
+/// reference count, and 1-line surrounding Markdown excerpt) for all unlocked notes in `files`.
 pub fn compute_backlinks(
     items: &[ScannedAttachment],
     files: &BTreeMap<String, String>,
-) -> HashMap<String, Vec<String>> {
+) -> HashMap<String, Vec<AttachmentBacklink>> {
     if items.is_empty() || files.is_empty() {
         return HashMap::new();
     }
@@ -318,14 +406,15 @@ pub fn compute_backlinks(
         by_base.entry(base).or_default().push(it.rel.as_str());
     }
 
-    let mut sets: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    // `(rel, note_path) -> (first_line, count, excerpt)`
+    let mut hits: HashMap<&str, HashMap<&str, (usize, usize, String)>> = HashMap::new();
     for (note_path, text) in files {
         if crate::lock::is_locked(text) {
             continue;
         }
         let note_dir = md::dir(note_path);
         let mut fence = false;
-        for line in text.split('\n') {
+        for (line_idx, line) in text.split('\n').enumerate() {
             if line.trim_start().starts_with("```") {
                 fence = !fence;
                 continue;
@@ -333,6 +422,7 @@ pub fn compute_backlinks(
             if fence {
                 continue;
             }
+            let mut matched_rels: Vec<&str> = Vec::new();
             // 1. Wiki embeds & links: `![[target|alias]]` or `[[target|alias]]`
             for inner in md::wiki_links(line) {
                 let (raw_target, _) = md::wiki_parts(inner);
@@ -342,26 +432,31 @@ pub fn compute_backlinks(
                 }
                 let low = target.to_lowercase();
                 if let Some(&rel) = by_rel.get(&low) {
-                    sets.entry(rel).or_default().insert(note_path.as_str());
+                    matched_rels.push(rel);
                     continue;
                 }
                 if let Some(resolved) = md::resolve(note_dir, &target)
                     && let Some(&rel) = by_rel.get(&resolved.to_lowercase())
                 {
-                    sets.entry(rel).or_default().insert(note_path.as_str());
+                    matched_rels.push(rel);
                     continue;
                 }
                 let base = low.rsplit('/').next().unwrap_or(&low);
                 if let Some(rels) = by_base.get(base) {
-                    for &rel in rels {
-                        sets.entry(rel).or_default().insert(note_path.as_str());
-                    }
+                    matched_rels.extend(rels.iter().copied());
                 }
             }
             // 2. Markdown images & links: `![alt](target)` and `[label](target)`
             for raw in markdown_link_targets(line) {
                 let decoded = md::image_src(&raw);
-                let clean = decoded.split('#').next().unwrap_or(&decoded).split('?').next().unwrap_or(&decoded).trim();
+                let clean = decoded
+                    .split('#')
+                    .next()
+                    .unwrap_or(&decoded)
+                    .split('?')
+                    .next()
+                    .unwrap_or(&decoded)
+                    .trim();
                 if clean.is_empty()
                     || clean.starts_with("http://")
                     || clean.starts_with("https://")
@@ -376,22 +471,44 @@ pub fn compute_backlinks(
                     if let Some(resolved) = md::resolve(base_dir, &norm)
                         && let Some(&rel) = by_rel.get(&resolved.to_lowercase())
                     {
-                        sets.entry(rel).or_default().insert(note_path.as_str());
+                        matched_rels.push(rel);
                         matched = true;
                         break;
                     }
                 }
                 if !matched && let Some(&rel) = by_rel.get(&norm.to_lowercase()) {
-                    sets.entry(rel).or_default().insert(note_path.as_str());
+                    matched_rels.push(rel);
                 }
+            }
+            for rel in matched_rels {
+                let base_hint = rel.rsplit('/').next().unwrap_or(rel);
+                let entry = hits
+                    .entry(rel)
+                    .or_default()
+                    .entry(note_path.as_str())
+                    .or_insert_with(|| (line_idx, 0, format_backlink_excerpt(line, base_hint)));
+                entry.1 += 1;
             }
         }
     }
 
-    sets.into_iter()
+    hits.into_iter()
         .map(|(rel, notes)| {
-            let mut list: Vec<String> = notes.into_iter().map(str::to_string).collect();
-            list.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+            let mut list: Vec<AttachmentBacklink> = notes
+                .into_iter()
+                .map(|(note_path, (line, count, excerpt))| AttachmentBacklink {
+                    note_path: note_path.to_string(),
+                    line,
+                    count,
+                    excerpt,
+                })
+                .collect();
+            list.sort_by(|a, b| {
+                a.note_path
+                    .to_lowercase()
+                    .cmp(&b.note_path.to_lowercase())
+                    .then_with(|| a.note_path.cmp(&b.note_path))
+            });
             (rel.to_string(), list)
         })
         .collect()
@@ -505,11 +622,531 @@ pub fn format_summary(count: usize, total_bytes: u64) -> String {
 /// Per-tile metadata caption (`1.2 MB · 3 notes`, `420 KB · 1 note`, `12 KB · Unlinked`).
 pub fn format_item_meta(item: &AttachmentItem) -> String {
     let size = format_bytes(item.size);
-    match item.linked_notes.len() {
+    match item.backlinks.len() {
         0 => format!("{size} · Unlinked"),
         1 => format!("{size} · 1 note"),
         n => format!("{size} · {n} notes"),
     }
+}
+
+/// Pixel dimensions formatted for the inspector details table (`1920 × 1080`).
+pub fn format_dimensions(dims: (u32, u32)) -> String {
+    format!("{} × {}", dims.0, dims.1)
+}
+
+/// Human-readable file format label for the inspector details table (empty extensions return `None`).
+pub fn format_ext_label(ext: &str) -> Option<String> {
+    let e = ext.trim();
+    if e.is_empty() {
+        return None;
+    }
+    Some(match e.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "JPEG".to_string(),
+        "webp" => "WebP".to_string(),
+        other => other.to_ascii_uppercase(),
+    })
+}
+
+/// Formats a `modified_ns` Unix timestamp as local `YYYY-MM-DD HH:MM` (`None` when zero).
+pub fn format_modified_ns(modified_ns: u128) -> Option<String> {
+    if modified_ns == 0 {
+        return None;
+    }
+    let ms = (modified_ns / 1_000_000).min(i64::MAX as u128) as i64;
+    let t = rune::LocalTime::at(ms);
+    Some(format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute))
+}
+
+/// Builds the ordered key/value rows for the inspector `DETAILS` table, omitting any empty keys
+/// automatically (`Dimensions`, `Size`, `Modified`, `Format`, `Path`, optional `Camera`, `Taken`).
+pub fn attachment_detail_rows(item: &AttachmentItem, details: &AttachmentDetails) -> Vec<(&'static str, String)> {
+    let mut rows = Vec::with_capacity(7);
+    if let Some((w, h)) = details.dimensions
+        && w > 0
+        && h > 0
+    {
+        rows.push(("Dimensions", format_dimensions((w, h))));
+    }
+    rows.push(("Size", format_bytes(item.size)));
+    if let Some(m) = format_modified_ns(item.modified_ns) {
+        rows.push(("Modified", m));
+    }
+    if let Some(fmt) = format_ext_label(&item.ext) {
+        rows.push(("Format", fmt));
+    }
+    if !item.rel.is_empty() {
+        rows.push(("Path", item.rel.clone()));
+    }
+    if let Some(cam) = details.exif_camera.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        rows.push(("Camera", cam.to_string()));
+    }
+    if let Some(dt) = details.exif_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        rows.push(("Taken", dt.to_string()));
+    }
+    rows
+}
+
+/// Maximum bytes read from an image header for lightweight dimension and EXIF extraction.
+const HEADER_READ_CAP: u64 = 128 * 1024;
+
+/// Reads up to 128 KB from `path` and parses image dimensions and optional EXIF camera/date.
+pub fn read_attachment_details(path: &Path, ext: &str) -> AttachmentDetails {
+    let Ok(file) = std::fs::File::open(path) else {
+        return AttachmentDetails::default();
+    };
+    let mut buf = Vec::new();
+    if file.take(HEADER_READ_CAP).read_to_end(&mut buf).is_err() {
+        return AttachmentDetails::default();
+    }
+    parse_image_details(ext, &buf)
+}
+
+/// Pure-Rust zero-panic image header and EXIF parser supporting PNG, JPEG (+ APP1 Exif),
+/// GIF, WebP (+ EXIF chunk), BMP, AVIF (`ispe`), and SVG (`width`/`height`/`viewBox`).
+pub fn parse_image_details(ext: &str, bytes: &[u8]) -> AttachmentDetails {
+    if bytes.is_empty() {
+        return AttachmentDetails::default();
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return parse_png(bytes);
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        return parse_jpeg(bytes);
+    }
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let w = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+        let h = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
+        return AttachmentDetails { dimensions: (w > 0 && h > 0).then_some((w, h)), ..Default::default() };
+    }
+    if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return parse_webp(bytes);
+    }
+    if bytes.len() >= 22 && &bytes[0..2] == b"BM" {
+        return parse_bmp(bytes);
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return parse_avif(bytes);
+    }
+    if ext.eq_ignore_ascii_case("svg") || bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
+        return parse_svg(bytes);
+    }
+    AttachmentDetails::default()
+}
+
+fn parse_png(bytes: &[u8]) -> AttachmentDetails {
+    let mut out = AttachmentDetails::default();
+    if bytes.len() >= 24 && &bytes[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if w > 0 && h > 0 {
+            out.dimensions = Some((w, h));
+        }
+    }
+    let mut pos = 8usize;
+    for _ in 0..64 {
+        let Some(hdr) = bytes.get(pos..pos + 8) else { break };
+        let len = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+        let ctype = &hdr[4..8];
+        let data_start = pos + 8;
+        let Some(data_end) = data_start.checked_add(len) else { break };
+        if ctype == b"eXIf"
+            && let Some(data) = bytes.get(data_start..data_end)
+        {
+            let (cam, dt) = parse_tiff_exif(data);
+            out.exif_camera = cam;
+            out.exif_date = dt;
+        }
+        if ctype == b"IDAT" || ctype == b"IEND" {
+            break;
+        }
+        let Some(next) = data_end.checked_add(4) else { break };
+        pos = next;
+    }
+    out
+}
+
+fn parse_jpeg(bytes: &[u8]) -> AttachmentDetails {
+    let mut out = AttachmentDetails::default();
+    let mut pos = 2usize;
+    let mut steps = 0usize;
+    while pos + 1 < bytes.len() && steps < 256 {
+        steps += 1;
+        if bytes[pos] != 0xFF {
+            break;
+        }
+        while pos < bytes.len() && bytes[pos] == 0xFF {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+        let marker = bytes[pos];
+        pos += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            continue;
+        }
+        let Some(len_bytes) = bytes.get(pos..pos + 2) else { break };
+        let seg_len = u16::from_be_bytes([len_bytes[0], len_bytes[1]]) as usize;
+        if seg_len < 2 {
+            break;
+        }
+        let Some(seg_end) = pos.checked_add(seg_len) else { break };
+        let payload = bytes.get(pos + 2..seg_end);
+        if marker == 0xE1
+            && out.exif_camera.is_none()
+            && out.exif_date.is_none()
+            && let Some(p) = payload
+            && let Some(tiff) = p.strip_prefix(b"Exif\0\0")
+        {
+            let (cam, dt) = parse_tiff_exif(tiff);
+            out.exif_camera = cam;
+            out.exif_date = dt;
+        } else if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF)
+            && out.dimensions.is_none()
+            && let Some(p) = payload
+            && p.len() >= 5
+        {
+            let h = u16::from_be_bytes([p[1], p[2]]) as u32;
+            let w = u16::from_be_bytes([p[3], p[4]]) as u32;
+            if w > 0 && h > 0 {
+                out.dimensions = Some((w, h));
+            }
+        }
+        pos = seg_end;
+    }
+    out
+}
+
+fn parse_webp(bytes: &[u8]) -> AttachmentDetails {
+    let mut out = AttachmentDetails::default();
+    let mut pos = 12usize;
+    for _ in 0..32 {
+        let Some(hdr) = bytes.get(pos..pos + 8) else { break };
+        let fourcc = &hdr[0..4];
+        let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+        let data_start = pos + 8;
+        let data = bytes.get(data_start..data_start.saturating_add(len).min(bytes.len())).unwrap_or(&[]);
+        if out.dimensions.is_none() {
+            match fourcc {
+                b"VP8 " if data.len() >= 10 && data[3] == 0x9D && data[4] == 0x01 && data[5] == 0x2A => {
+                    let w = (u16::from_le_bytes([data[6], data[7]]) & 0x3FFF) as u32;
+                    let h = (u16::from_le_bytes([data[8], data[9]]) & 0x3FFF) as u32;
+                    if w > 0 && h > 0 {
+                        out.dimensions = Some((w, h));
+                    }
+                }
+                b"VP8L" if data.len() >= 5 && data[0] == 0x2F => {
+                    let bits = u32::from_le_bytes([data[1], data[2], data[3], data[4]]);
+                    let w = (bits & 0x3FFF) + 1;
+                    let h = ((bits >> 14) & 0x3FFF) + 1;
+                    out.dimensions = Some((w, h));
+                }
+                b"VP8X" if data.len() >= 10 => {
+                    let w = 1 + (data[4] as u32 | ((data[5] as u32) << 8) | ((data[6] as u32) << 16));
+                    let h = 1 + (data[7] as u32 | ((data[8] as u32) << 8) | ((data[9] as u32) << 16));
+                    out.dimensions = Some((w, h));
+                }
+                _ => {}
+            }
+        }
+        if fourcc == b"EXIF" && out.exif_camera.is_none() && out.exif_date.is_none() {
+            let tiff = data.strip_prefix(b"Exif\0\0").unwrap_or(data);
+            let (cam, dt) = parse_tiff_exif(tiff);
+            out.exif_camera = cam;
+            out.exif_date = dt;
+        }
+        let padded = len.saturating_add(len & 1);
+        let Some(next) = data_start.checked_add(padded) else { break };
+        if next <= pos {
+            break;
+        }
+        pos = next;
+    }
+    out
+}
+
+fn parse_bmp(bytes: &[u8]) -> AttachmentDetails {
+    let Some(dib_b) = bytes.get(14..18) else { return AttachmentDetails::default() };
+    let dib = u32::from_le_bytes([dib_b[0], dib_b[1], dib_b[2], dib_b[3]]);
+    let dims = if dib >= 40 {
+        bytes.get(18..26).map(|b| {
+            let w = i32::from_le_bytes([b[0], b[1], b[2], b[3]]).unsigned_abs();
+            let h = i32::from_le_bytes([b[4], b[5], b[6], b[7]]).unsigned_abs();
+            (w, h)
+        })
+    } else if dib == 12 {
+        bytes.get(18..22).map(|b| {
+            let w = u16::from_le_bytes([b[0], b[1]]) as u32;
+            let h = u16::from_le_bytes([b[2], b[3]]) as u32;
+            (w, h)
+        })
+    } else {
+        None
+    };
+    AttachmentDetails { dimensions: dims.filter(|&(w, h)| w > 0 && h > 0), ..Default::default() }
+}
+
+fn parse_avif(bytes: &[u8]) -> AttachmentDetails {
+    fn find_ispe(slice: &[u8], depth: u8) -> Option<(u32, u32)> {
+        if depth > 6 {
+            return None;
+        }
+        let mut pos = 0usize;
+        for _ in 0..64 {
+            let hdr = slice.get(pos..pos + 8)?;
+            let size32 = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+            let btype = &hdr[4..8];
+            let (body_start, box_end) = if size32 == 1 {
+                let ext = slice.get(pos + 8..pos + 16)?;
+                let sz = u64::from_be_bytes(ext.try_into().ok()?) as usize;
+                if sz < 16 {
+                    return None;
+                }
+                (pos + 16, pos.checked_add(sz)?.min(slice.len()))
+            } else if size32 == 0 {
+                (pos + 8, slice.len())
+            } else if size32 < 8 {
+                return None;
+            } else {
+                (pos + 8, pos.checked_add(size32)?.min(slice.len()))
+            };
+            let body = slice.get(body_start..box_end)?;
+            match btype {
+                b"ispe" if body.len() >= 12 => {
+                    let w = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
+                    let h = u32::from_be_bytes([body[8], body[9], body[10], body[11]]);
+                    if w > 0 && h > 0 {
+                        return Some((w, h));
+                    }
+                }
+                b"meta" if body.len() > 4 => {
+                    if let Some(d) = find_ispe(&body[4..], depth + 1) {
+                        return Some(d);
+                    }
+                }
+                b"iprp" | b"ipco" => {
+                    if let Some(d) = find_ispe(body, depth + 1) {
+                        return Some(d);
+                    }
+                }
+                _ => {}
+            }
+            if box_end <= pos || box_end >= slice.len() {
+                break;
+            }
+            pos = box_end;
+        }
+        None
+    }
+    AttachmentDetails { dimensions: find_ispe(bytes, 0), ..Default::default() }
+}
+
+fn parse_svg(bytes: &[u8]) -> AttachmentDetails {
+    let head = &bytes[..bytes.len().min(8192)];
+    let Ok(s) = std::str::from_utf8(head) else {
+        return AttachmentDetails::default();
+    };
+    let lower = s.to_ascii_lowercase();
+    let Some(start) = lower.find("<svg") else {
+        return AttachmentDetails::default();
+    };
+    let Some(rel_end) = s[start..].find('>') else {
+        return AttachmentDetails::default();
+    };
+    let tag = &s[start..start + rel_end];
+    let attr = |name: &str| -> Option<String> {
+        let low_tag = tag.to_ascii_lowercase();
+        let needle = format!("{name}=");
+        let mut at = 0;
+        while let Some(pos) = low_tag[at..].find(&needle) {
+            let idx = at + pos;
+            let prev_ok = idx == 0 || tag.as_bytes()[idx - 1].is_ascii_whitespace();
+            if prev_ok {
+                let rest = tag[idx + needle.len()..].trim_start();
+                let q = rest.as_bytes().first().copied()?;
+                if q == b'"' || q == b'\'' {
+                    let inner = &rest[1..];
+                    let end = inner.find(q as char)?;
+                    return Some(inner[..end].trim().to_string());
+                }
+            }
+            at = idx + needle.len();
+        }
+        None
+    };
+    let parse_len = |raw: &str| -> Option<u32> {
+        let t = raw.trim();
+        if t.ends_with('%') {
+            return None;
+        }
+        let num = t.strip_suffix("px").unwrap_or(t).trim();
+        let v: f64 = num.parse().ok()?;
+        (v.is_finite() && v > 0.0).then_some(v.round() as u32)
+    };
+    if let (Some(w), Some(h)) = (attr("width").and_then(|v| parse_len(&v)), attr("height").and_then(|v| parse_len(&v)))
+        && w > 0
+        && h > 0
+    {
+        return AttachmentDetails { dimensions: Some((w, h)), ..Default::default() };
+    }
+    if let Some(vb) = attr("viewbox") {
+        let nums: Vec<f64> = vb
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.parse::<f64>().ok())
+            .collect();
+        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+            return AttachmentDetails {
+                dimensions: Some((nums[2].round() as u32, nums[3].round() as u32)),
+                ..Default::default()
+            };
+        }
+    }
+    AttachmentDetails::default()
+}
+
+fn read_u16_e(b: &[u8], off: usize, le: bool) -> Option<u16> {
+    let s = b.get(off..off + 2)?;
+    Some(if le { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) })
+}
+
+fn read_u32_e(b: &[u8], off: usize, le: bool) -> Option<u32> {
+    let s = b.get(off..off + 4)?;
+    Some(if le {
+        u32::from_le_bytes([s[0], s[1], s[2], s[3]])
+    } else {
+        u32::from_be_bytes([s[0], s[1], s[2], s[3]])
+    })
+}
+
+fn read_ifd_ascii(tiff: &[u8], entry: usize, le: bool) -> Option<String> {
+    let typ = read_u16_e(tiff, entry + 2, le)?;
+    if typ != 2 && typ != 129 {
+        return None;
+    }
+    let count = (read_u32_e(tiff, entry + 4, le)? as usize).min(256);
+    if count == 0 {
+        return None;
+    }
+    let raw = if count <= 4 {
+        tiff.get(entry + 8..entry + 8 + count)?
+    } else {
+        let off = read_u32_e(tiff, entry + 8, le)? as usize;
+        tiff.get(off..off.checked_add(count)?)?
+    };
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let text = std::str::from_utf8(&raw[..end]).ok()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Parses TIFF-encoded EXIF (`II`/`MM` header, IFD0 + ExifIFD) for camera Make/Model and date.
+pub fn parse_tiff_exif(tiff: &[u8]) -> (Option<String>, Option<String>) {
+    if tiff.len() < 8 {
+        return (None, None);
+    }
+    let le = match &tiff[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return (None, None),
+    };
+    if read_u16_e(tiff, 2, le) != Some(42) {
+        return (None, None);
+    }
+    let Some(ifd0) = read_u32_e(tiff, 4, le).map(|v| v as usize) else {
+        return (None, None);
+    };
+    let mut make: Option<String> = None;
+    let mut model: Option<String> = None;
+    let mut dt_ifd0: Option<String> = None;
+    let mut exif_ifd: Option<usize> = None;
+
+    if let Some(n) = read_u16_e(tiff, ifd0, le) {
+        let count = (n as usize).min(128);
+        for i in 0..count {
+            let entry = ifd0 + 2 + i * 12;
+            let Some(tag) = read_u16_e(tiff, entry, le) else { break };
+            match tag {
+                0x010F => make = read_ifd_ascii(tiff, entry, le),
+                0x0110 => model = read_ifd_ascii(tiff, entry, le),
+                0x0132 => dt_ifd0 = read_ifd_ascii(tiff, entry, le),
+                0x8769 => {
+                    if let Some(off) = read_u32_e(tiff, entry + 8, le) {
+                        exif_ifd = Some(off as usize);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut dt_orig: Option<String> = None;
+    let mut dt_dig: Option<String> = None;
+    if let Some(sub) = exif_ifd
+        && let Some(n) = read_u16_e(tiff, sub, le)
+    {
+        let count = (n as usize).min(128);
+        for i in 0..count {
+            let entry = sub + 2 + i * 12;
+            let Some(tag) = read_u16_e(tiff, entry, le) else { break };
+            match tag {
+                0x9003 => dt_orig = read_ifd_ascii(tiff, entry, le),
+                0x9004 => dt_dig = read_ifd_ascii(tiff, entry, le),
+                _ => {}
+            }
+        }
+    }
+
+    let camera = format_exif_camera(make.as_deref(), model.as_deref());
+    let date = dt_orig
+        .or(dt_dig)
+        .or(dt_ifd0)
+        .and_then(|raw| format_exif_date(&raw));
+    (camera, date)
+}
+
+/// Combines EXIF Make and Model without duplicating the manufacturer prefix (`Canon EOS R5`).
+pub fn format_exif_camera(make: Option<&str>, model: Option<&str>) -> Option<String> {
+    let mk = make.map(str::trim).filter(|s| !s.is_empty());
+    let md = model.map(str::trim).filter(|s| !s.is_empty());
+    match (mk, md) {
+        (Some(a), Some(b)) => {
+            if b.to_ascii_lowercase().starts_with(&a.to_ascii_lowercase()) {
+                Some(b.to_string())
+            } else {
+                Some(format!("{a} {b}"))
+            }
+        }
+        (Some(a), None) => Some(a.to_string()),
+        (None, Some(b)) => Some(b.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// Normalizes an EXIF date string (`"2026:03:14 10:22:05"`) to `"2026-03-14 10:22"`, rejecting
+/// placeholder zero dates.
+pub fn format_exif_date(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.len() < 10 {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[4] != b':' || b[7] != b':' {
+        return None;
+    }
+    let date = format!("{}-{}-{}", &s[0..4], &s[5..7], &s[8..10]);
+    if date.starts_with("0000") || !date.chars().all(|c| c.is_ascii_digit() || c == '-') {
+        return None;
+    }
+    if s.len() >= 16 && b[10] == b' ' && b[13] == b':' {
+        let hm = &s[11..16];
+        if hm.chars().all(|c| c.is_ascii_digit() || c == ':') {
+            return Some(format!("{date} {hm}"));
+        }
+    }
+    Some(date)
 }
 
 /// Relative Markdown link copied on `Ctrl+C` (`![alt](attachments/foo.png)` for images,
@@ -793,6 +1430,54 @@ impl App {
         Some((idx, vis[idx].clone()))
     }
 
+    /// Returns the currently selected attachment for the right inspector panel.
+    pub fn attachments_selected_item(&self) -> Option<AttachmentItem> {
+        let vis = self.attachments_visible();
+        self.selected_attachment(&vis).map(|(_, it)| it)
+    }
+
+    /// Returns cached header/EXIF details for `item` in the open vault.
+    pub fn attachment_details(&self, item: &AttachmentItem) -> AttachmentDetails {
+        match &self.vault {
+            Some(v) if v.scope == crate::vault::Scope::Folder => self.attachments.details(v, item),
+            _ => AttachmentDetails::default(),
+        }
+    }
+
+    /// Opens `note_path` and jumps/scrolls directly to `line` (0-based) in Preview, Source, Map,
+    /// or Board mode cleanly (`P-ATT-02`).
+    pub fn attachments_jump_to(&mut self, note_path: &str, line: usize, tx: &mut Tx) {
+        if !self.files().contains_key(note_path) {
+            return;
+        }
+        let from_att = self.is_attachments_tab();
+        self.close_layers(tx);
+        self.open_file(note_path, None, tx);
+        if from_att && self.mode == crate::app::Mode::Preview {
+            self.jump_block_deferred(line);
+        } else {
+            self.jump(line, tx);
+        }
+        self.keys_to_note(tx);
+    }
+
+    /// Builds the `file://` URL of the selected attachment's containing folder for Reveal in folder.
+    pub fn attachments_reveal_url(&self) -> Option<String> {
+        let root = self.vault.as_ref().map(|v| &v.path)?;
+        let item = self.attachments_selected_item()?;
+        let abs = root.join(&item.rel);
+        let dir = abs.parent().unwrap_or(root);
+        Some(format!("file://{}", dir.display()))
+    }
+
+    /// Opens the selected attachment's containing folder in the system file manager (`P-ATT-02`).
+    pub fn attachments_reveal_in_folder(&mut self, tx: &mut Tx) {
+        let Some(url) = self.attachments_reveal_url() else { return };
+        if let Err(e) = tx.open_url(&url) {
+            self.notice = Some(format!("Could not open {url}: {e}"));
+        }
+    }
+
     /// Moves selection by `(dx, dy)` inside the responsive gallery grid and scrolls into view.
     pub fn attachments_step(&mut self, dx: isize, dy: isize, tx: &mut Tx) {
         let vis = self.attachments_visible();
@@ -842,13 +1527,13 @@ impl App {
         self.open_image_lightbox(images, idx, 0..0, tx);
     }
 
-    /// `Enter` in the Gallery Tab: jumps to the primary linking note of the selected attachment.
+    /// `Enter` in the Gallery Tab: jumps to the primary linking note of the selected attachment
+    /// and scrolls straight to the image line.
     pub fn attachments_jump_primary_note(&mut self, tx: &mut Tx) {
         let vis = self.attachments_visible();
         let Some((_, item)) = self.selected_attachment(&vis) else { return };
-        if let Some(note) = item.linked_notes.first() {
-            self.open_file(note, None, tx);
-            self.keys_to_note(tx);
+        if let Some(bl) = item.backlinks.first() {
+            self.attachments_jump_to(&bl.note_path, bl.line, tx);
         } else {
             self.toast("Not linked in any note", tx);
         }
@@ -958,13 +1643,21 @@ mod tests {
         let rel = format!("attachments/{name}");
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         AttachmentItem {
-            rel,
+            rel: rel.clone(),
             name: name.to_string(),
             ext,
             is_image,
             size,
             modified_ns,
-            linked_notes: linked.iter().map(|s| (*s).to_string()).collect(),
+            backlinks: linked
+                .iter()
+                .map(|s| AttachmentBacklink {
+                    note_path: (*s).to_string(),
+                    line: 0,
+                    count: 1,
+                    excerpt: format!("![{name}]({rel})"),
+                })
+                .collect(),
         }
     }
 
@@ -1031,8 +1724,18 @@ mod tests {
         files.insert("Secret.md".into(), format!("{}\n![x](attachments/orphan.png)\n", crate::lock::MAGIC));
 
         let links = compute_backlinks(&scanned, &files);
-        assert_eq!(links.get("attachments/hero.png"), Some(&vec!["Docs/Sub.md".into(), "Home.md".into()]));
-        assert_eq!(links.get("attachments/My Doc.pdf"), Some(&vec!["Docs/Sub.md".into(), "Home.md".into()]));
+        let hero = links.get("attachments/hero.png").expect("hero backlinks");
+        assert_eq!(hero.len(), 2);
+        assert_eq!(hero[0].note_path, "Docs/Sub.md");
+        assert_eq!(hero[0].line, 0);
+        assert_eq!(hero[0].count, 1);
+        assert_eq!(hero[0].excerpt, "See ![](../attachments/hero.png) and ![[My Doc.pdf]].");
+        assert_eq!(hero[1].note_path, "Home.md");
+        assert_eq!(hero[1].line, 0);
+        assert_eq!(hero[1].excerpt, "![Hero](attachments/hero.png)");
+
+        let doc = links.get("attachments/My Doc.pdf").expect("pdf backlinks");
+        assert_eq!(doc.iter().map(|b| (b.note_path.as_str(), b.line)).collect::<Vec<_>>(), vec![("Docs/Sub.md", 0), ("Home.md", 1)]);
         assert!(!links.contains_key("attachments/orphan.png"));
     }
 
@@ -1261,6 +1964,405 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(att_dir.join("spec.pdf").is_file(), "Undo restored spec.pdf to attachments/");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Builds a minimal valid JPEG with a `w × h` SOF0 frame and an optional APP1 EXIF block.
+    fn make_test_jpeg(w: u16, h: u16, make: Option<&str>, model: Option<&str>, dt_orig: Option<&str>, big_endian: bool) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        if make.is_some() || model.is_some() || dt_orig.is_some() {
+            let mut tiff = Vec::new();
+            let push_u16 = |v: &mut Vec<u8>, x: u16| {
+                v.extend_from_slice(&if big_endian { x.to_be_bytes() } else { x.to_le_bytes() });
+            };
+            let push_u32 = |v: &mut Vec<u8>, x: u32| {
+                v.extend_from_slice(&if big_endian { x.to_be_bytes() } else { x.to_le_bytes() });
+            };
+            tiff.extend_from_slice(if big_endian { b"MM" } else { b"II" });
+            push_u16(&mut tiff, 42);
+            push_u32(&mut tiff, 8); // IFD0 offset
+
+            let ifd0_count = make.is_some() as u16 + model.is_some() as u16 + dt_orig.is_some() as u16;
+            push_u16(&mut tiff, ifd0_count);
+            let mut extra_data = Vec::new();
+            let mut next_off = 8 + 2 + ifd0_count as u32 * 12 + 4;
+            let mut write_ascii = |tiff: &mut Vec<u8>, tag: u16, s: &str| {
+                let mut bytes = s.as_bytes().to_vec();
+                bytes.push(0);
+                push_u16(tiff, tag);
+                push_u16(tiff, 2); // ASCII
+                push_u32(tiff, bytes.len() as u32);
+                if bytes.len() <= 4 {
+                    let mut pad = [0u8; 4];
+                    pad[..bytes.len()].copy_from_slice(&bytes);
+                    tiff.extend_from_slice(&pad);
+                } else {
+                    push_u32(tiff, next_off);
+                    next_off += bytes.len() as u32;
+                    extra_data.extend_from_slice(&bytes);
+                }
+            };
+            if let Some(m) = make {
+                write_ascii(&mut tiff, 0x010F, m);
+            }
+            if let Some(m) = model {
+                write_ascii(&mut tiff, 0x0110, m);
+            }
+            let exif_ifd_off = if dt_orig.is_some() {
+                let off = next_off;
+                push_u16(&mut tiff, 0x8769);
+                push_u16(&mut tiff, 4); // LONG
+                push_u32(&mut tiff, 1);
+                push_u32(&mut tiff, off);
+                Some(off)
+            } else {
+                None
+            };
+            push_u32(&mut tiff, 0); // next IFD
+            tiff.extend_from_slice(&extra_data);
+
+            if let (Some(dt), Some(sub_off)) = (dt_orig, exif_ifd_off) {
+                assert_eq!(tiff.len() as u32, sub_off);
+                let mut dt_bytes = dt.as_bytes().to_vec();
+                dt_bytes.push(0);
+                let dt_off = sub_off + 2 + 12 + 4;
+                push_u16(&mut tiff, 1);
+                push_u16(&mut tiff, 0x9003);
+                push_u16(&mut tiff, 2);
+                push_u32(&mut tiff, dt_bytes.len() as u32);
+                push_u32(&mut tiff, dt_off);
+                push_u32(&mut tiff, 0);
+                tiff.extend_from_slice(&dt_bytes);
+            }
+
+            let mut app1 = b"Exif\0\0".to_vec();
+            app1.extend_from_slice(&tiff);
+            let seg_len = (app1.len() + 2) as u16;
+            out.extend_from_slice(&[0xFF, 0xE1]);
+            out.extend_from_slice(&seg_len.to_be_bytes());
+            out.extend_from_slice(&app1);
+        }
+        // SOF0 segment: length=11, precision=8, height, width, 1 component
+        out.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08]);
+        out.extend_from_slice(&h.to_be_bytes());
+        out.extend_from_slice(&w.to_be_bytes());
+        out.extend_from_slice(&[0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+        out
+    }
+
+    #[test]
+    fn parse_image_details_reads_all_formats_exif_and_survives_malformed_bytes() {
+        // 1. JPEG little-endian EXIF + dimensions
+        let jpg_le = make_test_jpeg(1920, 1080, Some("Fujifilm"), Some("X100VI"), Some("2026:03:14 10:22:05"), false);
+        let d_le = parse_image_details("jpg", &jpg_le);
+        assert_eq!(d_le.dimensions, Some((1920, 1080)));
+        assert_eq!(d_le.exif_camera.as_deref(), Some("Fujifilm X100VI"));
+        assert_eq!(d_le.exif_date.as_deref(), Some("2026-03-14 10:22"));
+
+        // 2. JPEG big-endian EXIF where Model already begins with Make (no duplicate prefix)
+        let jpg_be = make_test_jpeg(800, 600, Some("Canon"), Some("Canon EOS R5"), Some("2025:11:02 18:05:00"), true);
+        let d_be = parse_image_details("jpeg", &jpg_be);
+        assert_eq!(d_be.dimensions, Some((800, 600)));
+        assert_eq!(d_be.exif_camera.as_deref(), Some("Canon EOS R5"));
+        assert_eq!(d_be.exif_date.as_deref(), Some("2025-11-02 18:05"));
+
+        // 3. GIF89a
+        let gif = b"GIF89a\x40\x01\xf0\x00\x00\x00\x00";
+        assert_eq!(parse_image_details("gif", gif).dimensions, Some((320, 240)));
+
+        // 4. WebP VP8X (640 x 480 -> w-1=639=0x027F, h-1=479=0x01DF)
+        let webp = b"RIFF\x1e\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00\x7f\x02\x00\xdf\x01\x00";
+        assert_eq!(parse_image_details("webp", webp).dimensions, Some((640, 480)));
+
+        // 5. BMP (128 x 64)
+        let mut bmp = vec![0u8; 26];
+        bmp[0..2].copy_from_slice(b"BM");
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bmp[18..22].copy_from_slice(&128i32.to_le_bytes());
+        bmp[22..26].copy_from_slice(&(-64i32).to_le_bytes());
+        assert_eq!(parse_image_details("bmp", &bmp).dimensions, Some((128, 64)));
+
+        // 6. SVG width/height and viewBox fallback
+        let svg1 = br#"<svg xmlns="http://www.w3.org/2000/svg" width="400px" height="250px"></svg>"#;
+        assert_eq!(parse_image_details("svg", svg1).dimensions, Some((400, 250)));
+        let svg2 = br#"<svg viewBox="0 0 1024 512"></svg>"#;
+        assert_eq!(parse_image_details("svg", svg2).dimensions, Some((1024, 512)));
+
+        // 7. AVIF (ftyp + meta -> iprp -> ipco -> ispe)
+        let mut ispe = Vec::new();
+        ispe.extend_from_slice(&20u32.to_be_bytes());
+        ispe.extend_from_slice(b"ispe");
+        ispe.extend_from_slice(&0u32.to_be_bytes());
+        ispe.extend_from_slice(&1440u32.to_be_bytes());
+        ispe.extend_from_slice(&900u32.to_be_bytes());
+        let wrap = |tag: &[u8; 4], full: bool, body: &[u8]| {
+            let extra = if full { 4 } else { 0 };
+            let mut v = Vec::new();
+            v.extend_from_slice(&((8 + extra + body.len()) as u32).to_be_bytes());
+            v.extend_from_slice(tag);
+            if full {
+                v.extend_from_slice(&0u32.to_be_bytes());
+            }
+            v.extend_from_slice(body);
+            v
+        };
+        let mut avif = wrap(b"ftyp", false, b"avif\0\0\0\0avif");
+        avif.extend_from_slice(&wrap(b"meta", true, &wrap(b"iprp", false, &wrap(b"ipco", false, &ispe))));
+        assert_eq!(parse_image_details("avif", &avif).dimensions, Some((1440, 900)));
+
+        // 8. Truncated / corrupted inputs never panic
+        for bad in [
+            &[][..],
+            &[0xFF][..],
+            &[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01][..],
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00",
+            b"RIFF\xFF\xFF\xFF\xFFWEBPVP8 \xFF\xFF\xFF\xFF",
+            b"II*\0\xFF\xFF\xFF\xFF",
+        ] {
+            let _ = parse_image_details("jpg", bad);
+            let _ = parse_tiff_exif(bad);
+        }
+    }
+
+    #[test]
+    fn attachment_detail_rows_omits_empty_keys_automatically() {
+        let img = mk("shot.jpg", true, 2048, 1_700_000_000_000_000_000, &[]);
+        let full = AttachmentDetails {
+            dimensions: Some((1920, 1080)),
+            exif_camera: Some("Apple iPhone 15".into()),
+            exif_date: Some("2026-03-14 10:22".into()),
+        };
+        let keys: Vec<&str> = attachment_detail_rows(&img, &full).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, vec!["Dimensions", "Size", "Modified", "Format", "Path", "Camera", "Taken"]);
+
+        let plain = AttachmentItem {
+            rel: "attachments/readme".into(),
+            name: "readme".into(),
+            ext: String::new(),
+            is_image: false,
+            size: 128,
+            modified_ns: 0,
+            backlinks: Vec::new(),
+        };
+        let plain_keys: Vec<&str> = attachment_detail_rows(&plain, &AttachmentDetails::default())
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(plain_keys, vec!["Size", "Path"]);
+    }
+
+    #[test]
+    fn inspector_shows_linked_from_excerpts_details_footer_and_jumps_to_image_line() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-att-insp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        let att_dir = vault.join("attachments");
+        std::fs::create_dir_all(vault.join("Docs")).unwrap();
+        std::fs::create_dir_all(&att_dir).unwrap();
+        // SAFETY: caller holds `scroll_tests::ENV`.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let jpg = make_test_jpeg(640, 480, Some("Fujifilm"), Some("X100VI"), Some("2026:03:14 10:22:05"), false);
+        std::fs::write(att_dir.join("photo.jpg"), &jpg).unwrap();
+        std::fs::write(att_dir.join("notes.txt"), b"plain text note").unwrap();
+
+        let mut long_md = String::from("# Long Note\n\n");
+        for i in 0..45 {
+            long_md.push_str(&format!("Paragraph {i} filler line with enough words to create vertical scroll height.\n\n"));
+        }
+        let img_line = long_md.lines().count();
+        long_md.push_str("See ![Photo](attachments/photo.jpg) below.\n\nTrailing paragraph.\n");
+        std::fs::write(vault.join("LongNote.md"), &long_md).unwrap();
+        std::fs::write(
+            vault.join("Docs/Guide.md"),
+            "# Guide\n\nFirst ![](../attachments/photo.jpg)\n\nSecond ![[photo.jpg]]\n",
+        )
+        .unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_file("LongNote.md", None, tx);
+            s.mode = crate::app::Mode::Preview;
+            s.persist.right_open = false;
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Open Gallery Tab: right 236 pt inspector opens automatically without mutating note `right_open`.
+        rt.update(|s, tx| s.open_attachments(tx));
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.persist.right_open, "note outline pref stays untouched");
+        // Select photo.jpg explicitly (sort by Name puts notes.txt first, photo.jpg second).
+        rt.update(|s, tx| s.attachments_select("attachments/photo.jpg", tx));
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let els = rt.elements();
+        let panel = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("outline") && !e.exiting)
+            .expect("236 pt right inspector panel");
+        assert!((panel.rect[2] - 236.0).abs() < 0.5, "inspector width must be 236 pt: {:?}", panel.rect);
+
+        // Every focusable stop inside `/outline/` resolves to `Pane::Outline`.
+        for e in els.iter().filter(|e| e.focusable && !e.exiting && e.path.contains("/outline/")) {
+            let k = e.key.as_deref().unwrap_or("");
+            assert_eq!(crate::focus::stop(k), Some(crate::focus::Pane::Outline), "inspector stop {k:?} must be Pane::Outline");
+        }
+
+        let txt = |k: &str| {
+            els.iter()
+                .find(|e| e.key.as_deref() == Some(k) && !e.exiting)
+                .and_then(|e| e.text.clone())
+        };
+        assert_eq!(txt("insp-linked-header").as_deref(), Some("LINKED FROM · 2"));
+        assert_eq!(txt("insp-bl-excerpt-0").as_deref(), Some("First ![](../attachments/photo.jpg)"));
+        assert_eq!(txt("insp-bl-excerpt-1").as_deref(), Some("See ![Photo](attachments/photo.jpg) below."));
+        assert_eq!(txt("insp-val-dimensions").as_deref(), Some("640 × 480"));
+        assert_eq!(txt("insp-val-format").as_deref(), Some("JPEG"));
+        assert_eq!(txt("insp-val-path").as_deref(), Some("attachments/photo.jpg"));
+        assert_eq!(txt("insp-val-camera").as_deref(), Some("Fujifilm X100VI"));
+        assert_eq!(txt("insp-val-taken").as_deref(), Some("2026-03-14 10:22"));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("insp-copy-link") && !e.exiting));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("insp-reveal") && !e.exiting));
+        assert_eq!(
+            rt.state.attachments_reveal_url().as_deref(),
+            Some(format!("file://{}", att_dir.display()).as_str()),
+        );
+
+        // Selecting unlinked non-image `notes.txt` omits empty Dimensions/Camera/Taken keys automatically.
+        rt.update(|s, tx| s.attachments_select("attachments/notes.txt", tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els_txt = rt.elements();
+        assert!(els_txt.iter().all(|e| e.key.as_deref() != Some("insp-val-dimensions") || e.exiting));
+        assert!(els_txt.iter().all(|e| e.key.as_deref() != Some("insp-val-camera") || e.exiting));
+        assert!(els_txt.iter().all(|e| e.key.as_deref() != Some("insp-val-taken") || e.exiting));
+        assert_eq!(
+            els_txt.iter().find(|e| e.key.as_deref() == Some("insp-linked-header") && !e.exiting).and_then(|e| e.text.as_deref()),
+            Some("LINKED FROM · 0"),
+        );
+
+        // Select photo.jpg again, press `Copy link` button -> toast confirms copy.
+        rt.update(|s, tx| s.attachments_select("attachments/photo.jpg", tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let copy_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("insp-copy-link") && !e.exiting)
+            .expect("insp-copy-link");
+        rt.pointer_move(copy_btn.rect[0] + 12.0, copy_btn.rect[1] + 10.0);
+        rt.pointer_down(copy_btn.rect[0] + 12.0, copy_btn.rect[1] + 10.0);
+        rt.pointer_up(copy_btn.rect[0] + 12.0, copy_btn.rect[1] + 10.0);
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.reader.toast.as_ref().map(|(m, _)| m.as_str()), Some("Copied Markdown link"));
+
+        // Click `insp-bl-1` (`LongNote.md`) in Preview mode -> jumps to note and scrolls down to image line!
+        let bl1 = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("insp-bl-1") && !e.exiting)
+            .expect("insp-bl-1");
+        rt.pointer_move(bl1.rect[0] + 20.0, bl1.rect[1] + 10.0);
+        rt.pointer_down(bl1.rect[0] + 20.0, bl1.rect[1] + 10.0);
+        rt.pointer_up(bl1.rect[0] + 20.0, bl1.rect[1] + 10.0);
+        for _ in 0..25 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.active_tab_kind(), Some(TabKind::Note("LongNote.md".into())));
+        let preview_scroll = rt.state.reader.scroll.get()[0];
+        assert!(preview_scroll > 200.0, "Preview should scroll down to image line, got scroll={preview_scroll}");
+
+        // Switch to Source mode, reopen Gallery, click `insp-bl-1` -> caret lands on exact image line!
+        rt.update(|s, tx| {
+            s.mode = crate::app::Mode::Source;
+            s.open_attachments(tx);
+            s.attachments.selected = Some("attachments/photo.jpg".into());
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        let bl1_src = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("insp-bl-1") && !e.exiting)
+            .expect("insp-bl-1 in source");
+        rt.pointer_move(bl1_src.rect[0] + 20.0, bl1_src.rect[1] + 10.0);
+        rt.pointer_down(bl1_src.rect[0] + 20.0, bl1_src.rect[1] + 10.0);
+        rt.pointer_up(bl1_src.rect[0] + 20.0, bl1_src.rect[1] + 10.0);
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.active_tab_kind(), Some(TabKind::Note("LongNote.md".into())));
+        let caret = rt.state.edits.get("LongNote.md").expect("LongNote edit").focus;
+        assert_eq!(md::line_col(rt.state.active_text(), caret).0, img_line, "Source caret lands on exact image line");
+
+        // Switch to Map mode, reopen Gallery, click `insp-bl-1` -> Map selects the image line's node!
+        rt.update(|s, tx| {
+            s.mode = crate::app::Mode::Map;
+            s.open_attachments(tx);
+            s.attachments.selected = Some("attachments/photo.jpg".into());
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        let bl1_map = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("insp-bl-1") && !e.exiting)
+            .expect("insp-bl-1 in map");
+        rt.pointer_move(bl1_map.rect[0] + 20.0, bl1_map.rect[1] + 10.0);
+        rt.pointer_down(bl1_map.rect[0] + 20.0, bl1_map.rect[1] + 10.0);
+        rt.pointer_up(bl1_map.rect[0] + 20.0, bl1_map.rect[1] + 10.0);
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.active_tab_kind(), Some(TabKind::Note("LongNote.md".into())));
+        let map_sel = rt.state.map_selected();
+        let tree = rt.state.map_tree();
+        assert!(
+            tree.nodes[map_sel].own.contains(&img_line),
+            "Map selected node {:?} should contain image line {img_line}",
+            tree.nodes[map_sel].own,
+        );
+
+        // Toggle inspector closed & open via `toggle-right` on Gallery Tab.
+        rt.update(|s, tx| s.open_attachments(tx));
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.update(|s, tx| s.toggle_right(tx));
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.attachments.inspector_open);
+        assert!(rt.elements().into_iter().all(|e| e.key.as_deref() != Some("outline") || e.exiting));
+        rt.update(|s, tx| s.toggle_right(tx));
+        for _ in 0..12 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.attachments.inspector_open);
+        assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("outline") && !e.exiting));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

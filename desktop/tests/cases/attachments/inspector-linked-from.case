@@ -1,0 +1,61 @@
+Opening attachments/ shows LINKED FROM backlinks and file details in the right inspector; clicking a backlink row jumps to that note and scrolls to the image line.
+note: Guide.md
+state: {"mode": "source", "right_open": true}
+env: QUIRE_REDUCED_MOTION=1
+file: attachments/zeta-wide.png ../map/fixtures/wide.png
+events: tap:dir:attachments@0.4 tap:insp-copy-link@1.0 tap:insp-bl-1@1.5
+expect: text:crumb-file: 'Overview .md'
+expect: text:caret-pos: 'Ln 45, Col 1'
+expect: focus: editor (no ring)
+--- before
+# Guide
+
+Reference ![wide](attachments/zeta-wide.png) here.
+--- file Overview.md
+# Overview
+
+Paragraph 1 filler text.
+
+Paragraph 2 filler text.
+
+Paragraph 3 filler text.
+
+Paragraph 4 filler text.
+
+Paragraph 5 filler text.
+
+Paragraph 6 filler text.
+
+Paragraph 7 filler text.
+
+Paragraph 8 filler text.
+
+Paragraph 9 filler text.
+
+Paragraph 10 filler text.
+
+Paragraph 11 filler text.
+
+Paragraph 12 filler text.
+
+Paragraph 13 filler text.
+
+Paragraph 14 filler text.
+
+Paragraph 15 filler text.
+
+Paragraph 16 filler text.
+
+Paragraph 17 filler text.
+
+Paragraph 18 filler text.
+
+Paragraph 19 filler text.
+
+Paragraph 20 filler text.
+
+Paragraph 21 filler text.
+
+See ![wide](attachments/zeta-wide.png) at the bottom of the note.
+
+Closing paragraph.

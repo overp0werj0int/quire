@@ -3663,20 +3663,32 @@ impl App {
         }
     }
 
-    /// The outline button and keys: the docked outline's setting, or in a narrow window the
-    /// outline's drawer.
+    /// The outline/inspector button and keys: the docked panel's setting, or in a narrow window
+    /// the right drawer.
     pub fn toggle_right(&mut self, tx: &mut Tx) {
         if self.view_w.get() >= OUTLINE_DOCK_W {
-            self.persist.right_open = !self.persist.right_open;
-            self.persist_later();
+            if self.is_attachments_tab() {
+                self.attachments.inspector_open = !self.attachments.inspector_open;
+            } else {
+                self.persist.right_open = !self.persist.right_open;
+                self.persist_later();
+            }
         } else {
             self.toggle_drawer(Drawer::Outline, tx);
         }
     }
 
-    /// Whether the outline button's outline is open, docked or as a drawer.
+    /// Whether the outline/inspector panel is open, docked or as a drawer.
     pub fn outline_open(&self) -> bool {
-        if self.view_w.get() >= OUTLINE_DOCK_W { self.persist.right_open } else { self.drawer() == Some(Drawer::Outline) }
+        if self.view_w.get() >= OUTLINE_DOCK_W {
+            if self.is_attachments_tab() {
+                self.attachments.inspector_open
+            } else {
+                self.persist.right_open
+            }
+        } else {
+            self.drawer() == Some(Drawer::Outline)
+        }
     }
 
     /// Opens drawer `d`, or closes it when it is open.

@@ -85,6 +85,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("outline-filter", Pane::Outline),
     ("ol-", Pane::Outline),
     ("bl-", Pane::Outline),
+    ("insp-", Pane::Outline),
 ];
 
 /// Exact keys of focusable titlebar, Find bar, Board, and empty-state buttons that follow the Note
@@ -326,9 +327,14 @@ impl App {
         let w = self.view_w.get();
         let vault = self.screen == Screen::Vault;
         let doc = vault && self.active.as_ref().is_some_and(|a| self.files().contains_key(a));
+        let att = vault && self.is_attachments_tab();
         let zen = vault && self.focus && doc;
         let left = vault && self.persist.left_open && !zen && w >= crate::app::SIDEBAR_DOCK_W;
-        let right = vault && self.persist.right_open && !zen && doc && w >= crate::app::OUTLINE_DOCK_W;
+        let right = vault
+            && !zen
+            && w >= crate::app::OUTLINE_DOCK_W
+            && ((doc && self.persist.right_open)
+                || (att && self.attachments.inspector_open && self.attachments_selected_item().is_some()));
         (left, right)
     }
 
@@ -379,9 +385,19 @@ impl App {
         }
     }
 
-    /// Where F6 puts the keyboard in the outline: the heading being read or written (or the active
-    /// Kanban column in Board mode), else the first visible row, else the filter field.
+    /// Where F6 puts the keyboard in the outline/inspector: on the Gallery Tab, the first backlink
+    /// row else `Copy link`; on a note, the heading being read or written (or active Kanban column
+    /// in Board mode), else the first visible row, else the filter field.
     fn outline_stop(&self) -> String {
+        if self.is_attachments_tab() {
+            if let Some(item) = self.attachments_selected_item() {
+                if !item.backlinks.is_empty() {
+                    return "insp-bl-0".into();
+                }
+                return "insp-copy-link".into();
+            }
+            return "insp-copy-link".into();
+        }
         let doc = self.active_text();
         let heads = crate::md::headings(doc);
         if self.mode == Mode::Board && self.active_is_kanban() {

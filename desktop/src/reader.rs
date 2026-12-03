@@ -920,6 +920,18 @@ impl App {
         }
     }
 
+    /// Defers landing on `line` until the preview page's rows lay out (used when switching from
+    /// a non-note tab such as the Attachments Gallery Tab where `doc-scroll` mounts on the next frame).
+    pub(crate) fn jump_block_deferred(&mut self, line: usize) {
+        if let Some(i) = self.block_at_line(line) {
+            self.unfold_to_block(i);
+            let doc = self.doc();
+            let key = self.row_key(&doc, i);
+            let now = self.now.get();
+            self.reader.map.borrow_mut().later = Some((key, true, now));
+        }
+    }
+
     /// Visible top-level section start lines in Preview mode (non-hidden headings, or `[0]` when
     /// the document has no headings), in document order, for Preview section Tab-through.
     pub fn preview_section_lines(&self) -> Vec<usize> {

@@ -88,13 +88,21 @@ impl V<'_> {
     pub fn left_over(&self) -> bool {
         self.is_vault() && self.s.drawer() == Some(crate::app::Drawer::Sidebar) && !self.focus() && self.vw < crate::app::SIDEBAR_DOCK_W
     }
-    /// The outline docked beside the page, which makes room for it.
+    /// The outline (or attachment inspector on the Gallery Tab) docked beside the page, which makes room for it.
     pub fn right_visible(&self) -> bool {
-        self.is_vault() && self.s.persist.right_open && !self.focus() && self.has_doc() && self.vw >= crate::app::OUTLINE_DOCK_W
+        self.is_vault()
+            && !self.focus()
+            && self.vw >= crate::app::OUTLINE_DOCK_W
+            && ((self.has_doc() && self.s.persist.right_open)
+                || (self.is_attachments() && self.s.attachments.inspector_open))
     }
-    /// The outline over the page's right edge, in a window too narrow to dock it.
+    /// The outline (or attachment inspector) over the page's right edge, in a window too narrow to dock it.
     pub fn right_over(&self) -> bool {
-        self.is_vault() && self.s.drawer() == Some(crate::app::Drawer::Outline) && !self.focus() && self.has_doc() && self.vw < crate::app::OUTLINE_DOCK_W
+        self.is_vault()
+            && self.s.drawer() == Some(crate::app::Drawer::Outline)
+            && !self.focus()
+            && (self.has_doc() || self.is_attachments())
+            && self.vw < crate::app::OUTLINE_DOCK_W
     }
 }
 
@@ -326,7 +334,8 @@ fn drawer(v: V, source: tokens::motion::InputSource) -> Option<layer::Card> {
         (panel, tokens::motion::Travel::Right)
     } else if v.right_over() {
         // Under the title bar and the page's top border, where the docked outline sits.
-        let panel = el().key("outline-over").pin(None, Some(titlebar::BAR_H + 1.0), Some(0.0), Some(0.0)).fill(v.p.bg).box_shadow(shadow(-6.0)).label("Outline").child(outline::outline(v));
+        let lbl = if v.is_attachments() { "Inspector" } else { "Outline" };
+        let panel = el().key("outline-over").pin(None, Some(titlebar::BAR_H + 1.0), Some(0.0), Some(0.0)).fill(v.p.bg).box_shadow(shadow(-6.0)).label(lbl).child(outline::outline(v));
         (panel, tokens::motion::Travel::Left)
     } else {
         return None;
