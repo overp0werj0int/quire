@@ -313,7 +313,7 @@ fn actions(v: V, mut r: El) -> El {
         if layout.is_file() && s.active_locked() {
             r = r.child(bar_button_disabled(p, "find", &SEARCH, "Unlock note to find"));
         } else if let Some(find_action) = layout.find_action() {
-            let find = tip("Find in note", find_action);
+            let find = tip(spec.find_label, find_action);
             r = r.child(bar_toggle(p, "find", &SEARCH, &find, s.reader.find.open, act(|s, tx| s.toggle_find(tx))));
         }
     }

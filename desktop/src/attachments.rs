@@ -1804,11 +1804,56 @@ impl App {
         false
     }
 
+    /// Returns vault-relative paths of all currently visible attachments matching the active Find
+    /// query (matching filename, relative path, or any linking note name via `FindMatcher`).
+    pub fn attachments_hits(&self) -> Vec<String> {
+        let Ok(Some(matcher)) = self.find_matcher() else {
+            return Vec::new();
+        };
+        self.attachments_visible()
+            .into_iter()
+            .filter(|item| {
+                !matcher.find_ranges(&item.name).is_empty()
+                    || !matcher.find_ranges(&item.rel).is_empty()
+                    || item.backlinks.iter().any(|bl| !matcher.find_ranges(&bl.note_path).is_empty())
+            })
+            .map(|item| item.rel)
+            .collect()
+    }
+
+    /// First Find hit index at or after the currently selected attachment (wrapping to 0).
+    pub(crate) fn attachments_first_hit(&self, hits: &[String]) -> usize {
+        if hits.is_empty() {
+            return 0;
+        }
+        let Some(sel) = self.attachments.selected.as_deref() else {
+            return 0;
+        };
+        let vis = self.attachments_visible();
+        let sel_idx = vis.iter().position(|i| i.rel == sel).unwrap_or(0);
+        hits.iter()
+            .position(|rel| vis.iter().position(|i| i.rel == *rel).is_some_and(|i| i >= sel_idx))
+            .unwrap_or(0)
+    }
+
+    /// Selects the current Find hit attachment and scrolls it smoothly into view.
+    pub(crate) fn attachments_show_hit(&mut self, tx: &mut Tx) {
+        let hits = self.attachments_hits();
+        if hits.is_empty() {
+            return;
+        }
+        let idx = self.reader.find.cur.min(hits.len() - 1);
+        let rel = hits[idx].clone();
+        self.attachments.selected = Some(rel.clone());
+        tx.scroll_into_view_in("attachments-scroll", tile_key(&rel));
+    }
+
     /// Keyboard handler for the live Attachments Gallery Tab when keyboard focus rests on the
     /// gallery (`focus::NOTE`).
     pub(crate) fn attachments_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let m = ev.mods;
         let plain = m == Mods::default();
+        let shift_only = m == Mods { shift: true, ..Mods::default() };
         let cmd_only = (m.cmd || m.ctrl) && !m.alt && !m.shift && !m.logo;
         if cmd_only {
             let is_copy = matches!(&ev.key, Key::Command(c) if c.eq_ignore_ascii_case(&'c'))
@@ -1817,12 +1862,75 @@ impl App {
                 self.attachments_copy_link(tx);
                 return true;
             }
+            let is_find = matches!(&ev.key, Key::Command(c) if c.eq_ignore_ascii_case(&'f'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("f"));
+            if is_find {
+                self.open_find(tx);
+                return true;
+            }
+            let is_find_next = matches!(&ev.key, Key::Command(c) if c.eq_ignore_ascii_case(&'g'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("g"));
+            if is_find_next {
+                if self.find_query().is_some() {
+                    self.find_step(true, tx);
+                } else {
+                    self.open_find(tx);
+                }
+                return true;
+            }
             return false;
+        }
+        if (plain || shift_only) && matches!(&ev.key, Key::Text(t) if t == "?") {
+            self.toggle_help(tx);
+            return true;
+        }
+        if (plain && matches!(&ev.key, Key::ContextMenu)) || (shift_only && matches!(&ev.key, Key::Function(10))) {
+            if let Some(item) = self.attachments_selected_item() {
+                self.open_attachment_menu(&item.rel, (self.view_w.get() * 0.5, 160.0), tx);
+            }
+            return true;
+        }
+        if shift_only {
+            match &ev.key {
+                Key::Text(t) if t == "N" && self.find_query().is_some() => {
+                    self.find_step(false, tx);
+                    return true;
+                }
+                Key::Function(3) => {
+                    if self.find_query().is_some() {
+                        self.find_step(false, tx);
+                    } else {
+                        self.open_find(tx);
+                    }
+                    return true;
+                }
+                _ => return false,
+            }
         }
         if !plain {
             return false;
         }
         match &ev.key {
+            Key::Escape if self.reader.find.open => {
+                self.close_find(tx);
+                true
+            }
+            Key::Text(t) if t == "/" => {
+                self.open_find(tx);
+                true
+            }
+            Key::Text(t) if t == "n" && self.find_query().is_some() => {
+                self.find_step(true, tx);
+                true
+            }
+            Key::Function(3) => {
+                if self.find_query().is_some() {
+                    self.find_step(true, tx);
+                } else {
+                    self.open_find(tx);
+                }
+                true
+            }
             Key::Left => {
                 self.attachments_step(-1, 0, tx);
                 true
@@ -3007,6 +3115,106 @@ mod tests {
         }
         assert!(!rt.state.focus, "Esc exits Zen mode on Attachments tab");
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("outline") && !e.exiting), "Inspector returns after leaving Zen");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gallery_find_and_help_sheet_work_via_unified_layout_pipeline() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-att-find-help-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("notes");
+        let att_dir = vault.join("attachments");
+        std::fs::create_dir_all(&att_dir).unwrap();
+        std::fs::write(att_dir.join("alpha-hero.png"), "a").unwrap();
+        std::fs::write(att_dir.join("beta-chart.png"), "b").unwrap();
+        std::fs::write(att_dir.join("gamma-hero.png"), "c").unwrap();
+        std::fs::write(vault.join("Roadmap.md"), "# Roadmap\n\n![chart](attachments/beta-chart.png)\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_attachments(tx);
+        });
+        for _ in 0..10 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // Topbar exposes Find & Help buttons in Section 3 via LayoutSpec.
+        let els = rt.elements();
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("find") && !e.exiting), "Find button present");
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("help") && !e.exiting), "Help button present");
+
+        // Pressing `/` opens Find bar with "Find in attachments", matches 2 hero files, steps cleanly.
+        rt.key(KeyEvent { key: Key::Text("/".into()), mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.reader.find.open, "`/` opens Find bar in Attachments");
+        rt.update(|s, tx| {
+            s.reader.find.q = rune::TextEdit::new("hero");
+            s.find_changed(tx);
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.find_count(), 2, "two attachments match `hero`");
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/alpha-hero.png"));
+        let count_txt = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("find-count") && !e.exiting)
+            .and_then(|e| e.text);
+        assert_eq!(count_txt.as_deref(), Some("1 / 2"));
+
+        // Step to next match selects `gamma-hero.png`.
+        rt.update(|s, tx| s.find_step(true, tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/gamma-hero.png"));
+
+        // Query matching a linking note name (`Roadmap`) finds `beta-chart.png`.
+        rt.update(|s, tx| {
+            s.reader.find.q = rune::TextEdit::new("Roadmap");
+            s.find_changed(tx);
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.find_count(), 1);
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/beta-chart.png"));
+
+        // Esc closes Find cleanly.
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.reader.find.open, "Esc closes Find bar");
+
+        // Pressing `?` opens Help sheet directly on the Attachments layout tab.
+        rt.key(KeyEvent { key: Key::Text("?".into()), mods: Mods { shift: true, ..Mods::default() } });
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.state.help_search().map(|h| h.layout),
+            Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)),
+            "`?` opens Help directly on Attachments tab",
+        );
+        let help_els = rt.elements();
+        assert!(help_els.iter().any(|e| e.key.as_deref() == Some("help-mode-attachments") && !e.exiting));
+        assert!(help_els.iter().any(|e| e.key.as_deref() == Some("help-Browse") && !e.exiting));
+        assert!(help_els.iter().any(|e| e.key.as_deref() == Some("help-Actions") && !e.exiting));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

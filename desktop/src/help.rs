@@ -5,6 +5,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use crate::app::{App, Mode};
 use crate::keymap::{self, Overrides};
+use crate::layout::{FolderLayout, Layout};
 
 /// One row of the help sheet: what it does and the actions whose keys it shows.
 pub struct Row {
@@ -325,14 +326,53 @@ const BOARD: &[Group] = &[
     SIDEBAR,
 ];
 
-/// A mode's groups, and how many of them make the left column on a wide window (WR-163).
-pub fn groups(mode: Mode) -> (&'static [Group], usize) {
-    match mode {
-        Mode::Preview => (READER, 3),
-        Mode::Source => (WRITER, 2),
-        Mode::Map => (MAP, 3),
-        Mode::Board => (BOARD, 2),
+/// Attachments gallery groups.
+const ATTACHMENTS: &[Group] = &[
+    (
+        "Browse",
+        &[
+            s("Navigate grid", &["Left", "Right", "Up", "Down"]),
+            s("Page down / up", &["PageDown", "PageUp"]),
+            s("First / last item", &["Home", "End"]),
+            s("Preview image", &["Space"]),
+            s("Open linking note", &["Enter"]),
+            s("Find in attachments", &["Ctrl+F", "/"]),
+            s("Next / previous match", &["n", "F3", "N", "Shift+F3"]),
+            s("Close find or leave zen", &["Esc"]),
+        ],
+    ),
+    (
+        "Actions",
+        &[
+            s("Copy Markdown link", &["Ctrl+C"]),
+            s("Move to trash", &["Delete", "Backspace"]),
+            s("Item context menu", &["Right-click", "Shift+F10"]),
+            h("Read from disk", &["app.read-from-disk"]),
+            h("Inspector panel", &["app.toggle-outline"]),
+            h("Next / previous tab", &["app.next-tab", "app.previous-tab"]),
+            h("Close / reopen tab", &["app.close-tab", "app.reopen-tab"]),
+            s("This sheet", &["?", "F1"]),
+        ],
+    ),
+    APP,
+    SIDEBAR,
+];
+
+/// A layout's groups, and how many of them make the left column on a wide window (WR-163).
+pub fn groups_for(layout: Layout) -> (&'static [Group], usize) {
+    match layout {
+        Layout::File(Mode::Preview) => (READER, 3),
+        Layout::File(Mode::Source) => (WRITER, 2),
+        Layout::File(Mode::Map) => (MAP, 3),
+        Layout::File(Mode::Board) => (BOARD, 2),
+        Layout::Folder(FolderLayout::Attachments) => (ATTACHMENTS, 2),
     }
+}
+
+/// A file mode's groups, and how many of them make the left column on a wide window (WR-163).
+#[allow(dead_code)]
+pub fn groups(mode: Mode) -> (&'static [Group], usize) {
+    groups_for(Layout::File(mode))
 }
 
 /// Whether two ids are the ends of a numbered range (`app.tab-1`, `app.tab-9`).
@@ -442,11 +482,11 @@ pub fn action(r: &Row) -> Option<&'static keymap::Action> {
     r.runs.then(|| r.ids.iter().find(|id| crate::keys::handler(id).is_some()).and_then(|id| keymap::action(id))).flatten()
 }
 
-/// The groups the query keeps, each with the rows whose words, keys or action names hold every
-/// word of it; with no query, every row.
-pub fn filter(km: &Overrides, mode: Mode, q: &str) -> Vec<(&'static str, Vec<&'static Row>)> {
+/// The groups the query keeps for `layout`, each with the rows whose words, keys or action names
+/// hold every word of it; with no query, every row.
+pub fn filter_for(km: &Overrides, layout: Layout, q: &str) -> Vec<(&'static str, Vec<&'static Row>)> {
     let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
-    groups(mode)
+    groups_for(layout)
         .0
         .iter()
         .map(|(title, rows)| {
@@ -475,17 +515,23 @@ pub fn filter(km: &Overrides, mode: Mode, q: &str) -> Vec<(&'static str, Vec<&'s
         .collect()
 }
 
+/// The groups the query keeps for a file mode.
+#[allow(dead_code)]
+pub fn filter(km: &Overrides, mode: Mode, q: &str) -> Vec<(&'static str, Vec<&'static Row>)> {
+    filter_for(km, Layout::File(mode), q)
+}
+
 /// The rows Up and Down step through, in order: those that run something.
 pub fn picks(found: &[(&'static str, Vec<&'static Row>)]) -> Vec<&'static Row> {
     found.iter().flat_map(|(_, rows)| rows.iter().copied()).filter(|r| action(r).is_some()).collect()
 }
 
-/// The help sheet's search: its query, which mode's sheet it displays, and which runnable row is selected (if any).
+/// The help sheet's search: its query, which layout's sheet it displays, and which runnable row is selected (if any).
 pub struct Search {
     pub q: TextEdit,
-    pub mode: Mode,
+    pub layout: Layout,
     pub idx: Option<usize>,
-    /// Incremented whenever the active mode tab changes so the sheet slides between pages.
+    /// Incremented whenever the active layout tab changes so the sheet slides between pages.
     pub slide_gen: u64,
     /// Horizontal slide direction (`+1` right-to-left, `-1` left-to-right, `0` no slide).
     pub slide_dir: i8,
@@ -493,28 +539,29 @@ pub struct Search {
 
 impl Default for Search {
     fn default() -> Self {
-        Self::for_mode(Mode::Preview)
+        Self::for_layout(Layout::File(Mode::Preview))
     }
 }
 
 impl Search {
-    pub fn for_mode(mode: Mode) -> Self {
-        Self { q: TextEdit::default(), mode, idx: None, slide_gen: 0, slide_dir: 0 }
+    pub fn for_layout(layout: Layout) -> Self {
+        Self { q: TextEdit::default(), layout, idx: None, slide_gen: 0, slide_dir: 0 }
     }
 
-    pub fn set_mode(&mut self, mode: Mode) {
-        if self.mode == mode {
+    pub fn set_layout(&mut self, layout: Layout) {
+        if self.layout == layout {
             return;
         }
-        let order = |m: Mode| match m {
-            Mode::Source => 0u8,
-            Mode::Preview => 1,
-            Mode::Map => 2,
-            Mode::Board => 3,
+        let order = |l: Layout| match l {
+            Layout::File(Mode::Source) => 0u8,
+            Layout::File(Mode::Preview) => 1,
+            Layout::File(Mode::Map) => 2,
+            Layout::File(Mode::Board) => 3,
+            Layout::Folder(FolderLayout::Attachments) => 4,
         };
-        self.slide_dir = if order(mode) > order(self.mode) { 1 } else { -1 };
+        self.slide_dir = if order(layout) > order(self.layout) { 1 } else { -1 };
         self.slide_gen += 1;
-        self.mode = mode;
+        self.layout = layout;
         self.idx = (!self.q.text.trim().is_empty()).then_some(0);
     }
 }
@@ -534,25 +581,48 @@ impl App {
         })
     }
 
-    /// Whether `r` can run from the help sheet's `help_mode` tab right now.
-    pub fn help_row_runnable(&self, help_mode: Mode, r: &'static Row) -> bool {
-        action(r).is_some_and(|a| !(help_mode != self.mode && !a.ctx.contains(&keymap::Ctx::Global) && (self.active.is_none() || self.active_locked())))
+    fn current_help_layout(&self) -> Layout {
+        self.help_search()
+            .map(|h| h.layout)
+            .or_else(|| self.active_layout())
+            .unwrap_or(Layout::File(self.mode))
     }
 
-    fn help_picks(&self, mode: Mode, found: &[(&'static str, Vec<&'static Row>)]) -> Vec<&'static Row> {
-        picks(found).into_iter().filter(|r| self.help_row_runnable(mode, r)).collect()
+    /// Whether `r` can run from the help sheet's `help_layout` tab right now.
+    pub fn help_row_runnable(&self, help_layout: Layout, r: &'static Row) -> bool {
+        action(r).is_some_and(|a| {
+            if a.ctx.contains(&keymap::Ctx::Global) {
+                return true;
+            }
+            let active = self.active_layout();
+            if Some(help_layout) == active {
+                return true;
+            }
+            match help_layout {
+                Layout::File(m) => {
+                    self.has_active_note()
+                        && !self.active_locked()
+                        && !(m == Mode::Board && !self.active_is_kanban())
+                }
+                Layout::Folder(FolderLayout::Attachments) => !self.note_mode() && self.has_attachments_folder(),
+            }
+        })
+    }
+
+    fn help_picks(&self, layout: Layout, found: &[(&'static str, Vec<&'static Row>)]) -> Vec<&'static Row> {
+        picks(found).into_iter().filter(|r| self.help_row_runnable(layout, r)).collect()
     }
 
     /// Runnable row indices split into the left and right columns of the two-column Help sheet.
-    fn help_column_picks(&self, mode: Mode, found: &[(&'static str, Vec<&'static Row>)]) -> (Vec<usize>, Vec<usize>) {
-        let (all, left_split) = groups(mode);
+    fn help_column_picks(&self, layout: Layout, found: &[(&'static str, Vec<&'static Row>)]) -> (Vec<usize>, Vec<usize>) {
+        let (all, left_split) = groups_for(layout);
         let mut left = Vec::new();
         let mut right = Vec::new();
         let mut n = 0usize;
         for (title, rows) in found {
             let gi = all.iter().position(|(t, _)| t == title).unwrap_or(0);
             for r in rows {
-                if self.help_row_runnable(mode, r) {
+                if self.help_row_runnable(layout, r) {
                     if gi < left_split {
                         left.push(n);
                     } else {
@@ -567,9 +637,10 @@ impl App {
 
     /// The rows the help's query keeps, and the selected one among those that run.
     pub fn help_found(&self) -> (Vec<(&'static str, Vec<&'static Row>)>, Option<&'static Row>) {
-        let (q, mode, idx) = self.help_search().map_or(("", self.mode, None), |h| (h.q.text.as_str(), h.mode, h.idx));
-        let found = filter(&self.keymap, mode, q);
-        let pick = idx.and_then(|i| self.help_picks(mode, &found).get(i).copied());
+        let layout = self.current_help_layout();
+        let (q, idx) = self.help_search().map_or(("", None), |h| (h.q.text.as_str(), h.idx));
+        let found = filter_for(&self.keymap, layout, q);
+        let pick = idx.and_then(|i| self.help_picks(layout, &found).get(i).copied());
         (found, pick)
     }
 
@@ -577,14 +648,29 @@ impl App {
     /// mode-specific shortcut from another mode's tab so there are no silent dead clicks.
     pub fn help_run(&mut self, r: &'static Row, tx: &mut Tx) {
         let Some(a) = action(r) else { return };
-        let help_mode = self.help_search().map_or(self.mode, |h| h.mode);
-        let cross_mode = help_mode != self.mode && !a.ctx.contains(&keymap::Ctx::Global);
-        if cross_mode && (self.active.is_none() || self.active_locked() || (help_mode == Mode::Board && !self.active_is_kanban())) {
-            return;
+        let help_layout = self.current_help_layout();
+        let active = self.active_layout();
+        let cross_layout = Some(help_layout) != active && !a.ctx.contains(&keymap::Ctx::Global);
+        if cross_layout {
+            match help_layout {
+                Layout::File(help_mode) => {
+                    if !self.has_active_note() || self.active_locked() || (help_mode == Mode::Board && !self.active_is_kanban()) {
+                        return;
+                    }
+                }
+                Layout::Folder(FolderLayout::Attachments) => {
+                    if self.note_mode() || !self.has_attachments_folder() {
+                        return;
+                    }
+                }
+            }
         }
         self.close_layer(tx);
-        if cross_mode {
-            self.show_mode(help_mode, tx);
+        if cross_layout {
+            match help_layout {
+                Layout::File(help_mode) => self.show_mode(help_mode, tx),
+                Layout::Folder(FolderLayout::Attachments) => self.open_attachments(tx),
+            }
         }
         if crate::layer::toggles(a.id) != Some(crate::layer::Kind::Help) {
             crate::keys::handler(a.id).expect("action() found one")(self, tx);
@@ -606,13 +692,13 @@ impl App {
                 return true;
             }
             Key::Up | Key::Down if !chord && !ev.mods.shift => {
-                let mode = self.help_search().map_or(self.mode, |h| h.mode);
+                let layout = self.current_help_layout();
                 let cur = self.help_search().and_then(|h| h.idx);
                 if ev.key == Key::Up && cur.is_none() {
                     return self.scroll_help(Key::Up, tx);
                 }
                 let (found, _) = self.help_found();
-                let n = self.help_picks(mode, &found).len();
+                let n = self.help_picks(layout, &found).len();
                 if let Some(h) = self.help_search_mut()
                     && n > 0
                 {
@@ -631,9 +717,9 @@ impl App {
                 return true;
             }
             Key::Left | Key::Right if !chord && !ev.mods.shift && !query => {
-                let mode = self.help_search().map_or(self.mode, |h| h.mode);
+                let layout = self.current_help_layout();
                 let (found, _) = self.help_found();
-                let (left_col, right_col) = self.help_column_picks(mode, &found);
+                let (left_col, right_col) = self.help_column_picks(layout, &found);
                 if !left_col.is_empty() && !right_col.is_empty()
                     && let Some(h) = self.help_search_mut()
                 {

@@ -2032,14 +2032,20 @@ impl App {
 
     // ---------- Find ----------
 
-    /// Whether opening Find inserts an in-flow `find_backing` header slot above `doc-scroll`
-    /// (Preview at any width, or toolbar-hidden Source / zen mode).
+    /// Whether opening Find inserts an in-flow `find_backing` header slot above the viewport
+    /// (`SurfaceKind::Page` layouts with `supports_find`: Preview, Attachments, toolbar-hidden Source / zen).
     fn has_find_slot(&self) -> bool {
-        let has_doc = self.screen == crate::app::Screen::Vault && self.active.as_ref().is_some_and(|a| self.files().contains_key(a));
-        if !has_doc || self.active_locked() || matches!(self.mode, Mode::Map | Mode::Board) {
+        let Some(layout) = self.active_layout() else {
+            return false;
+        };
+        let sp = layout.spec();
+        if sp.surface != crate::layout::SurfaceKind::Page || !sp.supports_find {
             return false;
         }
-        let shows_toolbar = !self.focus && self.mode == Mode::Source && self.settings().toolbar;
+        if layout.is_file() && self.active_locked() {
+            return false;
+        }
+        let shows_toolbar = !self.focus && layout == crate::layout::Layout::File(Mode::Source) && self.settings().toolbar;
         !shows_toolbar
     }
 
@@ -2072,7 +2078,8 @@ impl App {
         }
         let to = (offset + delta).max(0.0);
         self.reader.glide = None;
-        tx.scroll_to_instant(SCROLL, 0.0, to);
+        let target = if self.is_attachments_tab() { "attachments-scroll" } else { SCROLL };
+        tx.scroll_to_instant(target, 0.0, to);
     }
 
     fn sync_find_err_slot(&mut self, had_err: bool, tx: &mut Tx) {
@@ -2120,8 +2127,11 @@ impl App {
     pub fn toggle_find(&mut self, tx: &mut Tx) {
         if self.reader.find.open {
             self.close_find(tx);
-        } else if self.active.is_some() && !self.active_locked() {
-            if self.mode == Mode::Source {
+        } else if let Some(layout) = self.active_layout()
+            && layout.spec().supports_find
+            && !(layout.is_file() && self.active_locked())
+        {
+            if layout == crate::layout::Layout::File(Mode::Source) {
                 self.writer_find(tx);
             } else {
                 self.open_find(tx);
@@ -2147,7 +2157,7 @@ impl App {
             return false;
         }
         let h = self.find_slot_h();
-        if self.mode == crate::app::Mode::Source {
+        if self.active_layout() == Some(crate::layout::Layout::File(crate::app::Mode::Source)) {
             let cur = self.source_matches().get(self.reader.find.cur).cloned();
             if let (Some(r), Some(e)) = (cur, self.cur_edit_opt())
                 && (e.anchor.min(e.focus), e.anchor.max(e.focus)) == (r.start, r.end)
@@ -2181,7 +2191,10 @@ impl App {
 
     /// Whether the Find bar is currently showing its Source-mode Replace row.
     pub fn show_replace_row(&self) -> bool {
-        self.reader.find.open && self.reader.find.replace_open && self.mode == Mode::Source && !self.active_locked()
+        self.reader.find.open
+            && self.reader.find.replace_open
+            && self.active_layout() == Some(crate::layout::Layout::File(Mode::Source))
+            && !self.active_locked()
     }
 
     pub fn find_opts(&self) -> crate::md::FindOpts {
@@ -2239,36 +2252,47 @@ impl App {
         }
     }
 
-    /// How many matches the find bar counts, in any mode.
+    /// How many matches the find bar counts, in any layout.
     pub fn find_count(&self) -> usize {
-        match self.mode {
-            Mode::Source => self.source_matches().len(),
-            Mode::Map => self.map_hits().len(),
-            Mode::Board => self.board_hits().len(),
-            Mode::Preview => self.find_matches().len(),
+        match self.active_layout() {
+            Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) => self.attachments_hits().len(),
+            Some(crate::layout::Layout::File(Mode::Source)) => self.source_matches().len(),
+            Some(crate::layout::Layout::File(Mode::Map)) => self.map_hits().len(),
+            Some(crate::layout::Layout::File(Mode::Board)) => self.board_hits().len(),
+            Some(crate::layout::Layout::File(Mode::Preview)) => self.find_matches().len(),
+            None => 0,
         }
     }
 
     /// How many matches there are and the one a search starts from: the first at or below the
-    /// top block (RD-57), or on the map/board at or after the selected item (MAP-066, BRD-030).
+    /// top block (RD-57), or on the map/board/attachments at or after the selected item.
     fn find_start(&self) -> (usize, usize) {
-        if self.mode == Mode::Map {
-            let h = self.map_hits();
-            return (h.len(), self.map_first_hit(&h));
+        match self.active_layout() {
+            Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) => {
+                let h = self.attachments_hits();
+                (h.len(), self.attachments_first_hit(&h))
+            }
+            Some(crate::layout::Layout::File(Mode::Map)) => {
+                let h = self.map_hits();
+                (h.len(), self.map_first_hit(&h))
+            }
+            Some(crate::layout::Layout::File(Mode::Board)) => {
+                let h = self.board_hits();
+                (h.len(), self.board_first_hit(&h))
+            }
+            _ => {
+                let m = self.find_matches();
+                (m.len(), first_match(&m, self.top()))
+            }
         }
-        if self.mode == Mode::Board {
-            let h = self.board_hits();
-            return (h.len(), self.board_first_hit(&h));
-        }
-        let m = self.find_matches();
-        (m.len(), first_match(&m, self.top()))
     }
 
-    /// Brings the current match into view: on the page, on the map, or on the board.
+    /// Brings the current match into view: on the page, on the map, on the board, or in Attachments.
     pub(crate) fn show_match(&mut self, glide: bool, tx: &mut Tx) {
-        match self.mode {
-            Mode::Map => self.map_show_hit(tx),
-            Mode::Board => self.board_show_hit(tx),
+        match self.active_layout() {
+            Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) => self.attachments_show_hit(tx),
+            Some(crate::layout::Layout::File(Mode::Map)) => self.map_show_hit(tx),
+            Some(crate::layout::Layout::File(Mode::Board)) => self.board_show_hit(tx),
             _ => self.center_match(glide, tx),
         }
     }
@@ -2291,7 +2315,7 @@ impl App {
         if self.find_query().is_none() {
             return;
         }
-        if self.mode == Mode::Source {
+        if self.active_layout() == Some(crate::layout::Layout::File(Mode::Source)) {
             self.source_found();
         } else {
             self.reader.find.cur = self.find_start().1;
@@ -2321,7 +2345,8 @@ impl App {
     /// keystroke, or 120 ms in a note of over 400 blocks (RD-56).
     pub fn find_changed(&mut self, tx: &mut Tx) {
         let had_err = self.find_error().is_some();
-        if self.mode == crate::app::Mode::Source {
+        let layout = self.active_layout();
+        if layout == Some(crate::layout::Layout::File(crate::app::Mode::Source)) {
             self.reader.find.searched = self.reader.find.q.text.clone();
             self.reader.find.due = None;
             self.sync_find_err_slot(had_err, tx);
@@ -2333,6 +2358,14 @@ impl App {
             self.reader.find.cur = 0;
             self.reader.reveal.clear_find();
             self.sync_find_err_slot(had_err, tx);
+            return;
+        }
+        if layout == Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) {
+            self.reader.find.searched = self.reader.find.q.text.clone();
+            self.reader.find.due = None;
+            self.sync_find_err_slot(had_err, tx);
+            self.reader.find.cur = self.find_start().1;
+            self.show_match(false, tx);
             return;
         }
         let wait = if self.doc().blocks.len() > 400 { 0.12 } else { 0.04 };
@@ -2364,7 +2397,7 @@ impl App {
     /// Enter / n and Shift+Enter / N (RD-58). Flushes any pending Preview debounce immediately
     /// before stepping (`FINDSTATE`).
     pub fn find_step(&mut self, forward: bool, tx: &mut Tx) {
-        if self.mode == crate::app::Mode::Source {
+        if self.active_layout() == Some(crate::layout::Layout::File(crate::app::Mode::Source)) {
             return self.source_step(forward, tx);
         }
         if self.reader.find.q.text.is_empty() {
@@ -2394,7 +2427,8 @@ impl App {
             self.close_layer(tx);
         } else {
             self.reader.help_scroll.set(HelpScroll::default());
-            self.open_layer(crate::layer::Layer::Help(crate::help::Search::for_mode(self.mode)), tx);
+            let layout = self.active_layout().unwrap_or(crate::layout::Layout::File(self.mode));
+            self.open_layer(crate::layer::Layer::Help(crate::help::Search::for_layout(layout)), tx);
             tx.focus(HELP_SEARCH, false);
         }
     }

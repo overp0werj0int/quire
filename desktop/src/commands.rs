@@ -176,15 +176,17 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         }
     }
     v.push(cmd("Search all notes", "app.search-notes", CmdIcon::Search, &["grep", "full text", "global search", "find in files"], |s, tx| s.open_search(tx)));
-    if has && !s.active_locked() {
-        let (find_action, find_run): (&'static str, Run) = match s.mode {
-            Mode::Preview => ("reader.find", |s, tx| s.open_find(tx)),
-            Mode::Map => ("map.find", |s, tx| s.open_find(tx)),
-            Mode::Board => ("board.find", |s, tx| s.open_find(tx)),
-            Mode::Source => ("writer.find", |s, tx| s.writer_find(tx)),
+    if let Some(layout) = s.active_layout()
+        && layout.spec().supports_find
+        && !(layout.is_file() && s.active_locked())
+        && let Some(find_action) = layout.find_action()
+    {
+        let find_run: Run = match layout {
+            crate::layout::Layout::File(Mode::Source) => |s, tx| s.writer_find(tx),
+            _ => |s, tx| s.open_find(tx),
         };
-        v.push(cmd("Find in note", find_action, CmdIcon::Search, &["search", "ctrl+f"], find_run));
-        if s.mode == Mode::Source {
+        v.push(cmd(layout.spec().find_label, find_action, CmdIcon::Search, &["search", "ctrl+f"], find_run));
+        if layout == crate::layout::Layout::File(Mode::Source) {
             v.push(cmd("Find and replace", "writer.replace", CmdIcon::Search, &["substitute", "search and replace"], |s, tx| s.writer_replace(tx)));
         }
     }

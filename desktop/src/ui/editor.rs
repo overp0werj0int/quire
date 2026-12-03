@@ -37,9 +37,14 @@ pub fn body(v: V) -> El {
         sheet = sheet.border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout();
     }
     // Where no editor shows, the reader's keyboard anchor takes focus that lost its element.
+    let layout = v.layout();
+    let spec = layout.map(crate::layout::Layout::spec);
     let reading = super::reading(v.s);
     let writer = v.has_doc() && v.s.mode == Mode::Source && v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a));
-    let has_find_slot = (reading || writer) && v.s.reader.find.open && !shows_toolbar(v);
+    let has_find_slot = spec.is_some_and(|sp| sp.surface == crate::layout::SurfaceKind::Page && sp.supports_find)
+        && !(layout.is_some_and(crate::layout::Layout::is_file) && v.s.active_locked())
+        && v.s.reader.find.open
+        && !shows_toolbar(v);
     // Text fades under the title bar and into the sheet's foot (WR-177). The bands let presses
     // through to the text.
     let c = Roles::new(v.p);
@@ -75,8 +80,6 @@ pub fn body(v: V) -> El {
     // Wrap `doc-scroll` and its viewport-aligned overlays (`fade-top`, `fade-foot`, `thumb`) in
     // one container strictly below `find_backing` so `thumb`'s `live_rect` shares the viewport's
     // `[0, 0]` origin whether or not Find is open (`THUMBFIX`).
-    let layout = v.layout();
-    let spec = layout.map(crate::layout::Layout::spec);
     let mapping = v.has_doc() && super::mapping(v.s);
     let page = match layout {
         Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) => {

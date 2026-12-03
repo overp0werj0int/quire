@@ -84,14 +84,15 @@ pub fn find_bar(v: V) -> El {
             .keeps_text_selection()
             .on_press(run)
     };
+    let find_lbl = v.layout().map_or("Find in note", |l| l.spec().find_label);
     let field = text_input(&f.q, sans(13.0, 400.0))
         .key("find-input")
         .single_line()
         .grow(1.0)
         .min_w(0.0)
         .color(c.text)
-        .placeholder("Find in note", quiet.faint)
-        .label("Find in note")
+        .placeholder(find_lbl, quiet.faint)
+        .label(find_lbl)
         .caret(c.text, c.selection)
         .on_edit(|s: &mut App| &mut s.reader.find.q)
         .on_input_change(|s: &mut App, tx| s.find_changed(tx))
@@ -100,7 +101,7 @@ pub fn find_bar(v: V) -> El {
     let top = super::editor::find_top(v);
     let h = super::editor::find_h(v);
     let row_h = if narrow { super::editor::FIND_NARROW_H } else { FIND_H };
-    let is_source = s.mode == crate::app::Mode::Source && !s.active_locked();
+    let is_source = v.layout() == Some(crate::layout::Layout::File(crate::app::Mode::Source)) && !s.active_locked();
     let show_replace = s.show_replace_row();
     let has_matches = matches!(state, crate::reader::FindState::Matches(_));
     let mut bar = input_focus_ring_when(bar_edge(popup_frame(el(), v.p).radius(radius::CONTROL), &c), v.p, f.q.focused || (show_replace && f.replace.focused))
@@ -259,12 +260,14 @@ fn on_find_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// The help sheet (RD-86 to RD-91, RD-105; in the writer WR-158 to WR-166).
 /// The keyboard help, a card in the middle of the window (`super::layer`).
 pub(super) fn help_sheet(v: V) -> Card {
+    use crate::layout::{FolderLayout, Layout};
     let c = Roles::new(v.p);
     let km = &v.s.keymap;
-    let empty = crate::help::Search::for_mode(v.s.mode);
+    let default_layout = v.layout().unwrap_or(Layout::File(v.s.mode));
+    let empty = crate::help::Search::for_layout(default_layout);
     let search = v.s.help_search().unwrap_or(&empty);
-    let help_mode = search.mode;
-    // Fixed two-column geometry across all modes, matching regular menu typography and row rhythm
+    let help_layout = search.layout;
+    // Fixed two-column geometry across all layouts, matching regular menu typography and row rhythm
     // (`ui/menu.rs`: 30 pt rows, 2 pt row gap, 8 pt horizontal padding, `nav(CONTROL)` labels).
     const ROW_H: f32 = size::MENU_ROW;
     const ROW_GAP: f32 = space::GAP_MICRO;
@@ -272,7 +275,7 @@ pub(super) fn help_sheet(v: V) -> Card {
     const COL_W: f32 = 510.0;
     const COL_GAP: f32 = 40.0;
     let menu_label = styles::nav(styles::scale::CONTROL, false);
-    let (all, left) = crate::help::groups(help_mode);
+    let (all, left) = crate::help::groups_for(help_layout);
     let (found, pick) = v.s.help_found();
     let cols = if v.vw > 1040.0 { 2 } else { 1 };
     let content = COL_W * cols as f32 + COL_GAP * (cols - 1) as f32;
@@ -282,10 +285,10 @@ pub(super) fn help_sheet(v: V) -> Card {
     let search_h = 40.0;
     let footer_h = space::PX_24;
     let help_muted = Roles::readable_on(v.p.mute, c.bg, 5.2);
-    let mode_item = |m: crate::app::Mode, key: &'static str, lbl: &'static str| {
-        seg(lbl, help_mode == m, move |s: &mut App, tx: &mut Tx| {
+    let layout_item = |l: Layout, key: &'static str, lbl: &'static str| {
+        seg(lbl, help_layout == l, move |s: &mut App, tx: &mut Tx| {
             if let Some(h) = s.help_search_mut() {
-                h.set_mode(m);
+                h.set_layout(l);
             }
             if !tx.by_keys() {
                 tx.focus(crate::reader::HELP_SEARCH, false);
@@ -300,12 +303,13 @@ pub(super) fn help_sheet(v: V) -> Card {
     let mode_pills = segmented_sm(
         v.p,
         "help-modes",
-        "Shortcut mode",
+        "Shortcut layout",
         vec![
-            mode_item(crate::app::Mode::Source, "help-mode-source", "Source"),
-            mode_item(crate::app::Mode::Preview, "help-mode-preview", "Preview"),
-            mode_item(crate::app::Mode::Map, "help-mode-map", "Map"),
-            mode_item(crate::app::Mode::Board, "help-mode-board", "Board"),
+            layout_item(Layout::File(crate::app::Mode::Source), "help-mode-source", "Source"),
+            layout_item(Layout::File(crate::app::Mode::Preview), "help-mode-preview", "Preview"),
+            layout_item(Layout::File(crate::app::Mode::Map), "help-mode-map", "Map"),
+            layout_item(Layout::File(crate::app::Mode::Board), "help-mode-board", "Board"),
+            layout_item(Layout::Folder(FolderLayout::Attachments), "help-mode-attachments", "Attachments"),
         ],
     );
     let customize_btn = mini_button(v.p, "help-customize", &GEAR, "Customize shortcuts", None)
@@ -410,7 +414,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                 .radius(radius::CONTROL)
                 .child(keys)
                 .child(text(r.what.to_string()).font(menu_label).color(c.text));
-            if v.s.help_row_runnable(help_mode, r) {
+            if v.s.help_row_runnable(help_layout, r) {
                 let at = n;
                 n += 1;
                 let on = pick.is_some_and(|p| std::ptr::eq(p, *r));

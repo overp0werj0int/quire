@@ -61,6 +61,8 @@ pub struct LayoutSpec {
     pub zen_word_count: bool,
     /// Whether the global topbar section includes Find (and `doc-main` mounts `find_bar`).
     pub supports_find: bool,
+    /// Tooltip / placeholder label for Find (`"Find in note"` vs `"Find in attachments"`).
+    pub find_label: &'static str,
     /// Whether the global topbar section includes Help.
     pub supports_help: bool,
     /// Accessible title of the right Outline / Inspector panel.
@@ -80,6 +82,7 @@ impl Layout {
                 supports_zen: true,
                 zen_word_count: true,
                 supports_find: true,
+                find_label: "Find in note",
                 supports_help: true,
                 outline_label: "Outline",
                 outline_hide_tip: "Hide outline",
@@ -90,6 +93,7 @@ impl Layout {
                 supports_zen: true,
                 zen_word_count: true,
                 supports_find: true,
+                find_label: "Find in note",
                 supports_help: true,
                 outline_label: "Outline",
                 outline_hide_tip: "Hide outline",
@@ -100,6 +104,7 @@ impl Layout {
                 supports_zen: true,
                 zen_word_count: false,
                 supports_find: true,
+                find_label: "Find in note",
                 supports_help: true,
                 outline_label: "Outline",
                 outline_hide_tip: "Hide outline",
@@ -110,6 +115,7 @@ impl Layout {
                 supports_zen: true,
                 zen_word_count: false,
                 supports_find: true,
+                find_label: "Find in note",
                 supports_help: true,
                 outline_label: "Outline",
                 outline_hide_tip: "Hide outline",
@@ -119,8 +125,9 @@ impl Layout {
                 surface: SurfaceKind::Page,
                 supports_zen: true,
                 zen_word_count: false,
-                supports_find: false,
-                supports_help: false,
+                supports_find: true,
+                find_label: "Find in attachments",
+                supports_help: true,
                 outline_label: "Inspector",
                 outline_hide_tip: "Hide inspector",
                 outline_show_tip: "Show inspector",
@@ -138,7 +145,7 @@ impl Layout {
             Layout::File(Mode::Map) => Some("map.find"),
             Layout::File(Mode::Board) => Some("board.find"),
             Layout::File(Mode::Source) => Some("writer.find"),
-            Layout::Folder(FolderLayout::Attachments) => None,
+            Layout::Folder(FolderLayout::Attachments) => Some("reader.find"),
         }
     }
 
@@ -148,7 +155,7 @@ impl Layout {
             Layout::File(Mode::Map) => Some("map.help"),
             Layout::File(Mode::Board) => Some("board.help"),
             Layout::File(Mode::Source) => Some("app.help"),
-            Layout::Folder(FolderLayout::Attachments) => None,
+            Layout::Folder(FolderLayout::Attachments) => Some("app.help"),
         }
     }
 

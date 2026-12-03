@@ -596,14 +596,14 @@ fn help_enter_modal_slides_and_minizoom_edit() {
     for _ in 0..6 {
         rt.frame(DT);
     }
-    let mut h_state = (Mode::Source, 0u64, 0i8);
+    let mut h_state = (crate::layout::Layout::File(Mode::Source), 0u64, 0i8);
     rt.update_if(|s, _| {
         if let Some(h) = s.help_search() {
-            h_state = (h.mode, h.slide_gen, h.slide_dir);
+            h_state = (h.layout, h.slide_gen, h.slide_dir);
         }
         false
     });
-    assert_eq!(h_state, (Mode::Preview, 1, 1), "Right arrow slides Help forward to Preview");
+    assert_eq!(h_state, (crate::layout::Layout::File(Mode::Preview), 1, 1), "Right arrow slides Help forward to Preview");
     assert_eq!(focused_key(&mut rt).as_deref(), Some("help-mode-preview"), "Right arrow keeps focus on mode pill");
     rt.key(KeyEvent { key: Key::Left, mods: Mods::default() });
     for _ in 0..6 {
@@ -611,11 +611,11 @@ fn help_enter_modal_slides_and_minizoom_edit() {
     }
     rt.update_if(|s, _| {
         if let Some(h) = s.help_search() {
-            h_state = (h.mode, h.slide_gen, h.slide_dir);
+            h_state = (h.layout, h.slide_gen, h.slide_dir);
         }
         false
     });
-    assert_eq!(h_state, (Mode::Source, 2, -1), "Left arrow slides Help backward to Source");
+    assert_eq!(h_state, (crate::layout::Layout::File(Mode::Source), 2, -1), "Left arrow slides Help backward to Source");
     assert_eq!(focused_key(&mut rt).as_deref(), Some("help-mode-source"), "Left arrow keeps focus on mode pill");
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     for _ in 0..6 {

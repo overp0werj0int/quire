@@ -192,13 +192,16 @@ pub(super) fn gallery(v: V) -> El {
         .as_deref()
         .and_then(|sel| vis.iter().position(|i| i.rel == sel))
         .unwrap_or(0);
+    let find_hits: Option<std::collections::HashSet<String>> =
+        s.find_query().map(|_| s.attachments_hits().into_iter().collect());
 
     let mut rows_col = col().key("att-grid-rows").gap(GRID_GAP);
     for (row_i, chunk) in vis.chunks(cols).enumerate() {
         let mut line = row().key(format!("att-row:{row_i}")).gap(GRID_GAP);
         for (col_i, item) in chunk.iter().enumerate() {
             let idx = row_i * cols + col_i;
-            line = line.child(tile(v, &c, item, idx, idx == sel_idx));
+            let dimmed = find_hits.as_ref().is_some_and(|hits| !hits.contains(&item.rel));
+            line = line.child(tile(v, &c, item, idx, idx == sel_idx, dimmed));
         }
         rows_col = rows_col.child(line);
     }
@@ -340,7 +343,7 @@ pub(super) fn gallery(v: V) -> El {
 
 /// One `160 pt` gallery tile: `4:3` (`160 × 120`) fitted thumbnail over tonal `c.panel`, plus
 /// `12 pt` middle-elided filename pill beneath (metadata lives in the right outline inspector).
-fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> El {
+fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool, dimmed: bool) -> El {
     let p = v.p;
     let rel = item.rel.clone();
     let rel_ctx = item.rel.clone();
@@ -422,7 +425,7 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> E
                 .min_w(0.0),
         );
 
-    col()
+    let card = col()
         .key(tile_key(&item.rel))
         .size(TILE_W, CELL_H)
         .cursor(Cursor::Pointer)
@@ -433,5 +436,6 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool) -> E
         .on_secondary_press(move |s: &mut App, at, tx| s.open_attachment_menu(&rel_ctx, (at.x, at.y), tx))
         .child(thumb)
         .child(el().h(LABEL_GAP))
-        .child(name_row)
+        .child(name_row);
+    if dimmed { card.opacity(0.32) } else { card }
 }
