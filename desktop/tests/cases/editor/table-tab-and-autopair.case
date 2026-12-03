@@ -1,0 +1,25 @@
+Insert table command, GFM table Tab/Shift+Tab/Enter pipe alignment and row creation/exit, wrap-selection, auto-pair/skip-over/pair-backspace, wikilink autocomplete inside auto-paired [[]], and Ctrl+Enter follow-every-link on #anchors.
+note: Table.md
+state: {"mode": "source", "left_open": false, "right_open": true}
+events: tap:editor@0.2 key:Home+cmd@0.4 key:Down@0.5 key:Down@0.6 key:k+cmd@0.8 type:Insert_table@1.0 key:Enter@1.8
+events: type:Item@2.1 key:Tab@2.4 type:Price@2.6 key:Tab@2.9 type:Note@3.1 key:Tab@3.4
+events: type:Coffee@3.7 key:Tab@4.1 type:$4@4.4 key:Tab@4.7 type:Hot@4.9
+events: key:Tab+shift@5.2 key:Tab@5.5 type:**@5.8 key:Tab@6.1 key:Enter@6.4
+events: type:See_[[Re@6.7 key:Tab@7.2 type:_(ok)_"x"_don't_@7.5
+events: type:"@8.7 key:Backspace@9.0 type:and_[Jump](#top)@9.3 key:Left@10.2 key:Enter+cmd@10.4 key:s+cmd@10.8
+expect: text:caret-pos: 'Ln 1, Col 1'
+--- before
+# Top
+
+
+Tail
+--- file Refs.md
+# Refs
+--- after
+# Top
+
+| Item   | Price | Note    |
+| ------ | ----- | ------- |
+| Coffee | $4    | **Hot** |
+See [[Refs]] (ok) "x" don't and [Jump](#top)
+Tail

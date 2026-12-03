@@ -752,6 +752,7 @@ fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     } else if (plain || shift_only)
         && ev.key == Key::Tab
+        && !s.target_in_table()
         && s.ac_tab_slot(crate::writer::AcTarget::Sheet, shift_only, tx)
     {
         return true;
@@ -776,6 +777,9 @@ fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.keymap.lookup(Ctx::Global, ev).iter().any(|a| a.id == "app.insert-image") {
         s.pick_image(tx);
+        return true;
+    }
+    if s.writer_auto_pair_key(ev, tx) {
         return true;
     }
     match s.keymap.lookup(Ctx::Sheet, ev).iter().find_map(|a| crate::keys::handler(a.id)) {

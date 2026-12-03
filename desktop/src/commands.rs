@@ -50,6 +50,7 @@ pub enum CmdIcon {
     Sort,
     Copy,
     Export,
+    Table,
 }
 
 pub struct Cmd {
@@ -284,6 +285,13 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
             |s, tx| s.copy_selection_or_note_rich_html(tx),
         ));
         if s.writing() {
+            v.push(cmd(
+                "Insert table",
+                "",
+                CmdIcon::Table,
+                &["table", "gfm", "grid", "columns", "rows", "markdown"],
+                |s, tx| s.insert_table(tx),
+            ));
             v.push(cmd(
                 "Paste as plain text",
                 "",

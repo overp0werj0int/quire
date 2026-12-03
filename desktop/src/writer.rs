@@ -766,10 +766,12 @@ pub struct ActiveFormats {
 /// A clickable link under the caret in Source mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaretLink {
-    /// A `[[note]]` or `[[note|alias]]` wikilink (excluding image embeds).
+    /// A `[[note]]`, `[[note#Heading]]`, `[[#Heading]]`, or `[[note|alias]]` wikilink (excluding image embeds).
     Wiki(String),
-    /// A Markdown inline link `[text](url)`, autolink `<https://...>`, or bare URL.
+    /// A Markdown inline link `[text](url)`, reference link `[text][id]`, autolink `<https://...>`, or bare URL.
     Url(String),
+    /// A same-note heading, section ref, or footnote anchor (`[text](#anchor)` or bare `#anchor`).
+    Anchor(String),
 }
 
 /// Returns `(line_start, line_end, block_state_entering_line)` for `caret`.
@@ -989,7 +991,151 @@ pub fn active_formats(text: &str, caret: usize) -> ActiveFormats {
     out
 }
 
-/// The `[[note]]`, Markdown `[text](url)`, autolink `<url>`, or bare URL under `caret`, if any.
+/// Finds the closing `)` for a Markdown link destination starting at `open_paren` (`(`),
+/// handling `<angle-bracketed>` destinations and balanced parentheses inside URLs.
+fn find_link_paren_end(ln: &str, open_paren: usize, to: usize) -> Option<usize> {
+    let b = ln.as_bytes();
+    let mut i = open_paren + 1;
+    while i < to && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if b.get(i) == Some(&b'<') {
+        i += 1;
+        while i < to {
+            if b[i] == b'\\' && i + 1 < to {
+                i += 2;
+                continue;
+            }
+            if b[i] == b'>' {
+                i += 1;
+                break;
+            }
+            i += 1;
+        }
+        return ln[i..to].find(')').map(|k| i + k);
+    }
+    let mut depth = 0usize;
+    while i < to {
+        if b[i] == b'\\' && i + 1 < to {
+            i += 2;
+            continue;
+        }
+        match b[i] {
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    return Some(i);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Resolves a Markdown reference link definition `[id]: dest` anywhere in `text` (outside fences,
+/// front matter, and HTML comments), matching `id` case-insensitively.
+fn resolve_ref_def(text: &str, id: &str) -> Option<String> {
+    let want = id.trim().to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    let mut st = State::default();
+    let mut first = true;
+    for ln in text.split('\n') {
+        let active = st.block == Block::None && !(first && ln == "---") && fence_open(ln).is_none() && !ln.trim_start().starts_with("<!--");
+        if active {
+            let t = ln.trim_start();
+            if t.starts_with('[')
+                && !t.starts_with("[^")
+                && let Some(j) = t.find("]:")
+                && j > 1
+                && t[1..j].trim().to_lowercase() == want
+            {
+                let raw = t[j + 2..].trim();
+                let dest = if let Some(rest) = raw.strip_prefix('<') {
+                    rest.split('>').next().unwrap_or("").trim()
+                } else {
+                    raw.split_whitespace().next().unwrap_or("")
+                };
+                if !dest.is_empty() {
+                    return Some(dest.to_string());
+                }
+            }
+        }
+        let has_text = !ln.trim().is_empty();
+        st = match st.block {
+            Block::Fence(ch, len) => {
+                if fence_close(ln, ch, len) { State { block: Block::None, after_text: has_text } } else { State { block: st.block, after_text: has_text } }
+            }
+            Block::Front => {
+                if ln == "---" || ln == "..." { State { block: Block::None, after_text: has_text } } else { State { block: Block::Front, after_text: has_text } }
+            }
+            Block::Comment => State { block: if ln.contains("-->") { Block::None } else { Block::Comment }, after_text: has_text },
+            Block::None => {
+                let block = if first && ln == "---" {
+                    Block::Front
+                } else if let Some((ch, len)) = fence_open(ln) {
+                    Block::Fence(ch, len)
+                } else {
+                    let t = ln.trim_start();
+                    if t.starts_with("<!--") && !t[4..].contains("-->") { Block::Comment } else { Block::None }
+                };
+                State { block, after_text: has_text }
+            }
+        };
+        first = false;
+    }
+    None
+}
+
+/// True when `anchor` (without leading `#`) matches a heading slug, section ref, or footnote
+/// anchor in `text` (so bare `#tag`s are not mistaken for clickable anchors).
+fn anchor_resolves_in_doc(text: &str, anchor: &str) -> bool {
+    if anchor.is_empty() {
+        return false;
+    }
+    let raw = md::percent_decode(anchor);
+    let slug = crate::blocks::slugify(&raw);
+    let raw_low = raw.to_lowercase();
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for h in md::headings(text) {
+        let base = crate::blocks::slugify(&h.text);
+        let n = seen.entry(base.clone()).or_insert(0);
+        let full = if *n > 0 { format!("{base}-{n}") } else { base };
+        *n += 1;
+        if full == raw_low || (!slug.is_empty() && full == slug) {
+            return true;
+        }
+    }
+    if md::resolve_section(text, &raw).is_ok() {
+        return true;
+    }
+    if let Some(lbl) = raw_low.strip_prefix("fn-")
+        && !lbl.is_empty()
+    {
+        let pat = format!("[^{lbl}]:");
+        if text.split('\n').any(|ln| ln.trim_start().to_lowercase().starts_with(&pat)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn dest_to_caret_link(dest: &str) -> Option<CaretLink> {
+    if dest.is_empty() {
+        return None;
+    }
+    if let Some(frag) = dest.strip_prefix('#') {
+        return (!frag.is_empty()).then(|| CaretLink::Anchor(frag.to_string()));
+    }
+    Some(CaretLink::Url(dest.to_string()))
+}
+
+/// The `[[note]]`, Markdown `[text](url)`, reference `[text][id]`, autolink `<url>`, bare URL,
+/// or `#anchor` under `caret`, if any.
 pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
     let (ls, le, st, first) = caret_line_state(text, caret);
     if st.block != Block::None {
@@ -1073,7 +1219,7 @@ pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
         i = k + 2;
     }
 
-    // 2. Markdown inline links `[text](url "title")` (skip `![alt](img)`).
+    // 2. Markdown inline links `[text](url "title")` and reference links `[text][id]` (skip `![alt](img)`).
     let mut i = 0;
     while i < to {
         if b[i] != b'[' || taken[i] || b.get(i + 1) == Some(&b'^') {
@@ -1084,7 +1230,7 @@ pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
         let image = i > 0 && b[i - 1] == b'!' && !taken[i - 1];
         let a = if image { i - 1 } else { i };
         if b.get(c + 1) == Some(&b'(')
-            && let Some(p) = ln[c + 2..to].find(')').map(|p| c + 2 + p)
+            && let Some(p) = find_link_paren_end(ln, c + 1, to)
             && free(&taken, c, p + 1)
             && !taken[a]
         {
@@ -1095,12 +1241,30 @@ pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
                 } else {
                     raw.split_whitespace().next().unwrap_or("")
                 };
-                if !dest.is_empty() {
-                    return Some(CaretLink::Url(dest.to_string()));
+                if let Some(link) = dest_to_caret_link(dest) {
+                    return Some(link);
                 }
             }
             taken[a..p + 1].fill(true);
             i = p + 1;
+            continue;
+        }
+        if !image
+            && b.get(c + 1) == Some(&b'[')
+            && let Some(d) = ln[c + 2..to].find(']').map(|d| c + 2 + d)
+            && free(&taken, c, d + 1)
+            && !taken[a]
+        {
+            if col >= i && col <= d + 1 {
+                let id = if d > c + 2 { &ln[c + 2..d] } else { &ln[i + 1..c] };
+                if let Some(dest) = resolve_ref_def(text, id)
+                    && let Some(link) = dest_to_caret_link(&dest)
+                {
+                    return Some(link);
+                }
+            }
+            taken[a..d + 1].fill(true);
+            i = d + 1;
             continue;
         }
         i += 1;
@@ -1135,8 +1299,20 @@ pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
             continue;
         }
         let mut z = i + rest.find(|c: char| c.is_whitespace() || c == '<').unwrap_or(rest.len());
-        while z > i && matches!(b[z - 1], b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"' | b')' | b']' | b'}' | b'>' | b'(' | b'[' | b'{') {
-            z -= 1;
+        while z > i {
+            let last = b[z - 1];
+            if last == b')' {
+                let opens = ln[i..z].bytes().filter(|&c| c == b'(').count();
+                let closes = ln[i..z].bytes().filter(|&c| c == b')').count();
+                if closes <= opens {
+                    break;
+                }
+            }
+            if matches!(last, b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"' | b')' | b']' | b'}' | b'>' | b'(' | b'[' | b'{') {
+                z -= 1;
+            } else {
+                break;
+            }
         }
         if free(&taken, i, z) {
             if col >= i && col <= z {
@@ -1147,6 +1323,37 @@ pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
             taken[i..z].fill(true);
         }
         i = z.max(i + 1);
+    }
+
+    // 5. Bare `#anchor` tokens resolving to a heading, section ref, or footnote in this note.
+    let mut i = 0;
+    while i < to {
+        if b[i] != b'#' || taken[i] {
+            i += 1;
+            continue;
+        }
+        let ok_before = i == 0 || ln[..i].chars().next_back().is_some_and(|c| c.is_whitespace() || matches!(c, '(' | '[' | ','));
+        if ok_before && b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric()) {
+            let mut z = i + 1;
+            while z < to && (b[z].is_ascii_alphanumeric() || matches!(b[z], b'_' | b'-' | b'.' | b'~')) {
+                z += 1;
+            }
+            while z > i + 1 && b[z - 1] == b'.' {
+                z -= 1;
+            }
+            if z > i + 1 && free(&taken, i, z) {
+                if col >= i && col <= z {
+                    let anchor = &ln[i + 1..z];
+                    if anchor_resolves_in_doc(text, anchor) {
+                        return Some(CaretLink::Anchor(anchor.to_string()));
+                    }
+                }
+                taken[i..z].fill(true);
+                i = z;
+                continue;
+            }
+        }
+        i += 1;
     }
 
     None
@@ -2060,10 +2267,13 @@ fn caret(at: usize) -> (usize, usize) {
     (at, at)
 }
 
-/// Enter on a list item or a quote (WR-39 to WR-44). None is a plain newline.
+/// Enter on a GFM table row, list item, or quote (WR-39 to WR-44). None is a plain newline.
 pub fn enter(text: &str, a: usize, b: usize) -> Option<Edit> {
     if a != b {
         return None;
+    }
+    if let Some(ed) = table_enter(text, a, b) {
+        return Some(ed);
     }
     let (ls, le) = line_at(text, a);
     let ln = &text[ls..le];
@@ -2154,9 +2364,13 @@ fn per_line(text: &str, a: usize, b: usize, f: impl Fn(&str) -> Option<(String, 
     any.then(|| Edit { start, end, insert: out, sel: (shift(a, &moves), shift(b, &moves)) })
 }
 
-/// Tab (WR-47, WR-48): a list item indents by its step, other lines get four spaces at the
-/// caret. With a selection, every list line it touches indents and other lines stay.
+/// Tab (WR-47, WR-48, P-MD-07): inside a GFM table moves to the next cell (skipping the separator
+/// row, aligning pipes, and adding a new row from the last cell); on a list item indents by its
+/// step; other lines get four spaces at the caret.
 pub fn tab(text: &str, a: usize, b: usize) -> Option<Edit> {
+    if let Some(ed) = table_tab(text, a, b, false) {
+        return Some(ed);
+    }
     let indent = |ln: &str| md::list_line(ln).map(|l| (format!("{}{ln}", " ".repeat(step(&l))), step(&l) as isize));
     if a == b {
         let (ls, le) = line_at(text, a);
@@ -2167,10 +2381,13 @@ pub fn tab(text: &str, a: usize, b: usize) -> Option<Edit> {
     per_line(text, a, b, indent)
 }
 
-/// Shift+Tab (WR-50): a list item with an indent loses up to its step of it; indented prose or
-/// code loses one leading tab or up to four leading spaces. None when no line changes; the key is
-/// consumed either way.
+/// Shift+Tab (WR-50, P-MD-07): inside a GFM table moves to the previous cell (skipping the
+/// separator row and aligning pipes); on a list item loses up to its step of indent; indented
+/// prose or code loses one leading tab or up to four leading spaces.
 pub fn shift_tab(text: &str, a: usize, b: usize) -> Option<Edit> {
+    if let Some(ed) = table_tab(text, a, b, true) {
+        return Some(ed);
+    }
     per_line(text, a, b, |ln| {
         if let Some(l) = md::list_line(ln) {
             let n = if ln.starts_with('\t') { 1 } else { step(&l).min(l.indent) };
@@ -2178,6 +2395,546 @@ pub fn shift_tab(text: &str, a: usize, b: usize) -> Option<Edit> {
         }
         let n = if ln.starts_with('\t') { 1 } else { ln.bytes().take_while(|&c| c == b' ').count().min(4) };
         (n > 0).then(|| (ln[n..].to_string(), -(n as isize)))
+    })
+}
+
+// ---------- GFM Table Editing Helpers (P-MD-07) ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColAlign {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+impl ColAlign {
+    fn min_width(self) -> usize {
+        match self {
+            ColAlign::None => 3,
+            ColAlign::Left | ColAlign::Right => 4,
+            ColAlign::Center => 5,
+        }
+    }
+
+    fn format_sep(self, w: usize) -> String {
+        let w = w.max(self.min_width());
+        match self {
+            ColAlign::None => "-".repeat(w),
+            ColAlign::Left => format!(":{}", "-".repeat(w - 1)),
+            ColAlign::Right => format!("{}:", "-".repeat(w - 1)),
+            ColAlign::Center => format!(":{}:", "-".repeat(w - 2)),
+        }
+    }
+}
+
+/// Byte offsets of unescaped `|` characters outside inline code spans on `ln`.
+fn table_pipes(ln: &str) -> Vec<usize> {
+    let b = ln.as_bytes();
+    let in_code = inline_code_mask(ln);
+    let mut pipes = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            i += 2;
+            continue;
+        }
+        if b[i] == b'|' && !in_code[i] {
+            pipes.push(i);
+        }
+        i += 1;
+    }
+    pipes
+}
+
+/// Splits a GFM table row into `(leading_indent_bytes, trimmed_cells, cell_ranges)` where each
+/// range is the raw byte span of that cell inside `ln`.
+fn parse_table_row(ln: &str) -> (usize, Vec<String>, Vec<(usize, usize)>) {
+    let lead = ln.bytes().take_while(|&c| c == b' ' || c == b'\t').count();
+    let trim_end = ln.trim_end().len();
+    let pipes = table_pipes(ln);
+    if pipes.is_empty() {
+        return (lead, Vec::new(), Vec::new());
+    }
+    let has_lead_pipe = pipes.first() == Some(&lead);
+    let has_trail_pipe = pipes.last().is_some_and(|&p| p + 1 == trim_end) && !(has_lead_pipe && pipes.len() == 1);
+    let mut bounds: Vec<(usize, usize)> = Vec::new();
+    let mut start = if has_lead_pipe { pipes[0] + 1 } else { lead };
+    let inner_pipes = if has_lead_pipe { &pipes[1..] } else { &pipes[..] };
+    let inner_pipes = if has_trail_pipe && !inner_pipes.is_empty() {
+        &inner_pipes[..inner_pipes.len() - 1]
+    } else {
+        inner_pipes
+    };
+    for &p in inner_pipes {
+        bounds.push((start, p));
+        start = p + 1;
+    }
+    let tail_end = if has_trail_pipe { *pipes.last().unwrap() } else { trim_end };
+    if !has_trail_pipe || bounds.is_empty() || start <= tail_end {
+        bounds.push((start, tail_end.max(start)));
+    }
+    let cells = bounds.iter().map(|&(a, z)| ln[a..z].trim().to_string()).collect();
+    (lead, cells, bounds)
+}
+
+fn parse_separator_aligns(ln: &str) -> Vec<ColAlign> {
+    let (_, cells, _) = parse_table_row(ln);
+    cells
+        .into_iter()
+        .map(|c| {
+            let l = c.starts_with(':');
+            let r = c.ends_with(':');
+            match (l, r) {
+                (true, true) => ColAlign::Center,
+                (true, false) => ColAlign::Left,
+                (false, true) => ColAlign::Right,
+                (false, false) => ColAlign::None,
+            }
+        })
+        .collect()
+}
+
+struct TableBlock {
+    start: usize,
+    end: usize,
+    indent: String,
+    rows: Vec<Vec<String>>,
+    aligns: Vec<ColAlign>,
+    caret_row: usize,
+    caret_col: usize,
+}
+
+fn looks_like_table_line(ln: &str) -> bool {
+    !ln.trim().is_empty() && fence_open(ln).is_none() && !ln.trim_start().starts_with("<!--") && !table_pipes(ln).is_empty()
+}
+
+/// Finds the GFM table block (header + separator + body rows) enclosing byte offset `pos`.
+fn find_table_at(text: &str, pos: usize) -> Option<TableBlock> {
+    let pos = pos.min(text.len());
+    let (ls, le, st, first) = caret_line_state(text, pos);
+    if st.block != Block::None {
+        return None;
+    }
+    let cur_ln = &text[ls..le];
+    if (first && cur_ln == "---") || !looks_like_table_line(cur_ln) {
+        return None;
+    }
+
+    // Collect contiguous table-like lines surrounding `ls..le`.
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0usize;
+    let mut cur_idx = None;
+    for ln in text.split('\n') {
+        let end = at + ln.len();
+        if at == ls {
+            cur_idx = Some(lines.len());
+        }
+        lines.push((at, end));
+        at = end + 1;
+    }
+    let cur_idx = cur_idx?;
+
+    let mut top = cur_idx;
+    while top > 0 {
+        let (a, z) = lines[top - 1];
+        let ln = &text[a..z];
+        if (top - 1 == 0 && ln == "---") || !looks_like_table_line(ln) {
+            break;
+        }
+        top -= 1;
+    }
+    let mut bot = cur_idx;
+    while bot + 1 < lines.len() {
+        let (a, z) = lines[bot + 1];
+        if !looks_like_table_line(&text[a..z]) {
+            break;
+        }
+        bot += 1;
+    }
+
+    let block = &lines[top..=bot];
+    if block.len() < 2 {
+        return None;
+    }
+    let sep_ln = &text[block[1].0..block[1].1];
+    if !table_rule(sep_ln) {
+        return None;
+    }
+
+    let aligns_raw = parse_separator_aligns(sep_ln);
+    if aligns_raw.is_empty() {
+        return None;
+    }
+    let (head_lead, _, _) = parse_table_row(&text[block[0].0..block[0].1]);
+    let indent = text[block[0].0..block[0].0 + head_lead].to_string();
+
+    let mut rows: Vec<Vec<String>> = Vec::with_capacity(block.len());
+    let mut cur_bounds: Vec<(usize, usize)> = Vec::new();
+    let mut ncols = aligns_raw.len();
+    for (idx, &(a, z)) in block.iter().enumerate() {
+        if idx == 1 {
+            rows.push(Vec::new());
+            continue;
+        }
+        let (_, cells, bounds) = parse_table_row(&text[a..z]);
+        ncols = ncols.max(cells.len());
+        if top + idx == cur_idx {
+            cur_bounds = bounds;
+        }
+        rows.push(cells);
+    }
+    for (idx, r) in rows.iter_mut().enumerate() {
+        if idx != 1 {
+            r.resize(ncols, String::new());
+        }
+    }
+    let mut aligns = aligns_raw;
+    aligns.resize(ncols, ColAlign::None);
+
+    let caret_row = cur_idx - top;
+    let col_in_line = pos.saturating_sub(ls);
+    let caret_col = if cur_bounds.is_empty() {
+        0
+    } else {
+        let mut found = cur_bounds.len().saturating_sub(1);
+        for (ci, &(ca, cz)) in cur_bounds.iter().enumerate() {
+            if col_in_line <= cz || (ci == 0 && col_in_line < ca) {
+                found = ci;
+                break;
+            }
+        }
+        found.min(ncols - 1)
+    };
+
+    Some(TableBlock {
+        start: block[0].0,
+        end: block[block.len() - 1].1,
+        indent,
+        rows,
+        aligns,
+        caret_row,
+        caret_col,
+    })
+}
+
+/// Formats `rows` (with row 1 as separator) into aligned GFM pipes and returns `(formatted, sel)`
+/// with byte selection offsets relative to the formatted string for `target = Some((row, col))`.
+fn format_table_block(
+    indent: &str,
+    rows: &[Vec<String>],
+    aligns: &[ColAlign],
+    target: Option<(usize, usize)>,
+) -> (String, (usize, usize)) {
+    let ncols = aligns.len();
+    let mut widths: Vec<usize> = aligns.iter().map(|a| a.min_width()).collect();
+    for (r_idx, row) in rows.iter().enumerate() {
+        if r_idx == 1 {
+            continue;
+        }
+        for (c, cell) in row.iter().enumerate().take(ncols) {
+            widths[c] = widths[c].max(cell.chars().count());
+        }
+    }
+
+    let mut out = String::new();
+    let mut sel = (0usize, 0usize);
+    for (r_idx, row) in rows.iter().enumerate() {
+        if r_idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(indent);
+        out.push('|');
+        for c in 0..ncols {
+            out.push(' ');
+            if r_idx == 1 {
+                out.push_str(&aligns[c].format_sep(widths[c]));
+            } else {
+                let cell = row.get(c).map_or("", String::as_str);
+                let cell_start = out.len();
+                out.push_str(cell);
+                let cell_end = out.len();
+                let pad = widths[c].saturating_sub(cell.chars().count());
+                for _ in 0..pad {
+                    out.push(' ');
+                }
+                if target == Some((r_idx, c)) {
+                    sel = if cell.is_empty() { (cell_start, cell_start) } else { (cell_start, cell_end) };
+                }
+            }
+            out.push_str(" |");
+        }
+    }
+    (out, sel)
+}
+
+/// True when `caret` lies inside a valid GFM table (header + separator + optional body rows).
+pub fn in_table(text: &str, caret: usize) -> bool {
+    find_table_at(text, caret).is_some()
+}
+
+/// `Tab` / `Shift+Tab` inside a GFM table: moves between cells, skips the separator row, aligns
+/// pipes on cell leave, and appends a new empty body row when tabbing past the last cell.
+pub fn table_tab(text: &str, a: usize, b: usize, backwards: bool) -> Option<Edit> {
+    let (lo, hi) = (a.min(b).min(text.len()), a.max(b).min(text.len()));
+    if lo < hi && text[lo..hi].contains('\n') {
+        return None;
+    }
+    let mut tbl = find_table_at(text, lo)?;
+    let ncols = tbl.aligns.len();
+    let (r, c) = (tbl.caret_row, tbl.caret_col);
+
+    let target = if !backwards {
+        if r == 0 {
+            if c + 1 < ncols {
+                (0, c + 1)
+            } else {
+                if tbl.rows.len() <= 2 {
+                    tbl.rows.push(vec![String::new(); ncols]);
+                }
+                (2, 0)
+            }
+        } else if r == 1 {
+            if tbl.rows.len() <= 2 {
+                tbl.rows.push(vec![String::new(); ncols]);
+            }
+            (2, 0)
+        } else if c + 1 < ncols {
+            (r, c + 1)
+        } else if r + 1 < tbl.rows.len() {
+            (r + 1, 0)
+        } else {
+            tbl.rows.push(vec![String::new(); ncols]);
+            (tbl.rows.len() - 1, 0)
+        }
+    } else if r == 0 {
+        if c > 0 { (0, c - 1) } else { (0, 0) }
+    } else if r == 1 {
+        (0, ncols - 1)
+    } else if c > 0 {
+        (r, c - 1)
+    } else if r == 2 {
+        (0, ncols - 1)
+    } else {
+        (r - 1, ncols - 1)
+    };
+
+    let (formatted, (s0, s1)) = format_table_block(&tbl.indent, &tbl.rows, &tbl.aligns, Some(target));
+    Some(Edit {
+        start: tbl.start,
+        end: tbl.end,
+        insert: formatted,
+        sel: (tbl.start + s0, tbl.start + s1),
+    })
+}
+
+/// `Enter` inside a GFM table: inserts a properly aligned empty row below the current row, or
+/// exits the table cleanly when pressing `Enter` on an already-empty last body row.
+pub fn table_enter(text: &str, a: usize, b: usize) -> Option<Edit> {
+    if a != b {
+        return None;
+    }
+    let mut tbl = find_table_at(text, a)?;
+    let ncols = tbl.aligns.len();
+    let r = tbl.caret_row;
+
+    if r >= 2 && r == tbl.rows.len() - 1 && tbl.rows[r].iter().all(|cell| cell.trim().is_empty()) {
+        tbl.rows.pop();
+        let (mut formatted, _) = format_table_block(&tbl.indent, &tbl.rows, &tbl.aligns, None);
+        formatted.push('\n');
+        let at = tbl.start + formatted.len();
+        return Some(Edit { start: tbl.start, end: tbl.end, insert: formatted, sel: caret(at) });
+    }
+
+    let insert_at = if r <= 1 { 2 } else { r + 1 };
+    tbl.rows.insert(insert_at, vec![String::new(); ncols]);
+    let (formatted, (s0, s1)) = format_table_block(&tbl.indent, &tbl.rows, &tbl.aligns, Some((insert_at, 0)));
+    Some(Edit {
+        start: tbl.start,
+        end: tbl.end,
+        insert: formatted,
+        sel: (tbl.start + s0, tbl.start + s1),
+    })
+}
+
+// ---------- Auto-pair, Wrap-selection & Pair-backspace (P-MD-07) ----------
+
+fn is_escaped_at(ln: &str, col: usize) -> bool {
+    let b = ln.as_bytes();
+    let mut count = 0usize;
+    let mut i = col.min(b.len());
+    while i > 0 && b[i - 1] == b'\\' {
+        count += 1;
+        i -= 1;
+    }
+    count % 2 == 1
+}
+
+/// True when unescaped occurrences of `open`/`close` outside inline code on `ln` are balanced
+/// (or over-closed), so typing `close` right before an existing `close` should skip over it.
+fn bracket_balanced_for_skip(ln: &str, open: u8, close: u8, in_code: &[bool]) -> bool {
+    let b = ln.as_bytes();
+    let (mut opens, mut closes) = (0usize, 0usize);
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            i += 2;
+            continue;
+        }
+        if !in_code[i] {
+            if b[i] == open {
+                opens += 1;
+            } else if b[i] == close {
+                closes += 1;
+            }
+        }
+        i += 1;
+    }
+    opens > 0 && opens <= closes
+}
+
+fn quote_count_even(ln: &str, quote: u8, in_code: &[bool]) -> bool {
+    let b = ln.as_bytes();
+    let mut n = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            i += 2;
+            continue;
+        }
+        if b[i] == quote && (quote == b'`' || !in_code[i]) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n % 2 == 0
+}
+
+/// Auto-pairs `(`, `[`, `"`, `` ` `` on a collapsed caret (outside fences/comments/inline code and
+/// never immediately before an alphanumeric character), skips over balanced closing delimiters
+/// `)`, `]`, `"`, `` ` ``, and wraps a non-empty selection when typing `*`, `_`, `` ` ``, `[`, `"`,
+/// or `(` (keeping the inner text selected so typing `*` twice produces `**word**`).
+pub fn auto_pair(text: &str, a: usize, b: usize, ch: char) -> Option<Edit> {
+    let (lo, hi) = (a.min(b).min(text.len()), a.max(b).min(text.len()));
+    if lo < hi {
+        let (open, close) = match ch {
+            '*' => ('*', '*'),
+            '_' => ('_', '_'),
+            '`' => ('`', '`'),
+            '[' => ('[', ']'),
+            '"' => ('"', '"'),
+            '(' => ('(', ')'),
+            _ => return None,
+        };
+        let inner = &text[lo..hi];
+        let insert = format!("{open}{inner}{close}");
+        let olen = open.len_utf8();
+        return Some(Edit { start: lo, end: hi, insert, sel: (lo + olen, hi + olen) });
+    }
+
+    let pos = lo;
+    let (ls, le, st, first) = caret_line_state(text, pos);
+    if st.block != Block::None {
+        return None;
+    }
+    let ln = &text[ls..le];
+    if (first && ln == "---") || fence_open(ln).is_some() || ln.trim_start().starts_with("<!--") {
+        return None;
+    }
+    let col = pos.saturating_sub(ls);
+    if is_escaped_at(ln, col) {
+        return None;
+    }
+    let in_code = inline_code_mask(ln);
+    let prev_ch = ln[..col].chars().next_back();
+    let next_ch = ln[col..].chars().next();
+
+    // 1. Closing-delimiter skip-over.
+    match ch {
+        ')' => {
+            if next_ch == Some(')') && !in_code[col] && bracket_balanced_for_skip(ln, b'(', b')', &in_code) {
+                return Some(Edit { start: pos, end: pos, insert: String::new(), sel: caret(pos + 1) });
+            }
+            return None;
+        }
+        ']' => {
+            if next_ch == Some(']') && !in_code[col] && bracket_balanced_for_skip(ln, b'[', b']', &in_code) {
+                return Some(Edit { start: pos, end: pos, insert: String::new(), sel: caret(pos + 1) });
+            }
+            return None;
+        }
+        '"' => {
+            if next_ch == Some('"') && !in_code[col] && quote_count_even(ln, b'"', &in_code) {
+                return Some(Edit { start: pos, end: pos, insert: String::new(), sel: caret(pos + 1) });
+            }
+        }
+        '`' => {
+            if next_ch == Some('`') && quote_count_even(ln, b'`', &in_code) {
+                return Some(Edit { start: pos, end: pos, insert: String::new(), sel: caret(pos + 1) });
+            }
+        }
+        _ => {}
+    }
+
+    // 2. Collapsed-caret auto-pair insertion (outside inline code).
+    if in_code[col] {
+        return None;
+    }
+    let next_word = next_ch.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let prev_word = prev_ch.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    match ch {
+        '(' if !next_word => Some(Edit { start: pos, end: pos, insert: "()".into(), sel: caret(pos + 1) }),
+        '[' if !next_word => Some(Edit { start: pos, end: pos, insert: "[]".into(), sel: caret(pos + 1) }),
+        '"' if !prev_word && prev_ch != Some('"') && !next_word && quote_count_even(ln, b'"', &in_code) => {
+            Some(Edit { start: pos, end: pos, insert: "\"\"".into(), sel: caret(pos + 1) })
+        }
+        '`' if !prev_word && prev_ch != Some('`') && !next_word && quote_count_even(ln, b'`', &in_code) => {
+            Some(Edit { start: pos, end: pos, insert: "``".into(), sel: caret(pos + 1) })
+        }
+        _ => None,
+    }
+}
+
+/// `Backspace` between an empty auto-paired delimiter (`(|)`, `[|]`, `"|"`, `` `|` ``) deletes
+/// both delimiters in one step.
+pub fn pair_backspace(text: &str, a: usize, b: usize) -> Option<Edit> {
+    if a != b || a == 0 || a >= text.len() {
+        return None;
+    }
+    let pos = a;
+    let (ls, le, st, first) = caret_line_state(text, pos);
+    if st.block != Block::None {
+        return None;
+    }
+    let ln = &text[ls..le];
+    if (first && ln == "---") || fence_open(ln).is_some() || ln.trim_start().starts_with("<!--") {
+        return None;
+    }
+    let col = pos.saturating_sub(ls);
+    if col == 0 || col >= ln.len() {
+        return None;
+    }
+    let prev_ch = ln[..col].chars().next_back()?;
+    let next_ch = ln[col..].chars().next()?;
+    let prev_len = prev_ch.len_utf8();
+    let next_len = next_ch.len_utf8();
+    if is_escaped_at(ln, col - prev_len) {
+        return None;
+    }
+    let is_pair = match (prev_ch, next_ch) {
+        ('(', ')') | ('[', ']') => true,
+        ('"', '"') | ('`', '`') => {
+            let prev_before = ln[..col - prev_len].chars().next_back();
+            let next_after = ln[col + next_len..].chars().next();
+            prev_before != Some(prev_ch) && next_after != Some(next_ch)
+        }
+        _ => false,
+    };
+    is_pair.then(|| Edit {
+        start: pos - prev_len,
+        end: pos + next_len,
+        insert: String::new(),
+        sel: caret(pos - prev_len),
     })
 }
 
@@ -2736,5 +3493,165 @@ mod tests {
         assert_eq!(color_at(&styled, ln.find("Beta#Details").unwrap()), Some(ink.link));
         assert_eq!(color_at(&styled, ln.find("#Local").unwrap()), Some(ink.link));
         assert_eq!(color_at(&styled, ln.find("Missing#Sec").unwrap()), Some(ink.dim));
+    }
+
+    fn apply_ed(text: &str, ed: Edit) -> (String, usize, usize) {
+        let out = format!("{}{}{}", &text[..ed.start], ed.insert, &text[ed.end..]);
+        (out, ed.sel.0, ed.sel.1)
+    }
+
+    #[test]
+    fn p_md_07_table_tab_shift_tab_enter_and_pipe_alignment() {
+        let raw = "| A | Long Header | C |\n| --- | :---: | ---: |\n| 1 | two | 3 |";
+        assert!(in_table(raw, 2));
+        assert!(!in_table("plain | pipe", 2));
+        assert!(!in_table("```\n| A | B |\n| --- | --- |\n```", 8));
+
+        // Tab from header col 0 -> aligns pipes and selects col 1 ("Long Header").
+        let (t1, a1, b1) = apply_ed(raw, tab(raw, 2, 2).unwrap());
+        assert_eq!(
+            t1,
+            "| A   | Long Header | C    |\n| --- | :---------: | ---: |\n| 1   | two         | 3    |"
+        );
+        assert_eq!(&t1[a1..b1], "Long Header");
+
+        // Tab from selected cell -> col 2 ("C").
+        let (t2, a2, b2) = apply_ed(&t1, tab(&t1, a1, b1).unwrap());
+        assert_eq!(&t2[a2..b2], "C");
+
+        // Tab from last header cell -> skips separator row and selects body row col 0 ("1").
+        let (t3, a3, b3) = apply_ed(&t2, tab(&t2, a2, b2).unwrap());
+        assert_eq!(&t3[a3..b3], "1");
+
+        // Shift+Tab from body row col 0 -> skips separator row back to header last cell ("C").
+        let (t4, a4, b4) = apply_ed(&t3, shift_tab(&t3, a3, b3).unwrap());
+        assert_eq!(&t4[a4..b4], "C");
+
+        // Tab from last cell of last row -> appends a new aligned empty row and places caret in col 0.
+        let last_cell = t3.rfind('3').unwrap();
+        let (t5, a5, b5) = apply_ed(&t3, tab(&t3, last_cell, last_cell + 1).unwrap());
+        assert_eq!(a5, b5, "empty new cell gets collapsed caret");
+        assert_eq!(
+            t5,
+            "| A   | Long Header | C    |\n| --- | :---------: | ---: |\n| 1   | two         | 3    |\n|     |             |      |"
+        );
+        assert_eq!(&t5[a5 - 2..a5], "| ");
+
+        // Enter on that already-empty last body row exits the table cleanly onto a blank line below.
+        let (t6, a6, b6) = apply_ed(&t5, enter(&t5, a5, b5).unwrap());
+        assert_eq!(a6, b6);
+        assert_eq!(
+            t6,
+            "| A   | Long Header | C    |\n| --- | :---------: | ---: |\n| 1   | two         | 3    |\n"
+        );
+        assert_eq!(a6, t6.len());
+
+        // Enter on a non-empty body row inserts an aligned empty row below it.
+        let on_two = t3.find("two").unwrap();
+        let (t7, a7, b7) = apply_ed(&t3, enter(&t3, on_two, on_two).unwrap());
+        assert_eq!(a7, b7);
+        assert_eq!(
+            t7,
+            "| A   | Long Header | C    |\n| --- | :---------: | ---: |\n| 1   | two         | 3    |\n|     |             |      |"
+        );
+
+        // Escaped pipes and inline-code pipes stay inside their cells.
+        let esc = "| `a | b` | x \\| y |\n| --- | --- |\n| 1 | 2 |";
+        let (te, ae, be) = apply_ed(esc, tab(esc, 2, 2).unwrap());
+        assert_eq!(&te[ae..be], r"x \| y");
+        assert!(te.starts_with("| `a | b` | x \\| y |"));
+    }
+
+    #[test]
+    fn p_md_07_wrap_selection_and_auto_pair_and_backspace() {
+        // Wrap selection keeps inner text selected so typing `*` twice produces `**hello**`.
+        let (s1, a1, b1) = apply_ed("say hello!", auto_pair("say hello!", 4, 9, '*').unwrap());
+        assert_eq!(s1, "say *hello*!");
+        assert_eq!(&s1[a1..b1], "hello");
+        let (s2, a2, b2) = apply_ed(&s1, auto_pair(&s1, a1, b1, '*').unwrap());
+        assert_eq!(s2, "say **hello**!");
+        assert_eq!(&s2[a2..b2], "hello");
+
+        for (ch, want) in [('_', "_hi_"), ('`', "`hi`"), ('[', "[hi]"), ('"', "\"hi\""), ('(', "(hi)")] {
+            let (out, a, b) = apply_ed("hi", auto_pair("hi", 0, 2, ch).unwrap());
+            assert_eq!(out, want);
+            assert_eq!(&out[a..b], "hi");
+        }
+        // Reversed selection (anchor > focus) wraps identically.
+        let (rev, ra, rb) = apply_ed("hi", auto_pair("hi", 2, 0, '[').unwrap());
+        assert_eq!((rev.as_str(), &rev[ra..rb]), ("[hi]", "hi"));
+
+        // Collapsed caret auto-pairs `(`, `[`, `"`, `` ` ``.
+        assert_eq!(apply_ed("", auto_pair("", 0, 0, '(').unwrap()), ("()".into(), 1, 1));
+        assert_eq!(apply_ed("", auto_pair("", 0, 0, '[').unwrap()), ("[]".into(), 1, 1));
+        assert_eq!(apply_ed("", auto_pair("", 0, 0, '"').unwrap()), ("\"\"".into(), 1, 1));
+        assert_eq!(apply_ed("", auto_pair("", 0, 0, '`').unwrap()), ("``".into(), 1, 1));
+
+        // Never auto-pairs single quote (so `don't` is untouched) or `*`/`_` on collapsed caret.
+        assert_eq!(auto_pair("don", 3, 3, '\''), None);
+        assert_eq!(auto_pair("", 0, 0, '*'), None);
+        assert_eq!(auto_pair("", 0, 0, '_'), None);
+
+        // Never auto-pairs right before a word character.
+        assert_eq!(auto_pair("word", 0, 0, '('), None);
+        assert_eq!(auto_pair("word", 0, 0, '['), None);
+        assert_eq!(auto_pair("word", 0, 0, '"'), None);
+        assert_eq!(auto_pair("word", 0, 0, '`'), None);
+
+        // Never auto-pairs inside fenced code or inline code spans, or when escaped.
+        assert_eq!(auto_pair("```\n", 4, 4, '('), None);
+        assert_eq!(auto_pair("`code `", 6, 6, '('), None);
+        assert_eq!(auto_pair("\\", 1, 1, '['), None);
+
+        // Closing delimiter skip-over on balanced pairs.
+        assert_eq!(apply_ed("(hi)", auto_pair("(hi)", 3, 3, ')').unwrap()), ("(hi)".into(), 4, 4));
+        assert_eq!(apply_ed("[hi]", auto_pair("[hi]", 3, 3, ']').unwrap()), ("[hi]".into(), 4, 4));
+        assert_eq!(apply_ed("\"hi\"", auto_pair("\"hi\"", 3, 3, '"').unwrap()), ("\"hi\"".into(), 4, 4));
+        assert_eq!(apply_ed("`hi`", auto_pair("`hi`", 3, 3, '`').unwrap()), ("`hi`".into(), 4, 4));
+
+        // Typing triple backticks ``` for a code fence works cleanly!
+        let (b1, p1, _) = apply_ed("", auto_pair("", 0, 0, '`').unwrap());
+        assert_eq!((b1.as_str(), p1), ("``", 1));
+        let (b2, p2, _) = apply_ed(&b1, auto_pair(&b1, p1, p1, '`').unwrap());
+        assert_eq!((b2.as_str(), p2), ("``", 2));
+        assert_eq!(auto_pair(&b2, p2, p2, '`'), None, "3rd backtick inserts literal ` -> ```");
+
+        // Double `[` gives `[[|]]` and `ac_trigger` still triggers!
+        let (w1, wp1, _) = apply_ed("See ", auto_pair("See ", 4, 4, '[').unwrap());
+        assert_eq!((w1.as_str(), wp1), ("See []", 5));
+        let (w2, wp2, _) = apply_ed(&w1, auto_pair(&w1, wp1, wp1, '[').unwrap());
+        assert_eq!((w2.as_str(), wp2), ("See [[]]", 6));
+        assert_eq!(
+            ac_trigger(&w2, wp2),
+            Some(AcTrigger { kind: AcKind::Wiki, start: 4, end: 6, query: "".into() })
+        );
+
+        // Backspace between empty pairs deletes both delimiters.
+        assert_eq!(apply_ed("()", pair_backspace("()", 1, 1).unwrap()), ("".into(), 0, 0));
+        assert_eq!(apply_ed("[]", pair_backspace("[]", 1, 1).unwrap()), ("".into(), 0, 0));
+        assert_eq!(apply_ed("\"\"", pair_backspace("\"\"", 1, 1).unwrap()), ("".into(), 0, 0));
+        assert_eq!(apply_ed("``", pair_backspace("``", 1, 1).unwrap()), ("".into(), 0, 0));
+        assert_eq!(apply_ed("[[]]", pair_backspace("[[]]", 2, 2).unwrap()), ("[]".into(), 1, 1));
+        // Escaped opener or triple backtick does NOT delete pair.
+        assert_eq!(pair_backspace("\\[]", 2, 2), None);
+        assert_eq!(pair_backspace("```", 2, 2), None);
+    }
+
+    #[test]
+    fn p_md_07_link_at_caret_handles_anchors_refs_relative_notes_and_balanced_parens() {
+        let doc = "# Title\n\n## Deep Dive\n\nSee [Jump](#deep-dive), [Rel](sub/Note.md#sec), [Wiki](https://en.wikipedia.org/wiki/Rust_(lang)), [Ref][r1], #deep-dive, #not-a-heading, and https://en.wikipedia.org/wiki/Foo_(bar).\n\n[r1]: https://quire.app\n";
+        assert_eq!(link_at_caret(doc, doc.find("Jump").unwrap()), Some(CaretLink::Anchor("deep-dive".into())));
+        assert_eq!(link_at_caret(doc, doc.find("Rel").unwrap()), Some(CaretLink::Url("sub/Note.md#sec".into())));
+        assert_eq!(
+            link_at_caret(doc, doc.find("Wiki").unwrap()),
+            Some(CaretLink::Url("https://en.wikipedia.org/wiki/Rust_(lang)".into()))
+        );
+        assert_eq!(link_at_caret(doc, doc.find("Ref").unwrap()), Some(CaretLink::Url("https://quire.app".into())));
+        assert_eq!(link_at_caret(doc, doc.find("#deep-dive,").unwrap() + 2), Some(CaretLink::Anchor("deep-dive".into())));
+        assert_eq!(link_at_caret(doc, doc.find("#not-a-heading").unwrap() + 2), None, "plain #tag is not treated as an anchor link");
+        assert_eq!(
+            link_at_caret(doc, doc.find("Foo_(bar)").unwrap()),
+            Some(CaretLink::Url("https://en.wikipedia.org/wiki/Foo_(bar)".into()))
+        );
     }
 }

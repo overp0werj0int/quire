@@ -72,6 +72,7 @@ fn cmd_icon(ic: CmdIcon) -> &'static rune::Icon {
         CmdIcon::Sort => &icons::SORT,
         CmdIcon::Copy => &icons::COPY,
         CmdIcon::Export => &icons::EXTERNAL,
+        CmdIcon::Table => &icons::TABLE,
     }
 }
 

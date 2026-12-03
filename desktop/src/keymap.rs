@@ -200,7 +200,7 @@ pub const TABLE: &[Action] = &[
     a(58, "writer.outdent", "Outdent", W, Adapted, &["Shift+Tab"]),
     a(59, "writer.continue-block", "Continue a list or quote", W, In, &["Enter"]),
     a(60, "writer.follow-link", "Follow the link at the caret", &[Writer], Quire, &["Ctrl+Enter"]),
-    a(61, "writer.follow-link-click", "Follow a [[link]]", &[Writer], Quire, &["Ctrl+click"]),
+    a(61, "writer.follow-link-click", "Follow a link", &[Writer], Quire, &["Ctrl+click"]),
     a(62, "writer.find", "Find", &[Writer], In, &["Ctrl+F"]),
     a(183, "writer.replace", "Find and replace", &[Writer], Quire, &["Ctrl+H"]),
     a(63, "writer.find-next", "Next match", &[Writer], In, &["Ctrl+G", "F3"]),

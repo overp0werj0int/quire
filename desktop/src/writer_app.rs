@@ -248,13 +248,14 @@ impl App {
 }
 
 impl App {
-    /// Follows a `[[wiki]]` link or external URL under the editor's caret.
+    /// Follows a `[[wiki]]` link, Markdown link, bare URL, or `#anchor` under the editor's caret.
     pub fn follow_link_at_caret(&mut self, tx: &mut Tx) {
         let text = self.active_text().to_string();
         let caret = self.cur_edit().focus.min(text.len());
         match crate::writer::link_at_caret(&text, caret) {
             Some(crate::writer::CaretLink::Wiki(t)) => self.open_link(&t, tx),
             Some(crate::writer::CaretLink::Url(u)) => self.follow(&u, tx),
+            Some(crate::writer::CaretLink::Anchor(a)) => self.go_anchor(&a, tx),
             None => {}
         }
     }
@@ -567,8 +568,25 @@ impl App {
         }
     }
 
-    /// One edit as one undo step (WR-63).
+    /// One edit as one undo step (WR-63). Pure selection/caret moves (no text change, such as
+    /// skipping over an auto-paired closer or tabbing across an already-aligned GFM table) update
+    /// selection directly without pushing an empty undo step or marking the note dirty.
     pub fn apply_edit(&mut self, ed: Edit, tx: &mut Tx) {
+        let unchanged = {
+            let e = self.target_edit();
+            (ed.start == ed.end && ed.insert.is_empty())
+                || e.text.get(ed.start..ed.end).is_some_and(|slice| slice == ed.insert)
+        };
+        if unchanged {
+            self.target_edit().set_selection(ed.sel.0, ed.sel.1);
+            if self.sheet_editing() {
+                tx.focus(crate::sheet::EDITOR, false);
+            } else {
+                self.focus_editor(tx);
+            }
+            self.ac_after_edit();
+            return;
+        }
         let e = self.target_edit();
         e.undo_group(|e| {
             e.set_selection(ed.start, ed.end);
@@ -584,12 +602,66 @@ impl App {
         (e.text.clone(), e.anchor, e.focus)
     }
 
-    /// Enter (WR-39 to WR-44): continue a list or quote, else a plain newline.
+    /// True when the active editing surface's caret lies inside a GFM table.
+    pub fn target_in_table(&self) -> bool {
+        let edit = if self.sheet_editing() {
+            self.sheet().map(|sh| &sh.edit)
+        } else if self.mode == Mode::Source && self.has_active_note() && !self.active_locked() {
+            self.active.as_deref().and_then(|a| self.edits.get(a))
+        } else {
+            None
+        };
+        edit.is_some_and(|e| writer::in_table(&e.text, e.anchor.min(e.focus)))
+    }
+
+    /// Inserts a clean 3×2 GFM table template at the caret and places the caret in the first
+    /// header cell (P-MD-07).
+    pub fn insert_table(&mut self, tx: &mut Tx) {
+        self.format(crate::format::Fmt::Table, tx);
+    }
+
+    /// Handles auto-pairing, closing-delimiter skip-over, wrap-selection, and pair-backspace in
+    /// the Source editor and Edit Sheet (P-MD-07).
+    pub fn writer_auto_pair_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if !self.writing() {
+            return false;
+        }
+        let m = ev.mods;
+        if matches!(ev.key, rune::Key::Backspace) && m == rune::Mods::default() {
+            let (text, a, b) = self.sel();
+            if let Some(ed) = writer::pair_backspace(&text, a, b) {
+                self.apply_edit(ed, tx);
+                return true;
+            }
+            return false;
+        }
+        if let rune::Key::Text(t) = &ev.key
+            && !m.cmd
+            && !m.logo
+            && m.ctrl == m.alt
+            && t.chars().count() == 1
+        {
+            let ch = t.chars().next().unwrap();
+            let (text, a, b) = self.sel();
+            if let Some(ed) = writer::auto_pair(&text, a, b, ch) {
+                self.apply_edit(ed, tx);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Enter (WR-39 to WR-44, P-MD-07): continue/exit a GFM table row, continue a list or quote,
+    /// else a plain newline.
     pub fn writer_enter(&mut self, tx: &mut Tx) {
         if !self.writing() {
             return;
         }
         let (text, a, b) = self.sel();
+        if let Some(ed) = writer::table_enter(&text, a.min(b), a.max(b)) {
+            self.apply_edit(ed, tx);
+            return;
+        }
         let cont = self.settings().continue_lists;
         match writer::enter(&text, a.min(b), a.max(b)).filter(|_| cont) {
             Some(ed) => self.apply_edit(ed, tx),
@@ -1806,6 +1878,103 @@ mod tests {
             assert!(s.map.inline.is_some(), "Tab accepted completion instead of committing node");
             assert_eq!(s.map.inline.as_ref().unwrap().edit.text, "See [[Refs]] #shipping");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn p_md_07_source_autopair_wikilink_ac_table_and_follow_every_link() {
+        let dir = std::env::temp_dir().join(format!("quire-pmd07-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(
+            dir.join("Alpha.md"),
+            "# Alpha\n\nSee [Jump](#target-sec), [Other](sub/Beta.md#Details), and #target-sec.\n\n## Target Sec\n\nBody.\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("sub/Beta.md"), "# Beta\n\nIntro.\n\n## Details\n\nHere.\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Alpha.md", None, tx);
+            s.mode = crate::app::Mode::Source;
+            s.focus_editor(tx);
+        });
+
+        // 1. Follow `[Jump](#target-sec)` via follow_link_at_caret.
+        rt.update(|s, tx| {
+            let at = s.active_text().find("Jump").unwrap();
+            s.cur_edit().set_selection(at, at);
+            s.follow_link_at_caret(tx);
+        });
+        assert_eq!(crate::md::line_col(rt.state.active_text(), rt.state.edits["Alpha.md"].focus).0, 4);
+
+        // 2. Follow bare `#target-sec` via follow_link_at_caret.
+        rt.update(|s, tx| {
+            let at = s.active_text().find("#target-sec.").unwrap() + 3;
+            s.cur_edit().set_selection(at, at);
+            s.follow_link_at_caret(tx);
+        });
+        assert_eq!(crate::md::line_col(rt.state.active_text(), rt.state.edits["Alpha.md"].focus).0, 4);
+
+        // 3. Follow `[Other](sub/Beta.md#Details)` opens sub/Beta.md and jumps to `## Details` (line 4).
+        rt.update(|s, tx| {
+            let at = s.active_text().find("Other").unwrap();
+            s.cur_edit().set_selection(at, at);
+            s.follow_link_at_caret(tx);
+        });
+        assert_eq!(rt.state.active.as_deref(), Some("sub/Beta.md"));
+        assert_eq!(crate::md::line_col(rt.state.active_text(), rt.state.edits["sub/Beta.md"].focus).0, 4);
+
+        // 4. Auto-paired `[[` + wikilink autocomplete accept leaves zero stray `]]`.
+        rt.update(|s, tx| {
+            s.open_file("Alpha.md", None, tx);
+            let e = s.cur_edit();
+            e.focused = true;
+            e.replace_text("Link ");
+            e.set_selection(5, 5);
+            s.after_edit();
+            let ev_lbr = rune::KeyEvent { key: rune::Key::Text("[".into()), mods: rune::Mods::default() };
+            assert!(s.writer_auto_pair_key(&ev_lbr, tx));
+            assert!(s.writer_auto_pair_key(&ev_lbr, tx));
+            assert_eq!(s.active_text(), "Link [[]]");
+            s.cur_edit().insert("Be");
+            s.after_edit();
+            s.ac_after_edit();
+            assert!(s.ac_active(), "wikilink autocomplete must open inside auto-paired [[]]");
+            assert!(s.ac_accept(None, tx));
+            assert_eq!(s.active_text(), "Link [[Beta]]");
+        });
+
+        // 5. Insert table command + Tab navigation + wrap-selection inside cell.
+        rt.update(|s, tx| {
+            let e = s.cur_edit();
+            e.replace_text("");
+            e.set_selection(0, 0);
+            s.after_edit();
+            s.insert_table(tx);
+            assert_eq!(s.active_text(), "|     |     |     |\n| --- | --- | --- |\n|     |     |     |");
+            assert_eq!(s.cur_edit().focus, 2);
+            s.cur_edit().insert("Name");
+            s.after_edit();
+            s.writer_tab(false, tx);
+            s.cur_edit().insert("Role");
+            s.after_edit();
+            s.writer_tab(false, tx);
+            s.cur_edit().insert("Note");
+            s.after_edit();
+            // Tab past last header skips separator row into first body cell.
+            s.writer_tab(false, tx);
+            s.cur_edit().insert("Alice");
+            s.after_edit();
+            s.writer_tab(false, tx);
+            assert_eq!(
+                s.active_text(),
+                "| Name  | Role | Note |\n| ----- | ---- | ---- |\n| Alice |      |      |"
+            );
+        });
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

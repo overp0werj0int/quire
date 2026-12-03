@@ -1599,6 +1599,9 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if is_editor_motion_or_edit_key(ev) {
         s.note_editor_key(tx);
     }
+    if s.writer_auto_pair_key(ev, tx) {
+        return true;
+    }
     // The writer's editing keys come from the keymap, so a preset changes them here too.
     match s.keymap.lookup(Ctx::Writer, ev).iter().find_map(|a| crate::keys::handler(a.id)) {
         Some(run) => {

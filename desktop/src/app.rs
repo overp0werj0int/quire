@@ -2047,7 +2047,8 @@ impl App {
         let (anchor, focus, len, focused) = (e.anchor, e.focus, e.text.len(), e.focused);
         let same_doc = self.last_caret.as_ref().is_some_and(|l| l.0 == a && l.3 == len);
         let moved = same_doc && self.last_caret.as_ref().is_some_and(|l| (l.1, l.2) != (anchor, focus));
-        let clicked = (moved || (same_doc && accessed)) && !key_moved && anchor == focus && focused && tx.mods().cmd;
+        let cmd_held = tx.mods().cmd || (!cfg!(target_os = "macos") && tx.mods().ctrl);
+        let clicked = (moved || (same_doc && accessed)) && !key_moved && anchor == focus && focused && cmd_held;
         if let Some(l) = &mut self.last_caret
             && l.0 == a
         {

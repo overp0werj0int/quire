@@ -15,6 +15,7 @@ pub enum Fmt {
     Number,
     Task,
     Quote,
+    Table,
 }
 
 /// Replace `text[start..end]` with `insert`, then select `sel` (byte offsets in the new text).
@@ -36,6 +37,7 @@ pub fn apply(text: &str, a: usize, b: usize, f: Fmt) -> Edit {
         Fmt::Code => wrap(text, s, e, "`"),
         Fmt::Link => link(text, s, e),
         Fmt::Wiki => wiki(text, s, e),
+        Fmt::Table => table(text, s, e),
         Fmt::Heading | Fmt::Bullet | Fmt::Number | Fmt::Task | Fmt::Quote => lines(text, s, e, f),
     }
 }
@@ -93,6 +95,37 @@ fn wiki(text: &str, s: usize, e: usize) -> Edit {
         return Edit { start: s - 2, end: e + 2, insert: text[s..e].to_string(), sel: (s - 2, e - 2) };
     }
     Edit { start: s, end: e, insert: format!("[[{}]]", &text[s..e]), sel: (s + 2, e + 2) }
+}
+
+const TABLE_TEMPLATE: &str = "|     |     |     |\n| --- | --- | --- |\n|     |     |     |";
+
+/// Inserts a clean 3×2 GFM table template (header + body row) and places the caret in the first
+/// header cell.
+fn table(text: &str, s: usize, e: usize) -> Edit {
+    let ls = text[..s].rfind('\n').map_or(0, |i| i + 1);
+    let le = text[s..].find('\n').map_or(text.len(), |i| s + i);
+    if s == e && text[ls..le].trim().is_empty() {
+        let prev_non_empty = ls > 0 && {
+            let prev_end = ls - 1;
+            let prev_start = text[..prev_end].rfind('\n').map_or(0, |i| i + 1);
+            !text[prev_start..prev_end].trim().is_empty()
+        };
+        let lead = if prev_non_empty { "\n" } else { "" };
+        let insert = format!("{lead}{TABLE_TEMPLATE}");
+        let caret = ls + lead.len() + 2;
+        return Edit { start: ls, end: le, insert, sel: (caret, caret) };
+    }
+    let lead = if s == 0 || text[..s].ends_with("\n\n") {
+        ""
+    } else if text[..s].ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    let trail = if e >= text.len() || text[e..].starts_with('\n') { "" } else { "\n\n" };
+    let insert = format!("{lead}{TABLE_TEMPLATE}{trail}");
+    let caret = s + lead.len() + 2;
+    Edit { start: s, end: e, insert, sel: (caret, caret) }
 }
 
 /// Leading indentation (spaces/tabs) and the start of a line's text after a list marker, a task
@@ -247,5 +280,25 @@ mod tests {
         assert_eq!(run("  - nested |item", Fmt::Task), "  - [ ] nested |item");
         assert_eq!(run("  - nested |item", Fmt::Number), "  1. nested |item");
         assert_eq!(run("\t- tabbed |item", Fmt::Bullet), "\ttabbed |item");
+    }
+
+    #[test]
+    fn insert_table_template_places_caret_in_first_header_cell() {
+        assert_eq!(
+            run("|", Fmt::Table),
+            "| |    |     |     |\n| --- | --- | --- |\n|     |     |     |"
+        );
+        assert_eq!(
+            run("# Notes\n\n|", Fmt::Table),
+            "# Notes\n\n| |    |     |     |\n| --- | --- | --- |\n|     |     |     |"
+        );
+        assert_eq!(
+            run("# Notes\n|", Fmt::Table),
+            "# Notes\n\n| |    |     |     |\n| --- | --- | --- |\n|     |     |     |"
+        );
+        assert_eq!(
+            run("Hello|", Fmt::Table),
+            "Hello\n\n| |    |     |     |\n| --- | --- | --- |\n|     |     |     |"
+        );
     }
 }

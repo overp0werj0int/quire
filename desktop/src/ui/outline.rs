@@ -782,6 +782,9 @@ fn footer(v: V, line_col: Option<(usize, usize)>) -> Option<El> {
         Some(CaretLink::Url(u)) => {
             r = r.child(text(format!("{} to open {u}", mod_click())).font(style).color(c.accent_text).truncate().shrink().min_w(0.0));
         }
+        Some(CaretLink::Anchor(a)) => {
+            r = r.child(text(format!("{} to jump to “#{a}”", mod_click())).font(style).color(c.accent_text).truncate().shrink().min_w(0.0));
+        }
         None => {}
     }
     Some(r)
