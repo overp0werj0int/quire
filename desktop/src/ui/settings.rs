@@ -30,28 +30,28 @@ pub(super) fn settings(v: V) -> Card {
             tab = tab.autofocus();
         }
         tabs = tabs.child(
-            super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
-                .key(tab_key)
-                .fill(if on { p.act } else { p.hover })
-                .apply(
-                    tab.h(size::MENU_ROW)
-                        .px(space::PX_8)
-                        .center_y()
-                        .radius(radius::CONTROL)
-                        .fill(if on { p.act } else { Color::TRANSPARENT })
-                        .hover_group()
-                        .role("tab")
-                        .control(move |s: &mut App, _: &mut Tx| s.set_settings_sec(id))
-                        .focus_selected(on)
-                        .child(
-                            label(
-                                lbl,
-                                if on { styles::control_medium() } else { styles::control() },
-                                if on { p.ink } else { p.ink2 },
-                            )
-                            .group_color(p.ink),
-                        ),
-                ),
+            super::components::Selectable::selection(
+                tab.h(size::MENU_ROW)
+                    .px(space::PX_8)
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .fill(if on { p.act } else { Color::TRANSPARENT })
+                    .hover(if on { p.act } else { p.hover })
+                    .hover_group()
+                    .role("tab")
+                    .control(move |s: &mut App, _: &mut Tx| s.set_settings_sec(id))
+                    .focus_selected(on)
+                    .child(
+                        label(
+                            lbl,
+                            if on { styles::control_medium() } else { styles::control() },
+                            if on { p.ink } else { p.ink2 },
+                        )
+                        .group_color(p.ink),
+                    ),
+                p,
+                super::tokens::Zone::Panel,
+            ),
         );
     }
     let nav = col().key("set-nav").w(nav_w(v)).h_full().py(18.0).px(space::PX_10).fill(p.side).child(styles::caption("settings", false, p).px(space::PX_8).pb(space::PX_10)).child(tabs);
@@ -856,24 +856,22 @@ fn keys(v: V) -> El {
                     .gap(6.0)
                     .center_y()
                     .child(
-                        super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
-                            .key(rec_key.clone())
-                            .no_fill()
-                            .outline(super::components::OutlineConfig::flush(p.acc, 1.5))
-                            .apply(
-                                row()
-                                    .key(rec_key)
-                                    .h(26.0)
-                                    .px(10.0)
-                                    .center_y()
-                                    .radius(6.0)
-                                    .fill(p.soft)
-                                    .border(1.0, p.acc)
-                                    .focusable(true)
-                                    .role("button")
-                                    .label(format!("Recording shortcut for {}", a.name))
-                                    .child(label("Press shortcut…", styles::control_medium(), p.acc)),
-                            ),
+                        super::components::Selectable::selection(
+                            row()
+                                .key(rec_key)
+                                .h(26.0)
+                                .px(10.0)
+                                .center_y()
+                                .radius(6.0)
+                                .fill(p.soft)
+                                .border(1.0, p.acc)
+                                .focusable(true)
+                                .role("button")
+                                .label(format!("Recording shortcut for {}", a.name))
+                                .child(label("Press shortcut…", styles::control_medium(), p.acc)),
+                            p,
+                            super::tokens::Zone::Chrome,
+                        ),
                     )
                     .child(Button::outline(p, format!("key-clear-{id}"), "Clear").sm().on_press(move |s: &mut App, _: &mut Tx| s.clear_key_binding(id)))
                     .child(Button::outline(p, format!("key-cancel-{id}"), "Cancel").sm().on_press(|s: &mut App, _: &mut Tx| s.cancel_key_edit()))

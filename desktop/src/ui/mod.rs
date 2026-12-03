@@ -118,11 +118,8 @@ impl V<'_> {
     }
 }
 
-/// The keyboard's focus ring on every control Tab reaches (FR): a glass card in the text
-/// colour, the map's selection glass (MAP-055), out to 5 points past the control
-/// (`Cx::focus_glass`; 2 points of ring 3 points out). A selected card or choice wears the
-/// accent at most 1 point outside its edge, so focus sits clear of it in another colour, and
-/// the two never look alike.
+/// Global fallback keyboard focus ring (`Cx::focus_ring`): unified Fey/Linear crisp `1.5 pt`
+/// flush accent ring matching [`components::Selectable`] and [`components::SelectionStyle`].
 pub(crate) fn focus_ring(p: &Pal) -> (f32, f32, rune::Color) {
     tokens::FocusRing::Standard.spec(p)
 }
@@ -446,19 +443,17 @@ fn map_page(s: &App, outline_shown: bool) {
 mod tests {
     use crate::theme::{THEMES, contrast, theme_pal};
 
-    /// FR: keyboard focus reads on every theme, against the window and the sidebar (3:1, as
-    /// WCAG asks of a focus indicator), differs from the accent that marks a selected choice,
-    /// and leaves a gap outside the selected ring, which reaches 1 point past the edge.
+    /// Unified Fey/Linear accent keyboard focus ring reads on every theme against both page and
+    /// sidebar (`>= 3.0:1` WCAG 2.4.13 graphic contrast) and aligns flush inside element bounds.
     #[test]
-    fn focus_differs_from_selection() {
+    fn focus_ring_meets_contrast_and_geometry_across_themes() {
         for t in THEMES {
             let p = theme_pal(t.id, t.dark);
             let (w, gap, c) = super::focus_ring(p);
             for fill in [p.bg, p.side] {
                 assert!(contrast(c, fill) >= 3.0, "{}: focus ring {:.2}:1", t.id, contrast(c, fill));
             }
-            assert!(contrast(c, p.acc) >= 1.4, "{}: focus ring {:.2}:1 against the accent", t.id, contrast(c, p.acc));
-            assert!(w >= 2.0 && gap - 1.0 >= 2.0, "{}: focus ring {w} wide, {gap} out", t.id);
+            assert!(w >= 1.5 && (gap + w).abs() < f32::EPSILON, "{}: focus ring {w} wide, {gap} offset", t.id);
         }
     }
 }

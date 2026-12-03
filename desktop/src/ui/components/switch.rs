@@ -2,7 +2,7 @@
 
 use rune::{Color, El, Spring, Tx, el, row};
 
-use super::{Control, Highlight, OutlineConfig};
+use super::{Control, Selectable};
 use crate::app::App;
 use crate::ui::V;
 use crate::ui::tokens::{Elevation, Zone, motion, size};
@@ -33,15 +33,12 @@ pub fn switch(v: V, key: &str, on: bool, label_text: &str, run: impl Fn(&mut App
         p,
         1.0,
     );
-    let track = Highlight::chrome(p, Zone::Chrome)
-        .no_fill()
-        .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
-        .apply(
-            el().key("track")
-                .size(size::SWITCH_W, size::SWITCH_H)
-                .radius(size::SWITCH_H / 2.0)
-                .fill(fill),
-        )
+    let track = el()
+        .key("track")
+        .size(size::SWITCH_W, size::SWITCH_H)
+        .radius(size::SWITCH_H / 2.0)
+        .fill(fill)
+        .selection_outset(p, Zone::Chrome)
         .child(knob);
     let own = key.to_string();
     let e = row()
@@ -53,7 +50,6 @@ pub fn switch(v: V, key: &str, on: bool, label_text: &str, run: impl Fn(&mut App
         .label(label_text)
         .no_focus_ring()
         .on_hover_change(move |s: &mut App, inside, tx| {
-            Highlight::handoff_hover(s, inside, &own, tx);
             if inside {
                 s.hover_switch = Some(own.clone());
                 tx.instant();

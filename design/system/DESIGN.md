@@ -169,7 +169,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 | `components/undo_row.rs` | `UndoRow`, `UndoRowSize::{Sm(28), Md(36)}`, `DRAIN_H`, `drain_fraction`, `drain_remaining` | Inline no-hole draining-Undo row (`4 s` draining hairline under `Button::ghost_accent(Sm)`, static under reduced motion) for Sidebar note delete (`Sm`), Trash restore/delete (`Md`), and Board card delete (`Md`). |
 | `components/panel_card.rs` | `panel_card`, `panel_scroll`, `section_header`, `section_header_row`, `active_bar`, `branch_bar`, `CARD_BORDER` | Elevated side-panel card (`shelf` & Zen tabs card), panel scroll with fade, uppercase section headers, 2 pt active edge bar, and 3 pt branch-colour bar. |
 | `components/dialog.rs` | `dialog_frame`, `dialog_plane`, `popup_frame`, `popup_max_h`, `popup_scroll`, `bar_edge`, `faded`, `faded_h`, `SCROLL_FADE`, `POPUP_SCROLL_FADE`, `POPUP_VIEWPORT_MARGIN` | Modal dialog frame (`Elevation::Dialog`), popup frame (`Elevation::Popup`), `vh - 32` capped `El::scroll_fade` popup scroller, bar edge chrome, and scroll-fade overlays. |
-| `components/highlight.rs` | `Highlight`, `OutlineConfig`, `LineType`, `GlassConfig`, `GlassBackdrop`, `GLASS_R` | Single unified keyboard+pointer highlight codepath across all chrome (`Highlight::chrome`, `menu`, `controlled`, `input`) and spatial views (`Highlight::spatial`). |
+| `components/highlight.rs` | `Selectable`, `SelectionStyle`, `Highlight`, `OutlineConfig`, `LineType`, `GlassConfig`, `GlassBackdrop`, `GLASS_R` | Single unified Fey/Linear-inspired accent selection codepath (`Selectable::selection`, `selection_outset`, `selection_menu`, `selection_when`, `selection_input`, `Highlight::spatial`) completely independent of pointer hover across all bars, buttons, lists, menus, modals, inputs, Map nodes, Board cards/columns, and Attachments tiles. |
 | `components/tooltip.rs` | `tooltip_look` | Floating pill tooltip surface (`94%` `p.bg`, `1 pt` `p.line`, `Elevation::Toolbar`). |
 | `components/chrome.rs` | `Control`, `label`, `padded`, `bar_sep`, `dots`, `name_tip`, `MARK`, `MARK_ON_INK` | Shared button/choice keyboard activation (`Control`), text label helper, vertical bar separator, window dots, and brand mark. |
 
@@ -290,27 +290,26 @@ autocomplete popup, formatting toolbar, and undo toasts):
 - **Search**: Keyboard Help and Settings → Shortcuts search match both the displayed symbol chord
   and canonical English key names (`ctrl`, `shift`, `enter`, `esc`, `delete`, `space`, `page`).
 
-## Unified Highlighting (Chrome & Spatial)
+## Unified Selection (Chrome & Spatial)
 
-Every interactive control, list, menu, modal, and spatial canvas in Quire routes through one
-configurable highlight codepath in `desktop/src/ui/components/highlight.rs` (`Highlight`, enforced
-by `chrome_highlights_use_unified_highlight_codepath` and
+Every selectable bar button, list row, menu item, modal row, text input, choice card, Map node,
+Kanban Board card/column, and Attachments tile in Quire routes through one customizable selection
+codepath in `desktop/src/ui/components/highlight.rs` (`Selectable`, `SelectionStyle`, `Highlight`,
+enforced by `chrome_highlights_use_unified_highlight_codepath` and
 `no_selection_glass_in_menus_settings_palette_or_help` in `ui/tokens.rs`):
 
-- **UI chrome (`Highlight::chrome`, `Highlight::menu`, `Highlight::controlled`, `Highlight::input`)**:
-  a single flat highlight moves seamlessly between keyboard focus and pointer hover across context
-  menus, Command Palette (`Ctrl+K`), Keyboard Help, Settings, buttons, icon buttons, choice
-  cards/pills, switches, segmented controls, sidebar lists, outline lists, titlebar breadcrumb, and
-  toolbars. Global glass focus rings (`Cx::focus_glass`) are disabled; pointer hover hands off
-  active chrome/modal keyboard focus without stealing focus from text inputs or idle note reading.
-  - Hover / pointer highlight: zone-matched flat fill (`Zone::hover(p)` / `p.hover`).
-  - Selected / active row highlight: `p.act` (or `c.selected` in panels).
-  - Selected choice cards in Settings (themes, fonts, sync providers): `p.soft` fill with `1.5 pt`
-    `p.acc` border (`p.hover` on unselected hover).
-- **Spatial views (`Highlight::spatial`)**: Map, Kanban Board, and Map Layout Picker share the exact
-  same `Highlight` builder with optional colored outline (`OutlineConfig`: color, width, distance in
-  px, `LineType::{Solid, Dashed, Dotted}`, alpha/transparency) and optional opt-in `GlassConfig`
-  (`GlassBackdrop::{OpaqueBase, RimOnly}`).
+- **Fey / Linear-inspired accent visual language (completely independent of hover)**:
+  - **Crisp accent border**: `1.5 pt` contrast-verified accent stroke (`Roles::readable_on(p.acc, bg, 3.1)`, `>= 3.1:1` WCAG 2.4.13 graphic contrast on every light and dark theme), flush inside element bounds (`offset = -1.5` in Rune `focus_ring`, `distance = 0.0` on spatial overlays) so selections never clip inside tight toolbars or scrollports.
+  - **Subtle backlit accent wash**: soft translucent accent tint inside the selected frame (`12%` dark / `9%` light on chrome and lists; `8%` dark / `5.5%` light behind unboxed Map nodes; `5%` dark / `4%` light over boxed Board/Attachments cards).
+  - **Diffused inner accent edge glow**: subtle Fey-style inset accent glow (`blur = 10 pt`, `22%` dark / `12%` light) on controlled list selections (`Ctrl+K` Command Palette, Tag Picker, Keyboard Help, Autocomplete) and spatial overlays (Map, Board, Attachments).
+  - **Outset ring for solid-filled controls (`Selectable::selection_outset`)**: `Primary` buttons, `ArmedDestructive` buttons, and `Switch` tracks draw the same `1.5 pt` accent ring `2 pt` outside their fill with no wash, keeping razor-sharp contrast against accent or error fills.
+  - **Text inputs (`Selectable::selection_input`)**: single-line and compound input bars (`SearchField`, `input_frame`, `find-bar`) draw the same crisp `1.5 pt` flush accent border on `:focus-within` with no wash.
+  - **Pointer hover stays strictly independent**: components apply their own subtle neutral `.hover(...)` fill (`Zone::hover(p)` / `c.hover` / `p.hover`); hovering another item never hijacks keyboard selection.
+- **Spatial views (`Highlight::spatial`)**: Map, Kanban Board, and Attachments Gallery default to
+  the exact same crisp Fey/Linear accent selection (`DEFAULT_GLASS = None` — zero content zoom
+  popping, zero white glass sheen, zero black `SelectionGlass` drop shadow), while preserving
+  `SelectionStyle` / `OutlineConfig` / optional opt-in `GlassConfig` customization for any future
+  special surface.
 - **Uniform bar icon buttons**: topbar actions, sidebar header `+` (`new-note`), and sidebar footer
   buttons (`foot-tags`, `foot-trash`, `foot-settings`) all use `IconButton` with
   `IconButtonSize::Sm` (`24 × 24`, `14 pt` icon, `radius::CONTROL`); `foot-trash` renders a plain

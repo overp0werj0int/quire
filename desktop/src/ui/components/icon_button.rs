@@ -7,7 +7,7 @@
 
 use rune::{Color, Cursor, El, Icon, Spring, Tx, icon, row, text};
 
-use super::{Control, Highlight, label};
+use super::{Control, Selectable, label};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
@@ -400,7 +400,7 @@ impl<'a> IconButton<'a> {
         };
 
         let _ = self.ring;
-        e = Highlight::chrome(p, self.zone).key(key).fill(hl_fill).apply(e);
+        e = e.hover(hl_fill).selection(p, self.zone);
         if self.keeps_selection {
             e = e.keeps_text_selection();
         }

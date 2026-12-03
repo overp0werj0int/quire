@@ -8,9 +8,9 @@ use rune::{El, TextEdit, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
 use super::components::{
-    Button, ButtonSize, CheckboxSize, DiffLineKind, DiffRow, DiffView, EmptyState, Highlight, IconButton,
-    IconButtonSize, InputSize, Keycap, MiniCard, ProgressRailSize, SearchField, SegmentedSize, TagBadge, TagTone,
-    ToggleKind, UndoRow, checkbox_box_sized, checkbox_control, choice_card, choice_pill, count_pill, dialog_frame,
+    Button, ButtonSize, CheckboxSize, DiffLineKind, DiffRow, DiffView, EmptyState, IconButton,
+    IconButtonSize, InputSize, Keycap, MiniCard, ProgressRailSize, SearchField, SegmentedSize, Selectable, TagBadge,
+    TagTone, ToggleKind, UndoRow, checkbox_box_sized, checkbox_control, choice_card, choice_pill, count_pill, dialog_frame,
     diff_line_colors, error_line, input_frame, kbd, key_hint, label, mini_bar, mini_button, mono_box, panel_card,
     panel_scroll, popup_frame, progress_dot, progress_summary, section_header, seg, segmented,
     segmented_progress_rail, segmented_sm, status_dot, status_toggle, stepper, switch, toast_bar,
@@ -583,16 +583,31 @@ fn surfaces_and_elevation_section(v: V) -> El {
         elev_row = elev_row.child(swatch);
     }
 
-    let hl_card = Highlight::chrome(p, Zone::Chrome)
+    let hl_card = row()
         .key("gallery-hl-chrome")
-        .apply(
+        .gap(space::GAP_CONTROL)
+        .flex_wrap()
+        .child(
             row()
-                .key("gallery-hl-chrome")
+                .key("gallery-hl-focusable")
                 .px(space::PX_12)
                 .py(space::PX_8)
                 .radius(radius::CONTROL)
                 .border(1.0, p.line)
-                .child(label("Highlight::chrome specimen", styles::control(), p.ink)),
+                .hover(p.hover)
+                .focusable(true)
+                .label("Selectable chrome")
+                .selection(p, Zone::Chrome)
+                .child(label("Selectable (Tab focus)", styles::control(), p.ink)),
+        )
+        .child(
+            row()
+                .key("gallery-hl-active")
+                .px(space::PX_12)
+                .py(space::PX_8)
+                .radius(radius::CONTROL)
+                .selection_when(p, Zone::Chrome, true)
+                .child(label("Selected (Fey/Linear accent)", styles::control(), p.ink)),
         );
 
     let popup_demo = popup_frame(

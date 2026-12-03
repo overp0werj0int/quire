@@ -284,7 +284,7 @@ def components():
         [("Panel", "padding 4 (PX_4), gap 1 (GAP_MICRO), radius 8 (FIELD), popup_frame (Elevation::Popup)"), ("Width", "at least 196 to 228 by menu, measured to fit icon + label + keycap badge"),
          ("Row", "30 tall (MENU_ROW), padding 8 (PX_8), gap 8 (GAP_CONTROL), radius 6 (CONTROL)"),
          ("Radio mode", "checked: Option<bool> switches to role menuitemradio with trailing CHECK and accent icon (Palette mode picker)"),
-         ("Highlight", "Highlight::menu flat p.hover highlight shared by pointer and keyboard (never SelectionGlass)"),
+         ("Highlight", "Selectable::selection_menu: neutral p.hover on pointer hover, canonical Fey/Linear 1.5 pt accent selection on keyboard navigation (never SelectionGlass)"),
          ("Grouping", "1 pt hairline dividers group actions; leading/trailing/duplicate dividers suppressed automatically"),
          ("Confirm popover", "confirm_popover builds anchored destructive confirmations (folder delete)")]))
     c.append(comp("picker.modal", "Top-anchored picker modal", "ui/components/picker_modal.rs PickerModal",
@@ -318,9 +318,10 @@ def components():
         [("panel_card", "p.side fill, radius::DIALOG, 1 pt panel hairline, rounded inner clip: docked Open-notes shelf (Elevation::Card) & Zen floating card (Elevation::Popup)"),
          ("panel_scroll", "Unified vertical scroll container with SCROLL_FADE_PANEL and RING_ROOM margin"),
          ("Micro-primitives", "section_header (10 pt uppercase 590), active_bar (2 pt accent edge tick), branch_bar (3 pt vertical branch-colour pill)")]))
-    c.append(comp("highlight", "Unified highlight and chrome primitives", "ui/components/highlight.rs Highlight; ui/components/chrome.rs Control / bar_sep / dots",
-        '<span class="q-row is-hover" style="width:140px">Hover / Focus</span><span class="q-row is-current" style="width:140px">Selected</span>',
-        [("Highlight", "Single keyboard+pointer highlight codepath: Highlight::chrome, Highlight::menu, Highlight::controlled, Highlight::input, Highlight::spatial (with optional OutlineConfig and GlassConfig)"),
+    c.append(comp("highlight", "Unified selection and chrome primitives", "ui/components/highlight.rs Selectable / SelectionStyle / Highlight; ui/components/chrome.rs Control / bar_sep / dots",
+        '<span class="q-row is-hover" style="width:140px">Hover</span><span class="q-row" style="width:150px;background:color-mix(in srgb,var(--q-acc) 12%,transparent);border:1.5px solid var(--q-acc);box-shadow:inset 0 0 10px color-mix(in srgb,var(--q-acc) 22%,transparent)">Selected (accent)</span>',
+        [("Selectable & SelectionStyle", "Single Fey/Linear-inspired accent selection across all bars, buttons, lists, menus, modals, inputs, Map nodes, Board cards/columns, and Attachments tiles: 1.5 pt contrast-verified accent border, subtle backlit wash, diffused inner accent glow, and 2 pt outset ring on solid-filled controls — completely independent of pointer hover"),
+         ("Customization", "SelectionStyle fluent setters plus Highlight::spatial optional OutlineConfig / GlassConfig (off by default, zero zoom or drop shadow)"),
          ("Chrome primitives", "Control trait (keyboard/pointer activation), label(), padded(), bar_sep(), window dots(), name_tip(), Quire MARK")]))
     c.append(comp("side.rows", "Sidebar rows", "ui/sidebar/parts.rs; ui/sidebar/tree.rs",
         '<span class="q-panel" style="width:220px"><span class="q-slabel">Open<b>2</b></span>'
@@ -413,8 +414,8 @@ RULES = [
     ("Contrast is computed", "An accent is moved toward white or black until it reaches 3:1 on the page. Text on the accent is whichever of white or black reads better."),
     ("Pixel grid", "Chrome sizes round to device pixels (theme::px); page line boxes round to whole points (page::r)."),
     ("Layers", "Light layers (menus, drawers, layout picker) sit without a full-window modal scrim (drawers dim the page under the title bar). Heavy layers (palette, Settings, lock, trash, help, edit sheet, lightbox) sit on a full-window scrim. Every open layer traps Tab, closes on Esc or a click outside, and returns focus on close."),
-    ("Regular highlight in menus & settings", "Context menus, Command Palette, Keyboard Help, and Settings always use regular flat highlights (p.hover, p.act, or p.soft + 1.5 pt p.acc border on choice cards) — never SelectionGlass or glass focus rings. SelectionGlass is reserved for spatial views (Map, Board, Layout Picker). Standard list/menu rows share 12 pt type (scale::CONTROL), 8 pt horizontal padding, 8 pt inner gap, and 6 pt radius (30 pt height in menus & Settings nav; 36 pt PALETTE_ROW in Command Palette)."),
-    ("Focus ring", "Named rings in ui/tokens.rs (FocusRing): Standard (2 wide, 3 out, ink) on controls Tab reaches, Tight (2 wide, 1 out, ink) in find bars, Input (1.5 wide, 1 inside, readable faint) on text inputs, and Inset (2 wide, 2 inside, ink) inside bordered inputs. Selected items wear the accent, so focus and selection never look alike."),
+    ("Unified Fey/Linear accent selection", "Every keyboard or pointer-selected item in Quire (bars, buttons, segmented controls, sidebar/outline rows, menus, Command Palette, Tag Picker, Keyboard Help, Settings, text inputs, Map nodes, Kanban Board cards/columns, and Attachments tiles) shares one customizable accent selection via Selectable / SelectionStyle / Highlight: crisp 1.5 pt contrast-verified accent border, subtle backlit accent wash, and diffused inner accent glow — completely independent of pointer hover, with zero glass zoom or black drop shadows by default."),
+    ("Focus ring", "Named rings in ui/tokens.rs (FocusRing) match SelectionStyle: 1.5 pt flush contrast-verified accent border on Standard, Tight, Inset, and Input (4.5:1 on Input; 3.1:1+ everywhere else), with a 2 pt outset accent ring on solid-filled Primary/ArmedDestructive buttons and Switch tracks."),
     ("One Tab stop per list", "Tab enters a list at its current row and leaves on the next Tab. Arrows move inside. F6 and Shift+F6 move between panes."),
     ("Esc", "Closes the nearest thing: a notice, then find, then an inline field, then the layer (clearing a non-empty query first in the palette and help search). In Source it then returns to Preview."),
     ("Keys shown to the user", "Keycaps render modifiers and special keys as Phosphor Regular SVG icons inside outline <kbd> badges (11 pt compact, 12 pt full, no '+'): ⌃ ⇧ K (⌘ ⇧ K on macOS), ⌥ ↑, ⎋, ⏎, ⌦. Modifiers order ⌃ ⌥ ⇧. Tooltips use the floating pill surface and show plain action names with no keycaps. Help and Settings search match both symbols and English key names."),

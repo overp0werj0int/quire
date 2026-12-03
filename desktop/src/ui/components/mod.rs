@@ -55,7 +55,10 @@ pub use diff_view::{DiffLineKind, DiffRow, DiffView, diff_line_colors};
 #[allow(unused_imports)]
 pub use empty_state::{EmptyState, EmptyStateSize};
 #[allow(unused_imports)]
-pub use highlight::{GLASS_R, GlassBackdrop, GlassConfig, Highlight, LineType, OutlineConfig};
+pub use highlight::{
+    GLASS_R, GlassBackdrop, GlassConfig, Highlight, LineType, OUTLINE_W, OutlineConfig, SELECTION_OUTSET_GAP,
+    SELECTION_STROKE_W, Selectable, SelectionStyle,
+};
 #[allow(unused_imports)]
 pub use icon_button::{IconButton, IconButtonSize, ToggleKind};
 #[allow(unused_imports)]

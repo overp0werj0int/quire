@@ -6,7 +6,7 @@
 
 use rune::{Color, Cursor, El, Tx, col, icon, row};
 
-use super::{Control, Highlight, OutlineConfig};
+use super::{Control, Selectable};
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::focus;
@@ -50,21 +50,18 @@ pub fn choice_card(
     run: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
     let key = key.into();
-    let card = col()
-        .key(key.clone())
+    let mut card = col()
+        .key(key)
         .radius(radius::FIELD)
         .fill(if selected { p.soft } else { p.bg })
         .border(if selected { 1.5 } else { 1.0 }, if selected { p.acc } else { border_idle.unwrap_or(p.line) })
         .border_layout()
         .label(aria_label.into())
         .choice(selected, run);
-    let mut hl = Highlight::chrome(p, Zone::Chrome)
-        .key(key)
-        .outline(OutlineConfig::flush(p.ink, 1.5));
-    if selected {
-        hl = hl.no_fill();
+    if !selected {
+        card = card.hover(p.hover);
     }
-    hl.apply(card)
+    card.selection(p, Zone::Chrome)
 }
 
 /// Compact `28 pt` selectable pill (`radius::CONTROL`, `space::PAD_INPUT_X`), used for radio
@@ -80,7 +77,7 @@ pub fn choice_pill(
 ) -> El {
     let key = key.into();
     let mut base = row()
-        .key(key.clone())
+        .key(key)
         .h(size::CONTROL_PANEL)
         .px(space::PAD_INPUT_X)
         .gap(space::PX_6)
@@ -91,11 +88,10 @@ pub fn choice_pill(
         .label(aria_label.into());
     if selected {
         base = base.fill(p.soft);
+    } else {
+        base = base.hover(p.hover);
     }
-    let base = Highlight::chrome(p, Zone::Chrome)
-        .key(key)
-        .outline(OutlineConfig::flush(p.ink, 1.0))
-        .apply(base);
+    let base = base.selection(p, Zone::Chrome);
     if is_radio {
         base.choice(selected, run)
     } else {
@@ -157,14 +153,15 @@ pub fn checkbox_control(
     let target = (size::CONTROL_BAR * k).max(sz.box_px() * k);
     let key = key.into();
     let hit = focus::stop(row())
-        .key(key.clone())
+        .key(key)
         .size(target, target)
         .center()
         .radius(radius::INNER * k)
         .cursor(Cursor::Pointer)
+        .hover(zone.hover(p))
         .role("checkbox")
         .checked(checked)
         .label(aria_label.into())
         .child(checkbox_box_sized(p, checked, sz, k));
-    Highlight::chrome(p, zone).key(key).apply(hit).control(run)
+    hit.selection(p, zone).control(run)
 }

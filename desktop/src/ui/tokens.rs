@@ -500,26 +500,40 @@ pub fn drawer_shadow(p: &Pal, x: f32) -> Shadow {
     }
 }
 
-/// Named keyboard focus rings.
+/// Subtle Fey-style diffused inner accent edge glow for unified selection frames.
+pub fn selection_glow(stroke: Color, dark: bool, blur: f32, alpha_dark: f32, alpha_light: f32) -> Shadow {
+    Shadow {
+        x: 0.0,
+        y: 0.0,
+        blur,
+        spread: 0.0,
+        color: stroke.alpha(if dark { alpha_dark } else { alpha_light }),
+        inset: true,
+    }
+}
+
+/// Named keyboard focus rings (unified Fey/Linear crisp accent rings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusRing {
-    /// Standard focus glass on controls Tab reaches (2 wide, 3 out, ink).
+    /// Standard crisp flush accent ring on controls Tab reaches (1.5 wide, flush inside, contrast-verified accent).
     Standard,
-    /// Tight ring for closely spaced controls such as find-bar buttons and task boxes (2 wide, 1 out).
+    /// Tight flush accent ring for closely spaced controls such as find-bar buttons and task boxes.
     Tight,
-    /// Single-line text input focus-within ring (1.5 wide, 1 inset, readable faint).
+    /// Single-line text input focus-within accent ring (1.5 wide, flush inside, contrast-verified accent).
     Input,
-    /// Control seated inside a bordered input box, such as search-clear (2 wide, 2 inset, ink).
+    /// Control seated inside a bordered input box, such as search-clear (1.5 wide, flush inside, contrast-verified accent).
     Inset,
 }
 
 impl FocusRing {
     pub fn spec(self, p: &Pal) -> (f32, f32, Color) {
+        let accent = Roles::readable_on(Roles::readable_on(p.acc, p.bg, 3.1), p.side, 3.1);
+        let input_accent = Roles::readable_on(Roles::readable_on(p.acc, p.bg, 4.5), p.side, 4.5);
         match self {
-            FocusRing::Standard => (2.0, 3.0, p.ink),
-            FocusRing::Tight => (2.0, 1.0, p.ink),
-            FocusRing::Input => (1.5, -1.0, Roles::panel(p).faint),
-            FocusRing::Inset => (2.0, -2.0, p.ink),
+            FocusRing::Standard => (1.5, -1.5, accent),
+            FocusRing::Tight => (1.5, -1.5, accent),
+            FocusRing::Input => (1.5, -1.5, input_accent),
+            FocusRing::Inset => (1.5, -1.5, accent),
         }
     }
 

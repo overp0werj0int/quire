@@ -15,7 +15,7 @@ use rune::{Cursor, El, ScrollFade, ScrollSpec, Transition, col, el, icon, row, t
 
 use super::V;
 use super::components::{
-    Button, ButtonVariant, EmptyState, Highlight, IconButton, IconButtonSize, OutlineConfig, TagBadge, TagTone,
+    Button, ButtonVariant, EmptyState, Highlight, IconButton, IconButtonSize, TagBadge, TagTone,
     ToggleKind, bar_sep, label, seg, segmented_sm,
 };
 use super::icons::{CIRCLE_DASHED, FILE_TEXT, IMAGE, SIDEBAR_RIGHT};
@@ -264,7 +264,6 @@ pub(super) fn gallery(v: V) -> El {
     let sel_rim = Highlight::spatial("att", p, &c, sel_rect)
         .keys("att-glass", "att-selection")
         .radius(radius::FIELD)
-        .outline(OutlineConfig::outset(p.acc, 2.0, 1.0))
         .lit(lit)
         .rim_el();
     let sel_layer = el()

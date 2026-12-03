@@ -1,37 +1,61 @@
-//! Unified highlighting for the entire app (`design/system/DESIGN.md`, `MAP-055`, `BRD-012`).
+//! Unified keyboard and pointer selection for the entire app (`design/system/DESIGN.md`,
+//! `MAP-055`, `BRD-012`).
 //!
-//! One configurable codepath covers every interactive and selectable surface in Quire:
-//! - **UI chrome** (`Highlight::chrome`, `Highlight::menu`, `Highlight::controlled`,
-//!   `Highlight::input`): a single flat highlight that moves seamlessly with keyboard focus and
-//!   pointer hover across menus, command palette, settings, buttons, icon buttons, sidebar lists,
-//!   outline rows, tabs, segmented controls, choice cards/pills, switches, crumb, and toolbars.
-//! - **Spatial views** (`Highlight::spatial`): optional colored outline (configurable color,
-//!   stroke width, distance in px, line type solid/dashed/dotted, transparency) and optional
-//!   top-lit sliding glass rim + backdrop (Map, Kanban Board, Map Layout Picker) through the
-//!   exact same configuration type.
+//! One configurable codepath — [`SelectionStyle`], the [`Selectable`] extension trait on
+//! [`rune::El`], and the [`Highlight`] builder — governs every selectable surface in Quire
+//! using a Fey / Linear-inspired accent language completely independent of pointer hover:
+//! - Crisp `1.5 pt` contrast-verified accent border (`>= 3.1:1` on every light and dark theme).
+//! - Soft backlit accent wash on selected chrome, list rows, cards, and spatial nodes.
+//! - Subtle Fey-style diffused inner accent edge glow on controlled lists and spatial overlays.
+//! - Outset (`2 pt` gap) accent ring on solid-filled controls (`Primary` / `ArmedDestructive` /
+//!   `Switch`) so the ring stays razor-sharp against accent or error fills.
+//! - Optional opt-in glass treatment (`GlassConfig`) kept customizable for special views, off by
+//!   default so Map, Board, and Attachments share the exact same crisp accent selection with zero
+//!   zoom popping or drop shadows.
 
-use rune::{Color, El, Shadow, Tx, el};
+use rune::{Color, El, Shadow, el};
 
-use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::tokens::{Elevation, Zone};
 
 /// Default corner radius of a spatial selection overlay (`MAP-055`).
 pub const GLASS_R: f32 = 10.0;
-/// Default stroke width for spatial accent outlines at `1×` zoom (multiplied by `rim_scale`).
+/// Default stroke width for unified Fey/Linear accent selection (`1.5 pt`).
+pub const SELECTION_STROKE_W: f32 = 1.5;
+/// Alias for spatial accent outline stroke width at `1×` zoom (multiplied by `rim_scale`).
 #[allow(dead_code)]
-pub const OUTLINE_W: f32 = 2.0;
-/// Minimum graphic contrast of a spatial accent outline against `c.bg` (matching `ui::map::GRAPHIC`).
-#[allow(dead_code)]
+pub const OUTLINE_W: f32 = SELECTION_STROKE_W;
+/// Outset gap for accent rings around solid-filled controls (`Primary`, `ArmedDestructive`, `Switch`).
+pub const SELECTION_OUTSET_GAP: f32 = 2.0;
+/// Minimum graphic contrast of the accent selection stroke against its surface (`WCAG 2.4.13`, `MAP-055`).
 pub const OUTLINE_MIN_CONTRAST: f32 = 3.1;
-/// Maximum scale factor of selected spatial content when glass zoom is enabled.
+/// Subtle backlit accent wash opacity on selected chrome, menus, palette, and list items.
+pub const SELECTION_WASH_DARK: f32 = 0.12;
+pub const SELECTION_WASH_LIGHT: f32 = 0.09;
+/// Subtle backlit accent wash opacity behind unboxed spatial nodes (Map).
+pub const SPATIAL_WASH_DARK: f32 = 0.08;
+pub const SPATIAL_WASH_LIGHT: f32 = 0.055;
+/// Subtle backlit accent wash opacity over boxed spatial cards and tiles (Board, Attachments).
+pub const SPATIAL_CARD_WASH_DARK: f32 = 0.05;
+pub const SPATIAL_CARD_WASH_LIGHT: f32 = 0.04;
+/// Subtle Fey-style diffused inner accent edge glow.
+pub const SELECTION_GLOW_BLUR: f32 = 10.0;
+pub const SELECTION_GLOW_DARK: f32 = 0.22;
+pub const SELECTION_GLOW_LIGHT: f32 = 0.12;
+
+/// Active default glass configuration (`None`: unified crisp Fey/Linear accent selection with zero
+/// content zoom or glass drop shadow).
+pub const DEFAULT_GLASS: Option<GlassConfig> = None;
+
+/// Maximum scale factor of selected spatial content when opt-in glass zoom is enabled.
 pub const GLASS_K: f32 = 1.035;
-/// Maximum pixel expansion per side when scaling large items under glass.
+/// Maximum pixel expansion per side when scaling large items under opt-in glass.
 pub const GLASS_GROW: f32 = 4.0;
-/// Minimum `[x, y]` margin around a boxed spatial card/tile when glass is enabled.
+/// Minimum `[x, y]` margin around a boxed spatial card/tile when opt-in glass is enabled.
+#[allow(dead_code)]
 pub const SPATIAL_MIN_PAD: [f32; 2] = [3.0, 2.0];
-/// Mix weight of `c.text` over `c.bg` for `GlassBackdrop::OpaqueBase`.
+/// Mix weight of `c.text` over `c.bg` for opt-in `GlassBackdrop::OpaqueBase`.
 pub const BASE_MIX: f32 = 0.035;
 /// Top-edge glass highlight gradient opacity at full lighting (`lit = 1.0`).
 pub const SHEEN_TOP_ALPHA: f32 = 0.07;
@@ -39,12 +63,12 @@ pub const SHEEN_TOP_ALPHA: f32 = 0.07;
 pub const RIM_TOP_ALPHA: f32 = 0.55;
 /// Bottom-edge glass rim border gradient opacity at full lighting (`lit = 1.0`).
 pub const RIM_BOT_ALPHA: f32 = 0.12;
-/// Inset glow blur radius on the top-lit rim.
+/// Inset glow blur radius on the opt-in top-lit glass rim.
 pub const INNER_GLOW_BLUR: f32 = 10.0;
 /// Inset glow opacity at full lighting (`lit = 1.0`).
 pub const INNER_GLOW_ALPHA: f32 = 0.08;
 
-/// Stroke pattern for a highlight outline.
+/// Stroke pattern for a selection outline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
 pub enum LineType {
@@ -89,6 +113,7 @@ impl OutlineConfig {
     }
 
     /// Outset solid outline `distance` pt past the item's edge.
+    #[allow(dead_code)]
     pub const fn outset(color: Color, width: f32, distance: f32) -> Self {
         Self { color, width, distance, line: LineType::Solid, alpha: 1.0 }
     }
@@ -103,14 +128,15 @@ impl OutlineConfig {
     }
 }
 
-/// Backdrop layer painted alongside an optional glass highlight rim.
+/// Backdrop layer placement for spatial selection overlays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassBackdrop {
-    /// Translucent-tinted opaque base fill + `Elevation::SelectionGlass` shadow, mounted *behind*
-    /// unboxed canvas items painted directly over `c.bg` (Map nodes).
+    /// Mounts the backlit accent wash *behind* unboxed canvas items painted directly over `c.bg`
+    /// (Map nodes) so label text stays razor-sharp on top while the crisp border and inner glow
+    /// paint over the frame.
     OpaqueBase,
-    /// Top-lit glass rim, sheen, and inset glow with no outset drop shadow above the content
-    /// (Board cards/headers, Layout picker tiles).
+    /// Paints border, subtle wash, and inset glow in one overlay layer with no separate base
+    /// element behind the item (Board cards/headers/folded columns, Attachments tiles).
     RimOnly,
 }
 
@@ -133,35 +159,308 @@ impl Default for GlassConfig {
     }
 }
 
+/// Unified, customizable visual specification for keyboard and pointer selection across the entire
+/// app (Fey / Linear-inspired crisp accent border, subtle backlit accent wash, and diffused inner
+/// accent edge glow — completely independent of pointer hover).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectionStyle {
+    /// Contrast-verified accent stroke color (`>= 3.1:1` against its surface).
+    pub stroke: Color,
+    /// Stroke thickness in points (`1.5 pt` default).
+    pub stroke_w: f32,
+    /// Ring offset in points for Rune's `focus_ring` (`-stroke_w` = flush inside element bounds,
+    /// `0.0` = flush outside, `> 0.0` = outset gap).
+    pub offset: f32,
+    /// Subtle backlit accent tint painted inside the selected bounds (`None` on solid-filled
+    /// controls and text inputs).
+    pub wash: Option<Color>,
+    /// Subtle Fey-style diffused inner accent edge glow (`inset: true`), painted on controlled
+    /// list rows and spatial overlays.
+    pub glow: Option<Shadow>,
+    /// Active lighting / dimming multiplier (`1.0` active, `0.6` behind a modal layer).
+    pub lit: f32,
+    /// Optional explicit corner radius override.
+    pub radius: Option<f32>,
+    /// Stroke pattern (`Solid`, `Dashed`, or `Dotted`).
+    pub line: LineType,
+}
+
+impl SelectionStyle {
+    /// Contrast-verified accent stroke color on `surface_bg` (`>= 3.1:1` WCAG 2.4.13 graphic
+    /// contrast on every built-in and Omarchy theme).
+    pub fn accent_for(p: &Pal, surface_bg: Color) -> Color {
+        Roles::readable_on(p.acc, surface_bg, OUTLINE_MIN_CONTRAST)
+    }
+
+    /// Canonical Fey/Linear accent selection for UI chrome, toolbars, buttons, segmented items,
+    /// menus, sidebar/outline lists, settings, command palette, tag picker, and help rows.
+    pub fn standard(p: &Pal, zone: Zone) -> Self {
+        let stroke = Self::accent_for(p, zone.bg(p));
+        let wash_a = if p.dark { SELECTION_WASH_DARK } else { SELECTION_WASH_LIGHT };
+        Self {
+            stroke,
+            stroke_w: SELECTION_STROKE_W,
+            offset: -SELECTION_STROKE_W,
+            wash: Some(stroke.alpha(wash_a)),
+            glow: Some(crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
+            lit: 1.0,
+            radius: None,
+            line: LineType::Solid,
+        }
+    }
+
+    /// Outset accent ring (`2 pt` gap, no wash) for solid-filled controls (`Primary`,
+    /// `ArmedDestructive`, `Switch`) where a flush accent border would merge into the fill.
+    pub fn outset(p: &Pal, zone: Zone) -> Self {
+        let stroke = Self::accent_for(p, zone.bg(p));
+        Self {
+            stroke,
+            stroke_w: SELECTION_STROKE_W,
+            offset: SELECTION_OUTSET_GAP,
+            wash: None,
+            glow: None,
+            lit: 1.0,
+            radius: None,
+            line: LineType::Solid,
+        }
+    }
+
+    /// Crisp flush accent border (`1.5 pt`, no wash) for focused single-line and compound text
+    /// inputs (`SearchField`, `input_frame`, `find-bar`, rename fields).
+    pub fn input(p: &Pal, zone: Zone) -> Self {
+        let stroke = Self::accent_for(p, zone.bg(p));
+        Self {
+            stroke,
+            stroke_w: SELECTION_STROKE_W,
+            offset: -SELECTION_STROKE_W,
+            wash: None,
+            glow: None,
+            lit: 1.0,
+            radius: None,
+            line: LineType::Solid,
+        }
+    }
+
+    /// Canonical Fey/Linear accent selection for spatial canvas and grid overlays (Map nodes,
+    /// Board cards/headers/folded columns, Attachments gallery tiles).
+    pub fn spatial(p: &Pal, c: &Roles, backdrop: GlassBackdrop) -> Self {
+        let stroke = Roles::readable_on(c.accent, c.bg, OUTLINE_MIN_CONTRAST);
+        let wash_a = match backdrop {
+            GlassBackdrop::OpaqueBase => if p.dark { SPATIAL_WASH_DARK } else { SPATIAL_WASH_LIGHT },
+            GlassBackdrop::RimOnly => if p.dark { SPATIAL_CARD_WASH_DARK } else { SPATIAL_CARD_WASH_LIGHT },
+        };
+        Self {
+            stroke,
+            stroke_w: SELECTION_STROKE_W,
+            offset: 0.0,
+            wash: Some(stroke.alpha(wash_a)),
+            glow: Some(crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
+            lit: 1.0,
+            radius: None,
+            line: LineType::Solid,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn stroke(mut self, color: Color) -> Self {
+        self.stroke = color;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn stroke_w(mut self, width: f32) -> Self {
+        self.stroke_w = width;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn offset(mut self, px: f32) -> Self {
+        self.offset = px;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn wash(mut self, color: Color) -> Self {
+        self.wash = Some(color);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn no_wash(mut self) -> Self {
+        self.wash = None;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn glow(mut self, shadow: Shadow) -> Self {
+        self.glow = Some(shadow);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn no_glow(mut self) -> Self {
+        self.glow = None;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn lit(mut self, lit: f32) -> Self {
+        self.lit = lit.clamp(0.0, 1.0);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = Some(radius);
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn line_type(mut self, line: LineType) -> Self {
+        self.line = line;
+        self
+    }
+
+    fn scale_color(c: Color, lit: f32) -> Color {
+        if lit >= 0.999 { c } else { c.alpha(c.a * lit.clamp(0.0, 1.0)) }
+    }
+
+    pub fn resolved_stroke(self) -> Color {
+        Self::scale_color(self.stroke, self.lit)
+    }
+
+    pub fn resolved_wash(self) -> Option<Color> {
+        self.wash.map(|w| Self::scale_color(w, self.lit))
+    }
+
+    pub fn resolved_glow(self) -> Option<Shadow> {
+        self.glow.map(|mut sh| {
+            sh.color = Self::scale_color(sh.color, self.lit);
+            sh
+        })
+    }
+}
+
+/// Uniform keyboard & pointer selection extension trait for any Rune element (`El`).
+///
+/// Applies Quire's canonical Fey/Linear-inspired accent selection independently of pointer
+/// hover (so `.hover(...)` remains completely decoupled from selection), while allowing
+/// per-item customization through [`SelectionStyle`] whenever a special surface needs it.
+pub trait Selectable: Sized {
+    /// Standard keyboard-focus selection (`:focus-visible`) in `zone`. Independent of pointer
+    /// hover (`El::hover`).
+    fn selection(self, p: &Pal, zone: Zone) -> Self {
+        self.selection_with(SelectionStyle::standard(p, zone))
+    }
+
+    /// Outset (`2 pt` gap) keyboard-focus accent ring for solid-filled controls (`Primary`,
+    /// `ArmedDestructive`, `Switch`).
+    fn selection_outset(self, p: &Pal, zone: Zone) -> Self {
+        self.selection_with(SelectionStyle::outset(p, zone))
+    }
+
+    /// Menu row selection: neutral pointer hover (`focus_highlight`) decoupled from canonical
+    /// Fey/Linear accent selection on keyboard navigation (`focus_ring` + `focus_fill`).
+    fn selection_menu(self, p: &Pal) -> Self;
+
+    /// Externally-driven selection (`Ctrl+K` Command Palette, Tag Picker, Keyboard Help, Editor
+    /// Autocomplete) where `selected` is tracked in app state while focus stays in a search input.
+    fn selection_when(self, p: &Pal, zone: Zone, selected: bool) -> Self {
+        self.selection_when_with(SelectionStyle::standard(p, zone), selected)
+    }
+
+    /// Focus-within accent border for single-line and compound text inputs (`:focus-within`).
+    fn selection_input(self, p: &Pal, zone: Zone, active: bool) -> Self;
+
+    /// Customizable keyboard-focus selection with an explicit [`SelectionStyle`].
+    fn selection_with(self, style: SelectionStyle) -> Self;
+
+    /// Customizable externally-driven selection with an explicit [`SelectionStyle`].
+    fn selection_when_with(self, style: SelectionStyle, selected: bool) -> Self;
+}
+
+impl Selectable for El {
+    fn selection_menu(self, p: &Pal) -> Self {
+        let style = SelectionStyle::standard(p, Zone::Chrome);
+        let mut e = self
+            .no_focus_ring()
+            .focus_highlight(p.hover)
+            .focus_ring(style.stroke_w, style.offset, style.resolved_stroke());
+        if let Some(wash) = style.resolved_wash() {
+            e = e.focus_fill(wash);
+        }
+        e
+    }
+
+    fn selection_input(self, p: &Pal, zone: Zone, active: bool) -> Self {
+        if !active {
+            return self;
+        }
+        let style = SelectionStyle::input(p, zone);
+        let mut e = self.focus_within_ring(style.stroke_w, style.offset, style.resolved_stroke());
+        if let Some(r) = style.radius {
+            e = e.focus_ring_radius(r);
+        }
+        e
+    }
+
+    fn selection_with(self, style: SelectionStyle) -> Self {
+        let mut e = self.no_focus_ring();
+        e = e.focus_ring(style.stroke_w, style.offset, style.resolved_stroke());
+        if let Some(r) = style.radius {
+            e = e.focus_ring_radius(r);
+        }
+        if let Some(wash) = style.resolved_wash() {
+            e = e.focus_fill(wash);
+        }
+        e
+    }
+
+    fn selection_when_with(self, style: SelectionStyle, selected: bool) -> Self {
+        let mut e = self.no_focus_ring();
+        if selected {
+            if let Some(wash) = style.resolved_wash() {
+                e = e.fill(wash);
+            }
+            e = e.border(style.stroke_w, style.resolved_stroke());
+            if let Some((d, g)) = style.line.dash_pair(1.0) {
+                e = e.border_dash(d, g);
+            }
+            if let Some(glow) = style.resolved_glow() {
+                e = e.box_shadow(glow);
+            }
+        }
+        e
+    }
+}
+
 /// Interaction mode for in-place UI chrome highlights.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PointerMode {
-    /// Unified chrome fill/outline that responds to both keyboard focus and pointer hover,
-    /// suppresses Rune's default focus ring, prevents double-alpha stacking via
-    /// `focus_within_flat()`, and hands off keyboard focus on pointer hover whenever keyboard
-    /// focus is active on another non-input control or inside a modal layer.
-    Chrome { key: Option<String> },
-    /// Native menu item highlight (`El::focus_highlight`): pointer hover unconditionally moves
-    /// focus so keyboard and mouse share a single moving highlight.
+    /// Keyboard-focus selection (`Selectable`) paired with optional independent pointer hover fill.
+    Chrome { zone: Zone, outset: bool },
+    /// Native menu item highlight (`Selectable::selectable_menu`).
     Menu,
-    /// Externally-indexed highlight (Command Palette `Ctrl+K`, editor autocomplete) where
-    /// `active` drives the fill while both arrow keys and `on_hover` move the active index.
-    Controlled { active: bool },
-    /// Text-input focus-within outline (`focus_within_ring`) with no glass or hover fill.
-    Input { active: Option<bool> },
+    /// Externally-indexed selection (`Selectable::selectable_when`).
+    Controlled { active: bool, zone: Zone },
+    /// Text-input focus-within accent border (`Selectable::selectable_input`).
+    Input { active: Option<bool>, zone: Zone },
 }
 
 /// Unified configurable highlight builder for both in-place UI chrome controls and spatial
-/// selection overlays (Map, Kanban Board, Map Layout Picker).
+/// selection overlays (Map, Kanban Board, Attachments Gallery).
 pub struct Highlight<'a> {
     p: &'a Pal,
     c: Option<&'a Roles>,
     mode: PointerMode,
     fill: Option<Color>,
+    wash_overridden: bool,
     hover_fill: Option<Color>,
     transparency: f32,
     outline: Option<OutlineConfig>,
+    glow: Option<Shadow>,
     glass: Option<GlassConfig>,
+    backdrop: GlassBackdrop,
     radius: Option<f32>,
     // Spatial overlay fields (used by `Highlight::spatial`).
     rect: [f32; 4],
@@ -174,19 +473,30 @@ pub struct Highlight<'a> {
 }
 
 impl<'a> Highlight<'a> {
-    /// Standard UI chrome highlight for `zone`: one flat highlight fill shared by keyboard focus
-    /// and mouse hover, with no floating glass focus ring.
+    /// Standard UI chrome selection + independent zone hover for `zone`.
+    ///
+    /// Keyboard selection renders Quire's canonical Fey/Linear accent border + subtle backlit wash
+    /// via [`Selectable`]; pointer hover renders `zone.hover(p)` independently.
     pub fn chrome(p: &'a Pal, zone: Zone) -> Self {
-        let fill = zone.hover(p);
+        let style = SelectionStyle::standard(p, zone);
         Self {
             p,
             c: None,
-            mode: PointerMode::Chrome { key: None },
-            fill: Some(fill),
-            hover_fill: Some(fill),
+            mode: PointerMode::Chrome { zone, outset: false },
+            fill: style.wash,
+            wash_overridden: false,
+            hover_fill: Some(zone.hover(p)),
             transparency: 1.0,
-            outline: None,
+            outline: Some(OutlineConfig {
+                color: style.stroke,
+                width: style.stroke_w,
+                distance: style.offset,
+                line: style.line,
+                alpha: 1.0,
+            }),
+            glow: style.glow,
             glass: None,
+            backdrop: GlassBackdrop::RimOnly,
             radius: None,
             rect: [0.0; 4],
             base_key: String::new(),
@@ -198,18 +508,61 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Native menu item highlight (`menu.rs`): one unified highlight driven by Rune's
-    /// `focus_highlight` so keyboard arrows and pointer hover move the exact same mark.
+    /// Outset UI chrome selection (`2 pt` accent ring gap, no wash) for solid-filled controls.
+    #[allow(dead_code)]
+    pub fn chrome_outset(p: &'a Pal, zone: Zone) -> Self {
+        let style = SelectionStyle::outset(p, zone);
+        Self {
+            p,
+            c: None,
+            mode: PointerMode::Chrome { zone, outset: true },
+            fill: None,
+            wash_overridden: true,
+            hover_fill: None,
+            transparency: 1.0,
+            outline: Some(OutlineConfig {
+                color: style.stroke,
+                width: style.stroke_w,
+                distance: style.offset,
+                line: style.line,
+                alpha: 1.0,
+            }),
+            glow: None,
+            glass: None,
+            backdrop: GlassBackdrop::RimOnly,
+            radius: None,
+            rect: [0.0; 4],
+            base_key: String::new(),
+            rim_key: String::new(),
+            rim_scale: 1.0,
+            lit: 1.0,
+            base_order: None,
+            rim_order: None,
+        }
+    }
+
+    /// Native menu item selection (`menu.rs`): neutral hover on pointer, canonical Fey/Linear
+    /// accent selection on keyboard arrows.
     pub fn menu(p: &'a Pal) -> Self {
+        let style = SelectionStyle::standard(p, Zone::Chrome);
         Self {
             p,
             c: None,
             mode: PointerMode::Menu,
-            fill: Some(p.hover),
-            hover_fill: None,
+            fill: style.wash,
+            wash_overridden: false,
+            hover_fill: Some(p.hover),
             transparency: 1.0,
-            outline: None,
+            outline: Some(OutlineConfig {
+                color: style.stroke,
+                width: style.stroke_w,
+                distance: style.offset,
+                line: style.line,
+                alpha: 1.0,
+            }),
+            glow: style.glow,
             glass: None,
+            backdrop: GlassBackdrop::RimOnly,
             radius: None,
             rect: [0.0; 4],
             base_key: String::new(),
@@ -221,18 +574,29 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Externally-indexed list row highlight (`Ctrl+K` palette, editor autocomplete): paints
-    /// `p.act` when `active` is true and transparent otherwise.
+    /// Externally-indexed list row selection (`Ctrl+K` Command Palette, Tag Picker, Keyboard Help,
+    /// Editor Autocomplete): renders Quire's canonical Fey/Linear accent border, backlit wash, and
+    /// subtle inner glow when `active` is true, completely independent of pointer hover.
     pub fn controlled(p: &'a Pal, active: bool) -> Self {
+        let style = SelectionStyle::standard(p, Zone::Chrome);
         Self {
             p,
             c: None,
-            mode: PointerMode::Controlled { active },
-            fill: Some(p.act),
+            mode: PointerMode::Controlled { active, zone: Zone::Chrome },
+            fill: style.wash,
+            wash_overridden: false,
             hover_fill: None,
             transparency: 1.0,
-            outline: None,
+            outline: Some(OutlineConfig {
+                color: style.stroke,
+                width: style.stroke_w,
+                distance: style.offset,
+                line: style.line,
+                alpha: 1.0,
+            }),
+            glow: style.glow,
             glass: None,
+            backdrop: GlassBackdrop::RimOnly,
             radius: None,
             rect: [0.0; 4],
             base_key: String::new(),
@@ -244,17 +608,27 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Single-line / compound text-input focus-within outline (`SB-95`, `KBDA11Y`).
+    /// Single-line / compound text-input focus-within accent border (`SB-95`, `KBDA11Y`).
     pub fn input(p: &'a Pal) -> Self {
+        let style = SelectionStyle::input(p, Zone::Chrome);
         Self {
             p,
             c: None,
-            mode: PointerMode::Input { active: None },
+            mode: PointerMode::Input { active: None, zone: Zone::Chrome },
             fill: None,
+            wash_overridden: true,
             hover_fill: None,
             transparency: 1.0,
-            outline: Some(OutlineConfig::outset(Roles::panel(p).faint, 1.5, -1.0)),
+            outline: Some(OutlineConfig {
+                color: style.stroke,
+                width: style.stroke_w,
+                distance: style.offset,
+                line: style.line,
+                alpha: 1.0,
+            }),
+            glow: None,
             glass: None,
+            backdrop: GlassBackdrop::RimOnly,
             radius: None,
             rect: [0.0; 4],
             base_key: String::new(),
@@ -266,23 +640,27 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Spatial sliding selection overlay for Map, Kanban Board, and Map Layout Picker.
+    /// Spatial sliding selection overlay for Map, Kanban Board, and Attachments Gallery.
     ///
-    /// Defaults to top-lit sliding glass (`GlassConfig::default()`, `RimOnly`, subtle zoom) so
-    /// spatial canvases keep their glass lift through the exact same `Highlight` codepath as UI
-    /// chrome; callers can disable glass (`.no_glass()`) and/or configure a colored outline
-    /// (`.outline(...)`, `.outline_color`, `.outline_width`, `.outline_distance`, `.line_type`,
-    /// `.transparency`) through the same builder.
+    /// Defaults to Quire's unified Fey/Linear accent selection (`SelectionStyle::spatial`: crisp
+    /// `1.5 pt` contrast-lifted accent border flush on the item's edge, subtle backlit accent
+    /// wash, and diffused inner accent edge glow, with zero zoom or drop shadow). Callers can
+    /// customize any property or opt into `.glass(GlassConfig)` through the same builder.
     pub fn spatial(prefix: &str, p: &'a Pal, c: &'a Roles, rect: [f32; 4]) -> Self {
+        let backdrop = GlassBackdrop::RimOnly;
+        let style = SelectionStyle::spatial(p, c, backdrop);
         Self {
             p,
             c: Some(c),
-            mode: PointerMode::Chrome { key: None },
-            fill: None,
+            mode: PointerMode::Chrome { zone: Zone::Page, outset: false },
+            fill: style.wash,
+            wash_overridden: false,
             hover_fill: None,
             transparency: 1.0,
-            outline: None,
-            glass: Some(GlassConfig::default()),
+            outline: Some(OutlineConfig::flush(style.stroke, style.stroke_w)),
+            glow: style.glow,
+            glass: DEFAULT_GLASS,
+            backdrop,
             radius: Some(GLASS_R.min(rect[3] * 0.5)),
             rect,
             base_key: format!("{prefix}-glass"),
@@ -294,52 +672,65 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Attaches the element's key in `Chrome` mode so pointer hover moves the active keyboard
-    /// highlight onto this control when keyboard focus is active elsewhere or inside a modal.
-    pub fn key(mut self, key: impl Into<String>) -> Self {
-        if let PointerMode::Chrome { key: ref mut k } = self.mode {
-            *k = Some(key.into());
-        }
+    /// Retains call-site ergonomics (`Highlight::chrome(...).key(...)`). Hover no longer hijacks
+    /// keyboard focus — hover and keyboard selection stay strictly independent.
+    pub fn key(self, _key: impl Into<String>) -> Self {
         self
     }
 
     /// Gates `Highlight::input` on an explicit boolean (`input_focus_ring_when`).
     pub fn when(mut self, active: bool) -> Self {
-        if let PointerMode::Input { active: ref mut a } = self.mode {
+        if let PointerMode::Input { active: ref mut a, .. } = self.mode {
             *a = Some(active);
         }
         self
     }
 
-    /// Sets the unified highlight fill colour (both keyboard focus and pointer hover).
+    /// Sets the pointer hover fill independently of keyboard selection.
+    ///
+    /// For `Highlight::chrome`, this updates pointer `.hover(...)` without replacing the canonical
+    /// accent keyboard selection wash. For spatial/controlled overlays, this sets the selection
+    /// wash fill.
+    #[allow(dead_code)]
     pub fn fill(mut self, color: Color) -> Self {
-        self.fill = Some(color);
-        self.hover_fill = Some(color);
+        match self.mode {
+            PointerMode::Chrome { .. } if self.c.is_none() => {
+                self.hover_fill = Some(color);
+            }
+            _ => {
+                self.fill = Some(color);
+                self.wash_overridden = true;
+            }
+        }
         self
     }
 
-    /// Sets only the pointer hover fill when it differs from the keyboard focus fill.
-    #[allow(dead_code)]
+    /// Sets only the pointer hover fill, leaving keyboard selection completely untouched.
     pub fn hover_fill(mut self, color: Color) -> Self {
         self.hover_fill = Some(color);
         self
     }
 
-    /// Disables the background fill (outline-only or glass-only highlight).
+    /// Disables pointer hover fill (and wash on spatial/controlled overlays).
+    #[allow(dead_code)]
     pub fn no_fill(mut self) -> Self {
-        self.fill = None;
         self.hover_fill = None;
+        if self.c.is_some() || matches!(self.mode, PointerMode::Controlled { .. }) {
+            self.fill = None;
+            self.wash_overridden = true;
+        }
         self
     }
 
-    /// Multiplies the alpha of fill and outline highlights (`0.0..=1.0`).
+    /// Multiplies the alpha of selection fills, glows, and outlines (`0.0..=1.0`).
     #[allow(dead_code)]
     pub fn transparency(mut self, alpha: f32) -> Self {
         self.transparency = alpha.clamp(0.0, 1.0);
         self
     }
 
-    /// Configures an optional colored outline (color, stroke width, distance in px, line type, alpha).
+    /// Overrides the selection outline (color, stroke width, distance in px, line type, alpha).
+    #[allow(dead_code)]
     pub fn outline(mut self, outline: OutlineConfig) -> Self {
         self.outline = Some(outline);
         self
@@ -350,7 +741,7 @@ impl<'a> Highlight<'a> {
     pub fn outline_color(mut self, color: Color) -> Self {
         match &mut self.outline {
             Some(o) => o.color = color,
-            None => self.outline = Some(OutlineConfig::flush(color, 1.5)),
+            None => self.outline = Some(OutlineConfig::flush(color, SELECTION_STROKE_W)),
         }
         self
     }
@@ -386,6 +777,7 @@ impl<'a> Highlight<'a> {
     /// Enables optional top-lit glass highlight treatment through this same codepath.
     #[allow(dead_code)]
     pub fn glass(mut self, glass: GlassConfig) -> Self {
+        self.backdrop = glass.backdrop;
         self.glass = Some(glass);
         self
     }
@@ -397,10 +789,16 @@ impl<'a> Highlight<'a> {
         self
     }
 
-    /// Sets the glass backdrop layer (`OpaqueBase` or `RimOnly`; only painted when glass is active).
+    /// Sets the spatial backdrop placement (`OpaqueBase` mounts the backlit wash behind unboxed
+    /// Map node text; `RimOnly` paints border, wash, and glow in one overlay).
     pub fn backdrop(mut self, backdrop: GlassBackdrop) -> Self {
+        self.backdrop = backdrop;
         if let Some(g) = &mut self.glass {
             g.backdrop = backdrop;
+        } else if !self.wash_overridden
+            && let Some(c) = self.c
+        {
+            self.fill = SelectionStyle::spatial(self.p, c, backdrop).wash;
         }
         self
     }
@@ -444,109 +842,61 @@ impl<'a> Highlight<'a> {
         self
     }
 
-    /// Moves focus on pointer hover when keyboard focus is active elsewhere or inside a modal
-    /// layer, keeping a single unified highlight across mouse and keyboard without stealing focus
-    /// from text inputs or idle document navigation (`note-keys`).
-    ///
-    /// Returns `true` when focus moved (requiring no extra `tx.live_only()`), and `false` when no
-    /// focus change occurred so standalone hover handlers can skip a view rebuild via
-    /// `tx.live_only()`. Callers that mutate app state in their own `on_hover_change` (such as
-    /// `switch`) can ignore the return value without suppressing their rebuild.
-    pub fn handoff_hover(s: &mut App, inside: bool, key: &str, tx: &mut Tx) -> bool {
-        if !inside {
-            return false;
-        }
-        if tx.focused().is_some_and(crate::focus::is_text_input)
-            || (s.writing_note() && tx.focused() == Some(crate::focus::NOTE))
-        {
-            return false;
-        }
-        let kbd_on_chrome = tx.focus_visible()
-            && tx.focused().is_some_and(|f| f != crate::focus::NOTE && f != "card-sheet-focus");
-        if kbd_on_chrome && tx.focused() != Some(key) {
-            tx.focus(key.to_string(), true);
-            true
-        } else {
-            false
-        }
-    }
-
     fn scale_alpha(&self, c: Color) -> Color {
         let a = self.transparency * self.lit;
         if a >= 0.999 { c } else { c.alpha(c.a * a) }
     }
 
-    /// Applies the configured highlight to an interactive chrome element `e`.
-    pub fn apply(self, mut e: El) -> El {
-        let fill = self.fill.map(|c| self.scale_alpha(c));
-        let hover = self.hover_fill.map(|c| self.scale_alpha(c));
-        let outline_color = self.outline.map(|o| self.scale_alpha(o.resolved_color()));
-        let outline = self.outline;
-        let radius = self.radius;
+    fn resolved_style(&self, zone: Zone, outset: bool) -> SelectionStyle {
+        let mut style = if outset {
+            SelectionStyle::outset(self.p, zone)
+        } else {
+            SelectionStyle::standard(self.p, zone)
+        };
+        if let Some(o) = self.outline {
+            style.stroke = o.resolved_color();
+            style.stroke_w = o.width;
+            style.offset = o.distance;
+            style.line = o.line;
+        }
+        if self.wash_overridden {
+            style.wash = self.fill;
+        }
+        style.glow = self.glow;
+        style.lit = self.lit * self.transparency;
+        style.radius = self.radius;
+        style
+    }
 
+    /// Applies the configured selection and independent pointer hover to an interactive chrome
+    /// element `e`.
+    pub fn apply(self, mut e: El) -> El {
         match self.mode {
-            PointerMode::Menu => {
-                e = e.no_focus_ring();
-                if let Some(c) = fill {
-                    e = e.focus_highlight(c);
-                }
-                e
+            PointerMode::Menu => e.selection_menu(self.p),
+            PointerMode::Controlled { active, zone } => {
+                let style = self.resolved_style(zone, false);
+                e.selection_when_with(style, active)
             }
-            PointerMode::Controlled { active } => {
-                e = e.no_focus_ring();
-                let c = if active { fill.unwrap_or(Color::TRANSPARENT) } else { Color::TRANSPARENT };
-                e = e.fill(c);
-                if let (Some(o), Some(oc)) = (outline, outline_color) && active {
-                    e = e.border(o.width, oc);
-                    if let Some((d, g)) = o.line.dash_pair(1.0) {
-                        e = e.border_dash(d, g);
-                    }
-                }
-                e
-            }
-            PointerMode::Input { active } => {
+            PointerMode::Input { active, zone } => {
                 if active == Some(false) {
                     return e;
                 }
-                if let (Some(o), Some(oc)) = (outline, outline_color) {
-                    e = e.focus_within_ring(o.width, o.distance, oc);
-                    if let Some(r) = radius {
-                        e = e.focus_ring_radius(r);
-                    }
-                }
-                e
+                e.selection_input(self.p, zone, true)
             }
-            PointerMode::Chrome { key } => {
-                e = e.no_focus_ring().focus_within_flat();
-                if let Some(c) = fill {
-                    e = e.focus_fill(c);
-                }
-                if let Some(c) = hover {
-                    e = e.hover(c);
-                }
-                if let (Some(o), Some(oc)) = (outline, outline_color) {
-                    if o.distance.abs() <= f32::EPSILON && matches!(o.line, LineType::Solid) {
-                        e = e.focus_border(oc);
-                    } else {
-                        e = e.focus_ring(o.width, o.distance, oc);
-                        if let Some(r) = radius {
-                            e = e.focus_ring_radius(r);
-                        }
+            PointerMode::Chrome { zone, outset } => {
+                if let Some(hover) = self.hover_fill {
+                    let hc = self.scale_alpha(hover);
+                    if hc.a > 0.0 {
+                        e = e.hover(hc);
                     }
                 }
-                if let Some(k) = key {
-                    e = e.on_hover_change(move |s: &mut App, inside, tx| {
-                        if !Self::handoff_hover(s, inside, &k, tx) {
-                            tx.live_only();
-                        }
-                    });
-                }
-                e
+                let style = self.resolved_style(zone, outset);
+                e.selection_with(style)
             }
         }
     }
 
-    // ---------- Spatial overlay helpers (Map, Kanban Board, Map Layout Picker) ----------
+    // ---------- Spatial overlay helpers (Map, Kanban Board, Attachments Gallery) ----------
 
     /// Content zoom scale for an optional glass configuration (`1.0` when glass or zoom is off).
     pub fn scale_for_glass(w: f32, h: f32, no_zoom: bool, glass: Option<GlassConfig>) -> f32 {
@@ -556,9 +906,9 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Content zoom scale under default spatial configuration (glass zoom enabled).
+    /// Content zoom scale under default spatial configuration (`1.0` — zero zoom jump).
     pub fn scale_for(w: f32, h: f32, no_zoom: bool) -> f32 {
-        Self::scale_for_glass(w, h, no_zoom, Some(GlassConfig::default()))
+        Self::scale_for_glass(w, h, no_zoom, DEFAULT_GLASS)
     }
 
     /// Boxed spatial item rect expanded for glass when `glass.is_some()`, else exact `[x, y, w, h]`.
@@ -574,9 +924,10 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Boxed spatial item rect under default spatial configuration (glass expansion enabled).
+    /// Boxed spatial item rect under default spatial configuration (exact `[x, y, w, h]`).
+    #[allow(dead_code)]
     pub fn expanded_rect(rect: [f32; 4]) -> [f32; 4] {
-        Self::expanded_rect_for(rect, Some(GlassConfig::default()))
+        Self::expanded_rect_for(rect, DEFAULT_GLASS)
     }
 
     /// Exact scaled rect of a boxed spatial item under optional glass configuration.
@@ -587,9 +938,9 @@ impl<'a> Highlight<'a> {
         ([x - dx, y - dy, w * k, h * k], k)
     }
 
-    /// Exact scaled rect of a boxed spatial item under default spatial configuration (glass zoom enabled).
+    /// Exact scaled rect of a boxed spatial item under default spatial configuration (`1.0×`).
     pub fn scaled_rect(rect: [f32; 4], no_zoom: bool) -> ([f32; 4], f32) {
-        Self::scaled_rect_for(rect, no_zoom, Some(GlassConfig::default()))
+        Self::scaled_rect_for(rect, no_zoom, DEFAULT_GLASS)
     }
 
     /// Exact container-local `[x, y, w, h]` of item `idx` inside a uniform `cols`-wide grid.
@@ -605,7 +956,7 @@ impl<'a> Highlight<'a> {
         ]
     }
 
-    /// Applies the glass lift shadow when `glass.is_some()` and `selected`, else leaves `e` flat.
+    /// Applies the opt-in glass lift shadow when `glass.is_some()` and `selected`, else leaves `e` flat.
     pub fn lift_for(e: El, p: &Pal, selected: bool, glass: Option<GlassConfig>) -> El {
         if selected && glass.is_some() {
             Elevation::SelectionGlass.apply(e, p, 1.0)
@@ -614,37 +965,55 @@ impl<'a> Highlight<'a> {
         }
     }
 
-    /// Applies selection lift treatment under default spatial configuration (glass lift enabled).
+    /// Applies selection lift treatment under default spatial configuration (flat, no drop shadow).
     pub fn lift(e: El, p: &Pal, selected: bool) -> El {
-        Self::lift_for(e, p, selected, Some(GlassConfig::default()))
+        Self::lift_for(e, p, selected, DEFAULT_GLASS)
     }
 
-    /// Builds the optional spatial glass backdrop element (only when glass is enabled with
-    /// `GlassBackdrop::OpaqueBase`).
+    /// Builds the optional spatial backdrop element mounted behind unboxed canvas items
+    /// (`GlassBackdrop::OpaqueBase` on Map): paints the subtle backlit Fey accent wash behind node
+    /// text (or the opt-in glass base when `.glass(...)` is explicitly enabled).
     pub fn base_el(&self) -> Option<El> {
-        let g = self.glass?;
-        let c = self.c?;
-        if g.backdrop != GlassBackdrop::OpaqueBase {
-            return None;
-        }
         let [x, y, w, h] = self.rect;
         let rad = self.radius.unwrap_or_else(|| GLASS_R.min(h * 0.5));
+        if let Some(g) = self.glass {
+            let c = self.c?;
+            if g.backdrop != GlassBackdrop::OpaqueBase {
+                return None;
+            }
+            let mut e = el()
+                .key(self.base_key.clone())
+                .pin(Some(x), Some(y), None, None)
+                .size(w, h)
+                .radius(rad)
+                .fill(crate::roles::mix(c.bg, c.text, BASE_MIX))
+                .inert();
+            e = Elevation::SelectionGlass.apply(e, self.p, 1.0);
+            if let Some(ord) = self.base_order {
+                e = e.paint_order(ord);
+            }
+            return Some(e);
+        }
+        if self.backdrop != GlassBackdrop::OpaqueBase {
+            return None;
+        }
+        let wash = self.fill?;
         let mut e = el()
             .key(self.base_key.clone())
             .pin(Some(x), Some(y), None, None)
             .size(w, h)
             .radius(rad)
-            .fill(crate::roles::mix(c.bg, c.text, BASE_MIX))
+            .fill(self.scale_alpha(wash))
             .inert();
-        e = Elevation::SelectionGlass.apply(e, self.p, 1.0);
         if let Some(ord) = self.base_order {
             e = e.paint_order(ord);
         }
         Some(e)
     }
 
-    /// Builds the persistent spatial highlight overlay element (colored outline with configurable
-    /// distance/width/line-type/transparency, optional fill, and/or optional top-lit glass rim).
+    /// Builds the persistent spatial selection overlay element: crisp contrast-verified accent
+    /// border, subtle backlit accent wash (when `RimOnly`), and diffused Fey inner accent glow
+    /// (or opt-in top-lit glass rim when `.glass(...)` is explicitly enabled).
     pub fn rim_el(&self) -> El {
         let [rx, ry, rw, rh] = self.rect;
         let rad_base = self.radius.unwrap_or_else(|| GLASS_R.min(rh * 0.5));
@@ -695,8 +1064,15 @@ impl<'a> Highlight<'a> {
             .size(w, h)
             .radius(rad)
             .inert();
-        if let Some(fill) = self.fill {
+        if self.backdrop != GlassBackdrop::OpaqueBase
+            && let Some(fill) = self.fill
+        {
             e = e.fill(self.scale_alpha(fill));
+        }
+        if let Some(mut sh) = self.glow {
+            sh.blur *= self.rim_scale;
+            sh.color = self.scale_alpha(sh.color);
+            e = e.box_shadow(sh);
         }
         if let Some(o) = self.outline {
             let stroke = self.scale_alpha(o.resolved_color());
@@ -711,7 +1087,8 @@ impl<'a> Highlight<'a> {
         e
     }
 
-    /// Mounts optional `base_el()` (if glass + `OpaqueBase`) and `rim_el()` onto `container`.
+    /// Mounts optional `base_el()` and `rim_el()` onto `container`.
+    #[allow(dead_code)]
     pub fn mount(&self, mut container: El) -> El {
         if let Some(base) = self.base_el() {
             container = container.child(base);
@@ -723,51 +1100,142 @@ impl<'a> Highlight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::theme_pal;
+    use crate::theme::{THEMES, contrast, omarchy_pal, theme_pal};
 
     #[test]
-    fn highlight_supports_configurable_outline_distance_line_type_transparency_and_glass() {
+    fn selection_style_meets_wcag_graphic_contrast_across_every_theme() {
+        let om = omarchy_pal("background = \"#282828\"\nforeground = \"#d4be98\"\naccent = \"#7daea3\"").unwrap();
+        let mut palettes: Vec<(&str, Pal)> = THEMES.iter().map(|t| (t.id, *theme_pal(t.id, t.dark))).collect();
+        palettes.push(("omarchy", om));
+
+        for (id, p) in palettes {
+            for zone in [Zone::Chrome, Zone::Panel, Zone::Page] {
+                let st = SelectionStyle::standard(&p, zone);
+                let cr = contrast(st.stroke, zone.bg(&p));
+                assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id} {zone:?}: selection stroke contrast {cr:.2}:1 (< {OUTLINE_MIN_CONTRAST})");
+                assert_eq!(st.stroke_w, SELECTION_STROKE_W);
+                assert_eq!(st.offset, -SELECTION_STROKE_W);
+                assert!(st.wash.is_some());
+                assert!(st.glow.is_some());
+
+                let out = SelectionStyle::outset(&p, zone);
+                assert_eq!(out.offset, SELECTION_OUTSET_GAP);
+                assert!(out.wash.is_none());
+
+                let inp = SelectionStyle::input(&p, zone);
+                assert_eq!(inp.offset, -SELECTION_STROKE_W);
+                assert!(inp.wash.is_none());
+            }
+            let c = Roles::new(&p);
+            let sp = SelectionStyle::spatial(&p, &c, GlassBackdrop::RimOnly);
+            let cr = contrast(sp.stroke, c.bg);
+            assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id}: spatial selection stroke contrast {cr:.2}:1");
+            assert!(sp.wash.is_some());
+            assert!(sp.glow.is_some());
+        }
+    }
+
+    #[test]
+    fn highlight_defaults_to_uniform_accent_selection_and_keeps_customization_open() {
         let p = theme_pal("ink", true);
         let c = Roles::new(p);
         let rect = [10.0, 20.0, 120.0, 40.0];
 
-        // Default spatial highlight: top-lit glass (RimOnly, subtle zoom).
+        // Default spatial highlight uses crisp Fey/Linear accent outline with zero zoom or glass shadow.
         let def = Highlight::spatial("test", p, &c, rect);
-        assert!(def.base_el().is_none(), "RimOnly glass omits OpaqueBase backdrop");
-        assert!(Highlight::scale_for(120.0, 40.0, false) > 1.0);
-        let def_exp = Highlight::expanded_rect(rect);
-        assert!(def_exp[2] > rect[2] && def_exp[3] > rect[3]);
+        assert!(def.base_el().is_none(), "RimOnly spatial accent overlay mounts no separate base");
+        assert_eq!(Highlight::scale_for(120.0, 40.0, false), 1.0);
+        assert_eq!(Highlight::expanded_rect(rect), rect);
+        assert_eq!(Highlight::scaled_rect(rect, false), (rect, 1.0));
+        let _rim = def.rim_el();
 
-        // Outline-only mode (no glass): configurable dashed/dotted line types, distance in px, transparency.
+        // OpaqueBase (Map) mounts a backlit wash base behind text and border+glow on rim.
+        let map_hl = Highlight::spatial("map", p, &c, rect).backdrop(GlassBackdrop::OpaqueBase);
+        assert!(map_hl.base_el().is_some(), "OpaqueBase mounts backlit wash behind unboxed nodes");
+        let _map_rim = map_hl.rim_el();
+
+        // Custom outline width, distance, line type, transparency, and opt-in glass remain available.
         let custom = Highlight::spatial("test", p, &c, rect)
-            .no_glass()
-            .outline_color(p.acc)
-            .outline_width(1.5)
-            .outline_distance(4.0)
-            .line_type(LineType::Dashed { dash: 6.0, gap: 4.0 })
-            .transparency(0.75);
-        assert_eq!(Highlight::scale_for_glass(120.0, 40.0, false, None), 1.0);
-        assert_eq!(Highlight::expanded_rect_for(rect, None), rect);
-        assert_eq!(custom.outline.unwrap().distance, 4.0);
-        assert_eq!(custom.outline.unwrap().line.dash_pair(1.0), Some((6.0, 4.0)));
-        assert_eq!(LineType::Dotted.dash_pair(1.0), Some((2.0, 3.0)));
-        assert!((custom.scale_alpha(p.acc).a - 0.75).abs() < 1e-4);
-        let _rim = custom.rim_el();
+            .outline(OutlineConfig::outset(p.acc, 2.0, 3.0))
+            .line_type(LineType::Dashed { dash: 4.0, gap: 3.0 })
+            .transparency(0.75)
+            .fill(p.acc.alpha(0.08));
+        let _custom_rim = custom.rim_el();
 
-        // Optional OpaqueBase glass + colored outline through the exact same codepath.
         let g = GlassConfig { lit: 0.8, backdrop: GlassBackdrop::OpaqueBase, rim_scale: 1.0, zoom: true };
         let glass_hl = Highlight::spatial("test", p, &c, rect).glass(g).outline_color(p.acc);
-        assert!(glass_hl.base_el().is_some(), "glass with OpaqueBase mounts backdrop");
+        assert!(glass_hl.base_el().is_some());
         assert!(Highlight::scale_for_glass(120.0, 40.0, false, Some(g)) > 1.0);
         let exp = Highlight::expanded_rect_for(rect, Some(g));
         assert!(exp[2] > rect[2] && exp[3] > rect[3]);
-        let _glass_rim = glass_hl.rim_el();
 
-        // Chrome flat highlight configuration.
-        let _chrome = Highlight::chrome(p, Zone::Chrome)
-            .key("sample-btn")
-            .hover_fill(p.hover)
-            .transparency(0.9)
-            .apply(el().key("sample-btn"));
+        // Selectable trait works uniformly across chrome, outset, menu, controlled, and input elements.
+        let _chrome = el().hover(p.hover).selection(p, Zone::Chrome);
+        let _outset = el().selection_outset(p, Zone::Chrome);
+        let _menu = el().selection_menu(p);
+        let _ctrl_on = el().selection_when(p, Zone::Chrome, true);
+        let _ctrl_off = el().selection_when(p, Zone::Chrome, false);
+        let _input = el().selection_input(p, Zone::Chrome, true);
+        let _custom_sel = el().selection_with(
+            SelectionStyle::standard(p, Zone::Panel)
+                .stroke_w(2.0)
+                .no_wash()
+                .lit(0.7),
+        );
+    }
+
+    /// Behavioral proof: hovering an unselected chrome control never hijacks keyboard selection,
+    /// and Board / Map spatial selections hug exact unscaled bounds (`1.0×`, zero glass zoom).
+    #[test]
+    fn keyboard_selection_is_independent_of_hover_and_unscaled_on_board_and_map() {
+        let _env = crate::gui_tests::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-sel-uniform-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let note = "---\nkanban-plugin: list\n---\n\n# Board\n\n## Todo\n\n- [ ] First card\n- [ ] Second card\n";
+        let (mut rt, _) = crate::bench::open(&dir, note, crate::app::Mode::Board);
+        rt.on_key = Some(crate::keys::on_key);
+        for _ in 0..10 {
+            rt.frame(crate::bench::DT);
+        }
+
+        // 1. Focus a titlebar button via keyboard, then hover a sibling button:
+        //    keyboard selection must stay on the focused button (hover is independent).
+        rt.update(|_, tx| tx.focus("toggle-left", true));
+        rt.frame(crate::bench::DT);
+        let find_r = rt.presented("find").expect("find button").0;
+        rt.pointer_move(find_r[0] + find_r[2] * 0.5, find_r[1] + find_r[3] * 0.5);
+        rt.frame(crate::bench::DT);
+        let focused_key = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(
+            focused_key.as_deref(),
+            Some("toggle-left"),
+            "pointer hover on sibling button must not hijack keyboard selection",
+        );
+
+        // 2. Board spatial selection hugs the exact selected card bounds with zero 3.5% glass zoom.
+        let sel_id = rt.state.board_selected().expect("selected board card");
+        let card_r = rt.presented(&format!("board-card:{sel_id}")).expect("board card").0;
+        let sel_r = rt.presented("board-selection").expect("board-selection").0;
+        assert!(
+            (sel_r[2] - card_r[2]).abs() < 0.75 && (sel_r[3] - card_r[3]).abs() < 0.75,
+            "board-selection {sel_r:?} must match unscaled card bounds {card_r:?}",
+        );
+
+        // 3. Map spatial selection mounts backlit wash base (`map-glass`) and accent border (`map-selection`).
+        rt.update(|s, tx| s.enter_map(tx));
+        for _ in 0..15 {
+            rt.frame(crate::bench::DT);
+        }
+        assert!(rt.find("map-glass").is_some(), "map backlit wash base mounts behind selected node");
+        assert!(rt.find("map-selection").is_some(), "map accent selection border mounts over selected node");
+
+        // 4. Command palette (`Ctrl+K`) renders selected row cleanly with no layout jitter.
+        rt.update(|s, tx| s.open_palette(crate::app::PalMode::All, tx));
+        for _ in 0..6 {
+            rt.frame(crate::bench::DT);
+        }
+        assert!(rt.find("pal-0").is_some(), "palette first selected row mounts");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

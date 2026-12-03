@@ -6,7 +6,7 @@
 
 use rune::{El, Icon, Tx, col, icon, row, text};
 
-use super::{Control, Highlight, OutlineConfig, label};
+use super::{Control, Selectable, label};
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::styles;
@@ -50,9 +50,5 @@ pub fn action_card(
                 .child(text(desc.into()).font(styles::desc()).color(p.mute).wrap()),
         )
         .child(label("→", styles::sans(styles::scale::PALETTE_INPUT, styles::weight::REGULAR), p.mute));
-    Highlight::chrome(p, Zone::Chrome)
-        .key(key)
-        .outline(OutlineConfig::flush(p.ink, 1.5))
-        .apply(card)
-        .control(run)
+    card.hover(p.hover).selection(p, Zone::Chrome).control(run)
 }

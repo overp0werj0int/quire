@@ -9,7 +9,7 @@
 
 use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, el, icon, row};
 
-use super::{Control, Highlight, OutlineConfig, label};
+use super::{Control, Selectable, label};
 use crate::app::App;
 use crate::theme::Pal;
 use crate::ui::V;
@@ -298,14 +298,10 @@ fn build_segmented(
         if behavior == SegBehavior::ToolbarGroup {
             b = b.keeps_text_selection().no_window_drag();
         }
-        let mut hl = Highlight::chrome(p, Zone::Chrome)
-            .key(seg_key)
-            .fill(if on { p.bg } else { p.hover });
-        if on {
-            // Keep keyboard focus clearly visible outside the raised sliding indicator pill.
-            hl = hl.outline(OutlineConfig::outset(p.ink, 1.5, 1.0));
+        if !on {
+            b = b.hover(p.hover);
         }
-        b = hl.apply(b);
+        b = b.selection(p, Zone::Chrome);
 
         let item = match behavior {
             SegBehavior::ToolbarGroup => {

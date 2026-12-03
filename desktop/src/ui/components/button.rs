@@ -6,7 +6,7 @@
 
 use rune::{Color, El, Tx, row};
 
-use super::{Control, Highlight, OutlineConfig, label};
+use super::{Control, Selectable, label};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
@@ -308,11 +308,7 @@ impl<'a> Button<'a> {
                 let fill = if self.busy { p.button.alpha(state::BUSY) } else { p.button };
                 let e = e.fill(fill);
                 if interactive {
-                    Highlight::chrome(p, self.zone)
-                        .key(key)
-                        .fill(p.button_hover)
-                        .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
-                        .apply(e)
+                    e.hover(p.button_hover).selection_outset(p, self.zone)
                 } else {
                     e
                 }
@@ -323,7 +319,7 @@ impl<'a> Button<'a> {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                    e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
                     e
                 }
@@ -335,7 +331,7 @@ impl<'a> Button<'a> {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                    e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
                     e
                 }
@@ -346,7 +342,7 @@ impl<'a> Button<'a> {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                    e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
                     e
                 }
@@ -355,7 +351,7 @@ impl<'a> Button<'a> {
                 let bg = self.fill_override.unwrap_or(p.soft);
                 let e = e.fill(bg).border(1.0, zone_edge).border_layout();
                 if interactive {
-                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                    e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
                     e
                 }
@@ -364,7 +360,7 @@ impl<'a> Button<'a> {
                 let bg = self.fill_override.unwrap_or_else(|| p.err.alpha(0.10));
                 let e = e.fill(bg).border(1.0, p.err.alpha(0.35)).border_layout();
                 if interactive {
-                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                    e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
                     e
                 }
@@ -376,7 +372,7 @@ impl<'a> Button<'a> {
                     e = e.fill(bg);
                 }
                 if interactive {
-                    Highlight::chrome(p, self.zone).key(key).apply(e)
+                    e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
                     e
                 }
@@ -384,11 +380,7 @@ impl<'a> Button<'a> {
             ButtonVariant::ArmedDestructive => {
                 let e = e.fill(p.err);
                 if interactive {
-                    Highlight::chrome(p, self.zone)
-                        .key(key)
-                        .no_fill()
-                        .outline(OutlineConfig::outset(p.ink, 1.5, 2.0))
-                        .apply(e)
+                    e.selection_outset(p, self.zone)
                 } else {
                     e
                 }
