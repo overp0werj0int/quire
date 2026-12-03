@@ -130,8 +130,8 @@ new tree (`map::follow`). A new node is named in the inline field before anythin
 the map shows a preview text holding it (`Inline::preview`), and the note gets it on the first
 commit. Its kind (`map::NewKind`) starts as its place's default (`map::default_kind`), and a
 toolbar over the field picks another of the kinds the place takes (`map::kinds`): the pick
-rewrites the preview (`App::map_pick_kind`), so the node changes kind before anything is written. The inline field is a text field over the node (`map_app::FIELD`) with spellcheck and edit context menu, with its own keys
-in `Ctx::MapEdit`. While it is open its node takes the field's size in the layout
+rewrites the preview (`App::map_pick_kind`), so the node changes kind before anything is written. The inline field is a text field over the node (`map_app::FIELD`) with spellcheck, edit context menu, and the shared inline autocomplete popover (`ui::editor::ac_popover_for`, `writer::ac_trigger`), with its own keys
+in `Ctx::MapEdit` (`Tab` accepts an open completion or advances through link/tag/URL slots inside a token before committing, and `Esc` dismisses the popover first without cancelling the field). While it is open its node takes the field's size in the layout
 (`App::map_laid`), and an existing node never less than its own, so the neighbours move
 clear as the text grows. A sheet saved in Map mode goes through `App::map_replace`, so the map keeps
 its place. Map cards (code, diff, table, quote, alert, HTML), Preview blocks (with combined Edit/Copy on code and diff blocks, and Edit/Copy ⌄/Expand on tables), and the Edit Sheet (Cancel/Save, or Copy/Close on conflict) all use the shared floating icon mini-bar (`ui::components::mini_bar`, 28 pt tall with 24 × 24 icon buttons and 12 pt glyphs matching `map-zoom-hud` and `map-kinds`), and `map_paste_key` reads the live OS clipboard first before falling back to `last_copied`. Zoom HUD buttons (`zoom-out`, `zoom-reset`, `zoom-in`, `zoom-fit`), `map-props`, and fold pills (`map-pill:*`, `map-fold:*`) are keyboard-focusable stops with focus rings.
@@ -535,7 +535,11 @@ flowchart LR
 
 The edit sheet (`sheet.rs`, `e` and `E` in the reader, and on cards, branches and the
 Properties badge in the map) is the other way text changes outside Source mode. It holds the
-block's source lines in its own `TextEdit`. On save it checks the note's text is still what it
+block's source lines in its own `TextEdit`, sharing Source's inline autocomplete engine
+(`writer::ac_trigger`, `writer::extract_urls`, `ui::editor::ac_popover_for` for
+`[[wikilink#heading]]`, `#tag`, and `[label](https://...)` URLs) and `Tab` / `Shift+Tab`
+completion-slot cycling (`writer::next_completion_slot`) while keeping `Esc` popover dismissal
+ahead of closing or arming discard. On save it checks the note's text is still what it
 opened on, splices the lines back, applies the change to the note's editor as one undo step
 (`App::splice_note`), and calls `set_text`, then `flush_notes` at once rather than waiting
 0.5 s. A locked note goes through the same `set_text`, so it is sealed first.

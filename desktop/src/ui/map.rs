@@ -433,6 +433,8 @@ pub(super) fn canvas(v: V) -> El {
             .inert()
             .box_shadow(rune::Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 2.0, color: v.p.acc, inset: true })
     });
+    let map_ac_fallback = field_at.map(|(_, p, _, _, _)| [cam.0[0] + p.x * cam.1, cam.0[1] + p.bottom() * cam.1 + 6.0]);
+    let map_ac_pop = super::editor::ac_popover_for(v, crate::writer::AcTarget::MapInline, map_ac_fallback);
     el().key("map-canvas")
         .grow(1.0)
         .min_w(0.0)
@@ -448,6 +450,7 @@ pub(super) fn canvas(v: V) -> El {
         .children(ghost_el)
         .children(marquee_el)
         .children(map_multi_bar)
+        .children(map_ac_pop)
         .on_layout_tx(|s: &mut App, r, tx| s.map_laid_out(r, tx))
         .on_wheel(|s: &mut App, e: WheelEvent, tx: &mut Tx| {
             s.touch_activity();

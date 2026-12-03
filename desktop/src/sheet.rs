@@ -198,6 +198,7 @@ impl App {
         let end = orig.len();
         edit.set_selection(end, end);
         self.reader.pending = None;
+        self.ac_reset();
         self.open_layer(
             Layer::Sheet(Box::new(Sheet {
                 rel,
@@ -243,6 +244,7 @@ impl App {
         let mut edit = TextEdit::new(orig.clone());
         edit.set_selection(SEED.len(), SEED.len());
         self.reader.pending = None;
+        self.ac_reset();
         self.open_layer(
             Layer::Sheet(Box::new(Sheet {
                 rel,
@@ -301,6 +303,7 @@ impl App {
             }
         }
         tx.clear_text_selection();
+        self.ac_reset();
         tx.focus(EDITOR, false);
     }
 
@@ -312,6 +315,7 @@ impl App {
         let mut edit = TextEdit::new(orig.clone());
         edit.set_selection(0, 0);
         self.reader.pending = None;
+        self.ac_reset();
         self.open_layer(
             Layer::Sheet(Box::new(Sheet {
                 rel,

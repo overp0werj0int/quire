@@ -64,6 +64,7 @@ fn sheet_editor(v: V, sh: &Sheet, measure: f32, gutter: f32, limit: f32) -> El {
         .strikes(strikes)
         .text_highlights(Vec::<TextHighlight>::new())
         .on_edit(|s: &mut App| s.sheet_field())
+        .on_input_change(|s: &mut App, _| s.ac_after_edit())
         .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
         .on_input_key(on_sheet_key);
     let input = super::editor::with_edit_menu(input, EDITOR).paragraph_styles(super::editor::paragraph_styles(&hangs, gutter));
@@ -564,7 +565,8 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         });
     }
 
-    Card { el: frame, plane: Some(col().center().child(sheet_drag(v.p))) }
+    let ac_pop = card.editing.then(|| super::editor::ac_popover_for(v, crate::writer::AcTarget::Sheet, None)).flatten();
+    Card { el: frame, plane: Some(col().center().child(sheet_drag(v.p)).children(ac_pop)) }
 }
 
 /// Shared window-drag strip for both `card_sheet` and `edit_sheet` (`SHEET-015`).
@@ -673,20 +675,53 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
         .accepts_extensions(&crate::md::IMAGE_EXT);
 
     // SHEET-015: the scrim takes every click and wheel, and only moving the window stays live.
-    Card { el: card, plane: Some(col().center().child(sheet_drag(v.p))) }
+    let ac_pop = super::editor::ac_popover_for(v, crate::writer::AcTarget::Sheet, None);
+    Card { el: card, plane: Some(col().center().child(sheet_drag(v.p)).children(ac_pop)) }
 }
 
-/// Keys in the sheet's editor (SHEET-033 to SHEET-037): the sheet's own, then the writer's
-/// editing keys; every other key is the field's.
+/// Keys in the sheet's editor (SHEET-033 to SHEET-037): autocomplete first, then the sheet's own,
+/// then the writer's editing keys; every other key is the field's.
 fn on_sheet_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::keys::esc_again(ev, tx) {
         return true;
     }
     if matches!(ev.key, Key::Escape) {
+        if s.ac_dismiss() {
+            return true;
+        }
         s.sheet_escape(tx);
         return true;
     }
     let m = ev.mods;
+    let plain = m == rune::Mods::default();
+    let shift_only = m == rune::Mods { shift: true, ..Default::default() };
+    if s.ac_active() {
+        if plain {
+            match ev.key {
+                Key::Down => {
+                    s.ac_step(true);
+                    return true;
+                }
+                Key::Up => {
+                    s.ac_step(false);
+                    return true;
+                }
+                Key::Enter | Key::Tab => {
+                    s.ac_accept(None, tx);
+                    return true;
+                }
+                _ => {}
+            }
+        } else if shift_only && ev.key == Key::Tab {
+            s.ac_step(false);
+            return true;
+        }
+    } else if (plain || shift_only)
+        && ev.key == Key::Tab
+        && s.ac_tab_slot(crate::writer::AcTarget::Sheet, shift_only, tx)
+    {
+        return true;
+    }
     if !m.ctrl
         && !m.cmd
         && !m.alt

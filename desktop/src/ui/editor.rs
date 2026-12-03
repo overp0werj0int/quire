@@ -1320,9 +1320,15 @@ fn is_editor_motion_or_edit_key(ev: &KeyEvent) -> bool {
     }
 }
 
-/// Floating inline autocomplete popover for `[[wiki]]` note links and `#tag` prefixes in Source.
+/// Floating inline autocomplete popover for `[[wiki]]`, `#tag`, and URL prefixes in Source.
 fn ac_popover(v: V) -> Option<El> {
-    let (trig, items, active_idx, total) = v.s.ac_state()?;
+    ac_popover_for(v, crate::writer::AcTarget::Source, None)
+}
+
+/// Shared floating inline autocomplete popover rendered over Source (`doc-main`), Edit Sheet /
+/// Card Mini-Editor (`sheet-scrim`), and Map inline editing (`map-canvas`).
+pub(super) fn ac_popover_for(v: V, target: crate::writer::AcTarget, fallback: Option<[f32; 2]>) -> Option<El> {
+    let (trig, items, active_idx, total) = v.s.ac_state_for(target)?;
     let p = v.p;
     let quiet = Roles::panel(p);
     const POP_W: f32 = 264.0;
@@ -1343,12 +1349,28 @@ fn ac_popover(v: V) -> Option<El> {
             };
             (rx, ry)
         }
-        _ => (source_column(v).gutter.clamp(16.0, (doc_w - POP_W - 16.0).max(16.0)), (top_band(v) + 56.0).min((v.vh - pop_h - 48.0).max(24.0))),
+        _ => match fallback {
+            Some([fx, fy]) => (
+                fx.clamp(12.0, (v.vw - POP_W - 12.0).max(12.0)),
+                fy.clamp(12.0, (v.vh - pop_h - 12.0).max(12.0)),
+            ),
+            None => match target {
+                crate::writer::AcTarget::Source => (
+                    source_column(v).gutter.clamp(16.0, (doc_w - POP_W - 16.0).max(16.0)),
+                    (top_band(v) + 56.0).min((v.vh - pop_h - 48.0).max(24.0)),
+                ),
+                crate::writer::AcTarget::Sheet | crate::writer::AcTarget::MapInline => (
+                    ((v.vw - POP_W) * 0.5).max(12.0),
+                    (v.vh * 0.5 + 16.0).min((v.vh - pop_h - 16.0).max(12.0)),
+                ),
+            },
+        },
     };
     let heading = match trig.kind {
         crate::writer::AcKind::Wiki if trig.query.contains('#') => "Link heading",
         crate::writer::AcKind::Wiki => "Link note",
         crate::writer::AcKind::Tag => "Insert tag",
+        crate::writer::AcKind::Url => "Insert URL",
     };
     let mut list = col()
         .w_full()
@@ -1416,7 +1438,7 @@ fn ac_popover(v: V) -> Option<El> {
             .pin(Some(x), Some(y), None, None)
             .w(POP_W)
             .padding(4.0)
-            .paint_order(45)
+            .paint_order(60)
             .preserve_focus_on_press(true)
             .keeps_text_selection()
             .role("listbox")
@@ -1441,21 +1463,26 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return s.writer_escape(tx);
     }
-    if ev.mods == rune::Mods::default() && s.ac_active() {
-        match ev.key {
-            Key::Down => {
-                s.ac_step(true);
-                return true;
+    if s.ac_active() {
+        if ev.mods == rune::Mods::default() {
+            match ev.key {
+                Key::Down => {
+                    s.ac_step(true);
+                    return true;
+                }
+                Key::Up => {
+                    s.ac_step(false);
+                    return true;
+                }
+                Key::Enter | Key::Tab => {
+                    s.ac_accept(None, tx);
+                    return true;
+                }
+                _ => {}
             }
-            Key::Up => {
-                s.ac_step(false);
-                return true;
-            }
-            Key::Enter | Key::Tab => {
-                s.ac_accept(None, tx);
-                return true;
-            }
-            _ => {}
+        } else if ev.mods == (rune::Mods { shift: true, ..Default::default() }) && ev.key == Key::Tab {
+            s.ac_step(false);
+            return true;
         }
     }
     if ev.mods == rune::Mods::default() && matches!(ev.key, Key::PageUp | Key::PageDown) {

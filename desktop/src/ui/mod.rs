@@ -186,9 +186,31 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         && ((s.persist.right_open && vw >= crate::app::OUTLINE_DOCK_W)
             || (s.drawer() == Some(crate::app::Drawer::Outline) && vw < crate::app::OUTLINE_DOCK_W));
     map_page(s, outline_shown);
-    let ac = s.ac_active();
-    let caret = (s.writing() && (s.foot_shows() || ac)).then(|| cx.caret("editor")).flatten();
-    let caret_view = (caret.is_some() && (s.reader.reveal.awaiting_caret().is_some() || ac)).then(|| cx.layout(crate::reader::SCROLL)).flatten();
+    let ac_target = s.ac_target();
+    let (caret, caret_view) = match ac_target {
+        Some(crate::writer::AcTarget::Sheet) => (cx.caret(crate::sheet::EDITOR), Some([0.0, 0.0, vw, vh])),
+        Some(crate::writer::AcTarget::MapInline) => {
+            let vr = cx.layout("map-canvas");
+            let cr = cx.caret(crate::map_app::FIELD).and_then(|cr| {
+                let vr = vr?;
+                let ([px, py], z) = s.map_camera();
+                let wx = cr[0] - vr[0];
+                let wy = cr[1] - vr[1];
+                Some([vr[0] + px + wx * z, vr[1] + py + wy * z, cr[2] * z, cr[3] * z])
+            });
+            (cr, vr)
+        }
+        Some(crate::writer::AcTarget::Source) => {
+            let cr = cx.caret("editor");
+            let vr = cr.and_then(|_| cx.layout(crate::reader::SCROLL));
+            (cr, vr)
+        }
+        None => {
+            let cr = (s.writing() && s.foot_shows()).then(|| cx.caret("editor")).flatten();
+            let vr = (cr.is_some() && s.reader.reveal.awaiting_caret().is_some()).then(|| cx.layout(crate::reader::SCROLL)).flatten();
+            (cr, vr)
+        }
+    };
     // The map places its own matches (MAP-066): the page's reveal leaves them be.
     let find_at = (s.foot_shows() && s.find_query().is_some() && !mapping(s) && !boarding(s)).then(|| cx.layout(crate::reader::FIND_CUR)).flatten();
     let place_at = s.reader.reveal.place_n().and_then(|n| Some((n, cx.layout(&crate::reader::place_key(n))?, cx.layout(crate::reader::SCROLL)?)));

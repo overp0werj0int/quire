@@ -1152,39 +1152,46 @@ pub fn link_at_caret(text: &str, caret: usize) -> Option<CaretLink> {
     None
 }
 
-/// Kind of inline autocomplete popover open in Source mode.
+/// Kind of inline autocomplete popover (`[[wikilink]]`, `#tag`, or URL).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AcKind {
     Wiki,
     Tag,
+    Url,
 }
 
-/// Active `[[query` or `#tag` prefix directly preceding the caret in Source mode.
+/// Which editor surface currently hosts the inline autocomplete popover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AcTarget {
+    Source,
+    Sheet,
+    MapInline,
+}
+
+/// One suggestion in the inline `[[wiki]]` / `#tag` / URL autocomplete popover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcItem {
+    pub label: String,
+    pub sub: String,
+    pub insert: String,
+}
+
+/// Active `[[query`, `#tag`, or URL prefix directly preceding the caret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcTrigger {
     pub kind: AcKind,
-    /// Byte offset where the trigger (`[[` or `#`) starts in the document.
+    /// Byte offset where the trigger (`[[`, `#`, or URL start) begins in the text.
     pub start: usize,
     /// Byte offset of the caret at the end of the typed prefix.
     pub end: usize,
-    /// Query text after `[[` or `#`.
+    /// Query text after `[[` or `#`, or the URL prefix.
     pub query: String,
 }
 
-/// Detects an unclosed `[[wiki` or `#tag` autocomplete trigger ending at `caret`.
-pub fn ac_trigger(text: &str, caret: usize) -> Option<AcTrigger> {
-    let (ls, le, st, first) = caret_line_state(text, caret);
-    if st.block != Block::None {
-        return None;
-    }
-    let ln = &text[ls..le];
-    if (first && ln == "---") || fence_open(ln).is_some() || ln.trim_start().starts_with("<!--") {
-        return None;
-    }
-    let col = caret.min(le).saturating_sub(ls);
+/// Computes an inline code mask (`in_code[i]` is true while byte `i` lies inside a closed
+/// backtick code span on `ln`).
+fn inline_code_mask(ln: &str) -> Vec<bool> {
     let b = ln.as_bytes();
-
-    // Skip triggers inside inline code spans on this line.
     let mut in_code = vec![false; ln.len() + 1];
     let mut i = 0;
     while i < ln.len() {
@@ -1220,6 +1227,23 @@ pub fn ac_trigger(text: &str, caret: usize) -> Option<AcTrigger> {
             None => i += n,
         }
     }
+    in_code
+}
+
+/// Detects an unclosed `[[wiki`, `[label](url`, bare `https://...`, or `#tag` autocomplete
+/// trigger ending at `caret`.
+pub fn ac_trigger(text: &str, caret: usize) -> Option<AcTrigger> {
+    let (ls, le, st, first) = caret_line_state(text, caret);
+    if st.block != Block::None {
+        return None;
+    }
+    let ln = &text[ls..le];
+    if (first && ln == "---") || fence_open(ln).is_some() || ln.trim_start().starts_with("<!--") {
+        return None;
+    }
+    let col = caret.min(le).saturating_sub(ls);
+    let b = ln.as_bytes();
+    let in_code = inline_code_mask(ln);
     if in_code[col] {
         return None;
     }
@@ -1239,7 +1263,64 @@ pub fn ac_trigger(text: &str, caret: usize) -> Option<AcTrigger> {
         }
     }
 
-    // 2. `#tag` prefix (at least one ASCII letter after `#` so `# Heading` never triggers).
+    // 2. Unclosed Markdown link destination `[label](query` (excluding images `![alt](`).
+    if let Some(open) = ln[..col].rfind("](") {
+        let query = &ln[open + 2..col];
+        if !in_code[open] && !query.contains(')') && !query.chars().any(char::is_whitespace) {
+            let mut lb = None;
+            let mut j = open;
+            while j > 0 {
+                j -= 1;
+                if b[j] == b']' {
+                    break;
+                }
+                if b[j] == b'[' {
+                    let escaped = j > 0 && b[j - 1] == b'\\';
+                    if !escaped {
+                        lb = Some(j);
+                        break;
+                    }
+                }
+            }
+            if let Some(lb) = lb {
+                let image = lb > 0 && b[lb - 1] == b'!';
+                let wiki = lb > 0 && b[lb - 1] == b'[';
+                if !image && !wiki && !in_code[lb] {
+                    return Some(AcTrigger {
+                        kind: AcKind::Url,
+                        start: ls + open + 2,
+                        end: ls + col,
+                        query: query.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    // 3. Bare URL prefix `https://...` or `http://...`.
+    let mut ustart = col;
+    while ustart > 0 {
+        let ch = b[ustart - 1];
+        if ch.is_ascii_whitespace() || matches!(ch, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'"' | b'\'') {
+            break;
+        }
+        ustart -= 1;
+    }
+    let utok = &ln[ustart..col];
+    if (utok.starts_with("https://") || utok.starts_with("http://")) && !in_code[ustart] {
+        let after_link_open = ustart >= 2 && &b[ustart - 2..ustart] == b"](";
+        let ok_before = !after_link_open && (ustart == 0 || !(b[ustart - 1].is_ascii_alphanumeric() || matches!(b[ustart - 1], b'/' | b'_')));
+        if ok_before {
+            return Some(AcTrigger {
+                kind: AcKind::Url,
+                start: ls + ustart,
+                end: ls + col,
+                query: utok.to_string(),
+            });
+        }
+    }
+
+    // 4. `#tag` prefix (at least one ASCII letter after `#` so `# Heading` never triggers).
     let mut tstart = col;
     while tstart > 0 {
         let ch = b[tstart - 1];
@@ -1264,6 +1345,515 @@ pub fn ac_trigger(text: &str, caret: usize) -> Option<AcTrigger> {
     }
 
     None
+}
+
+/// Replaces `span` in `text` with a single space so an active half-typed `#tag` or URL token at
+/// the caret is excluded when collecting existing completion candidates.
+pub fn omit_span(text: &str, span: std::ops::Range<usize>, kind: AcKind) -> String {
+    let start = span.start.min(text.len());
+    let mut end = span.end.min(text.len()).max(start);
+    let b = text.as_bytes();
+    match kind {
+        AcKind::Tag => {
+            while end < b.len() && (b[end].is_ascii_alphanumeric() || matches!(b[end], b'_' | b'-' | b'/')) {
+                end += 1;
+            }
+        }
+        AcKind::Url => {
+            while end < b.len() && !b[end].is_ascii_whitespace() && !matches!(b[end], b')' | b'>' | b']' | b'"' | b'\'') {
+                end += 1;
+            }
+        }
+        AcKind::Wiki => {}
+    }
+    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len().saturating_sub(end - start) + 1);
+    out.push_str(&text[..start]);
+    out.push(' ');
+    out.push_str(&text[end..]);
+    out
+}
+
+/// Extracts `(url, label)` pairs from Markdown links `[label](url)`, autolinks `<url>`, and bare
+/// `https://` / `http://` URLs in `text`, skipping fenced code blocks and inline code spans.
+pub fn extract_urls(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    for ln in text.split('\n') {
+        match fence {
+            Some((ch, len)) => {
+                if fence_close(ln, ch, len) {
+                    fence = None;
+                }
+                continue;
+            }
+            None => {
+                if let Some(f) = fence_open(ln) {
+                    fence = Some(f);
+                    continue;
+                }
+            }
+        }
+        let b = ln.as_bytes();
+        let to = ln.len();
+        let mut taken = vec![false; to];
+        let free = |taken: &[bool], a: usize, z: usize| a <= z && z <= to && !taken[a..z].iter().any(|&t| t);
+
+        // Escapes and inline code spans.
+        let mut i = 0;
+        while i + 1 < to {
+            if b[i] == b'\\' && ESCAPABLE.contains(&b[i + 1]) {
+                taken[i..i + 2].fill(true);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let mut i = 0;
+        while i < to {
+            if b[i] != b'`' || taken[i] {
+                i += 1;
+                continue;
+            }
+            let run = |at: usize| b[at..to].iter().take_while(|&&c| c == b'`').count();
+            let n = run(i);
+            let mut j = i + n;
+            let mut close = None;
+            while j < to {
+                if b[j] == b'`' {
+                    let m = run(j);
+                    if m == n {
+                        close = Some(j);
+                        break;
+                    }
+                    j += m;
+                } else {
+                    j += 1;
+                }
+            }
+            match close {
+                Some(j) => {
+                    taken[i..j + n].fill(true);
+                    i = j + n;
+                }
+                None => i += n,
+            }
+        }
+
+        // 1. Markdown inline links `[label](url "title")` (skip images `![alt](...)`).
+        let mut i = 0;
+        while i < to {
+            if b[i] != b'[' || taken[i] || b.get(i + 1) == Some(&b'^') {
+                i += 1;
+                continue;
+            }
+            let Some(c) = ln[i + 1..to].find(']').map(|c| i + 1 + c) else { break };
+            let image = i > 0 && b[i - 1] == b'!' && !taken[i - 1];
+            let a = if image { i - 1 } else { i };
+            if b.get(c + 1) == Some(&b'(')
+                && let Some(p) = ln[c + 2..to].find(')').map(|p| c + 2 + p)
+                && free(&taken, c, p + 1)
+                && !taken[a]
+            {
+                if !image {
+                    let raw = ln[c + 2..p].trim();
+                    let dest = if let Some(rest) = raw.strip_prefix('<') {
+                        rest.split('>').next().unwrap_or("").trim()
+                    } else {
+                        raw.split_whitespace().next().unwrap_or("")
+                    };
+                    if dest.starts_with("https://") || dest.starts_with("http://") || dest.starts_with("mailto:") {
+                        out.push((dest.to_string(), ln[i + 1..c].trim().to_string()));
+                    }
+                }
+                taken[a..p + 1].fill(true);
+                i = p + 1;
+                continue;
+            }
+            i += 1;
+        }
+
+        // 2. Autolinks `<https://...>`, `<http://...>`, `<mailto:...>`.
+        for i in 0..to {
+            if b[i] != b'<' || taken[i] {
+                continue;
+            }
+            let rest = &ln[i + 1..to];
+            if (rest.starts_with("https://") || rest.starts_with("http://") || rest.starts_with("mailto:"))
+                && let Some(k) = rest.find('>').map(|k| i + 1 + k)
+                && !ln[i + 1..k].contains(char::is_whitespace)
+                && free(&taken, i, k + 1)
+            {
+                out.push((ln[i + 1..k].to_string(), String::new()));
+                taken[i..k + 1].fill(true);
+            }
+        }
+
+        // 3. Bare URLs `https://...`, `http://...`.
+        let mut i = 0;
+        while i < to {
+            let rest = &ln[i..to];
+            let starts = rest.starts_with("https://") || rest.starts_with("http://");
+            let before_ok = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'(' | b'<' | b'/' | b'_'));
+            if !starts || taken[i] || !before_ok {
+                i += rest.chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+            let mut z = i + rest.find(|c: char| c.is_whitespace() || c == '<').unwrap_or(rest.len());
+            while z > i && matches!(b[z - 1], b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"' | b')' | b']' | b'}' | b'>' | b'(' | b'[' | b'{') {
+                z -= 1;
+            }
+            if z > i + 8 && free(&taken, i, z) {
+                out.push((ln[i..z].to_string(), String::new()));
+                taken[i..z].fill(true);
+            }
+            i = z.max(i + 1);
+        }
+    }
+    out
+}
+
+/// One editable completion slot (`[[wikilink]]`, `[label](url)`, bare URL, or `#tag`) in text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionSlot {
+    /// Editable inner byte range selected when tabbing into this slot.
+    pub inner: std::ops::Range<usize>,
+    /// Enclosing token byte range (including `[[...]]`, `[...](...)`, `<...>`, or `#`).
+    pub outer: std::ops::Range<usize>,
+}
+
+/// How Tab slot cycling interacts with a mini-editor's default Tab key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotTabMode {
+    /// Edit Sheet / Card Mini-Editor: cycles across slots when touching/selecting a slot or on a
+    /// non-list line with slots, preserving list indentation on plain list lines.
+    Sheet,
+    /// Map inline field: cycles forward/backward while strictly inside a link/tag/URL slot or
+    /// selecting one, leaving `Tab` at the end of text free to commit-and-add-child.
+    MapInline,
+}
+
+/// Collects all link, tag, and URL completion slots in `text` in document order, skipping front
+/// matter, fenced code blocks, and inline code spans.
+pub fn completion_slots(text: &str) -> Vec<CompletionSlot> {
+    let mut slots = Vec::new();
+    let mut st = State::default();
+    let mut ls = 0usize;
+    let mut first = true;
+    for ln in text.split('\n') {
+        let le = ls + ln.len();
+        let has_text = !ln.trim().is_empty();
+        let active = st.block == Block::None && !(first && ln == "---") && fence_open(ln).is_none() && !ln.trim_start().starts_with("<!--");
+        if active {
+            let b = ln.as_bytes();
+            let to = ln.len();
+            let mut taken = vec![false; to];
+            let free = |taken: &[bool], a: usize, z: usize| a <= z && z <= to && !taken[a..z].iter().any(|&t| t);
+
+            // Escapes and inline code spans.
+            let mut i = 0;
+            while i + 1 < to {
+                if b[i] == b'\\' && ESCAPABLE.contains(&b[i + 1]) {
+                    taken[i..i + 2].fill(true);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            let mut i = 0;
+            while i < to {
+                if b[i] != b'`' || taken[i] {
+                    i += 1;
+                    continue;
+                }
+                let run = |at: usize| b[at..to].iter().take_while(|&&c| c == b'`').count();
+                let n = run(i);
+                let mut j = i + n;
+                let mut close = None;
+                while j < to {
+                    if b[j] == b'`' {
+                        let m = run(j);
+                        if m == n {
+                            close = Some(j);
+                            break;
+                        }
+                        j += m;
+                    } else {
+                        j += 1;
+                    }
+                }
+                match close {
+                    Some(j) => {
+                        taken[i..j + n].fill(true);
+                        i = j + n;
+                    }
+                    None => i += n,
+                }
+            }
+
+            // 1. Wikilinks `[[target]]` or `[[target|alias]]` (skip `![[embed]]`).
+            let mut i = 0;
+            while i + 1 < to {
+                if &b[i..i + 2] != b"[[" || taken[i] {
+                    i += 1;
+                    continue;
+                }
+                let Some(k) = ln[i + 2..to].find("]]").map(|k| i + 2 + k) else { break };
+                let inner = &ln[i + 2..k];
+                if inner.contains('[') || !free(&taken, i, k + 2) {
+                    i += 2;
+                    continue;
+                }
+                let embed = i > 0 && b[i - 1] == b'!' && !taken[i - 1];
+                let a = if embed { i - 1 } else { i };
+                if !embed {
+                    let outer = (ls + i)..(ls + k + 2);
+                    if let Some(pipe) = inner.find('|') {
+                        slots.push(CompletionSlot { inner: (ls + i + 2)..(ls + i + 2 + pipe), outer: outer.clone() });
+                        slots.push(CompletionSlot { inner: (ls + i + 2 + pipe + 1)..(ls + k), outer });
+                    } else {
+                        slots.push(CompletionSlot { inner: (ls + i + 2)..(ls + k), outer });
+                    }
+                }
+                taken[a..k + 2].fill(true);
+                i = k + 2;
+            }
+
+            // 2. Markdown inline links `[label](dest)` (skip images `![alt](...)`).
+            let mut i = 0;
+            while i < to {
+                if b[i] != b'[' || taken[i] || b.get(i + 1) == Some(&b'^') {
+                    i += 1;
+                    continue;
+                }
+                let Some(c) = ln[i + 1..to].find(']').map(|c| i + 1 + c) else { break };
+                let image = i > 0 && b[i - 1] == b'!' && !taken[i - 1];
+                let a = if image { i - 1 } else { i };
+                if b.get(c + 1) == Some(&b'(')
+                    && let Some(p) = ln[c + 2..to].find(')').map(|p| c + 2 + p)
+                    && free(&taken, c, p + 1)
+                    && !taken[a]
+                {
+                    if !image {
+                        let outer = (ls + i)..(ls + p + 1);
+                        slots.push(CompletionSlot { inner: (ls + i + 1)..(ls + c), outer: outer.clone() });
+                        slots.push(CompletionSlot { inner: (ls + c + 2)..(ls + p), outer });
+                    }
+                    taken[a..p + 1].fill(true);
+                    i = p + 1;
+                    continue;
+                }
+                i += 1;
+            }
+
+            // 3. Autolinks `<https://...>`, `<http://...>`, `<mailto:...>`.
+            for i in 0..to {
+                if b[i] != b'<' || taken[i] {
+                    continue;
+                }
+                let rest = &ln[i + 1..to];
+                if (rest.starts_with("https://") || rest.starts_with("http://") || rest.starts_with("mailto:"))
+                    && let Some(k) = rest.find('>').map(|k| i + 1 + k)
+                    && !ln[i + 1..k].contains(char::is_whitespace)
+                    && free(&taken, i, k + 1)
+                {
+                    slots.push(CompletionSlot { inner: (ls + i + 1)..(ls + k), outer: (ls + i)..(ls + k + 1) });
+                    taken[i..k + 1].fill(true);
+                }
+            }
+
+            // 4. Bare URLs `https://...`, `http://...`, `www....`.
+            let mut i = 0;
+            while i < to {
+                let rest = &ln[i..to];
+                let starts = rest.starts_with("http://") || rest.starts_with("https://") || rest.starts_with("www.");
+                let before_ok = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'(' | b'<' | b'/' | b'_'));
+                if !starts || taken[i] || !before_ok {
+                    i += rest.chars().next().map_or(1, char::len_utf8);
+                    continue;
+                }
+                let mut z = i + rest.find(|c: char| c.is_whitespace() || c == '<').unwrap_or(rest.len());
+                while z > i && matches!(b[z - 1], b'.' | b',' | b';' | b':' | b'!' | b'?' | b'\'' | b'"' | b')' | b']' | b'}' | b'>' | b'(' | b'[' | b'{') {
+                    z -= 1;
+                }
+                if z > i && free(&taken, i, z) {
+                    slots.push(CompletionSlot { inner: (ls + i)..(ls + z), outer: (ls + i)..(ls + z) });
+                    taken[i..z].fill(true);
+                }
+                i = z.max(i + 1);
+            }
+
+            // 5. Inline `#tag` tokens.
+            let mut i = 0;
+            while i < to {
+                if b[i] != b'#' || taken[i] {
+                    i += 1;
+                    continue;
+                }
+                let ok_before = i == 0 || ln[..i].chars().next_back().is_some_and(|c| c.is_whitespace() || c == '(');
+                if ok_before && b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+                    let mut z = i + 2;
+                    while z < to && (b[z].is_ascii_alphanumeric() || matches!(b[z], b'_' | b'-' | b'/')) {
+                        z += 1;
+                    }
+                    if free(&taken, i, z) {
+                        slots.push(CompletionSlot { inner: (ls + i + 1)..(ls + z), outer: (ls + i)..(ls + z) });
+                        taken[i..z].fill(true);
+                        i = z;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+        }
+        st = match st.block {
+            Block::Fence(ch, len) => {
+                if fence_close(ln, ch, len) { State { block: Block::None, after_text: has_text } } else { State { block: st.block, after_text: has_text } }
+            }
+            Block::Front => {
+                if ln == "---" || ln == "..." { State { block: Block::None, after_text: has_text } } else { State { block: Block::Front, after_text: has_text } }
+            }
+            Block::Comment => State { block: if ln.contains("-->") { Block::None } else { Block::Comment }, after_text: has_text },
+            Block::None => {
+                let block = if first && ln == "---" {
+                    Block::Front
+                } else if let Some((ch, len)) = fence_open(ln) {
+                    Block::Fence(ch, len)
+                } else {
+                    let t = ln.trim_start();
+                    if t.starts_with("<!--") && !t[4..].contains("-->") { Block::Comment } else { Block::None }
+                };
+                State { block, after_text: has_text }
+            }
+        };
+        ls = le + 1;
+        first = false;
+    }
+    slots.sort_by_key(|s| (s.inner.start, s.inner.end));
+    slots
+}
+
+/// Computes the next (or previous, when `backwards`) link/tag/URL completion slot selection on
+/// `Tab` / `Shift+Tab`, returning `None` when standard Tab behavior (indent or Map commit) should
+/// run instead.
+pub fn next_completion_slot(text: &str, a: usize, b: usize, backwards: bool, mode: SlotTabMode) -> Option<(usize, usize)> {
+    let slots = completion_slots(text);
+    if slots.is_empty() {
+        return None;
+    }
+    let (lo, hi) = (a.min(b).min(text.len()), a.max(b).min(text.len()));
+
+    // 1. Current selection exactly matches a slot (including an empty slot like `[Docs](|)`).
+    if let Some(idx) = slots.iter().position(|s| s.inner.start == lo && s.inner.end == hi) {
+        if slots.len() > 1 {
+            return match mode {
+                SlotTabMode::Sheet => {
+                    let next = if backwards { (idx + slots.len() - 1) % slots.len() } else { (idx + 1) % slots.len() };
+                    Some((slots[next].inner.start, slots[next].inner.end))
+                }
+                SlotTabMode::MapInline => {
+                    if !backwards {
+                        if idx + 1 < slots.len() {
+                            Some((slots[idx + 1].inner.start, slots[idx + 1].inner.end))
+                        } else if hi < slots[idx].outer.end {
+                            Some((slots[idx].outer.end, slots[idx].outer.end))
+                        } else {
+                            None
+                        }
+                    } else if idx > 0 {
+                        Some((slots[idx - 1].inner.start, slots[idx - 1].inner.end))
+                    } else {
+                        None
+                    }
+                }
+            };
+        }
+        if !backwards && hi < slots[0].outer.end {
+            return Some((slots[0].outer.end, slots[0].outer.end));
+        }
+        if backwards && lo < hi {
+            return Some((slots[0].outer.start, slots[0].outer.start));
+        }
+        return None;
+    }
+
+    // 2. Non-empty arbitrary selection: preserve normal indent/outdent or commit.
+    if lo < hi {
+        return None;
+    }
+    let pos = lo;
+
+    // 3. Collapsed caret strictly inside a delimitered token (e.g. `[[Alp|ha]]`, `[Do|cs](url)`).
+    if let Some(idx) = slots.iter().position(|s| pos > s.outer.start && pos < s.outer.end && pos >= s.inner.start && pos <= s.inner.end) {
+        return match mode {
+            SlotTabMode::Sheet => {
+                if slots.len() > 1 {
+                    let next = if backwards { (idx + slots.len() - 1) % slots.len() } else { (idx + 1) % slots.len() };
+                    Some((slots[next].inner.start, slots[next].inner.end))
+                } else if !backwards {
+                    Some((slots[idx].outer.end, slots[idx].outer.end))
+                } else {
+                    Some((slots[idx].inner.start, slots[idx].inner.end))
+                }
+            }
+            SlotTabMode::MapInline => {
+                if !backwards {
+                    if idx + 1 < slots.len() {
+                        Some((slots[idx + 1].inner.start, slots[idx + 1].inner.end))
+                    } else {
+                        Some((slots[idx].outer.end, slots[idx].outer.end))
+                    }
+                } else if idx > 0 {
+                    Some((slots[idx - 1].inner.start, slots[idx - 1].inner.end))
+                } else {
+                    Some((slots[idx].inner.start, slots[idx].inner.end))
+                }
+            }
+        };
+    }
+
+    // 4. Caret touching any slot's outer span (e.g. right after `[[Alpha]]|` or `#design|`).
+    if slots.iter().any(|s| pos >= s.outer.start && pos <= s.outer.end) {
+        return match mode {
+            SlotTabMode::Sheet => {
+                let target = if !backwards {
+                    slots.iter().find(|s| s.inner.start > pos).unwrap_or(&slots[0])
+                } else {
+                    slots.iter().rev().find(|s| s.inner.end < pos).unwrap_or(&slots[slots.len() - 1])
+                };
+                Some((target.inner.start, target.inner.end))
+            }
+            SlotTabMode::MapInline => {
+                if !backwards {
+                    slots.iter().find(|s| s.inner.start > pos).map(|s| (s.inner.start, s.inner.end))
+                } else {
+                    slots.iter().rev().find(|s| s.inner.end < pos).map(|s| (s.inner.start, s.inner.end))
+                }
+            }
+        };
+    }
+
+    // 5. Caret outside all slots: in Sheet, cycle on non-list lines (preserving list indent and
+    //    leading-space outdent); in MapInline, fall through to commit-add-child / commit-outdent.
+    if mode != SlotTabMode::Sheet {
+        return None;
+    }
+    let (ls, le) = line_at(text, pos);
+    let ln = &text[ls..le];
+    if md::list_line(ln).is_some() {
+        return None;
+    }
+    if backwards && (ln.starts_with(' ') || ln.starts_with('\t')) {
+        return None;
+    }
+    let target = if !backwards {
+        slots.iter().find(|s| s.inner.start >= pos).unwrap_or(&slots[0])
+    } else {
+        slots.iter().rev().find(|s| s.inner.end <= pos).unwrap_or(&slots[slots.len() - 1])
+    };
+    Some((target.inner.start, target.inner.end))
 }
 
 // ---------- Word count (WR-188) ----------
@@ -2074,6 +2664,68 @@ mod tests {
         assert_eq!(ac_trigger("## Sub", 3), None);
         assert_eq!(ac_trigger("`[[Be`", 5), None);
         assert_eq!(ac_trigger("```\n[[Be\n```", 8), None);
+        assert_eq!(
+            ac_trigger("See [Docs](https://ex", 21),
+            Some(AcTrigger { kind: AcKind::Url, start: 11, end: 21, query: "https://ex".into() })
+        );
+        assert_eq!(
+            ac_trigger("See [Docs]()", 11),
+            Some(AcTrigger { kind: AcKind::Url, start: 11, end: 11, query: "".into() })
+        );
+        assert_eq!(ac_trigger("See [Docs](https://ex) ok", 25), None);
+        assert_eq!(ac_trigger("![pic](https://ex", 17), None);
+        assert_eq!(
+            ac_trigger("Visit https://ex", 16),
+            Some(AcTrigger { kind: AcKind::Url, start: 6, end: 16, query: "https://ex".into() })
+        );
+        assert_eq!(ac_trigger("`https://ex`", 11), None);
+    }
+
+    #[test]
+    fn extract_urls_collects_markdown_autolink_and_bare_urls() {
+        let doc = "See [Rust Docs](https://doc.rust-lang.org) and <https://example.com/a> and https://quire.app.\n![img](https://skip.img/a.png)\n`https://skip.code`\n```\nhttps://skip.fence\n```\n";
+        let got = extract_urls(doc);
+        assert_eq!(
+            got,
+            vec![
+                ("https://doc.rust-lang.org".into(), "Rust Docs".into()),
+                ("https://example.com/a".into(), "".into()),
+                ("https://quire.app".into(), "".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn next_completion_slot_cycles_links_tags_and_urls_without_breaking_list_indent() {
+        let line = "- [ ] Review [[Alpha]] and [Docs](https://example.com) #design";
+        let slots = completion_slots(line);
+        let texts: Vec<&str> = slots.iter().map(|s| &line[s.inner.clone()]).collect();
+        assert_eq!(texts, vec!["Alpha", "Docs", "https://example.com", "design"]);
+
+        // Caret at end of card (touching `#design`): Tab cycles Alpha -> Docs -> URL -> design.
+        let s0 = next_completion_slot(line, line.len(), line.len(), false, SlotTabMode::Sheet).unwrap();
+        assert_eq!(&line[s0.0..s0.1], "Alpha");
+        let s1 = next_completion_slot(line, s0.0, s0.1, false, SlotTabMode::Sheet).unwrap();
+        assert_eq!(&line[s1.0..s1.1], "Docs");
+        let s2 = next_completion_slot(line, s1.0, s1.1, false, SlotTabMode::Sheet).unwrap();
+        assert_eq!(&line[s2.0..s2.1], "https://example.com");
+        let s3 = next_completion_slot(line, s2.0, s2.1, false, SlotTabMode::Sheet).unwrap();
+        assert_eq!(&line[s3.0..s3.1], "design");
+        let back = next_completion_slot(line, s3.0, s3.1, true, SlotTabMode::Sheet).unwrap();
+        assert_eq!(&line[back.0..back.1], "https://example.com");
+
+        // Plain subtask line in a multi-line card preserves list indent (returns None).
+        let multi = "- [ ] Parent [[Alpha]]\n- [ ] Plain subtask";
+        assert_eq!(next_completion_slot(multi, multi.len(), multi.len(), false, SlotTabMode::Sheet), None);
+
+        // In MapInline: Tab inside `[Docs|](https://example.com)` jumps to URL, then exits past `)`,
+        // then returns None at the end so Tab can commit and add a child.
+        let map_ln = "[Docs](https://example.com)";
+        let u = next_completion_slot(map_ln, 5, 5, false, SlotTabMode::MapInline).unwrap();
+        assert_eq!(&map_ln[u.0..u.1], "https://example.com");
+        let out = next_completion_slot(map_ln, u.0, u.1, false, SlotTabMode::MapInline).unwrap();
+        assert_eq!(out, (map_ln.len(), map_ln.len()));
+        assert_eq!(next_completion_slot(map_ln, out.0, out.1, false, SlotTabMode::MapInline), None);
     }
 
     #[test]

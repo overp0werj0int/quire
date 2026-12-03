@@ -119,19 +119,13 @@ pub struct WriterState {
     lines_count: RefCell<Option<(TextKey, usize)>>,
     headings: RefCell<Option<CachedHeadings>>,
     backlinks: RefCell<Option<CachedBacklinks>>,
-    /// Highlighted row in the Source inline autocomplete popover (`[[` / `#`).
+    /// Highlighted row in the inline autocomplete popover (`[[` / `#` / URL).
     pub ac_idx: usize,
-    /// `(note_path, trigger_start)` dismissed with Esc until the caret leaves that trigger.
-    pub ac_dismissed: Option<(String, usize)>,
+    /// `(target, note_path, trigger_start)` dismissed with Esc until the caret leaves that trigger.
+    pub ac_dismissed: Option<(writer::AcTarget, String, usize)>,
 }
 
-/// One suggestion in the Source inline `[[wiki]]` / `#tag` autocomplete popover.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcItem {
-    pub label: String,
-    pub sub: String,
-    pub insert: String,
-}
+pub use crate::writer::AcItem;
 
 #[inline]
 fn hash_line(ln: &str) -> u64 {
@@ -582,6 +576,7 @@ impl App {
             e.set_selection(ed.sel.0, ed.sel.1);
         });
         self.target_changed(tx);
+        self.ac_after_edit();
     }
 
     fn sel(&mut self) -> (String, usize, usize) {
@@ -904,25 +899,71 @@ impl App {
         self.toast(&format!("Replaced {} {}", count, if count == 1 { "match" } else { "matches" }), tx);
     }
 
-    // ---------- Inline Autocomplete (`[[wiki]]` and `#tag`) ----------
+    // ---------- Inline Autocomplete (`[[wiki]]`, `#tag`, and URLs) ----------
 
-    /// Active inline autocomplete state `(trigger, suggestions, selected_index, total_count)` in Source mode.
-    pub fn ac_state(&self) -> Option<(writer::AcTrigger, Vec<AcItem>, usize, usize)> {
-        if self.mode != Mode::Source || self.sheet().is_some() || self.active_locked() || self.layer().is_some() || self.reader.find.open {
+    /// Returns which editor surface (`Source`, `Sheet`, or `MapInline`) currently hosts an
+    /// active autocomplete popover, if any.
+    pub fn ac_target(&self) -> Option<writer::AcTarget> {
+        let target = self.active_ac_surface()?;
+        self.ac_state_for(target).map(|_| target)
+    }
+
+    /// Which eligible editor surface is currently open and focused for inline autocomplete.
+    fn active_ac_surface(&self) -> Option<writer::AcTarget> {
+        if matches!(self.layer(), Some(crate::layer::Layer::Sheet(_))) && self.sheet_editing() {
+            return Some(writer::AcTarget::Sheet);
+        }
+        if self.layer().is_some() || self.active_locked() || self.reader.find.open {
             return None;
         }
-        let active = self.active.as_deref()?;
-        let edit = self.edits.get(active)?;
+        if self.mode == Mode::Map && self.map.inline.as_ref().is_some_and(|e| Some(e.rel.as_str()) == self.active.as_deref()) {
+            return Some(writer::AcTarget::MapInline);
+        }
+        if self.mode == Mode::Source && self.active.is_some() {
+            return Some(writer::AcTarget::Source);
+        }
+        None
+    }
+
+    /// Active inline autocomplete state `(trigger, suggestions, selected_index, total_count)` for
+    /// whichever editor surface (`Source`, `Sheet`, or `MapInline`) is active.
+    pub fn ac_state(&self) -> Option<(writer::AcTrigger, Vec<AcItem>, usize, usize)> {
+        let target = self.active_ac_surface()?;
+        self.ac_state_for(target)
+    }
+
+    /// Active inline autocomplete state scoped to `target`.
+    pub fn ac_state_for(&self, target: writer::AcTarget) -> Option<(writer::AcTrigger, Vec<AcItem>, usize, usize)> {
+        if self.active_ac_surface() != Some(target) {
+            return None;
+        }
+        let (rel, edit, base_extra): (&str, &TextEdit, Option<(&str, Option<Range<usize>>)>) = match target {
+            writer::AcTarget::Source => {
+                let active = self.active.as_deref()?;
+                let edit = self.edits.get(active)?;
+                (active, edit, None)
+            }
+            writer::AcTarget::Sheet => {
+                let sh = self.sheet()?;
+                let r = crate::sheet::line_bytes(&sh.base, &sh.pick.lines);
+                (sh.rel.as_str(), &sh.edit, Some((sh.base.as_str(), Some(r))))
+            }
+            writer::AcTarget::MapInline => {
+                let (rel, edit, base, own_bytes) = self.map_inline_edit_context()?;
+                (rel, edit, Some((base, own_bytes)))
+            }
+        };
         if !edit.focused || edit.anchor != edit.focus {
             return None;
         }
         let trig = writer::ac_trigger(&edit.text, edit.focus.min(edit.text.len()))?;
-        if self.wstate.ac_dismissed.as_ref().is_some_and(|(p, st)| p == active && *st == trig.start) {
+        if self.wstate.ac_dismissed.as_ref().is_some_and(|(t, p, st)| *t == target && p == rel && *st == trig.start) {
             return None;
         }
         let (items, total) = match trig.kind {
             writer::AcKind::Wiki => self.ac_wiki_items(&trig.query),
-            writer::AcKind::Tag => self.ac_tag_items(&trig.query, active, &edit.text, trig.start..trig.end),
+            writer::AcKind::Tag => self.ac_tag_items(&trig.query, rel, &edit.text, trig.start..trig.end, base_extra),
+            writer::AcKind::Url => self.ac_url_items(&trig.query, rel, &edit.text, trig.start..trig.end, base_extra),
         };
         if items.is_empty() {
             return None;
@@ -1017,7 +1058,14 @@ impl App {
         (items, total)
     }
 
-    fn ac_tag_items(&self, q: &str, active: &str, live_text: &str, active_span: std::ops::Range<usize>) -> (Vec<AcItem>, usize) {
+    fn ac_tag_items(
+        &self,
+        q: &str,
+        active: &str,
+        live_text: &str,
+        active_span: Range<usize>,
+        base_extra: Option<(&str, Option<Range<usize>>)>,
+    ) -> (Vec<AcItem>, usize) {
         use std::collections::BTreeMap;
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         if let Some(v) = &self.vault {
@@ -1025,7 +1073,28 @@ impl App {
                 counts.insert(t, n);
             }
         }
-        let without_active = omit_span(live_text, active_span);
+        if let Some((base, exclude)) = base_extra {
+            match exclude {
+                Some(r) => {
+                    let s = r.start.min(base.len());
+                    let e = r.end.min(base.len()).max(s);
+                    if base.is_char_boundary(s) && base.is_char_boundary(e) {
+                        for t in md::all_tags(&base[..s]) {
+                            *counts.entry(t).or_insert(0) += 1;
+                        }
+                        for t in md::all_tags(&base[e..]) {
+                            *counts.entry(t).or_insert(0) += 1;
+                        }
+                    }
+                }
+                None => {
+                    for t in md::all_tags(base) {
+                        *counts.entry(t).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        let without_active = writer::omit_span(live_text, active_span, writer::AcKind::Tag);
         for t in md::all_tags(&without_active) {
             *counts.entry(t).or_insert(0) += 1;
         }
@@ -1061,14 +1130,142 @@ impl App {
         (items, total)
     }
 
+    fn ac_url_items(
+        &self,
+        q: &str,
+        active: &str,
+        live_text: &str,
+        active_span: Range<usize>,
+        base_extra: Option<(&str, Option<Range<usize>>)>,
+    ) -> (Vec<AcItem>, usize) {
+        use std::collections::BTreeMap;
+        let mut urls: BTreeMap<String, (usize, String)> = BTreeMap::new();
+        let mut ingest = |text: &str| {
+            for (u, lbl) in writer::extract_urls(text) {
+                let entry = urls.entry(u).or_insert_with(|| (0, String::new()));
+                entry.0 += 1;
+                if entry.1.is_empty() && !lbl.is_empty() {
+                    entry.1 = lbl;
+                }
+            }
+        };
+        for (path, _) in self.files() {
+            if path == active || self.note_locked(path) {
+                continue;
+            }
+            if let Some(txt) = self.note_text(path) {
+                ingest(txt);
+            }
+        }
+        if let Some((base, exclude)) = base_extra {
+            match exclude {
+                Some(r) => {
+                    let s = r.start.min(base.len());
+                    let e = r.end.min(base.len()).max(s);
+                    if base.is_char_boundary(s) && base.is_char_boundary(e) {
+                        ingest(&base[..s]);
+                        ingest(&base[e..]);
+                    }
+                }
+                None => ingest(base),
+            }
+        }
+        let without_active = writer::omit_span(live_text, active_span, writer::AcKind::Url);
+        ingest(&without_active);
+
+        let ql = q.to_lowercase();
+        let mut scored: Vec<(i32, usize, String, String)> = urls
+            .into_iter()
+            .filter_map(|(u, (n, lbl))| {
+                if ql.is_empty() {
+                    return Some((0, n, u, lbl));
+                }
+                let ul = u.to_lowercase();
+                let stripped = ul
+                    .strip_prefix("https://")
+                    .or_else(|| ul.strip_prefix("http://"))
+                    .unwrap_or(&ul);
+                let host_path = stripped.strip_prefix("www.").unwrap_or(stripped);
+                let ll = lbl.to_lowercase();
+                if ul.starts_with(&ql) || host_path.starts_with(&ql) {
+                    Some((300, n, u, lbl))
+                } else if ul.contains(&ql) {
+                    Some((200, n, u, lbl))
+                } else if !ll.is_empty() && ll.contains(&ql) {
+                    Some((150, n, u, lbl))
+                } else if let Some((sc, _)) = md::fuzzy(&ql, &ul) {
+                    Some((sc as i32, n, u, lbl))
+                } else if !ll.is_empty()
+                    && let Some((sc, _)) = md::fuzzy(&ql, &ll)
+                {
+                    Some((sc as i32, n, u, lbl))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+        if !ql.is_empty() && scored.len() == 1 && scored[0].2.eq_ignore_ascii_case(&ql) {
+            return (Vec::new(), 0);
+        }
+        let total = scored.len();
+        let items = scored
+            .into_iter()
+            .take(8)
+            .map(|(_, n, u, lbl)| {
+                let sub = if !lbl.is_empty() {
+                    lbl
+                } else if n > 1 {
+                    n.to_string()
+                } else {
+                    String::new()
+                };
+                AcItem { label: u.clone(), sub, insert: u }
+            })
+            .collect();
+        (items, total)
+    }
+
+    pub fn ac_reset(&mut self) {
+        self.wstate.ac_idx = 0;
+        self.wstate.ac_dismissed = None;
+    }
+
     pub fn ac_after_edit(&mut self) {
         self.wstate.ac_idx = 0;
-        let Some(active) = self.active.as_deref() else {
+        let Some(target) = self.active_ac_surface() else {
             self.wstate.ac_dismissed = None;
             return;
         };
-        let keep = self.edits.get(active).and_then(|e| writer::ac_trigger(&e.text, e.focus.min(e.text.len()))).is_some_and(|trig| {
-            self.wstate.ac_dismissed.as_ref().is_some_and(|(p, st)| p == active && *st == trig.start)
+        let (rel, text, focus) = match target {
+            writer::AcTarget::Source => {
+                let Some(a) = self.active.as_deref() else {
+                    self.wstate.ac_dismissed = None;
+                    return;
+                };
+                let Some(e) = self.edits.get(a) else {
+                    self.wstate.ac_dismissed = None;
+                    return;
+                };
+                (a, e.text.as_str(), e.focus.min(e.text.len()))
+            }
+            writer::AcTarget::Sheet => {
+                let Some(sh) = self.sheet() else {
+                    self.wstate.ac_dismissed = None;
+                    return;
+                };
+                (sh.rel.as_str(), sh.edit.text.as_str(), sh.edit.focus.min(sh.edit.text.len()))
+            }
+            writer::AcTarget::MapInline => {
+                let Some(e) = self.map.inline.as_ref() else {
+                    self.wstate.ac_dismissed = None;
+                    return;
+                };
+                (e.rel.as_str(), e.edit.text.as_str(), e.edit.focus.min(e.edit.text.len()))
+            }
+        };
+        let keep = writer::ac_trigger(text, focus).is_some_and(|trig| {
+            self.wstate.ac_dismissed.as_ref().is_some_and(|(t, p, st)| *t == target && p == rel && *st == trig.start)
         });
         if !keep {
             self.wstate.ac_dismissed = None;
@@ -1083,21 +1280,46 @@ impl App {
     }
 
     pub fn ac_dismiss(&mut self) -> bool {
-        let Some((trig, _, _, _)) = self.ac_state() else { return false };
-        self.wstate.ac_dismissed = self.active.clone().map(|a| (a, trig.start));
+        let Some(target) = self.active_ac_surface() else { return false };
+        let Some((trig, _, _, _)) = self.ac_state_for(target) else { return false };
+        let rel = match target {
+            writer::AcTarget::Source => self.active.clone(),
+            writer::AcTarget::Sheet => self.sheet().map(|sh| sh.rel.clone()),
+            writer::AcTarget::MapInline => self.map.inline.as_ref().map(|e| e.rel.clone()),
+        };
+        self.wstate.ac_dismissed = rel.map(|a| (target, a, trig.start));
         true
     }
 
     pub fn ac_accept(&mut self, index: Option<usize>, tx: &mut Tx) -> bool {
-        let Some((trig, items, cur, _)) = self.ac_state() else { return false };
+        let Some(target) = self.active_ac_surface() else { return false };
+        let Some((trig, items, cur, _)) = self.ac_state_for(target) else { return false };
         let item = &items[index.unwrap_or(cur).min(items.len() - 1)];
+        let (rel, text) = match target {
+            writer::AcTarget::Source => (self.active.clone(), self.active_text().to_string()),
+            writer::AcTarget::Sheet => (self.sheet().map(|sh| sh.rel.clone()), self.sheet().map_or_else(String::new, |sh| sh.edit.text.clone())),
+            writer::AcTarget::MapInline => (
+                self.map.inline.as_ref().map(|e| e.rel.clone()),
+                self.map.inline.as_ref().map_or_else(String::new, |e| e.edit.text.clone()),
+            ),
+        };
         let mut end = trig.end;
-        if trig.kind == writer::AcKind::Wiki && self.active_text().get(end..).is_some_and(|rest| rest.starts_with("]]")) {
+        let mut insert = item.insert.clone();
+        if trig.kind == writer::AcKind::Wiki && text.get(end..).is_some_and(|rest| rest.starts_with("]]")) {
             end += 2;
+        } else if trig.kind == writer::AcKind::Url && text.get(..trig.start).is_some_and(|pre| pre.ends_with("](")) {
+            if text.get(end..).is_some_and(|rest| rest.starts_with(')')) {
+                end += 1;
+            }
+            insert.push(')');
         }
-        let insert = item.insert.clone();
         let caret = trig.start + insert.len();
-        if let Some(e) = self.cur_edit_opt() {
+        let edit_opt = match target {
+            writer::AcTarget::Source => self.cur_edit_opt(),
+            writer::AcTarget::Sheet => self.sheet_edit(),
+            writer::AcTarget::MapInline => self.map.inline.as_mut().map(|e| &mut e.edit),
+        };
+        if let Some(e) = edit_opt {
             e.undo_group(|e| {
                 e.set_selection(trig.start, end);
                 e.insert(&insert);
@@ -1105,13 +1327,67 @@ impl App {
             });
         }
         self.wstate.ac_idx = 0;
-        self.wstate.ac_dismissed = if trig.kind == writer::AcKind::Tag {
-            self.active.clone().map(|a| (a, trig.start))
+        self.wstate.ac_dismissed = if matches!(trig.kind, writer::AcKind::Tag | writer::AcKind::Url) {
+            rel.map(|a| (target, a, trig.start))
         } else {
             None
         };
-        self.after_edit();
-        self.focus_editor(tx);
+        match target {
+            writer::AcTarget::Source => {
+                self.after_edit();
+                self.focus_editor(tx);
+            }
+            writer::AcTarget::Sheet => {
+                if let Some(sh) = self.sheet_mut() {
+                    sh.armed = None;
+                }
+                tx.focus(crate::sheet::EDITOR, false);
+            }
+            writer::AcTarget::MapInline => {
+                self.map_disarm_esc();
+                tx.focus(crate::map_app::FIELD, false);
+            }
+        }
+        true
+    }
+
+    /// Tabs through link, tag, and URL completion slots inside the active mini-editor (`Sheet` or
+    /// `MapInline`) when no autocomplete popup is open. Returns `false` when standard Tab
+    /// behavior (list indent/outdent or Map commit) should run instead.
+    pub fn ac_tab_slot(&mut self, target: writer::AcTarget, backwards: bool, tx: &mut Tx) -> bool {
+        let mode = match target {
+            writer::AcTarget::Sheet => writer::SlotTabMode::Sheet,
+            writer::AcTarget::MapInline => writer::SlotTabMode::MapInline,
+            writer::AcTarget::Source => return false,
+        };
+        let next = match target {
+            writer::AcTarget::Sheet => {
+                let Some(sh) = self.sheet() else { return false };
+                writer::next_completion_slot(&sh.edit.text, sh.edit.anchor, sh.edit.focus, backwards, mode)
+            }
+            writer::AcTarget::MapInline => {
+                let Some(e) = self.map.inline.as_ref() else { return false };
+                writer::next_completion_slot(&e.edit.text, e.edit.anchor, e.edit.focus, backwards, mode)
+            }
+            writer::AcTarget::Source => None,
+        };
+        let Some((start, end)) = next else { return false };
+        match target {
+            writer::AcTarget::Sheet => {
+                if let Some(sh) = self.sheet_mut() {
+                    sh.edit.set_selection(start, end);
+                }
+                tx.focus(crate::sheet::EDITOR, false);
+            }
+            writer::AcTarget::MapInline => {
+                if let Some(e) = self.map.inline.as_mut() {
+                    e.edit.set_selection(start, end);
+                }
+                tx.focus(crate::map_app::FIELD, false);
+            }
+            writer::AcTarget::Source => {}
+        }
+        self.ac_after_edit();
         true
     }
 
@@ -1190,24 +1466,7 @@ impl App {
     }
 }
 
-/// Replaces `span` in `text` with a single space so an active half-typed `#tag` token at the
-/// caret is excluded when collecting existing tag candidates.
-fn omit_span(text: &str, span: std::ops::Range<usize>) -> String {
-    let start = span.start.min(text.len());
-    let mut end = span.end.min(text.len()).max(start);
-    let b = text.as_bytes();
-    while end < b.len() && (b[end].is_ascii_alphanumeric() || matches!(b[end], b'_' | b'-' | b'/')) {
-        end += 1;
-    }
-    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len().saturating_sub(end - start) + 1);
-    out.push_str(&text[..start]);
-    out.push(' ');
-    out.push_str(&text[end..]);
-    out
-}
+
 
 #[cfg(test)]
 mod tests {
@@ -1429,6 +1688,117 @@ mod tests {
         };
         assert_eq!(active, "Beta.md");
         assert_eq!(cross_line, 4, "[[Beta#Details]] in Source must open Beta.md and jump to ## Details");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sheet_and_map_inline_share_wiki_tag_and_url_autocomplete_with_esc_dismiss() {
+        let dir = std::env::temp_dir().join(format!("quire-ac-mini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("Refs.md"),
+            "---\ntags: [design, shipping]\n---\n\n# Refs\n\n## API\n\nSee [Quire Docs](https://quire.example/docs).\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Board.md"),
+            "---\nkanban-plugin: board\n---\n\n# Sprint\n\n## Todo\n\n- [ ] Write card\n",
+        )
+        .unwrap();
+
+        let mut app = crate::app::init();
+        app.persist.loaded_from_disk = false;
+        app.mode = crate::app::Mode::Preview;
+        app.board.back = crate::app::Mode::Preview;
+        app.board.note_modes.clear();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Board.md", None, tx);
+        });
+        let card_id = {
+            let (t, b) = rt.state.board_model();
+            t.nodes[b.columns[0].cards[0].node].id
+        };
+
+        // 1. Open Card Mini-Editor in Edit mode and test [[wikilink]], #tag, and [label](url) completion + Esc dismiss.
+        rt.update(|s, tx| s.board_open_card(card_id, true, tx));
+        rt.update(|s, tx| {
+            let sh = s.sheet_mut().expect("card sheet open");
+            sh.edit.focused = true;
+            sh.edit.replace_text("- [ ] Check [[Re");
+            let n = sh.edit.text.len();
+            sh.edit.set_selection(n, n);
+            s.ac_after_edit();
+            assert_eq!(s.ac_target(), Some(crate::writer::AcTarget::Sheet));
+            assert!(s.ac_accept(None, tx), "Tab/accept completes [[Refs]] in sheet");
+            assert_eq!(s.sheet().unwrap().edit.text, "- [ ] Check [[Refs]]");
+
+            // Tag completion in sheet.
+            let sh = s.sheet_mut().unwrap();
+            sh.edit.replace_text("- [ ] Check [[Refs]] #des");
+            let n = sh.edit.text.len();
+            sh.edit.set_selection(n, n);
+            s.ac_after_edit();
+            assert!(s.ac_accept(None, tx), "accept completes #design in sheet");
+            assert_eq!(s.sheet().unwrap().edit.text, "- [ ] Check [[Refs]] #design");
+
+            // URL completion in [Docs](...) + Esc dismisses popup without closing sheet.
+            let sh = s.sheet_mut().unwrap();
+            sh.edit.replace_text("- [ ] Check [[Refs]] [Docs](https://qu");
+            let n = sh.edit.text.len();
+            sh.edit.set_selection(n, n);
+            s.ac_after_edit();
+            assert!(s.ac_active(), "URL autocomplete opens inside [Docs](https://qu");
+            assert!(s.ac_dismiss(), "Esc dismisses popup");
+            assert!(!s.ac_active(), "popup dismissed");
+            assert!(s.sheet().is_some(), "sheet stays open after Esc dismisses popup");
+
+            // Re-typing clears dismissal and accepts URL with closing ')'.
+            let sh = s.sheet_mut().unwrap();
+            sh.edit.replace_text("- [ ] Check [Docs](quire");
+            let n = sh.edit.text.len();
+            sh.edit.set_selection(n, n);
+            s.ac_after_edit();
+            assert!(s.ac_accept(None, tx), "accept completes URL in [Docs](...)");
+            assert_eq!(s.sheet().unwrap().edit.text, "- [ ] Check [Docs](https://quire.example/docs)");
+            s.close_layer(tx);
+        });
+
+        // 2. Switch to Map mode and verify Map inline field shares the same completion engine + Esc dismiss.
+        rt.update(|s, tx| {
+            s.enter_map(tx);
+            let t = s.map_tree();
+            let item = t.nodes.iter().position(|n| n.label.contains("Write card")).unwrap();
+            s.map_edit_node(item, tx);
+        });
+        rt.update(|s, tx| {
+            let e = s.map.inline.as_mut().expect("map inline open");
+            e.edit.focused = true;
+            e.edit.replace_text("See [[Re");
+            let n = e.edit.text.len();
+            e.edit.set_selection(n, n);
+            s.map_inline_changed();
+            assert_eq!(s.ac_target(), Some(crate::writer::AcTarget::MapInline));
+            // Esc dismisses autocomplete without cancelling inline field.
+            let esc = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() };
+            assert!(s.map_field_key(&esc, tx));
+            assert!(!s.ac_active(), "Esc dismissed map autocomplete");
+            assert!(s.map.inline.is_some(), "Map inline field stays open after Esc dismisses popup");
+
+            // Type #shi and accept via Tab in map_field_key.
+            let e = s.map.inline.as_mut().unwrap();
+            e.edit.replace_text("See [[Refs]] #shi");
+            let n = e.edit.text.len();
+            e.edit.set_selection(n, n);
+            s.map_inline_changed();
+            assert!(s.ac_active(), "tag autocomplete active in MapInline");
+            let tab = rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() };
+            assert!(s.map_field_key(&tab, tx));
+            assert!(s.map.inline.is_some(), "Tab accepted completion instead of committing node");
+            assert_eq!(s.map.inline.as_ref().unwrap().edit.text, "See [[Refs]] #shipping");
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -118,7 +118,7 @@ fn keeps(kind: Kind) -> Vec<&'static str> {
     if matches!(kind, Kind::Drawer(_)) {
         keys.extend(["titlebar", "left-zone"]);
     } else if kind == Kind::Sheet {
-        keys.push("sheet-drag");
+        keys.extend(["sheet-drag", "ac-pop"]);
     }
     keys
 }

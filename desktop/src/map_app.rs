@@ -2940,9 +2940,27 @@ impl App {
         let last_hash = edit_hash(&edit);
         let original = edit.text.clone();
         self.map.inline = Some(Inline { rel, base, tree, what, edit, multi, preview, anchor, held: false, edit_return_cam, last_hash, original, armed_esc: None });
+        self.ac_reset();
         tx.focus(FIELD, false);
         if let Editing::Node(i) = what {
             self.frame_inline_edit(i, tx);
+        }
+    }
+
+    /// Context for inline autocomplete in `MapInline`: `(rel, edit, base_text, own_line_bytes)`.
+    pub(crate) fn map_inline_edit_context(&self) -> Option<(&str, &TextEdit, &str, Option<std::ops::Range<usize>>)> {
+        let e = self.map.inline.as_ref()?;
+        let own = match e.what {
+            Editing::Node(i) => e.tree.nodes.get(i).map(|n| crate::sheet::line_bytes(&e.base, &n.own)),
+            Editing::New(_) => None,
+        };
+        Some((e.rel.as_str(), &e.edit, e.base.as_str(), own))
+    }
+
+    /// Clears armed double-Esc discard on the active inline field without touching autocomplete state.
+    pub(crate) fn map_disarm_esc(&mut self) {
+        if let Some(e) = &mut self.map.inline {
+            e.armed_esc = None;
         }
     }
 
@@ -2954,6 +2972,7 @@ impl App {
 
     fn map_commit_inner(&mut self, restore_cam: bool, tx: &mut Tx) -> bool {
         let Some(e) = self.map.inline.take() else { return false };
+        self.ac_reset();
         let return_cam = restore_cam.then_some(e.edit_return_cam).flatten();
         let Some(s) = e.splice() else {
             self.map_back_to(&e, tx);
@@ -3032,6 +3051,7 @@ impl App {
             }
         }
         if let Some(e) = self.map.inline.take() {
+            self.ac_reset();
             self.map_back_to(&e, tx);
             if let Some(cam) = e.edit_return_cam {
                 let cam = self.keep_in_view_cam(self.map_selected(), cam);
@@ -3046,6 +3066,7 @@ impl App {
         if let Some(e) = &mut self.map.inline {
             e.armed_esc = None;
         }
+        self.ac_after_edit();
     }
 
     /// After an edit that wrote nothing: the selection is where it was before a new node, and
@@ -3059,6 +3080,38 @@ impl App {
 
     /// A key in the inline field before the field's own (KEY-145 to KEY-149, MAP-016).
     pub fn map_field_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == rune::Key::Escape && !ev.mods.logo && self.ac_dismiss() {
+            return true;
+        }
+        let plain = ev.mods == rune::Mods::default();
+        let shift_only = ev.mods == rune::Mods { shift: true, ..Default::default() };
+        if self.ac_active() {
+            if plain {
+                match ev.key {
+                    rune::Key::Down => {
+                        self.ac_step(true);
+                        return true;
+                    }
+                    rune::Key::Up => {
+                        self.ac_step(false);
+                        return true;
+                    }
+                    rune::Key::Enter | rune::Key::Tab => {
+                        self.ac_accept(None, tx);
+                        return true;
+                    }
+                    _ => {}
+                }
+            } else if shift_only && ev.key == rune::Key::Tab {
+                self.ac_step(false);
+                return true;
+            }
+        } else if (plain || shift_only)
+            && ev.key == rune::Key::Tab
+            && self.ac_tab_slot(crate::writer::AcTarget::MapInline, shift_only, tx)
+        {
+            return true;
+        }
         let multi = self.map.inline.as_ref().is_some_and(|e| e.multi);
         for a in self.keymap.lookup(crate::keymap::Ctx::MapEdit, ev) {
             match a.id {
@@ -3135,6 +3188,7 @@ impl App {
             e.set_selection(ed.sel.0, ed.sel.1);
         });
         e.armed_esc = None;
+        self.ac_after_edit();
         true
     }
 
