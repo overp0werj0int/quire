@@ -1697,21 +1697,25 @@ fn settings_work_from_the_keyboard() {
     }
     assert_eq!(focused(&rt).as_deref(), Some("nav-Editor"), "the open section's tab has the keyboard");
     let mut seen = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..9 {
         key(&mut rt, Key::Tab, false);
         seen.push(focused(&rt).unwrap_or_default());
     }
     let font = seen[1].clone();
     assert!(font.starts_with("font-"), "{seen:?}");
     assert_eq!(seen[0], "set-close");
-    assert_eq!(&seen[2..], ["code-seg-0", "size-down", "size-up", "width-seg-0", "toolbar-switch"], "one stop per control, chosen ones for groups");
+    assert_eq!(
+        &seen[2..],
+        ["ed-sys-font-toggle", "code-seg-0", "size-down", "size-up", "set-line-height-default", "width-seg-0", "toolbar-switch"],
+        "one stop per control, chosen ones for groups"
+    );
     let (_, toolbar, _, _) = read(&mut rt);
     key(&mut rt, Key::Text(" ".into()), false);
     assert_eq!(read(&mut rt).1, !toolbar, "Space flips the switch");
     key(&mut rt, Key::Enter, false);
     assert_eq!(read(&mut rt).1, toolbar, "and Return flips it back");
     // Back to the stepper: Return makes the text larger.
-    for _ in 0..2 {
+    for _ in 0..3 {
         key(&mut rt, Key::Tab, true);
     }
     assert_eq!(focused(&rt).as_deref(), Some("size-up"), "Shift+Tab goes back");

@@ -1195,16 +1195,23 @@ mod tests {
     /// and stale paths are dropped when reading `pinned_notes()`.
     #[test]
     fn pinned_notes_follow_rename_move_delete_and_undo() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("quire-pinned-life-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("Work")).unwrap();
-        std::fs::write(dir.join("Index.md"), "# Index\n").unwrap();
-        std::fs::write(dir.join("Daily.md"), "# Daily\n").unwrap();
+        let root = dir.join("notes");
+        std::fs::create_dir_all(root.join("Work")).unwrap();
+        std::fs::write(root.join("Index.md"), "# Index\n").unwrap();
+        std::fs::write(root.join("Daily.md"), "# Daily\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
-            s.open_vault(dir.clone(), tx);
+            s.open_vault(root.clone(), tx);
             s.toggle_pin("Index.md");
             s.toggle_pin("Daily.md");
             assert_eq!(s.pinned_notes(), vec!["Index.md", "Daily.md"]);
@@ -1222,6 +1229,7 @@ mod tests {
             s.move_note("Home.md", "Work", tx);
             assert_eq!(s.pinned_notes(), vec!["Work/Home.md", "Daily.md"]);
             s.undo_delete(tx);
+            let _ = s.writer.barrier().recv();
             assert_eq!(s.pinned_notes(), vec!["Home.md", "Daily.md"]);
 
             // Move again + rename folder -> pinned entry follows folder rename.
@@ -1251,17 +1259,24 @@ mod tests {
     /// both immediately when undone.
     #[test]
     fn inline_undo_row_expires_at_4s_while_toast_stays_6s() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("quire-side-inline-undo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Alpha.md"), "# Alpha\n").unwrap();
-        std::fs::write(dir.join("Beta.md"), "# Beta\n").unwrap();
-        std::fs::write(dir.join("Gamma.md"), "# Gamma\n").unwrap();
+        let root = dir.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Alpha.md"), "# Alpha\n").unwrap();
+        std::fs::write(root.join("Beta.md"), "# Beta\n").unwrap();
+        std::fs::write(root.join("Gamma.md"), "# Gamma\n").unwrap();
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        }
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
         rt.update(|s, tx| {
-            s.open_vault(dir.clone(), tx);
+            s.open_vault(root.clone(), tx);
             s.poll(1.0, tx);
             s.delete_path("Beta.md");
             let slot = s.sidebar_inline_undo().expect("inline undo row active right after delete");

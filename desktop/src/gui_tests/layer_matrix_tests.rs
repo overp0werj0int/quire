@@ -2940,6 +2940,8 @@ fn a_switch_shows_its_whole_target_on_hover() {
     key(&mut rt, Key::Command(','), ctrl(false));
     press_key(&mut rt, "nav-Editor", false);
     glide(&mut rt);
+    rt.update(|_, tx| tx.scroll_into_view("toolbar-switch"));
+    glide(&mut rt);
     let el = |rt: &Runtime<App>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).unwrap_or_else(|| panic!("no {k}"));
     let sw = el(&rt, "toolbar-switch");
     let track = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| e.path == format!("{}/track", sw.path)).expect("the switch's track");

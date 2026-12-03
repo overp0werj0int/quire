@@ -782,7 +782,20 @@ mod edit_menu_tests {
             rt.frame(DT);
         }
         let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-        assert!(texts.iter().any(|t| t == "Architecture Notes"), "front matter title renders: {texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.eq_ignore_ascii_case("front matter")),
+            "collapsed front matter line must not render the 'front matter' label: {texts:?}"
+        );
+        // Unfold the P-PRV-01 collapsed metadata line to inspect the tonal front matter card.
+        let (tx, ty) = rt.find("fm-toggle").expect("fm-toggle");
+        rt.pointer_move(tx, ty);
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        for _ in 0..15 {
+            rt.frame(DT);
+        }
+        let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+        assert!(texts.iter().any(|t| t == "Architecture Notes"), "front matter title renders when expanded: {texts:?}");
         assert!(
             !texts.iter().any(|t| t.eq_ignore_ascii_case("front matter")),
             "front matter card must not render the 'front matter' label: {texts:?}"
