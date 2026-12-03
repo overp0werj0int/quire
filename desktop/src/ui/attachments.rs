@@ -33,9 +33,10 @@ use crate::roles::Roles;
 pub const TILE_W: f32 = 160.0;
 /// Thumbnail frame height (`4:3` aspect ratio -> `120 pt`).
 pub const THUMB_H: f32 = 120.0;
-/// Gap between adjacent tiles horizontally and vertically (`16 pt`).
-pub const GRID_GAP: f32 = space::PX_16;
-/// Outer padding around the gallery grid (`24 pt`).
+/// Gap between adjacent tiles horizontally and vertically (`32 pt`).
+pub const GRID_GAP: f32 = space::PX_32;
+/// Outer padding around the gallery grid (`24 pt` in normal mode; Zen mode adds `BAR_H` horizontally
+/// so left/right padding matches the distance from the top window edge to the first row of images).
 pub const GRID_PAD: f32 = space::PX_24;
 /// Vertical gap between thumbnail frame and filename pill (`6 pt`).
 pub const LABEL_GAP: f32 = space::PX_6;
@@ -137,7 +138,8 @@ pub(super) fn gallery(v: V) -> El {
     let inv = s.attachments_inventory();
     let vis = filter_and_sort(&inv.items, s.attachments.filter, s.attachments.sort);
     let avail_w = super::editor::doc_width(v);
-    let cols = grid_cols(avail_w, GRID_PAD, TILE_W, GRID_GAP);
+    let pad_x = if v.focus() { super::titlebar::BAR_H + GRID_PAD } else { GRID_PAD };
+    let cols = grid_cols(avail_w, pad_x, TILE_W, GRID_GAP);
     s.attachments.grid_cols.set(cols);
 
     if inv.items.is_empty() {
@@ -238,8 +240,9 @@ pub(super) fn gallery(v: V) -> El {
     let content = col()
         .key("att-gallery")
         .w_full()
-        .padding(GRID_PAD)
-        .pb(GRID_PAD + 48.0)
+        .px(pad_x)
+        .pt(GRID_PAD)
+        .pb(pad_x + 48.0)
         .child(grid_inner);
 
     // Column scroll viewport (`col`, not `el`) so content overflows vertically with native
@@ -299,7 +302,7 @@ pub(super) fn gallery(v: V) -> El {
         let bar = row()
             .key("att-unlinked-bar")
             .w_full()
-            .px(GRID_PAD)
+            .px(pad_x)
             .py(space::PX_10)
             .gap(space::PX_12)
             .center_y()
@@ -414,7 +417,7 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool, dimm
         .h(NAME_H)
         .px(space::PX_6)
         .radius(radius::CONTROL)
-        .center_y()
+        .center()
         .child(
             text(elided)
                 .key(format!("att-name:{idx}"))

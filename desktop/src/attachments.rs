@@ -2711,7 +2711,7 @@ mod tests {
             s.open_attachments(tx);
             s.attachments.selected = Some("attachments/photo.jpg".into());
         });
-        for _ in 0..8 {
+        for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
         let bl1_src = rt
@@ -2735,7 +2735,7 @@ mod tests {
             s.open_attachments(tx);
             s.attachments.selected = Some("attachments/photo.jpg".into());
         });
-        for _ in 0..8 {
+        for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
         let bl1_map = rt
@@ -2760,7 +2760,7 @@ mod tests {
 
         // Toggle inspector closed & open via `toggle-right` on Gallery Tab.
         rt.update(|s, tx| s.open_attachments(tx));
-        for _ in 0..8 {
+        for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
         rt.update(|s, tx| s.toggle_right(tx));
@@ -2871,7 +2871,7 @@ mod tests {
             s.poll(1.0, tx);
             s.open_attachments(tx);
         });
-        for _ in 0..8 {
+        for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
 
@@ -2948,7 +2948,7 @@ mod tests {
             s.open_settings(tx);
             s.set_settings_sec(crate::app::Sec::Files);
         });
-        for _ in 0..8 {
+        for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
         let btn1 = rt
@@ -3058,7 +3058,8 @@ mod tests {
         let vault = dir.join("notes");
         let att_dir = vault.join("attachments");
         std::fs::create_dir_all(&att_dir).unwrap();
-        std::fs::write(att_dir.join("sample.txt"), "hello").unwrap();
+        std::fs::write(att_dir.join("alpha.txt"), "hello").unwrap();
+        std::fs::write(att_dir.join("beta.txt"), "world").unwrap();
         std::fs::write(vault.join("Home.md"), "# Home\n").unwrap();
         unsafe {
             std::env::set_var("HOME", &dir);
@@ -3093,7 +3094,7 @@ mod tests {
         rt.pointer_move(zen_btn.rect[0] + 10.0, zen_btn.rect[1] + 10.0);
         rt.pointer_down(zen_btn.rect[0] + 10.0, zen_btn.rect[1] + 10.0);
         rt.pointer_up(zen_btn.rect[0] + 10.0, zen_btn.rect[1] + 10.0);
-        for _ in 0..8 {
+        for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.state.focus, "Attachments tab entered Zen mode");
@@ -3107,6 +3108,40 @@ mod tests {
             .find(|e| !e.exiting && e.path.contains("/focus-hint/") && e.text.is_some())
             .and_then(|e| e.text.as_deref());
         assert_eq!(hint, Some("Esc to leave zen mode"), "Attachments Zen hint omits word count");
+
+        // Verify Zen padding parity (left == top from window edge), 32 pt tile spacing, and
+        // filename centered on the thumbnail's vertical axis.
+        let k0 = thumb_key("attachments/alpha.txt");
+        let k1 = thumb_key("attachments/beta.txt");
+        let thumb0 = zen_els
+            .iter()
+            .find(|e| e.key.as_deref() == Some(k0.as_str()) && !e.exiting)
+            .expect("first thumbnail");
+        let thumb1 = zen_els
+            .iter()
+            .find(|e| e.key.as_deref() == Some(k1.as_str()) && !e.exiting)
+            .expect("second thumbnail");
+        let name0 = zen_els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("att-name:0") && !e.exiting)
+            .expect("first filename");
+        assert!(
+            (thumb0.rect[0] - thumb0.rect[1]).abs() < 1.0,
+            "Zen left padding ({}) must match top edge distance ({})",
+            thumb0.rect[0],
+            thumb0.rect[1],
+        );
+        let h_gap = thumb1.rect[0] - (thumb0.rect[0] + thumb0.rect[2]);
+        assert!(
+            (h_gap - 32.0).abs() < 1.0,
+            "horizontal gap ({h_gap}) must equal 32 pt",
+        );
+        let thumb_cx = thumb0.rect[0] + thumb0.rect[2] * 0.5;
+        let name_cx = name0.rect[0] + name0.rect[2] * 0.5;
+        assert!(
+            (name_cx - thumb_cx).abs() < 1.5,
+            "filename center X ({name_cx}) must align with thumbnail center X ({thumb_cx})",
+        );
 
         // Pressing Esc leaves Zen mode cleanly.
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
