@@ -31,6 +31,26 @@ pub struct NewColumn {
     pub scroll_pending: bool,
 }
 
+/// Active `4 s` inline draining-Undo row anchoring a recently deleted Board card (or multi-card
+/// batch) in place so clicking `Undo` reverses the deletion with no layout hole (`P-MOT-05`).
+#[derive(Clone, Debug)]
+pub struct BoardInlineUndo {
+    /// Post-delete `(note_path, text_rev)` so any subsequent edit invalidates the inline row.
+    pub origin: crate::app::TextKey,
+    /// Owning column heading `NodeId` in the post-delete tree.
+    pub col_id: u64,
+    /// Top-level card index in `col_id` (also used as fallback when a parent's last subtask goes).
+    pub slot_idx: usize,
+    /// Parent card `NodeId` and subtask index when deleting a subtask under an expanded parent.
+    pub parent_sub: Option<(NodeId, usize)>,
+    /// Primary `#tag` (`None` = untagged) for matching horizontal swimlane cells.
+    pub lane_tag: Option<String>,
+    /// Inline status text (e.g. `"Deleted “Audit state machines”"` or `"Deleted 2 cards"`).
+    pub message: String,
+    /// Frame clock (`App::now`) when the deletion occurred.
+    pub started_at: f64,
+}
+
 /// Layout rectangles reported by Rune (`El::on_layout`) during the last frame, in window points.
 #[derive(Default)]
 pub struct BoardLayout {
@@ -206,6 +226,8 @@ pub struct BoardState {
     pub new_column: Option<NewColumn>,
     /// Scratch `TextEdit` returned by `on_edit` if a trailing input event lands after `new_column` closes.
     pub new_column_spare: rune::TextEdit,
+    /// Active `4 s` inline draining-Undo row for a recently deleted Board card (`P-MOT-05`).
+    pub inline_undo: Option<BoardInlineUndo>,
 }
 
 impl Default for BoardState {
@@ -249,6 +271,7 @@ impl Default for BoardState {
             multi_anchor: None,
             new_column: None,
             new_column_spare: rune::TextEdit::new(""),
+            inline_undo: None,
         }
     }
 }
@@ -2245,6 +2268,7 @@ impl App {
     /// Applies a `map::Splice` from Board mode through `App::map_apply_splice` and reconciles
     /// Board expansion, selection, and kanban eligibility (BRD-019, MAP-013, C7).
     pub fn board_apply(&mut self, old: &map::Tree, s: &map::Splice, tx: &mut Tx) {
+        self.board.inline_undo = None;
         if let Some((rel, new_t, focus)) = self.map_apply_splice(old, s) {
             let (_, model) = self.board_model();
             let expanded = self.board_expanded();
@@ -3105,8 +3129,84 @@ impl App {
         self.board_toggle_task(t.nodes[cards[0]].id, tx);
     }
 
+    /// Active `4 s` inline draining-Undo row for the current Board note, if still fresh (`P-MOT-05`).
+    pub fn board_inline_undo(&self) -> Option<&BoardInlineUndo> {
+        let u = self.board.inline_undo.as_ref()?;
+        if !self.board_editable() || !u.origin.matches(self.active_text_key()) {
+            return None;
+        }
+        if self.now.get() - u.started_at >= crate::motion::INLINE_UNDO_SECS {
+            return None;
+        }
+        Some(u)
+    }
+
+    /// Captures a board card's pre-delete slot coordinates (`col_idx`, top-level `slot_idx`,
+    /// optional `(parent_id, sub_idx)`, and primary swimlane tag) before applying a delete splice.
+    fn capture_board_delete_slot(
+        t: &map::Tree,
+        model: &Board,
+        node: usize,
+    ) -> Option<(usize, usize, Option<(NodeId, usize)>, Option<String>)> {
+        let ci = model.find_card_column(node)?;
+        let lane_tag = model.card(node).and_then(|c| c.primary_tag(t));
+        match model.find_card_slot(node)? {
+            (SlotParent::Column(_), idx) => Some((ci, idx, None, lane_tag)),
+            (SlotParent::Card(parent_node), sub_idx) => {
+                let parent_id = t.nodes[parent_node].id;
+                let top_idx = model.columns[ci]
+                    .cards
+                    .iter()
+                    .position(|c| c.find(node).is_some())
+                    .map_or(model.columns[ci].cards.len(), |p| p + 1);
+                Some((ci, top_idx, Some((parent_id, sub_idx)), lane_tag))
+            }
+        }
+    }
+
+    /// Arms the `4 s` inline draining-Undo row in place after `board_apply` completes (`P-MOT-05`).
+    fn arm_board_inline_undo(
+        &mut self,
+        slot: Option<(usize, usize, Option<(NodeId, usize)>, Option<String>)>,
+        message: String,
+        tx: &mut Tx,
+    ) {
+        let Some((ci, slot_idx, parent_sub, lane_tag)) = slot else { return };
+        if !self.board_editable() {
+            return;
+        }
+        let (new_t, new_model) = self.board_model();
+        let Some(col_data) = new_model.columns.get(ci) else { return };
+        let col_id = col_data.key_id(&new_t);
+        self.board.inline_undo = Some(BoardInlineUndo {
+            origin: self.active_text_key().to_owned(),
+            col_id,
+            slot_idx,
+            parent_sub,
+            lane_tag,
+            message,
+            started_at: self.now.get(),
+        });
+        if crate::motion::reduced() {
+            tx.wake_after(std::time::Duration::from_secs_f64(crate::motion::INLINE_UNDO_SECS));
+        } else {
+            tx.wake_after(std::time::Duration::from_millis(33));
+        }
+    }
+
+    /// Click handler for the Board inline draining-Undo row: verifies the note has not changed
+    /// since the card delete and invokes `board_undo` to restore the card(s) in place (`P-MOT-05`).
+    pub fn board_undo_inline(&mut self, tx: &mut Tx) {
+        let Some(u) = self.board.inline_undo.take() else { return };
+        if !self.board_editable() || !u.origin.matches(self.active_text_key()) {
+            return;
+        }
+        self.board_undo(false, tx);
+    }
+
     /// `Delete` / `Backspace` (BRD-027, decision 0016): deletes the selected card(s) with Map's
-    /// toast, or refuses on column headers with the exact spec message.
+    /// toast and an inline `4 s` draining `UndoRow` in the deleted card's slot (`P-MOT-05`), or
+    /// refuses on column headers with the exact spec message.
     pub fn board_delete(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -3124,10 +3224,12 @@ impl App {
         let roots = map::top_level_selection(&t, &cards);
         if roots.len() > 1 {
             let n = roots.len();
+            let slot = roots.first().and_then(|&first| Self::capture_board_delete_slot(&t, &model, first));
             match map::delete_many(self.active_text(), &t, &roots) {
                 Ok(sp) => {
                     self.board_clear_multi();
                     self.board_apply(&t, &sp, tx);
+                    self.arm_board_inline_undo(slot, format!("Deleted {n} cards"), tx);
                     let undo = self.keymap.label("board.undo");
                     self.toast(&format!("Deleted {n} cards · {undo} to undo"), tx);
                 }
@@ -3137,10 +3239,18 @@ impl App {
             return;
         }
         let Some(&i) = roots.first() else { return };
+        let slot = Self::capture_board_delete_slot(&t, &model, i);
+        let label = t.nodes[i].label.trim().to_string();
+        let inline_msg = if label.is_empty() {
+            "Deleted card".to_string()
+        } else {
+            format!("Deleted “{label}”")
+        };
         match map::delete(self.active_text(), &t, i) {
             Ok((s, n)) => {
                 self.board_clear_multi();
                 self.board_apply(&t, &s, tx);
+                self.arm_board_inline_undo(slot, inline_msg, tx);
                 if n > 1 || t.nodes[i].card() {
                     let nodes = if n == 1 { "1 node".to_string() } else { format!("{n} nodes") };
                     let undo = self.keymap.label("board.undo");
@@ -3192,6 +3302,7 @@ impl App {
         if !self.board_editable() {
             return;
         }
+        self.board.inline_undo = None;
         let rel = self.active.clone();
         let old = self.map_tree();
         let Some(before) = self.undo_note(redo) else { return };
@@ -3906,4 +4017,45 @@ pub fn head_key(id: NodeId) -> String {
 /// Stable element key for a board card (keyed by `NodeId`, never by source line).
 pub fn card_key(id: NodeId) -> String {
     format!("board-card:{id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P-MOT-05: deleting a Board card arms an inline `4 s` draining-Undo row at the card's exact
+    /// slot, clicking Undo restores the card cleanly, and any subsequent edit invalidates it.
+    #[test]
+    fn board_inline_undo_restores_deleted_card_and_clears_on_edit() {
+        let dir = std::env::temp_dir().join(format!("quire-board-inline-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = "---\nkanban-plugin: board\n---\n# Sprint\n\n## Todo\n\n- [ ] First task\n- [ ] Second task\n\n## Done\n\n- [x] Shipped\n";
+        std::fs::write(dir.join("Board.md"), src).unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.open_file("Board.md", None, tx);
+            s.poll(1.0, tx);
+            assert_eq!(s.mode, Mode::Board);
+            s.board_delete(tx);
+            let u = s.board_inline_undo().expect("board inline undo active after card delete");
+            assert_eq!(u.slot_idx, 0);
+            assert!(u.message.contains("First task"));
+            assert!(!s.active_text().contains("First task"));
+
+            s.board_undo_inline(tx);
+            assert!(s.board_inline_undo().is_none(), "inline undo clears after Undo");
+            assert!(s.active_text().contains("First task"), "deleted card restored");
+
+            // Delete again and verify expiry at 4 s.
+            s.board_delete(tx);
+            assert!(s.board_inline_undo().is_some());
+            s.poll(5.1, tx);
+            assert!(s.board_inline_undo().is_none(), "board inline undo expires at 4 s");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

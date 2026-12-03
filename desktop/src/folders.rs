@@ -53,6 +53,11 @@ pub struct Deleted {
     pub(crate) moved: Option<MovedNote>,
     /// Optional attachment items moved to `.trash/` from the Gallery Tab or cleanup sweep, for optimistic Undo.
     pub(crate) attachments: Vec<crate::attachments::AttachmentItem>,
+    /// Visual tree slot `(parent_folder, note_index_in_folder)` for the `4 s` inline draining
+    /// `UndoRow` (`P-MOT-05`), captured right before a single note is deleted.
+    pub(crate) inline_slot: Option<(String, usize)>,
+    /// True once the `4 s` inline draining window has elapsed while the `6 s` toast stays visible.
+    pub(crate) inline_expired: bool,
 }
 
 impl Deleted {
@@ -86,6 +91,8 @@ impl Deleted {
             overwrite: None,
             moved: None,
             attachments: items,
+            inline_slot: None,
+            inline_expired: false,
         }
     }
 }
@@ -209,6 +216,18 @@ impl Folder {
 /// By name ignoring case, then as written, so two names that differ only in case keep one order.
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
+}
+
+/// Finds `rel`'s sorted index inside `parent` (`""` for vault root) so an inline draining `UndoRow`
+/// occupies the deleted note's exact row without shifting siblings below it.
+fn find_note_slot(root: &Folder, parent: &str, rel: &str) -> Option<usize> {
+    let mut cur = root;
+    if !parent.is_empty() {
+        for part in parent.split('/') {
+            cur = cur.folders.iter().find(|f| f.name() == part)?;
+        }
+    }
+    cur.notes.iter().position(|n| n == rel)
 }
 
 /// The vault's tree, kept until a note is added or taken out, folders change, the sort mode
@@ -598,6 +617,8 @@ impl App {
             overwrite: None,
             moved: Some(MovedNote { from: from.to_string(), to: to.clone(), rewritten: rewritten_prev }),
             attachments: Vec::new(),
+            inline_slot: None,
+            inline_expired: false,
         });
         self.rebuild_names_pub();
         self.persist_later();
@@ -738,6 +759,14 @@ impl App {
             (notes, v.folders.iter().filter(|f| inside(f)).cloned().collect())
         });
         let name = if folder { rel.rsplit('/').next().unwrap_or(rel) } else { md::base(rel) };
+        let inline_slot = (!folder).then(|| {
+            let parent = md::dir(rel).to_string();
+            let idx = self
+                .vault_tree()
+                .and_then(|root| find_note_slot(&root, &parent, rel))
+                .unwrap_or(0);
+            (parent, idx)
+        });
         Deleted {
             name: name.to_string(),
             custom_msg: None,
@@ -753,6 +782,8 @@ impl App {
             overwrite: None,
             moved: None,
             attachments: Vec::new(),
+            inline_slot,
+            inline_expired: false,
         }
     }
 
@@ -916,13 +947,47 @@ impl App {
         self.sync_after_save();
     }
 
-    /// Ends the Undo offer when its time is up, or wakes then. True when it went.
+    /// Active `4 s` inline draining-Undo row target in the sidebar vault tree (`P-MOT-05`):
+    /// `(parent_folder, slot_index, display_name, started_at)`.
+    pub fn sidebar_inline_undo(&self) -> Option<(&str, usize, &str, f64)> {
+        let d = self.deleted.as_ref()?;
+        if d.folder || d.moved.is_some() || !d.attachments.is_empty() || d.overwrite.is_some() || d.inline_expired {
+            return None;
+        }
+        let (parent, slot) = d.inline_slot.as_ref()?;
+        if self.now.get() - d.at >= crate::motion::INLINE_UNDO_SECS {
+            return None;
+        }
+        Some((parent.as_str(), *slot, d.name.as_str(), d.at))
+    }
+
+    /// Ends the Undo offer when its time is up, or wakes then. Drives the `4 s` inline draining
+    /// hairline (`P-MOT-05`) while the `6 s` Undo toast remains active. True when the UI changed.
     pub(crate) fn expire_deleted(&mut self, t: f64, tx: &mut Tx) -> bool {
-        let Some(d) = &self.deleted else { return false };
+        let Some(d) = &mut self.deleted else { return false };
+        let mut changed = false;
+        let has_inline = !d.folder
+            && d.moved.is_none()
+            && d.attachments.is_empty()
+            && d.overwrite.is_none()
+            && d.inline_slot.is_some()
+            && !d.inline_expired;
+        if has_inline {
+            let inline_left = d.at + crate::motion::INLINE_UNDO_SECS - t;
+            if inline_left <= 0.0 {
+                d.inline_expired = true;
+                changed = true;
+            } else if crate::motion::reduced() {
+                tx.wake_after(std::time::Duration::from_secs_f64(inline_left));
+            } else {
+                tx.wake_after(std::time::Duration::from_millis(33));
+                changed = true;
+            }
+        }
         let left = d.at + UNDO_FOR - t;
         if left > 0.0 {
             tx.wake_after(std::time::Duration::from_secs_f64(left));
-            return false;
+            return changed;
         }
         self.deleted = None;
         true
@@ -1177,6 +1242,46 @@ mod tests {
             // Stale path in `pinned` is ignored by `pinned_notes()`.
             s.pinned.push("Ghost.md".into());
             assert_eq!(s.pinned_notes(), vec!["Projects/Home.md", "Daily.md"]);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P-MOT-05: deleting a note records its exact tree slot for the `4 s` inline draining-Undo
+    /// row, expires the inline row at `4 s` while keeping the `6 s` Undo toast alive, and clears
+    /// both immediately when undone.
+    #[test]
+    fn inline_undo_row_expires_at_4s_while_toast_stays_6s() {
+        let dir = std::env::temp_dir().join(format!("quire-side-inline-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Alpha.md"), "# Alpha\n").unwrap();
+        std::fs::write(dir.join("Beta.md"), "# Beta\n").unwrap();
+        std::fs::write(dir.join("Gamma.md"), "# Gamma\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(dir.clone(), tx);
+            s.poll(1.0, tx);
+            s.delete_path("Beta.md");
+            let slot = s.sidebar_inline_undo().expect("inline undo row active right after delete");
+            assert_eq!((slot.0, slot.1, slot.2), ("", 1, "Beta"));
+            assert!(s.deleted.is_some());
+        });
+        rt.update(|s, tx| {
+            // Still active at +2.0 s (t = 3.0).
+            s.poll(3.0, tx);
+            assert!(s.sidebar_inline_undo().is_some());
+            assert!(s.deleted.is_some());
+
+            // Inline row expires at +4.0 s (t = 5.0), while the 6 s Undo toast remains until t = 7.0.
+            s.poll(5.05, tx);
+            assert!(s.sidebar_inline_undo().is_none(), "inline undo row expires at 4 s");
+            assert!(s.deleted.is_some(), "6 s Undo toast remains active after inline row expires");
+
+            // Toast expires at +6.0 s (t = 7.0).
+            s.poll(7.05, tx);
+            assert!(s.deleted.is_none(), "6 s Undo toast expires at 6 s");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

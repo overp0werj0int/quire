@@ -190,6 +190,8 @@ pub mod motion {
     /// Exit grace after leaving both marker and bloom card (160 ms, `P-PRV-05`).
     #[allow(dead_code)]
     pub const BLOOM_LEAVE_GRACE_SECS: f64 = crate::reader::BLOOM_LEAVE_GRACE_SECS;
+    /// Draining hairline duration for inline no-hole `UndoRow` list deletions (4 s, `P-MOT-05`).
+    pub const INLINE_UNDO_SECS: f64 = crate::motion::INLINE_UNDO_SECS;
 
     pub fn hover_fade() -> Anim {
         Curve::linear(HOVER_FADE).into()

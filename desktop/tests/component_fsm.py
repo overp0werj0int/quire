@@ -48,6 +48,7 @@ VERIFIED_COMPONENTS = {
     "components/switch.rs": "fsm_settings_controls_and_sizes",
     "components/toast.rs": "fsm_buttons_inputs_and_toast",
     "components/tooltip.rs": "fsm_icon_buttons_and_find_toggles",
+    "components/undo_row.rs": "fsm_inline_draining_undo_row",
 }
 
 KANBAN_NOTE = """---
@@ -525,6 +526,141 @@ def fsm_diff_view_and_panel_card(tmp, fast, bin_path):
     check(parse_rect(r2.get("rect:shelf")) is not None, f"folded shelf panel_card must render: {r2}")
 
 
+def fsm_inline_draining_undo_row(tmp, fast, bin_path):
+    """Verify UndoRow 2-size lock (Sm 28 / Md 36), draining hairline, no-hole slot, and Undo FSM across Sidebar, Trash, and Board."""
+    # 1. Sidebar note delete: UndoRowSize::Sm (28 pt) keeps sibling row y-coordinate fixed (no hole) & drains over 4 s
+    folder = os.path.join(tmp, "inline_undo_vault")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "alpha.md"), "w") as f:
+        f.write("# Alpha\n")
+    with open(os.path.join(folder, "beta.md"), "w") as f:
+        f.write("# Beta\n")
+    with open(os.path.join(folder, "gamma.md"), "w") as f:
+        f.write("# Gamma\n")
+
+    r_before, _ = run_probe(
+        "hover:file:beta.md@0.2",
+        ["rect:file:beta.md", "rect:file:gamma.md"],
+        ["--folder", folder, "--open", "alpha.md", "--at", "0.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    gamma_before = parse_rect(r_before.get("rect:file:gamma.md"))
+    check(gamma_before is not None, f"gamma.md expected visible before delete: {r_before}")
+
+    r_early, _ = run_probe(
+        "rtap:file:beta.md@0.3 key:Up@0.6 key:Enter@0.8",
+        [
+            "rect:side-undo-row",
+            "role:side-undo-row",
+            "rect:side-undo-btn",
+            "role:side-undo-btn",
+            "rect:side-undo-btn-drain-track",
+            "rect:side-undo-btn-drain",
+            "rect:file:gamma.md",
+            "rect:toast-undo",
+        ],
+        ["--folder", folder, "--open", "alpha.md", "--at", "1.2"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    row_r = parse_rect(r_early.get("rect:side-undo-row"))
+    btn_r = parse_rect(r_early.get("rect:side-undo-btn"))
+    drain_early = parse_rect(r_early.get("rect:side-undo-btn-drain"))
+    track_r = parse_rect(r_early.get("rect:side-undo-btn-drain-track"))
+    gamma_after = parse_rect(r_early.get("rect:file:gamma.md"))
+    check(row_r is not None and approx(row_r[3], 28.0), f"UndoRowSize::Sm expected 28 pt tall, got {row_r}")
+    check(r_early.get("role:side-undo-row") == "status", f"UndoRow role expected status, got {r_early.get('role:side-undo-row')}")
+    check(btn_r is not None and approx(btn_r[3], 24.0), f"UndoRow button expected 24 pt tall, got {btn_r}")
+    check(r_early.get("role:side-undo-btn") == "button", f"side-undo-btn role expected button, got {r_early.get('role:side-undo-btn')}")
+    check(gamma_after is not None and approx(gamma_after[1], gamma_before[1]), f"no-hole invariant broken: gamma moved from {gamma_before} to {gamma_after}")
+    check(parse_rect(r_early.get("rect:toast-undo")) is not None, f"existing 6 s Undo toast should remain alongside inline UndoRow: {r_early}")
+    check(drain_early is not None and track_r is not None and drain_early[2] > 0.0, f"draining hairline expected visible: {r_early}")
+
+    r_late, _ = run_probe(
+        "rtap:file:beta.md@0.3 key:Up@0.6 key:Enter@0.8",
+        ["rect:side-undo-btn-drain"],
+        ["--folder", folder, "--open", "alpha.md", "--at", "2.6"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    drain_late = parse_rect(r_late.get("rect:side-undo-btn-drain"))
+    check(drain_late is not None and drain_late[2] < drain_early[2] - 2.0, f"draining hairline must shrink over time: early={drain_early}, late={drain_late}")
+
+    # Clicking inline Undo restores beta.md in place and clears both inline row and toast
+    r_undone, _ = run_probe(
+        "rtap:file:beta.md@0.3 key:Up@0.6 key:Enter@0.8 tap:side-undo-btn@1.2",
+        ["rect:side-undo-row", "rect:toast-undo", "rect:file:beta.md"],
+        ["--folder", folder, "--open", "alpha.md", "--at", "1.7"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(r_undone.get("rect:side-undo-row")) is None, f"side-undo-row should clear after inline Undo: {r_undone}")
+    check(parse_rect(r_undone.get("rect:toast-undo")) is None, f"toast-undo should clear after inline Undo: {r_undone}")
+    check(parse_rect(r_undone.get("rect:file:beta.md")) is not None, f"beta.md should be restored by inline Undo: {r_undone}")
+
+    # 2. Board card delete: UndoRowSize::Md (36 pt) in card slot, clicking Undo restores the card
+    board_note = write_temp_note(tmp, "undo_board.md", KANBAN_NOTE)
+    rb1, _ = run_probe(
+        "tap:mode-board@0.2 key:Delete@0.6",
+        ["rect:board-undo-row", "rect:board-undo-btn", "role:board-undo-btn", "rect:board-undo-btn-drain"],
+        ["--note", board_note, "--at", "1.1"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    brow = parse_rect(rb1.get("rect:board-undo-row"))
+    bbtn = parse_rect(rb1.get("rect:board-undo-btn"))
+    bdrain = parse_rect(rb1.get("rect:board-undo-btn-drain"))
+    check(brow is not None and approx(brow[3], 36.0), f"UndoRowSize::Md board-undo-row expected 36 pt tall, got {brow}")
+    check(bbtn is not None and approx(bbtn[3], 24.0), f"board-undo-btn expected 24 pt tall, got {bbtn}")
+    check(rb1.get("role:board-undo-btn") == "button", f"board-undo-btn role expected button, got {rb1.get('role:board-undo-btn')}")
+    check(bdrain is not None and bdrain[2] > 0.0, f"board draining hairline expected visible: {rb1}")
+
+    rb2, _ = run_probe(
+        "tap:mode-board@0.2 key:Delete@0.6 tap:board-undo-btn@1.0",
+        ["rect:board-undo-row", "text:board-row", "selected"],
+        ["--note", board_note, "--at", "1.5"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(rb2.get("rect:board-undo-row")) is None, f"board-undo-row should dismiss after Undo: {rb2}")
+    check("Ship unified components" in rb2.get("text:board-row", ""), f"deleted card should be restored in board-row after Undo: {rb2}")
+    check(rb2.get("selected", "").startswith("board-card:"), f"restored card should be selected after Undo: {rb2}")
+
+    # 3. Trash restore: UndoRowSize::Md (36 pt) replaces restored entry in place with draining Undo,
+    #    and clicking Undo moves the restored note back into Trash.
+    trash_folder = os.path.join(tmp, "trash_inline_vault")
+    os.makedirs(trash_folder, exist_ok=True)
+    with open(os.path.join(trash_folder, "keep.md"), "w") as f:
+        f.write("# Keep\n")
+    with open(os.path.join(trash_folder, "gone.md"), "w") as f:
+        f.write("# Gone\n")
+    rt1, _ = run_probe(
+        "rtap:file:gone.md@0.2 key:Up@0.4 key:Enter@0.6 tap:foot-trash@1.0 tap:trash-restore:gone.md@1.4",
+        ["rect:trash-undo-row:1", "rect:trash-undo-btn:1", "role:trash-undo-btn:1", "rect:trash-undo-btn:1-drain"],
+        ["--folder", trash_folder, "--open", "keep.md", "--at", "1.9"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    trow = parse_rect(rt1.get("rect:trash-undo-row:1"))
+    tbtn = parse_rect(rt1.get("rect:trash-undo-btn:1"))
+    tdrain = parse_rect(rt1.get("rect:trash-undo-btn:1-drain"))
+    check(trow is not None and approx(trow[3], 36.0), f"UndoRowSize::Md trash-undo-row:1 expected 36 pt tall, got {trow}")
+    check(tbtn is not None and approx(tbtn[3], 24.0), f"trash-undo-btn:1 expected 24 pt tall, got {tbtn}")
+    check(rt1.get("role:trash-undo-btn:1") == "button", f"trash-undo-btn:1 role expected button, got {rt1.get('role:trash-undo-btn:1')}")
+    check(tdrain is not None and tdrain[2] > 0.0, f"trash draining hairline expected visible: {rt1}")
+
+    rt2, _ = run_probe(
+        "rtap:file:gone.md@0.2 key:Up@0.4 key:Enter@0.6 tap:foot-trash@1.0 tap:trash-restore:gone.md@1.4 tap:trash-undo-btn:1@1.9",
+        ["rect:trash-undo-row:1", "rect:trash-restore:gone.md"],
+        ["--folder", trash_folder, "--open", "keep.md", "--at", "2.4"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    check(parse_rect(rt2.get("rect:trash-undo-row:1")) is None, f"trash-undo-row:1 should dismiss after Undo: {rt2}")
+    check(parse_rect(rt2.get("rect:trash-restore:gone.md")) is not None, f"gone.md should be back in Trash list after Undo: {rt2}")
+
+
 TESTS = [
     fsm_buttons_inputs_and_toast,
     fsm_icon_buttons_and_find_toggles,
@@ -534,6 +670,7 @@ TESTS = [
     fsm_board_minicard_status_toggle_and_selection,
     fsm_welcome_action_card_and_inputs,
     fsm_diff_view_and_panel_card,
+    fsm_inline_draining_undo_row,
 ]
 
 

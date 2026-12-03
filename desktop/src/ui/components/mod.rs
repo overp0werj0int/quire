@@ -29,6 +29,7 @@ pub mod stepper;
 pub mod switch;
 pub mod toast;
 pub mod tooltip;
+pub mod undo_row;
 
 #[allow(unused_imports)]
 pub use action_card::action_card;
@@ -99,6 +100,8 @@ pub use switch::switch;
 pub use toast::toast_bar;
 #[allow(unused_imports)]
 pub use tooltip::tooltip_look;
+#[allow(unused_imports)]
+pub use undo_row::{DRAIN_H, UndoRow, UndoRowSize, drain_fraction, drain_remaining};
 
 /// Consistent focus-within ring for single-line text inputs (`SB-95`, `KBDA11Y`).
 pub fn input_focus_ring(e: rune::El, p: &crate::theme::Pal) -> rune::El {

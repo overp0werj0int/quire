@@ -492,6 +492,18 @@ impl Card {
         None
     }
 
+    pub fn find_by_id(&self, t: &Tree, id: NodeId) -> Option<&Card> {
+        if t.nodes[self.node].id == id {
+            return Some(self);
+        }
+        for sub in &self.subtasks {
+            if let Some(found) = sub.find_by_id(t, id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     fn find_parent(&self, target: usize) -> Option<(SlotParent, usize)> {
         for (idx, sub) in self.subtasks.iter().enumerate() {
             if sub.node == target {

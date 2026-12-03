@@ -340,6 +340,22 @@ pub struct TrashEntry {
     pub snippet: String,
 }
 
+/// Maximum total bytes captured into memory when backing up a deleted `.trash/` entry for the
+/// `4 s` inline draining `UndoRow` (`P-MOT-05`).
+const MAX_TRASH_BACKUP_BYTES: usize = 4 * 1024 * 1024;
+
+/// In-memory snapshot of a permanently deleted `.trash/` entry so clicking `Undo` on the `4 s`
+/// inline draining `UndoRow` restores it cleanly back into `.trash/`.
+#[derive(Clone, Debug)]
+pub struct TrashBackup {
+    pub trash_name: String,
+    pub original_rel: String,
+    pub deleted_at: u128,
+    pub is_dir: bool,
+    pub dirs: Vec<String>,
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
 /// Completed trash scan or recovery event sent from the `Writer` thread back to `App`.
 #[derive(Clone, Debug)]
 pub enum TrashEvent {
@@ -349,7 +365,10 @@ pub enum TrashEvent {
     },
     Restored {
         root: PathBuf,
+        trash_name: String,
         original_rel: String,
+        dest_rel: String,
+        is_dir: bool,
         label: String,
         files: Vec<(String, String, u128, u128)>,
         folders: Vec<String>,
@@ -358,7 +377,9 @@ pub enum TrashEvent {
     },
     ItemDeleted {
         root: PathBuf,
+        trash_name: String,
         entries: Vec<TrashEntry>,
+        backup: Option<TrashBackup>,
     },
     Emptied {
         root: PathBuf,
@@ -785,6 +806,9 @@ pub enum Op {
     RestoreTrash { root: PathBuf, trash_name: String },
     /// Permanently removes a single named entry inside `<root>/.trash/` and posts `TrashEvent::ItemDeleted`.
     DeleteTrashItem { root: PathBuf, trash_name: String },
+    /// Recreates a recently deleted `.trash/` entry from its `4 s` inline Undo backup and posts
+    /// `TrashEvent::Listed` (`P-MOT-05`).
+    PutBackInTrash { root: PathBuf, backup: TrashBackup },
     /// Permanently removes every entry inside `<root>/.trash/` and posts `TrashEvent::Emptied`.
     EmptyTrash { root: PathBuf },
     /// Permanently removes `.trash/` entries older than `max_age_secs` off the UI thread and posts
@@ -918,9 +942,14 @@ impl Writer {
                     }
                     if let Op::DeleteTrashItem { root, trash_name } = &op {
                         match delete_trash_item(root, trash_name, &mut trash) {
-                            Ok(entries) => {
+                            Ok((entries, backup)) => {
                                 if let Ok(mut q) = tev.lock() {
-                                    q.push(TrashEvent::ItemDeleted { root: root.clone(), entries });
+                                    q.push(TrashEvent::ItemDeleted {
+                                        root: root.clone(),
+                                        trash_name: trash_name.clone(),
+                                        entries,
+                                        backup,
+                                    });
                                 }
                                 wake();
                             }
@@ -928,6 +957,24 @@ impl Writer {
                                 failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                                 if let Ok(mut v) = errs.lock() {
                                     v.push(format!("Could not delete {trash_name}: {e}"));
+                                }
+                                wake();
+                            }
+                        }
+                        continue;
+                    }
+                    if let Op::PutBackInTrash { root, backup } = &op {
+                        match put_back_in_trash(root, backup) {
+                            Ok(entries) => {
+                                if let Ok(mut q) = tev.lock() {
+                                    q.push(TrashEvent::Listed { root: root.clone(), entries });
+                                }
+                                wake();
+                            }
+                            Err(e) => {
+                                failed2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                if let Ok(mut v) = errs.lock() {
+                                    v.push(format!("Could not restore {} to trash: {e}", backup.trash_name));
                                 }
                                 wake();
                             }
@@ -984,6 +1031,7 @@ impl Writer {
                             | Op::ListTrash { .. }
                             | Op::RestoreTrash { .. }
                             | Op::DeleteTrashItem { .. }
+                            | Op::PutBackInTrash { .. }
                             | Op::EmptyTrash { .. }
                             | Op::PurgeExpiredTrash { .. } => "save".into(),
                         };
@@ -1036,13 +1084,113 @@ fn restore_from_trash(root: &Path, trash_name: &str, trash: &mut Trash) -> std::
         crate::md::base(&dest_rel).to_string()
     };
     let entries = list_trash(root);
-    Ok(TrashEvent::Restored { root: root.to_path_buf(), original_rel, label, files, folders, open_rel, entries })
+    Ok(TrashEvent::Restored {
+        root: root.to_path_buf(),
+        trash_name: trash_name.to_string(),
+        original_rel,
+        dest_rel,
+        is_dir,
+        label,
+        files,
+        folders,
+        open_rel,
+        entries,
+    })
 }
 
-fn delete_trash_item(root: &Path, trash_name: &str, trash: &mut Trash) -> std::io::Result<Vec<TrashEntry>> {
+fn snapshot_trash_item(root: &Path, trash_name: &str) -> Option<TrashBackup> {
+    let target = root.join(".trash").join(trash_name);
+    if !target.exists() {
+        return None;
+    }
+    let meta = read_trash_meta(root);
+    let original_rel = original_rel_from_trash(root, &meta, trash_name);
+    let deleted_at = meta
+        .get(trash_name)
+        .and_then(|e| e.deleted_at())
+        .unwrap_or_else(|| now_ns_epoch() as u128);
+    let is_dir = target.is_dir();
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    let mut total = 0usize;
+    if is_dir {
+        let mut stack = vec![(target.clone(), String::new())];
+        while let Some((dir, rel)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { return None };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                let child_rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+                if path.is_dir() {
+                    dirs.push(child_rel.clone());
+                    stack.push((path, child_rel));
+                } else if path.is_file() {
+                    let bytes = std::fs::read(&path).ok()?;
+                    total = total.saturating_add(bytes.len());
+                    if total > MAX_TRASH_BACKUP_BYTES {
+                        return None;
+                    }
+                    files.push((child_rel, bytes));
+                }
+            }
+        }
+    } else if target.is_file() {
+        let bytes = std::fs::read(&target).ok()?;
+        if bytes.len() > MAX_TRASH_BACKUP_BYTES {
+            return None;
+        }
+        files.push((String::new(), bytes));
+    }
+    Some(TrashBackup {
+        trash_name: trash_name.to_string(),
+        original_rel,
+        deleted_at,
+        is_dir,
+        dirs,
+        files,
+    })
+}
+
+fn put_back_in_trash(root: &Path, backup: &TrashBackup) -> std::io::Result<Vec<TrashEntry>> {
+    let trash_name = &backup.trash_name;
     if trash_name.is_empty() || trash_name.contains('/') || trash_name.contains('\\') || trash_name == "." || trash_name == ".." {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid trash entry"));
     }
+    let dir = root.join(".trash");
+    std::fs::create_dir_all(&dir)?;
+    let target = dir.join(trash_name);
+    if backup.is_dir {
+        std::fs::create_dir_all(&target)?;
+        for sub in &backup.dirs {
+            std::fs::create_dir_all(target.join(sub))?;
+        }
+        for (rel, bytes) in &backup.files {
+            let p = target.join(rel);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            write_atomic(&p, bytes)?;
+        }
+    } else if let Some((_, bytes)) = backup.files.first() {
+        write_atomic(&target, bytes)?;
+    }
+    let mut meta = read_trash_meta(root);
+    meta.insert(
+        trash_name.clone(),
+        TrashMetaEntry::Full {
+            orig: sanitize_rel(&backup.original_rel),
+            deleted_at: backup.deleted_at.min(u64::MAX as u128) as u64,
+        },
+    );
+    write_trash_meta(root, &meta);
+    Ok(list_trash(root))
+}
+
+fn delete_trash_item(root: &Path, trash_name: &str, trash: &mut Trash) -> std::io::Result<(Vec<TrashEntry>, Option<TrashBackup>)> {
+    if trash_name.is_empty() || trash_name.contains('/') || trash_name.contains('\\') || trash_name == "." || trash_name == ".." {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid trash entry"));
+    }
+    let backup = snapshot_trash_item(root, trash_name);
     let target = root.join(".trash").join(trash_name);
     if target.is_dir() {
         std::fs::remove_dir_all(&target)?;
@@ -1051,7 +1199,7 @@ fn delete_trash_item(root: &Path, trash_name: &str, trash: &mut Trash) -> std::i
     }
     remove_trash_meta(root, trash_name);
     trash.retain(|_, v| v != &target);
-    Ok(list_trash(root))
+    Ok((list_trash(root), backup))
 }
 
 fn empty_trash_dir(root: &Path, trash: &mut Trash) -> std::io::Result<()> {
@@ -1174,6 +1322,7 @@ fn apply(op: &Op, trash: &mut Trash) -> std::io::Result<()> {
         | Op::ListTrash { .. }
         | Op::RestoreTrash { .. }
         | Op::DeleteTrashItem { .. }
+        | Op::PutBackInTrash { .. }
         | Op::EmptyTrash { .. }
         | Op::PurgeExpiredTrash { .. } => Ok(()),
     }
@@ -1920,5 +2069,75 @@ mod tests {
             match prev_data { Some(v) => std::env::set_var("XDG_DATA_HOME", v), None => std::env::remove_var("XDG_DATA_HOME") }
         }
         let _ = std::fs::remove_dir_all(&work);
+    }
+
+    /// P-MOT-05: Trash Restore and per-item Delete each insert an in-place `4 s` inline draining
+    /// `UndoRow` in `Layer::Trash` whose Undo action cleanly reverses the restore or puts the
+    /// deleted entry back into `.trash/`.
+    #[test]
+    fn trash_inline_undo_reverses_restore_and_permanent_delete() {
+        let root = std::env::temp_dir().join(format!("quire-trash-inline-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("One.md"), "# One\nBody one.\n").unwrap();
+        std::fs::write(root.join("Two.md"), "# Two\nBody two.\n").unwrap();
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.update(|s, tx| {
+            s.open_vault(root.clone(), tx);
+            s.open_file("One.md", None, tx);
+            s.delete_note();
+            s.open_file("Two.md", None, tx);
+            s.delete_note();
+            s.open_trash(tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+
+        // 1. Restore One.md -> inline UndoRow appears in slot -> Undo moves One.md back to .trash/
+        rt.update(|s, tx| {
+            s.poll(1.0, tx);
+            let one_name = s.trash_entries.iter().find(|e| e.original_rel == "One.md").unwrap().name.clone();
+            s.restore_trash(&one_name, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        let mut restore_undo_id = 0u64;
+        rt.update(|s, tx| {
+            s.poll(1.2, tx);
+            assert!(s.files().contains_key("One.md"));
+            let Some(crate::layer::Layer::Trash(m)) = s.layer() else { panic!("Trash modal should remain open") };
+            assert_eq!(m.undo_rows.len(), 1);
+            restore_undo_id = m.undo_rows[0].id;
+            s.undo_trash_row(restore_undo_id, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(1.4, tx);
+            assert!(!s.files().contains_key("One.md"), "Undo on Trash Restore should move One.md back to .trash");
+            assert_eq!(s.trash_entries.len(), 2, "Both One.md and Two.md should be back in .trash");
+        });
+
+        // 2. Permanently delete Two.md (2-step arm) -> inline UndoRow appears -> Undo puts Two.md back in .trash/
+        rt.update(|s, tx| {
+            let two_name = s.trash_entries.iter().find(|e| e.original_rel == "Two.md").unwrap().name.clone();
+            s.delete_trash_item_press(&two_name, tx);
+            s.delete_trash_item_press(&two_name, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(1.6, tx);
+            assert_eq!(s.trash_entries.len(), 1);
+            let Some(crate::layer::Layer::Trash(m)) = s.layer() else { panic!("Trash modal should stay open") };
+            assert_eq!(m.undo_rows.len(), 1, "Permanent delete should insert an inline UndoRow");
+            let del_undo_id = m.undo_rows[0].id;
+            s.undo_trash_row(del_undo_id, tx);
+        });
+        rt.state.writer.wait(std::time::Duration::from_secs(2));
+        rt.update(|s, tx| {
+            s.poll(1.8, tx);
+            assert_eq!(s.trash_entries.len(), 2, "Undo on Trash Delete should recreate Two.md in .trash");
+            assert!(s.trash_entries.iter().any(|e| e.original_rel == "Two.md"));
+        });
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

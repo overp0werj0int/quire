@@ -1091,11 +1091,25 @@ impl App {
             self.board_cancel_hold();
             return true;
         }
+        let mut undo_changed = false;
+        if let Some(u) = &self.board.inline_undo {
+            let stale = !self.board_editable() || !u.origin.matches(self.active_text_key());
+            let left = u.started_at + crate::motion::INLINE_UNDO_SECS - now;
+            if stale || left <= 0.0 {
+                self.board.inline_undo = None;
+                undo_changed = true;
+            } else if crate::motion::reduced() {
+                tx.wake_after(Duration::from_secs_f64(left.max(0.01)));
+            } else {
+                tx.wake_after(Duration::from_millis(33));
+                undo_changed = true;
+            }
+        }
         if self.mode != Mode::Board {
-            return false;
+            return undo_changed;
         }
         let mut do_reaim: Option<Held> = None;
-        let mut changed = false;
+        let mut changed = undo_changed;
         let mut keep_waking = false;
         let in_swimlanes = self.board_swimlanes();
 

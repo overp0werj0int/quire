@@ -75,6 +75,7 @@
     ["zen-reveal", "spring 0.25", "ui/tokens.rs", "zen title bar and map HUD"],
     ["toast", "1.6 s", "reader.rs", "how long a toast stays"],
     ["undo", "6 s", "folders.rs", "how long Undo stays"],
+    ["inline-undo", "4 s linear drain (static under reduced motion)", "ui/tokens.rs", "draining hairline under inline UndoRow for sidebar, Trash, and Board list deletions (P-MOT-05)"],
     ["armed-lapse", "2 s", "ui/tokens.rs", "how long an armed destructive button stays armed (sheet and trash)"]
   ],
   "focus": [

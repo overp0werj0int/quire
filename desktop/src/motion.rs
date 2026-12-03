@@ -15,6 +15,9 @@ pub const LAYOUT_GLIDE_SPRING_SECS: f32 = 0.18;
 /// Seconds before an armed destructive action (`Delete` / `Esc`) disarms automatically.
 pub const ARMED_LAPSE_SECS: u64 = 2;
 
+/// Seconds an inline no-hole draining [`UndoRow`] stays visible after a list deletion or restore (`P-MOT-05`).
+pub const INLINE_UNDO_SECS: f64 = 4.0;
+
 /// Input modality that triggered an overlay open, switch, or dismissal (`P-MOT-01`).
 ///
 /// Keyboard-triggered opens and dismissals resolve to `Transition::none()` for immediate

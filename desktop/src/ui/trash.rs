@@ -3,13 +3,13 @@
 use rune::{ScrollSpec, col, el, icon, row, text};
 
 use super::V;
-use super::components::{Button, ButtonVariant, EmptyState, dialog_frame, dialog_plane, label};
+use super::components::{Button, ButtonVariant, EmptyState, UndoRow, dialog_frame, dialog_plane, drain_remaining, label};
 use super::icons::{FILE_TEXT, FOLDER, IMAGE, TRASH};
 use super::layer::Card;
 use super::styles::{self, nav, sans, scale, weight};
-use super::tokens::{radius, size, space};
+use super::tokens::{Zone, radius, size, space};
 use crate::app::App;
-use crate::layer::TrashModal;
+use crate::layer::{TrashModal, TrashUndoKind, TrashUndoRow};
 use crate::md;
 use crate::roles::Roles;
 
@@ -38,11 +38,41 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
     let p = v.p;
     let c = Roles::panel(p);
     let entries = &v.s.trash_entries;
-    let body = if entries.is_empty() {
+    let now_t = v.s.now.get();
+    let mut undo_rows: Vec<&TrashUndoRow> = modal
+        .undo_rows
+        .iter()
+        .filter(|u| now_t - u.started_at < crate::motion::INLINE_UNDO_SECS)
+        .collect();
+    undo_rows.sort_by_key(|u| (u.slot, u.id));
+    let build_undo = |u: &TrashUndoRow| {
+        let uid = u.id;
+        let rem = drain_remaining(u.started_at, now_t);
+        let (msg, tip) = match &u.kind {
+            TrashUndoKind::Restored { .. } => (
+                format!("Restored “{}”", u.display),
+                format!("Move {} back to trash", u.display),
+            ),
+            TrashUndoKind::Deleted(_) => (
+                format!("Deleted “{}”", u.display),
+                format!("Put {} back in trash", u.display),
+            ),
+        };
+        UndoRow::new(p, format!("trash-undo-row:{uid}"), format!("trash-undo-btn:{uid}"), msg, rem)
+            .zone(Zone::Chrome)
+            .help(tip)
+            .on_undo(move |s: &mut App, tx| s.undo_trash_row(uid, tx))
+    };
+    let body = if entries.is_empty() && undo_rows.is_empty() {
         EmptyState::compact(p, "trash-list", "Trash is empty.").el()
     } else {
-            let mut list = col().w_full().gap(space::PX_4).role("list").label("Trashed items").focus_group();
-            for (idx, entry) in entries.iter().enumerate() {
+        let mut list = col().w_full().gap(space::PX_4).role("list").label("Trashed items").focus_group();
+        let mut undo_i = 0usize;
+        for (idx, entry) in entries.iter().enumerate() {
+            while undo_i < undo_rows.len() && undo_rows[undo_i].slot.min(entries.len()) <= idx {
+                list = list.child(build_undo(undo_rows[undo_i]));
+                undo_i += 1;
+            }
             let display = if entry.is_dir {
                 entry.original_rel.rsplit('/').next().unwrap_or(&entry.name).to_string()
             } else {
@@ -114,6 +144,10 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
                     .child(restore)
                     .child(del_btn),
             );
+        }
+        while undo_i < undo_rows.len() {
+            list = list.child(build_undo(undo_rows[undo_i]));
+            undo_i += 1;
         }
         col()
             .key("trash-list")

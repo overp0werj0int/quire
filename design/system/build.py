@@ -346,6 +346,13 @@ def components():
         '<span class="q-toast">Copied the block</span><span class="q-toast q-undo">Deleted “Ideas”<span class="q-pillbtn">Undo</span></span>',
         [("Pill", "toast_bar with fully round (PILL), toolbar_surface"), ("Toast", "padding 14 by 7, Inter Variable 13, stays 1.6 s"), ("Undo, notice", "padding 14 left, 4 right, 3 above and below; Button::ghost_accent / ghost at Sm (24 pt) + compact kbd; Undo stays 6 s"),
          ("Wrapped notice", "corners 15"), ("Place", "bottom centre of the note area; the caret and find matches are lifted clear of it"), ("Keys", "Esc dismisses a notice first; Ctrl+Shift+R undoes the delete")]))
+    c.append(comp("undo.row", "Inline draining-Undo row", "ui/components/undo_row.rs UndoRow / UndoRowSize",
+        '<span class="q-undorow q-undorow-sm"><span>Deleted “Ideas”</span><span class="q-undobtn">Undo<i><b style="width:65%"></b></i></span></span>'
+        '<span class="q-undorow"><span>Deleted “Audit state machines”</span><span class="q-undobtn">Undo<i><b style="width:42%"></b></i></span></span>',
+        [("Sizes (max 2)", "Sm 28 tall (CONTROL_PANEL, radius CONTROL) for Sidebar tree rows; Md 36 tall (radius FIELD) for Trash modal rows and Board card slots"),
+         ("Draining hairline", "1.5 pt accent rail pinned under Button::ghost_accent(Sm) draining linearly over 4 s (motion::INLINE_UNDO_SECS); static full-width under reduced motion while keeping the 4 s timer"),
+         ("No layout hole", "Occupies the deleted or restored item's exact list slot so sibling items below never jump; coexists cleanly with Quire's 6 s bottom Undo toast"),
+         ("Used by", "Sidebar note delete (ui/sidebar/tree.rs), Trash restore & per-item delete (ui/trash.rs), Kanban Board card delete (ui/board/column.rs, swimlanes.rs)")]))
     c.append(comp("dialog", "Dialog", "ui/components/dialog.rs dialog_frame",
         '<span class="q-dialog"><span class="q-dtitle">Lock this note</span><span class="q-dtext">Choose a password. Quire cannot recover it.</span>'
         '<span class="q-input" style="width:100%">Password</span><span class="q-dfoot"><span class="q-btn q-btn-outline">Cancel</span><span class="q-btn q-btn-primary">Lock</span></span></span>',
@@ -472,6 +479,11 @@ table{border-collapse:collapse;font-size:12.5px}th,td{text-align:left;vertical-a
 .q-orow.is-current{background:color-mix(in srgb,var(--q-acc) 10%,transparent);color:var(--q-ink)}
 .q-findbar{display:inline-flex;align-items:center;gap:4px;padding:3px 4px;border-radius:var(--q-r-control);background:var(--q-bg);border:1px solid var(--q-line);box-shadow:var(--q-sh-popup)}.q-fcount{font-size:12px;color:var(--q-mute);padding:0 6px}
 .q-toast{display:inline-flex;align-items:center;gap:10px;padding:7px 14px;border-radius:999px;background:var(--q-bg);border:1px solid var(--q-line);box-shadow:var(--q-sh-toolbar);font-size:var(--q-fs-body);color:var(--q-ink)}
+.q-undorow{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;min-width:210px;height:36px;padding:0 4px 0 10px;border-radius:8px;background:var(--q-hover);border:1px solid var(--q-line);font-size:12px;color:var(--q-ink2)}
+.q-undorow-sm{height:28px;padding:0 4px 0 8px;border-radius:6px;min-width:176px}
+.q-undobtn{position:relative;display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:510;color:var(--q-acc)}
+.q-undobtn i{position:absolute;left:8px;right:8px;bottom:2px;height:1.5px;border-radius:999px;background:color-mix(in srgb,var(--q-acc) 18%,transparent);overflow:hidden}
+.q-undobtn i b{display:block;height:100%;border-radius:999px;background:var(--q-acc)}
 .q-undo{padding:3px 4px 3px 14px}.q-pillbtn{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;background:var(--q-hover);font-size:12px}
 .q-dialog{display:inline-flex;flex-direction:column;gap:10px;width:300px;padding:24px;border-radius:var(--q-r-dialog);background:var(--q-bg);border:1px solid var(--q-line);box-shadow:var(--q-sh-dialog)}
 .q-dtitle{font:600 var(--q-fs-title) var(--q-font-ui)}.q-dtext{font-size:13px;color:var(--q-ink2)}.q-dfoot{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}

@@ -1,6 +1,28 @@
 use super::*;
 use super::drag::slot_space_el;
 
+/// Renders the `4 s` inline draining-Undo row in a deleted Kanban card's slot (`P-MOT-05`).
+pub(super) fn board_undo_row_el(rc: &RenderCtx, undo: &crate::board_app::BoardInlineUndo, top_level: bool) -> El {
+    let rem = super::super::components::drain_remaining(undo.started_at, rc.v.s.now.get());
+    let row_el = super::super::components::UndoRow::new(
+        rc.v.p,
+        "board-undo-row",
+        "board-undo-btn",
+        undo.message.clone(),
+        rem,
+    )
+    .zone(super::super::tokens::Zone::Page)
+    .focus_stop()
+    .aria_label(format!("Undo: {}", undo.message))
+    .help("Undo delete")
+    .on_undo(|s: &mut App, tx| s.board_undo_inline(tx));
+    if top_level {
+        el().key("board-undo-host").w_full().px(space::PX_4).child(row_el)
+    } else {
+        el().key("board-undo-host").w_full().child(row_el)
+    }
+}
+
 /// One heading column: header row + scrollable task card stack capped to the board height.
 pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32, top_pad: f32, col_settling: bool) -> El {
     let c = &rc.cx.look.c;
@@ -27,10 +49,35 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         .on_layout_tx(move |s: &mut App, r, tx| s.board_col_content_laid_out(key_id, r[3], tx));
 
     let col_slot = rc.slot.filter(|sl| sl.parent == SlotParent::Column(ci)).map(|sl| sl.index);
+    let col_undo = rc.v.s.board_inline_undo().filter(|u| {
+        if u.col_id != key_id {
+            return false;
+        }
+        // If this delete was a subtask whose parent still has visible expanded subtasks,
+        // `card_tree_el` renders it inside the parent's `sub_stack` instead of top level.
+        if let Some((pid, _)) = u.parent_sub
+            && rc.expanded.contains(&pid)
+            && col_data
+                .cards
+                .iter()
+                .any(|c| c.find_by_id(t, pid).is_some_and(|p| !p.subtasks.is_empty()))
+        {
+            return false;
+        }
+        true
+    });
     let mut slot_placed = false;
+    let mut undo_placed = false;
     let mut rest_k = 0usize;
     let mut rendered_cards = 0usize;
-    for card in &col_data.cards {
+    for (card_idx, card) in col_data.cards.iter().enumerate() {
+        if let Some(u) = col_undo
+            && !undo_placed
+            && card_idx == u.slot_idx.min(col_data.cards.len())
+        {
+            cards_stack = cards_stack.child(board_undo_row_el(rc, u, true));
+            undo_placed = true;
+        }
         let cid = t.nodes[card.node].id;
         if rc.held_card == Some(cid) {
             cards_stack = cards_stack.child(held_card_host(cid, !card.subtasks.is_empty()));
@@ -49,10 +96,16 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         }
         rest_k += 1;
     }
+    if let Some(u) = col_undo
+        && !undo_placed
+    {
+        cards_stack = cards_stack.child(board_undo_row_el(rc, u, true));
+        undo_placed = true;
+    }
     if col_slot.is_some() && !slot_placed {
         cards_stack = cards_stack.child(slot_space_el(rc, true));
     }
-    if rendered_cards == 0 && col_slot.is_none() {
+    if rendered_cards == 0 && col_slot.is_none() && !undo_placed {
         let can_add = rc.v.s.board_editable() && !rc.holding;
         let inner = if col_data.cards.is_empty() {
             let ic = icon(&icons::PLUS, 12.0).color(if can_add { c.dim } else { c.faint });
@@ -444,9 +497,23 @@ pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch:
             .motion(rc.glide_spring())
             .child_exit(Transition::none());
 
+        let sub_undo = rc
+            .v
+            .s
+            .board_inline_undo()
+            .filter(|u| u.parent_sub.is_some_and(|(pid, _)| pid == id));
         let mut slot_placed = false;
+        let mut sub_undo_placed = false;
         let mut rest_k = 0usize;
-        for sub in &card.subtasks {
+        for (sub_idx, sub) in card.subtasks.iter().enumerate() {
+            if let Some(u) = sub_undo
+                && !sub_undo_placed
+                && let Some((_, target_sub_idx)) = u.parent_sub
+                && sub_idx == target_sub_idx.min(card.subtasks.len())
+            {
+                sub_stack = sub_stack.child(board_undo_row_el(rc, u, false));
+                sub_undo_placed = true;
+            }
             let sid = t.nodes[sub.node].id;
             if rc.held_card == Some(sid) {
                 sub_stack = sub_stack.child(held_card_host(sid, !sub.subtasks.is_empty()));
@@ -458,6 +525,11 @@ pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch:
             }
             sub_stack = sub_stack.child(card_tree_el(rc, sub, col_id, col_branch, depth + 1));
             rest_k += 1;
+        }
+        if let Some(u) = sub_undo
+            && !sub_undo_placed
+        {
+            sub_stack = sub_stack.child(board_undo_row_el(rc, u, false));
         }
         if sub_slot.is_some() && !slot_placed {
             sub_stack = sub_stack.child(slot_space_el(rc, false));

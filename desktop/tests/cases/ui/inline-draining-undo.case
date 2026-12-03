@@ -1,0 +1,52 @@
+Deleting a sidebar note or Kanban board card replaces the item in place with a slim draining-Undo row (`Sm` 28 pt in sidebar with zero sibling shift, `Md` 36 pt in board) alongside the 6 s Undo toast, and clicking inline Undo restores the deleted item (`P-MOT-05`).
+note: Board.md
+at: 2.0
+events: rtap:file:Alpha.md@0.20 key:Up@0.35 key:Enter@0.50 tap:side-undo-btn@0.85 rtap:file:Beta.md@1.10 key:Up@1.25 key:Enter@1.40 key:Delete@1.60 key:s+cmd@1.70
+expect: role:side-undo-row: status
+expect: role:side-undo-btn: button
+expect: role:board-undo-row: status
+expect: role:board-undo-btn: button
+expect: text:side-undo-row: 'Deleted “Beta” Undo'
+expect: text:board-undo-row: 'Deleted “First task” Undo'
+expect: rect:file:Alpha.md: [8.0, 159.0, 231.0, 28.0]
+expect: rect:side-undo-row: [8.0, 188.0, 231.0, 28.0]
+expect: rect:file:Gamma.md: [8.0, 246.0, 231.0, 28.0]
+expect: rect:side-undo-btn-drain-track: [195.2, 210.5, 30.8, 1.5]
+expect: rect:side-undo-btn-drain: [195.2, 210.5, 26.17, 1.5]
+expect: rect:toast-undo: [794.5, 745.0, 98.67, 24.0]
+expect: rect:board-undo-row: [272.0, 143.0, 264.0, 36.0]
+expect: rect:board-undo-btn-drain-track: [492.2, 169.5, 30.8, 1.5]
+expect: rect:board-undo-btn-drain: [492.2, 169.5, 27.72, 1.5]
+--- before
+---
+kanban-plugin: board
+---
+# Sprint
+
+## Todo
+
+- [ ] First task
+- [ ] Second task
+
+## Done
+
+- [x] Shipped
+--- file Alpha.md
+# Alpha
+--- file Beta.md
+# Beta
+--- file Gamma.md
+# Gamma
+--- after
+---
+kanban-plugin: board
+---
+# Sprint
+
+## Todo
+
+- [ ] Second task
+
+## Done
+
+- [x] Shipped

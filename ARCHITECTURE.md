@@ -489,9 +489,9 @@ are done. A delete moves the note or folder to `.trash` (recording exact origina
 true deletion timestamps in `.trash/.meta.json` so filenames containing `" - "` restore to their exact
 folder and freshly deleted items always display `"just now"`), and the thread remembers where.
 `Op::Restore` moves it back, for the Undo in the delete's toast (`folders::Deleted`, which also
-supports one-click Undo of note moves via drag-and-drop or `"Move to folder…"`). `Op::ListTrash`, `Op::RestoreTrash`, `Op::DeleteTrashItem`, `Op::EmptyTrash` and `Op::PurgeExpiredTrash` serve the browseable Trash dialog (`ui/trash.rs`, opened
+supports one-click Undo of note moves via drag-and-drop or `"Move to folder…"`). Single-note sidebar deletions, Trash restores and per-item deletions, and Kanban Board card deletions also render an inline no-hole `4 s` draining-Undo row (`ui::components::UndoRow`, `motion::INLINE_UNDO_SECS`, static under reduced motion) in the deleted or restored item's exact list slot alongside Quire's `6 s` Undo toast (`P-MOT-05`). `Op::ListTrash`, `Op::RestoreTrash`, `Op::DeleteTrashItem`, `Op::PutBackInTrash`, `Op::EmptyTrash` and `Op::PurgeExpiredTrash` serve the browseable Trash dialog (`ui/trash.rs`, opened
 from `foot-trash` in the sidebar footer or `"Open trash…"` in the command palette) and configurable Trash auto-expiry (`Settings::trash_expiry_days`: `Off / 7d / 14d / 30d` in Settings → Files & links, purging expired `.trash/` items on vault open and when changed) off the UI
-thread, waking the UI when results arrive; restoring keeps the dialog open while other items remain and clears any matching Undo toast.
+thread, waking the UI when results arrive; restoring keeps the dialog open while other items or inline undo rows remain and clears any matching Undo toast.
 
 ```mermaid
 flowchart LR

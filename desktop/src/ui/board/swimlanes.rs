@@ -1,5 +1,5 @@
 use super::*;
-use super::column::{card_tree_el, column_header, held_card_host, new_column_header_box};
+use super::column::{board_undo_row_el, card_tree_el, column_header, held_card_host, new_column_header_box};
 use super::drag::col_slot_space_el;
 
 pub(super) struct SwimlaneDrag {
@@ -286,9 +286,23 @@ pub(super) fn swimlanes_board_row(
                         move |s: &mut App, r, tx| s.board_lane_cell_laid_out(ci, lt.clone(), r, tx)
                     });
 
+                let lane_undo = rc.v.s.board_inline_undo().filter(|u| {
+                    u.col_id == hid
+                        && u.lane_tag.as_deref().map(str::to_ascii_lowercase)
+                            == lane.tag.as_deref().map(str::to_ascii_lowercase)
+                });
+                let mut lane_undo_placed = false;
+                let mut lane_idx = 0usize;
                 for card in &col_data.cards {
                     if !lane.matches_card(t, card) {
                         continue;
+                    }
+                    if let Some(u) = lane_undo
+                        && !lane_undo_placed
+                        && lane_idx == u.slot_idx
+                    {
+                        cell = cell.child(board_undo_row_el(rc, u, false));
+                        lane_undo_placed = true;
                     }
                     let cid = t.nodes[card.node].id;
                     if rc.held_card == Some(cid) {
@@ -298,6 +312,12 @@ pub(super) fn swimlanes_board_row(
                     if card.matches_filters(t, rc.filters) {
                         cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch, 0));
                     }
+                    lane_idx += 1;
+                }
+                if let Some(u) = lane_undo
+                    && !lane_undo_placed
+                {
+                    cell = cell.child(board_undo_row_el(rc, u, false));
                 }
 
                 if is_drop {

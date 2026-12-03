@@ -26,6 +26,26 @@ pub enum LockDialog {
     ConfirmRemove,
 }
 
+/// Kind of reversible Trash action represented by an inline draining `UndoRow` (`P-MOT-05`).
+#[derive(Clone, Debug)]
+pub enum TrashUndoKind {
+    /// An entry was restored to `dest_rel`; Undo moves it back into `.trash/`.
+    Restored { dest_rel: String, is_dir: bool },
+    /// An entry was permanently deleted from `.trash/`; Undo recreates it from `backup`.
+    Deleted(crate::vault::TrashBackup),
+}
+
+/// Active `4 s` inline draining-Undo row replacing a restored or deleted Trash item in place.
+#[derive(Clone, Debug)]
+pub struct TrashUndoRow {
+    pub id: u64,
+    pub display: String,
+    /// Original list index where the item sat before restore/delete, preventing layout holes.
+    pub slot: usize,
+    pub started_at: f64,
+    pub kind: TrashUndoKind,
+}
+
 /// State of the browseable Trash modal (`Layer::Trash`).
 #[derive(Default)]
 pub struct TrashModal {
@@ -35,6 +55,13 @@ pub struct TrashModal {
     pub armed_delete: Option<String>,
     /// When the current armed destructive state began; lapses after `ARMED_LAPSE_SECS` (`IX-05`).
     pub armed_at: Option<std::time::Instant>,
+    /// Row index remembered when Restore or Delete is triggered so the resulting inline `UndoRow`
+    /// occupies the exact slot the item left (`P-MOT-05`).
+    pub pending_slots: std::collections::HashMap<String, usize>,
+    /// Active `4 s` inline draining-Undo rows shown in place inside the Trash list (`P-MOT-05`).
+    pub undo_rows: Vec<TrashUndoRow>,
+    /// Monotonic id counter for `TrashUndoRow` entries.
+    pub next_undo_id: u64,
 }
 
 /// State of the Kanban card input-multiselect Tag Picker (`Layer::TagPicker`, `t`).

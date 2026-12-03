@@ -110,7 +110,7 @@ board columns, swimlanes, and 3+ line cards use native alpha fades (`El::scroll_
 Named constants in `tokens::motion`: hover fades in 0.1 s, dialogs fade with spring 0.08,
 board drag tilt uses spring 0.12, in-place swaps and drawers use spring 0.16, tabs slide and
 board layouts glide over 0.18, zen bar reveals over 0.25.
-Under reduced motion everything jumps. A toast stays 1.6 s, Undo 6 s, and armed destructive
+Under reduced motion everything jumps. A toast stays 1.6 s, Undo stays 6 s (with an inline no-hole draining `UndoRow` hairline under `Undo` for 4 s, `motion::INLINE_UNDO_SECS`), and armed destructive
 buttons lapse after 2 s in both the edit sheet and Trash.
 
 - **Keyboard-instant overlays (`P-MOT-01`)**: overlay motion helpers in `tokens::motion`
@@ -166,6 +166,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 | `components/diff_view.rs` | `DiffView`, `DiffRow`, `DiffLineKind`, `diff_line_colors` | Unified code/conflict diff block (Preview diff fences and Editor sync-conflict comparison). |
 | `components/selection.rs` | `selection_bar`, `selection_overlay`, `drop_zone`, `fold_pill`, `task_hover_bar` | Shared spatial Board & Map chrome: floating multi-select bar, accent selection overlay, dashed drop-zone slot, branch fold pill, and card/node hover action bar. |
 | `components/toast.rs` | `toast_bar` | Bottom-pinned floating toast / undo / error-notice pill (`toolbar_surface`, `Button::ghost` / `ghost_accent`). |
+| `components/undo_row.rs` | `UndoRow`, `UndoRowSize::{Sm(28), Md(36)}`, `DRAIN_H`, `drain_fraction`, `drain_remaining` | Inline no-hole draining-Undo row (`4 s` draining hairline under `Button::ghost_accent(Sm)`, static under reduced motion) for Sidebar note delete (`Sm`), Trash restore/delete (`Md`), and Board card delete (`Md`). |
 | `components/panel_card.rs` | `panel_card`, `panel_scroll`, `section_header`, `section_header_row`, `active_bar`, `branch_bar`, `CARD_BORDER` | Elevated side-panel card (`shelf` & Zen tabs card), panel scroll with fade, uppercase section headers, 2 pt active edge bar, and 3 pt branch-colour bar. |
 | `components/dialog.rs` | `dialog_frame`, `dialog_plane`, `popup_frame`, `popup_max_h`, `popup_scroll`, `bar_edge`, `faded`, `faded_h`, `SCROLL_FADE`, `POPUP_SCROLL_FADE`, `POPUP_VIEWPORT_MARGIN` | Modal dialog frame (`Elevation::Dialog`), popup frame (`Elevation::Popup`), `vh - 32` capped `El::scroll_fade` popup scroller, bar edge chrome, and scroll-fade overlays. |
 | `components/highlight.rs` | `Highlight`, `OutlineConfig`, `LineType`, `GlassConfig`, `GlassBackdrop`, `GLASS_R` | Single unified keyboard+pointer highlight codepath across all chrome (`Highlight::chrome`, `menu`, `controlled`, `input`) and spatial views (`Highlight::spatial`). |

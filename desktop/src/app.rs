@@ -1555,7 +1555,7 @@ impl App {
         changed |= self.poll_lock(t, tx);
         changed |= self.poll_map_paste(t, tx);
         changed |= self.poll_auto_lock(t, tx);
-        changed |= self.poll_trash(tx);
+        changed |= self.poll_trash(t, tx);
         changed |= self.poll_attachments(tx);
         changed |= self.poll_sync(t, tx);
         changed |= self.images.poll();
@@ -3353,17 +3353,18 @@ impl App {
     }
 
     /// Restores a trashed note or folder out of `.trash/` on the `Writer` thread.
-    /// Keeps `trash-dialog` open while other items remain in `.trash` (closed automatically in
-    /// `poll_trash` once the last item is restored).
+    /// Keeps `trash-dialog` open while other items or inline undo rows remain in `.trash`.
     pub fn restore_trash(&mut self, trash_name: &str, _tx: &mut Tx) {
         if self.refuse_in_note_mode() {
             return;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return };
+        let slot = self.trash_entries.iter().position(|e| e.name == trash_name).unwrap_or(0);
         if let Some(Layer::Trash(m)) = self.layers.iter_mut().find_map(|o| matches!(o.layer, Layer::Trash(_)).then_some(&mut o.layer)) {
             m.armed_empty = false;
             m.armed_delete = None;
             m.armed_at = None;
+            m.pending_slots.insert(trash_name.to_string(), slot);
         }
         self.writer.send(Op::RestoreTrash { root, trash_name: trash_name.to_string() });
     }
@@ -3374,6 +3375,7 @@ impl App {
             return;
         }
         let lapse = std::time::Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
+        let slot = self.trash_entries.iter().position(|e| e.name == trash_name).unwrap_or(0);
         let armed = self.layers.iter_mut().find_map(|o| match &mut o.layer {
             Layer::Trash(m) => {
                 let fresh = m.armed_at.is_some_and(|t| t.elapsed() < lapse);
@@ -3381,6 +3383,7 @@ impl App {
                 if fresh && m.armed_delete.as_deref() == Some(trash_name) {
                     m.armed_delete = None;
                     m.armed_at = None;
+                    m.pending_slots.insert(trash_name.to_string(), slot);
                     Some(true)
                 } else {
                     m.armed_delete = Some(trash_name.to_string());
@@ -3399,6 +3402,51 @@ impl App {
         }
     }
 
+    /// Reverses a `4 s` inline draining `UndoRow` inside `Layer::Trash` (`P-MOT-05`).
+    pub fn undo_trash_row(&mut self, undo_id: u64, _tx: &mut Tx) {
+        if self.refuse_in_note_mode() {
+            return;
+        }
+        let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return };
+        let row = self.layers.iter_mut().find_map(|o| match &mut o.layer {
+            Layer::Trash(m) => {
+                let pos = m.undo_rows.iter().position(|u| u.id == undo_id)?;
+                Some(m.undo_rows.remove(pos))
+            }
+            _ => None,
+        });
+        let Some(row) = row else { return };
+        match row.kind {
+            crate::layer::TrashUndoKind::Restored { dest_rel, is_dir } => {
+                if is_dir {
+                    self.remove_folder(&dest_rel);
+                } else {
+                    self.flush_notes();
+                    self.unlocked.remove(&dest_rel);
+                    self.dirty.remove(&dest_rel);
+                    self.disk_rev.remove(&dest_rel);
+                    self.external_conflicts.remove(&dest_rel);
+                    if let Some(v) = &mut self.vault {
+                        v.take(&dest_rel);
+                        v.remove_times(&dest_rel);
+                    }
+                    self.writer.send(Op::Delete { root, rel: dest_rel.clone() });
+                    self.recent.retain(|x| x != &dest_rel);
+                    self.pinned.retain(|x| x != &dest_rel);
+                    self.close_tab(&dest_rel);
+                    self.rebuild_names();
+                    self.invalidate_attachments();
+                    self.images.forget_index();
+                    self.refresh_trash();
+                }
+                self.sync_after_save();
+            }
+            crate::layer::TrashUndoKind::Deleted(backup) => {
+                self.writer.send(Op::PutBackInTrash { root, backup });
+            }
+        }
+    }
+
     /// Armed two-step Empty Trash action inside `Layer::Trash`.
     pub fn empty_trash_press(&mut self, tx: &mut Tx) {
         if self.refuse_in_note_mode() || self.trash_entries.is_empty() {
@@ -3412,6 +3460,8 @@ impl App {
                 if fresh && m.armed_empty {
                     m.armed_empty = false;
                     m.armed_at = None;
+                    m.undo_rows.clear();
+                    m.pending_slots.clear();
                     Some(true)
                 } else {
                     m.armed_empty = true;
@@ -3431,20 +3481,41 @@ impl App {
         }
     }
 
-    /// Drains completed trash scans/restores/empties from the `Writer` thread and disarms
-    /// expired Trash delete confirmations (`IX-05`).
-    fn poll_trash(&mut self, tx: &mut Tx) -> bool {
+    /// Drains completed trash scans/restores/empties from the `Writer` thread, disarms expired
+    /// Trash delete confirmations (`IX-05`), and ticks `4 s` inline draining `UndoRow`s (`P-MOT-05`).
+    fn poll_trash(&mut self, now_t: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         let lapse = std::time::Duration::from_secs(crate::motion::ARMED_LAPSE_SECS);
         for o in &mut self.layers {
-            if let Layer::Trash(m) = &mut o.layer
-                && let Some(t) = m.armed_at
-                && t.elapsed() >= lapse
-            {
-                m.armed_empty = false;
-                m.armed_delete = None;
-                m.armed_at = None;
-                changed = true;
+            if let Layer::Trash(m) = &mut o.layer {
+                if let Some(t) = m.armed_at
+                    && t.elapsed() >= lapse
+                {
+                    m.armed_empty = false;
+                    m.armed_delete = None;
+                    m.armed_at = None;
+                    changed = true;
+                }
+                let before = m.undo_rows.len();
+                m.undo_rows.retain(|u| now_t - u.started_at < crate::motion::INLINE_UNDO_SECS);
+                if m.undo_rows.len() != before {
+                    changed = true;
+                }
+                if !m.undo_rows.is_empty() {
+                    if crate::motion::reduced() {
+                        let min_left = m
+                            .undo_rows
+                            .iter()
+                            .map(|u| (u.started_at + crate::motion::INLINE_UNDO_SECS - now_t).max(0.01))
+                            .fold(f64::INFINITY, f64::min);
+                        if min_left.is_finite() {
+                            tx.wake_after(Duration::from_secs_f64(min_left));
+                        }
+                    } else {
+                        tx.wake_after(Duration::from_millis(33));
+                        changed = true;
+                    }
+                }
             }
         }
         let events: Vec<crate::vault::TrashEvent> = match self.writer.trash_events.lock() {
@@ -3464,7 +3535,18 @@ impl App {
                         changed = true;
                     }
                 }
-                crate::vault::TrashEvent::Restored { root, original_rel, label, files, folders, open_rel, entries } => {
+                crate::vault::TrashEvent::Restored {
+                    root,
+                    trash_name,
+                    original_rel,
+                    dest_rel,
+                    is_dir,
+                    label,
+                    files,
+                    folders,
+                    open_rel,
+                    entries,
+                } => {
                     if cur_root.as_ref() != Some(&root) {
                         continue;
                     }
@@ -3493,10 +3575,33 @@ impl App {
                         }
                     }
                     self.trash_entries = entries;
+                    let mut pushed_inline = false;
+                    for o in &mut self.layers {
+                        if let Layer::Trash(m) = &mut o.layer {
+                            let slot = m.pending_slots.remove(&trash_name).unwrap_or(0);
+                            m.next_undo_id += 1;
+                            let id = m.next_undo_id;
+                            m.undo_rows.push(crate::layer::TrashUndoRow {
+                                id,
+                                display: label.clone(),
+                                slot,
+                                started_at: now_t,
+                                kind: crate::layer::TrashUndoKind::Restored { dest_rel: dest_rel.clone(), is_dir },
+                            });
+                            pushed_inline = true;
+                        }
+                    }
+                    if pushed_inline {
+                        if crate::motion::reduced() {
+                            tx.wake_after(Duration::from_secs_f64(crate::motion::INLINE_UNDO_SECS));
+                        } else {
+                            tx.wake_after(Duration::from_millis(33));
+                        }
+                    }
                     self.rebuild_names();
                     self.invalidate_attachments();
                     self.images.forget_index();
-                    let stay_open = !self.trash_entries.is_empty() && self.layer_is(crate::layer::Kind::Trash);
+                    let stay_open = (!self.trash_entries.is_empty() || pushed_inline) && self.layer_is(crate::layer::Kind::Trash);
                     if !stay_open {
                         if self.layer_is(crate::layer::Kind::Trash) {
                             self.close_layer(tx);
@@ -3509,9 +3614,35 @@ impl App {
                     self.sync_after_save();
                     changed = true;
                 }
-                crate::vault::TrashEvent::ItemDeleted { root, entries } => {
+                crate::vault::TrashEvent::ItemDeleted { root, trash_name, entries, backup } => {
                     if cur_root.as_ref() == Some(&root) {
                         self.trash_entries = entries;
+                        if let Some(backup) = backup {
+                            let display = if backup.is_dir {
+                                backup.original_rel.rsplit('/').next().unwrap_or(&backup.trash_name).to_string()
+                            } else {
+                                md::base(&backup.original_rel).to_string()
+                            };
+                            for o in &mut self.layers {
+                                if let Layer::Trash(m) = &mut o.layer {
+                                    let slot = m.pending_slots.remove(&trash_name).unwrap_or(0);
+                                    m.next_undo_id += 1;
+                                    let id = m.next_undo_id;
+                                    m.undo_rows.push(crate::layer::TrashUndoRow {
+                                        id,
+                                        display: display.clone(),
+                                        slot,
+                                        started_at: now_t,
+                                        kind: crate::layer::TrashUndoKind::Deleted(backup.clone()),
+                                    });
+                                    if crate::motion::reduced() {
+                                        tx.wake_after(Duration::from_secs_f64(crate::motion::INLINE_UNDO_SECS));
+                                    } else {
+                                        tx.wake_after(Duration::from_millis(33));
+                                    }
+                                }
+                            }
+                        }
                         self.invalidate_attachments();
                         changed = true;
                     }

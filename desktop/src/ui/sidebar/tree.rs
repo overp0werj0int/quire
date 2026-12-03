@@ -9,8 +9,8 @@ use super::super::panel;
 use super::super::styles::{medium, nav};
 use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, IMAGE, PIN, PLUS};
 use super::super::components::{
-    Button, EmptyState, IconButton, IconButtonSize, active_bar, input_focus_ring, label, name_tip, note_status_icons,
-    popup_frame,
+    Button, EmptyState, IconButton, IconButtonSize, UndoRow, active_bar, drain_remaining, input_focus_ring, label,
+    name_tip, note_status_icons, popup_frame,
 };
 use super::super::tokens::Zone;
 use super::parts::{COUNT_TEXT, GAP, INNER_RADIUS, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TEXT_X};
@@ -30,7 +30,10 @@ const COUNT_END: f32 = 5.0;
 /// switches, and palette opens skip rebuilding the vault tree (`LIVEPACE`).
 pub(super) fn tree(v: V) -> El {
     let s = v.s;
-    let live_edit = s.new_folder.is_some() || s.renaming_folder.is_some() || s.dragging.as_ref().is_some_and(|d| d.active);
+    let live_edit = s.new_folder.is_some()
+        || s.renaming_folder.is_some()
+        || s.sidebar_inline_undo().is_some()
+        || s.dragging.as_ref().is_some_and(|d| d.active);
     if live_edit {
         return build_tree(v, true);
     }
@@ -81,7 +84,7 @@ fn build_tree(v: V, keyed: bool) -> El {
     let base = if keyed { col().key("tree") } else { col() };
     let mut c = lists::list(base.w_full().gap(GAP), "tree")
         .on_secondary_press(|s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Root), (at.x, at.y), tx));
-    if root.count == 0 && root.folders.is_empty() && s.new_folder.is_none() {
+    if root.count == 0 && root.folders.is_empty() && s.new_folder.is_none() && s.sidebar_inline_undo().is_none() {
         let new_btn = Button::outline(p, "empty-new-note", "New note")
             .sm()
             .zone(Zone::Panel)
@@ -157,7 +160,16 @@ fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut 
             ancestors.pop();
         }
     }
-    for f in &n.notes {
+    let inline_undo = s.sidebar_inline_undo().filter(|(parent, _, _, _)| *parent == n.path);
+    let mut undo_placed = false;
+    for (idx, f) in n.notes.iter().enumerate() {
+        if let Some((_, slot, name, started_at)) = inline_undo
+            && !undo_placed
+            && idx == slot.min(n.notes.len())
+        {
+            rows.push((depth, ancestors.clone(), false, inline_undo_row(v, depth, name, started_at)));
+            undo_placed = true;
+        }
         let on = s.active.as_deref() == Some(f.as_str());
         let path = f.clone();
         let drag_path = f.clone();
@@ -173,6 +185,25 @@ fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut 
                 .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Note(menu_path.clone())), (at.x, at.y), tx)),
         ));
     }
+    if let Some((_, _, name, started_at)) = inline_undo
+        && !undo_placed
+    {
+        rows.push((depth, ancestors.clone(), false, inline_undo_row(v, depth, name, started_at)));
+    }
+}
+
+/// Inline no-hole `4 s` draining-Undo row placed in a deleted note's exact tree slot (`P-MOT-05`).
+fn inline_undo_row(v: V, depth: usize, name: &str, started_at: f64) -> El {
+    let rem = drain_remaining(started_at, v.s.now.get());
+    UndoRow::new(v.p, "side-undo-row", "side-undo-btn", format!("Deleted “{name}”"), rem)
+        .sm()
+        .zone(Zone::Panel)
+        .leading_pad(lead(depth) - INSET)
+        .mx(INSET)
+        .focus_stop()
+        .aria_label(format!("Undo delete {name}"))
+        .help(format!("Restore {name}"))
+        .on_undo(|s: &mut App, tx| s.undo_delete(tx))
 }
 
 /// The room a cut folder keeps: "…" and its last part, up to 72 pt, so a long folder shows
