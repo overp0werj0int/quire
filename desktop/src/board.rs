@@ -644,6 +644,16 @@ impl Column {
         }
         out
     }
+
+    /// `(done_count, total_count)` of top-level task cards in this column.
+    pub fn stats(&self, t: &Tree) -> (usize, usize) {
+        let done = self
+            .cards
+            .iter()
+            .filter(|card| task_state(t, card.node) == Some(Task::Done))
+            .count();
+        (done, self.cards.len())
+    }
 }
 
 impl Board {
@@ -719,17 +729,10 @@ impl Board {
 
     /// `(done_count, total_count)` of top-level task cards across all columns.
     pub fn stats(&self, t: &Tree) -> (usize, usize) {
-        let mut done = 0usize;
-        let mut total = 0usize;
-        for col in &self.columns {
-            for card in &col.cards {
-                total += 1;
-                if task_state(t, card.node) == Some(Task::Done) {
-                    done += 1;
-                }
-            }
-        }
-        (done, total)
+        self.columns.iter().fold((0usize, 0usize), |(done, total), col| {
+            let (d, n) = col.stats(t);
+            (done + d, total + n)
+        })
     }
 
     /// All unique `#tag` names appearing anywhere across board cards (including subtasks), paired

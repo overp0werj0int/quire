@@ -306,8 +306,111 @@ pub fn status_dot(color: Color) -> El {
     el().size(space::PX_6, space::PX_6).radius(radius::PILL).fill(color)
 }
 
-/// Maximum individual subtask dots before collapsing to a single status dot + `done/total`.
+/// Maximum individual subtask dots before collapsing to a compact segmented hairline rail.
 pub const MAX_SUBTASK_DOTS: usize = 5;
+
+/// Maximum discrete segments in a [`segmented_progress_rail`] before collapsing smoothly into a
+/// continuous `2 pt` hairline bar (`P-BRD-06`).
+pub const MAX_RAIL_SEGMENTS: usize = 24;
+
+/// Height of a segmented hairline progress rail (`2 pt`, `P-BRD-06`).
+pub const PROGRESS_RAIL_H: f32 = 2.0;
+
+/// Gap between discrete segments in a segmented hairline progress rail (`2 pt`, `P-BRD-06`).
+pub const PROGRESS_RAIL_GAP: f32 = space::PX_2;
+
+/// Width presets for [`segmented_progress_rail`] (locked to 2 sizes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgressRailSize {
+    /// Compact `72 × 2 pt` rail (Card Mini-Editor footer `> 5` subtasks, board cards, folded dock).
+    Sm,
+    /// Standard `96 × 2 pt` rail (Board header `board-progress`).
+    Md,
+}
+
+impl ProgressRailSize {
+    pub const fn width(self) -> f32 {
+        match self {
+            ProgressRailSize::Sm => 72.0,
+            ProgressRailSize::Md => 96.0,
+        }
+    }
+}
+
+/// Hairline `2 pt` progress rail (`P-BRD-06`): renders one discrete segment per item (`2 pt` gaps)
+/// up to [`MAX_RAIL_SEGMENTS`] (24) and collapses cleanly to a continuous `2 pt` hairline above 24.
+/// Completed units paint in `p.ink` and pending units in `Roles::new(p).faint` (no accent fill).
+pub fn segmented_progress_rail(
+    p: &Pal,
+    key: impl Into<String>,
+    done: usize,
+    total: usize,
+    size: ProgressRailSize,
+) -> El {
+    let key_str = key.into();
+    let w = size.width();
+    let done = done.min(total);
+    let done_col = p.ink;
+    let pending_col = Roles::new(p).faint;
+
+    if total == 0 {
+        return el().key(key_str).size(w, PROGRESS_RAIL_H).radius(radius::PILL).fill(pending_col);
+    }
+
+    if total <= MAX_RAIL_SEGMENTS {
+        let mut rail = row().key(key_str.clone()).size(w, PROGRESS_RAIL_H).gap(PROGRESS_RAIL_GAP);
+        for i in 0..total {
+            let fill = if i < done { done_col } else { pending_col };
+            rail = rail.child(
+                el().key(format!("{key_str}-seg:{i}"))
+                    .grow(1.0)
+                    .min_w(1.0)
+                    .h(PROGRESS_RAIL_H)
+                    .radius(radius::PILL)
+                    .fill(fill),
+            );
+        }
+        return rail;
+    }
+
+    let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
+    let fill_w = if done == 0 { 0.0 } else { (w * frac).round().max(2.0).min(w) };
+    let mut track = el().key(key_str.clone()).size(w, PROGRESS_RAIL_H).radius(radius::PILL).fill(pending_col);
+    if fill_w > 0.0 {
+        track = track.child(
+            el().key(format!("{key_str}-fill"))
+                .size(fill_w, PROGRESS_RAIL_H)
+                .radius(radius::PILL)
+                .fill(done_col),
+        );
+    }
+    track
+}
+
+/// Paired tabular `done of total` count and [`segmented_progress_rail`] (`P-BRD-06`).
+pub fn progress_summary(
+    p: &Pal,
+    key: impl Into<String>,
+    done: usize,
+    total: usize,
+    text_color: Color,
+    size: ProgressRailSize,
+    aria_label: impl Into<String>,
+) -> El {
+    let key_str = key.into();
+    let done = done.min(total);
+    let gap = match size {
+        ProgressRailSize::Sm => space::PX_6,
+        ProgressRailSize::Md => space::PX_8,
+    };
+    row()
+        .key(key_str.clone())
+        .center_y()
+        .gap(gap)
+        .label(aria_label.into())
+        .child(text(format!("{done} of {total}")).font(styles::tabular(styles::small())).color(text_color))
+        .child(segmented_progress_rail(p, format!("{key_str}-rail"), done, total, size))
+}
 
 /// Subtask progress indicator dot (6 pt circle): solid fill when `done`, 1.5 pt outlined circle
 /// when incomplete.
@@ -320,28 +423,28 @@ pub fn progress_dot(color: Color, done: bool) -> El {
     }
 }
 
-/// Shared subtask progress summary (Board cards and Card Mini Window header): renders individual
-/// [`progress_dot`] circles up to [`MAX_SUBTASK_DOTS`] (5), then collapses to one dot plus a
-/// compact `done/total` readout in `styles::small()`.
-pub fn subtask_progress(dots: &[bool], color: Color, faint: Color, key: impl Into<String>) -> El {
+/// Shared subtask progress summary (Board cards and Card Mini Window): renders individual
+/// [`progress_dot`] circles up to [`MAX_SUBTASK_DOTS`] (5), then upgrades to tabular `done of total`
+/// paired with a compact [`segmented_progress_rail`] (`ProgressRailSize::Sm`, `P-BRD-06`).
+pub fn subtask_progress(p: &Pal, dots: &[bool], color: Color, faint: Color, key: impl Into<String>) -> El {
     let done_n = dots.iter().filter(|&&d| d).count();
     let total_n = dots.len();
-    let mut wrap = row()
-        .key(key.into())
-        .flex_wrap()
-        .gap(space::GAP_TIGHT)
-        .center_y()
-        .label(format!("{done_n} of {total_n} subtasks done"));
+    let key_str = key.into();
+    let aria = format!("{done_n} of {total_n} subtasks done");
     if total_n <= MAX_SUBTASK_DOTS {
+        let mut wrap = row()
+            .key(key_str)
+            .flex_wrap()
+            .gap(space::GAP_TIGHT)
+            .center_y()
+            .label(aria);
         for &done in dots {
             wrap = wrap.child(progress_dot(color, done));
         }
+        wrap
     } else {
-        wrap = wrap
-            .child(progress_dot(color, done_n == total_n))
-            .child(text(format!("{done_n}/{total_n}")).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(faint));
+        progress_summary(p, key_str, done_n, total_n, faint, ProgressRailSize::Sm, aria)
     }
-    wrap
 }
 
 /// Shared sync-conflict and lock status icons appended to sidebar tab and tree rows.
@@ -382,4 +485,118 @@ pub fn error_line(p: &Pal, msg: impl Into<String>) -> El {
         .wrap()
         .shrink()
         .min_w(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::theme_pal;
+
+    fn run_view(view: fn(&(), &mut rune::Cx<()>) -> El) -> Vec<rune::ElementInfo> {
+        let mut rt = rune::Runtime::new((), view, (400.0, 200.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.frame(1.0 / 60.0);
+        rt.elements()
+    }
+
+    #[test]
+    fn segmented_rail_discrete_and_continuous_collapse() {
+        // 1. Discrete segments at Md (96 x 2 pt, 2 px gaps, done = p.ink, pending = Roles::new(p).faint).
+        let els = run_view(|_, _| {
+            let p = theme_pal("paper", false);
+            rune::col()
+                .items_start()
+                .child(segmented_progress_rail(p, "rail-md", 3, 6, ProgressRailSize::Md))
+        });
+        let p = theme_pal("paper", false);
+        let pending = Roles::new(p).faint;
+        let rail = els.iter().find(|e| e.key.as_deref() == Some("rail-md")).expect("rail-md");
+        assert_eq!((rail.rect[2], rail.rect[3]), (96.0, 2.0));
+        assert!(!els.iter().any(|e| e.key.as_deref() == Some("rail-md-fill")));
+        let segs: Vec<_> = (0..6)
+            .map(|i| els.iter().find(|e| e.key.as_deref() == Some(format!("rail-md-seg:{i}").as_str())).expect("seg"))
+            .collect();
+        for (i, s) in segs.iter().enumerate() {
+            assert_eq!(s.rect[3], 2.0, "segment {i} height");
+            assert_eq!(s.fill, if i < 3 { p.ink } else { pending }, "segment {i} fill");
+            assert_ne!(s.fill, p.acc, "no loud accent fill on segment {i}");
+        }
+        for w in segs.windows(2) {
+            let gap = w[1].rect[0] - (w[0].rect[0] + w[0].rect[2]);
+            assert!((gap - 2.0).abs() < 0.1, "expected 2 px gap between segments, got {gap}");
+        }
+
+        // 2. Boundary: 24 items stays discrete at both Md (96 pt) and Sm (72 pt) without overflowing.
+        let els_24 = run_view(|_, _| {
+            let p = theme_pal("ink", true);
+            rune::col()
+                .items_start()
+                .child(segmented_progress_rail(p, "rail-24-md", 12, 24, ProgressRailSize::Md))
+                .child(segmented_progress_rail(p, "rail-24-sm", 12, 24, ProgressRailSize::Sm))
+        });
+        for (prefix, want_w) in [("rail-24-md", 96.0), ("rail-24-sm", 72.0)] {
+            let r = els_24.iter().find(|e| e.key.as_deref() == Some(prefix)).expect(prefix);
+            assert_eq!((r.rect[2], r.rect[3]), (want_w, 2.0));
+            assert!(!els_24.iter().any(|e| e.key.as_deref() == Some(format!("{prefix}-fill").as_str())));
+            let last = els_24
+                .iter()
+                .find(|e| e.key.as_deref() == Some(format!("{prefix}-seg:23").as_str()))
+                .expect("24th segment");
+            assert!(
+                (last.rect[0] + last.rect[2] - (r.rect[0] + want_w)).abs() < 0.5,
+                "{prefix}: 24 segments stay within {want_w} pt"
+            );
+        }
+
+        // 3. Above 24 (e.g. 12 of 31): collapses cleanly to continuous 96 x 2 pt hairline.
+        let els_31 = run_view(|_, _| {
+            let p = theme_pal("paper", false);
+            rune::col().items_start().child(progress_summary(
+                p,
+                "board-progress",
+                12,
+                31,
+                Roles::new(p).faint,
+                ProgressRailSize::Md,
+                "12 of 31 tasks done",
+            ))
+        });
+        let summary = els_31.iter().find(|e| e.key.as_deref() == Some("board-progress")).expect("summary");
+        let summary_path = summary.path.clone();
+        assert!(
+            els_31.iter().any(|e| e.path.starts_with(&summary_path) && e.text.as_deref() == Some("12 of 31")),
+            "renders tabular '12 of 31' label"
+        );
+        let rail = els_31.iter().find(|e| e.key.as_deref() == Some("board-progress-rail")).expect("rail");
+        assert_eq!((rail.rect[2], rail.rect[3]), (96.0, 2.0));
+        assert_eq!(rail.fill, pending);
+        assert!(!els_31.iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("board-progress-rail-seg:"))));
+        let fill = els_31.iter().find(|e| e.key.as_deref() == Some("board-progress-rail-fill")).expect("continuous fill");
+        assert_eq!((fill.rect[2], fill.rect[3]), ((96.0_f32 * 12.0 / 31.0).round(), 2.0));
+        assert_eq!(fill.fill, p.ink);
+    }
+
+    #[test]
+    fn subtask_progress_switches_from_dots_to_segmented_rail_past_five() {
+        let p = theme_pal("paper", false);
+        let els_5 = run_view(|_, _| {
+            let p = theme_pal("paper", false);
+            subtask_progress(p, &[true, false, true, false, true], p.acc, Roles::new(p).faint, "sub-5")
+        });
+        assert!(!els_5.iter().any(|e| e.key.as_deref() == Some("sub-5-rail")), "<= 5 subtasks uses dots, not rail");
+
+        let els_7 = run_view(|_, _| {
+            let p = theme_pal("paper", false);
+            subtask_progress(p, &[true, true, false, true, false, false, false], p.acc, Roles::new(p).faint, "sub-7")
+        });
+        let rail = els_7.iter().find(|e| e.key.as_deref() == Some("sub-7-rail")).expect("> 5 subtasks uses compact rail");
+        assert_eq!((rail.rect[2], rail.rect[3]), (72.0, 2.0));
+        assert_eq!(
+            els_7.iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("sub-7-rail-seg:"))).count(),
+            7
+        );
+        let s0 = els_7.iter().find(|e| e.key.as_deref() == Some("sub-7-rail-seg:0")).unwrap();
+        let s3 = els_7.iter().find(|e| e.key.as_deref() == Some("sub-7-rail-seg:3")).unwrap();
+        assert_eq!(s0.fill, p.ink);
+        assert_eq!(s3.fill, Roles::new(p).faint);
+    }
 }

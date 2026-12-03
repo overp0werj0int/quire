@@ -159,7 +159,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 | `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `segmented_toolbar`, `settings_seg`, `settings_seg_literal`, `Seg`, `seg_icon` | Unified raised segmented control (`p.side` track + `Elevation::Segment` active pill) with clipped active-ink sweep gliding on `TAB_SLIDE_SPRING` for pointer clicks, instant snap on keyboard switches (`P-MOT-01`, `P-MOT-04`) and reduced motion, and optional `disabled_reason` tooltips (titlebar mode switcher, Help mode tabs, Attachments filter/sort at `Sm`; Settings at `Md`). |
 | `components/stepper.rs` | `stepper` | Numeric `− / value / +` stepper composed from `IconButton::text(Sm)` on a `p.side` track (Settings font size). |
 | `components/kbd.rs` | `Keycap`, `kbd`, `kbd_spacer`, `kbd_measure_w`, `key_hint`, `normalize_label` (single `Ctrl+K` golden size) | All `<kbd>` badges and `key + caption` hints across Ctrl-K Palette, Tag Picker, Keyboard Help, Settings → Shortcuts, menus, sidebar, sheets, lightbox, layouts, toasts, and autocomplete. |
-| `components/badge.rs` | `TagBadge`, `TagTone::{Accent, Neutral, Tinted}`, `tag_badge`, `count_pill`, `count_pill_on`, `status_dot`, `progress_dot`, `subtask_progress`, `drag_stack_badge`, `note_status_icons`, `error_line` | Unified borderless tag chips (`radius::INNER`) across Preview frontmatter, Board cards/swimlanes/tags, Tag Picker, Palette mode dropdown, and Settings; tabular counts, status dots, drag stack pill, lock/conflict icons, and WCAG error lines. |
+| `components/badge.rs` | `TagBadge`, `TagTone::{Accent, Neutral, Tinted}`, `tag_badge`, `count_pill`, `count_pill_on`, `status_dot`, `progress_dot`, `ProgressRailSize::{Sm(72), Md(96)}`, `segmented_progress_rail`, `progress_summary`, `subtask_progress`, `drag_stack_badge`, `note_status_icons`, `error_line` | Unified borderless tag chips (`radius::INNER`) across Preview frontmatter, Board cards/swimlanes/tags, Tag Picker, Palette mode dropdown, and Settings; tabular counts, status dots, `2 pt` segmented hairline progress rails (`p.ink` done / `c.faint` pending, `2 pt` gaps up to 24 items collapsing to continuous hairline past 24), drag stack pill, lock/conflict icons, and WCAG error lines. |
 | `components/menu.rs` | `menu_list`, `menu_row`, `menu_item`, `menu_sep`, `picker_head`, `confirm_popover`, `submenu_pos`, `MenuCheck`, `MenuEntry`, `MenuItem`, `MenuSubmenu`, `MENU_TRAILING_SLOT` | All popup menus (`menuitem`, `menuitemradio`, `menuitemcheckbox` with reserved `16 pt` trailing slots, trigger-aligned submenus with `ArrowRight`/`ArrowLeft` and hover-intent triangle grace, and `vh - 32` `scroll_fade` vertical scroll), quick-move pickers, Palette mode dropdown, and anchored confirmation popovers. |
 | `components/picker_modal.rs` | `PickerModal`, `PICKER_TOP_FRAC`, `PICKER_FOOTER_H`, `PICKER_SCROLL_FADE` | Top-anchored (11% offset) modal picker frame with `SearchField::header`, native scroll fade, and 36 pt `key_hint` footer (Command Palette and Tag Picker). |
 | `components/empty_state.rs` | `EmptyState`, `EmptyStateSize::{Sm, Md}` | Unified empty states (`Sm` compact caption for Help/Settings/Trash/Tag Picker; `Md` 32 × 32 icon tile + title + subtitle + CTA for Sidebar & Main empty vault). |
@@ -182,7 +182,8 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   (count + `3 × 14` `branch_bar` + truncated title) with the same top-right 3-button `mini_bar`
   (`[Edit column]`, `[Fold/Unfold column]`, `[+ New task]`) revealed strictly on hovering the
   header row itself (never on keyboard selection or body/card hover), and plain centered summary
-  text (`"N cards"`) directly over the column background with no nested card/pill highlight. Folded
+  text (`"N cards"`) paired with a quiet `72 × 2 pt` `segmented_progress_rail` directly over the
+  column background with no nested card/pill highlight. Folded
   columns live in a dedicated bottom dock row below `board-scroll` so open columns (in both normal
   and swimlane modes) cap and scroll cleanly above them without overlap, support keyboard arrow
   navigation and unified `Highlight::spatial` selection outline, toggle fold symmetrically via `Space`, and open the whole
@@ -211,8 +212,13 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   `board-lane-fold:*`) folds and unfolds that swimlane smoothly with `Travel::Down`; keyboard
   navigation skips folded swimlanes and Board Find automatically unfolds any folded lane holding a
   match.
-- **Subtask progress**: `subtask_progress` shows up to 5 individual `progress_dot` circles and
-  collapses past 5 to one dot plus `done/total` across both Board cards and the Card Mini Window.
+- **Progress rails & subtask progress**: Board's header summary (`board-progress`) pairs tabular
+  `done of total` with a `96 × 2 pt` `segmented_progress_rail` (`ProgressRailSize::Md`, `2 pt` gaps,
+  one discrete segment per item up to 24 collapsing smoothly to a continuous `2 pt` hairline above
+  24; done = `p.ink`, pending = `c.faint`, no accent fill). `subtask_progress` shows up to 5
+  individual `progress_dot` circles and upgrades past 5 to tabular `done of total` + a compact
+  `72 × 2 pt` `segmented_progress_rail` (`ProgressRailSize::Sm`) on Board cards and right-aligned
+  in the Card Mini-Editor footer (`card-sheet-subtask-progress`).
 - **Quick-move pickers & branch bars**: lightweight `popup_frame` pickers (`Move to column`,
   `Move to heading`, `Move to folder`) reuse `components/menu.rs` with an uppercase caption header,
   `1`..`9` single-key digit shortcuts, and `3 × 12` `branch_bar`s matching Board column headers

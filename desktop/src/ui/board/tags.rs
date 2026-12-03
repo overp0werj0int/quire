@@ -1,30 +1,23 @@
 use super::*;
 
-/// Quiet board progress summary (`done/total` + accent progress bar) in the right side of the
-/// board header. Board view controls (`Hide done`, `Swimlanes`, `Tags`) live in the top bar's
-/// mode-specific section (`ui::titlebar`).
+/// Quiet board progress summary (tabular `done of total` + `96 × 2 pt` segmented hairline rail,
+/// `P-BRD-06`) in the right side of the board header. Board view controls (`Hide done`,
+/// `Swimlanes`, `Tags`) live in the top bar's mode-specific section (`ui::titlebar`).
 pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     let (done, total) = model.stats(rc.t);
     if total == 0 {
         return None;
     }
     let c = &rc.cx.look.c;
-    let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
-    let track_w: f32 = 48.0;
-    Some(
-        row()
-            .key("board-progress")
-            .center_y()
-            .gap(space::PX_8)
-            .label(format!("{done} of {total} tasks done"))
-            .child(text(format!("{done}/{total}")).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint))
-            .child(
-                el().size(track_w, 3.0)
-                    .radius(radius::PILL)
-                    .fill(c.hairline)
-                    .child(el().size((track_w * frac).round(), 3.0).radius(radius::PILL).fill(c.accent)),
-            ),
-    )
+    Some(progress_summary(
+        rc.v.p,
+        "board-progress",
+        done,
+        total,
+        c.faint,
+        ProgressRailSize::Md,
+        format!("{done} of {total} tasks done"),
+    ))
 }
 
 /// 1-column Tags dropdown anchored below the top bar's `board-tags-btn` on `board-canvas`: lets

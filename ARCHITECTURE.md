@@ -230,7 +230,9 @@ of Map mode's `map::Tree` (cached as `Rc<Board>` per `Rc<map::Tree>` on `BoardSt
 become columns and only task items (`- [ ]` / `- [x]`) become cards (`Card`), with direct child
 tasks nested recursively as `Card::subtasks` (default folded per note in `BoardState::expanded`,
 following `NodeId` via `map::follow`). Cards with subtasks show a folding handle (`board-fold:{id}`)
-and colored `ui::components::progress_dot` dots (solid when done, outlined when incomplete) and
+and colored `ui::components::progress_dot` dots (solid when done, outlined when incomplete,
+upgrading past 5 subtasks to tabular `done of total` + a compact `72 × 2 pt`
+`ui::components::segmented_progress_rail` on the card and in the Card Mini-Editor footer) and
 unfold recursively as indented sub-cards obeying the same rules. Clicking a card or double-clicking a column header (open or folded) opens the Card/Column
 Mini Window inside `Layer::Sheet` (`Sheet::card: Some(CardView)`), rendering content under the task
 or column node via `ui::preview::render_blocks_ui` (`blocks::item_content_blocks`, Inter Variable) with a hover/focus-revealed header
@@ -253,7 +255,8 @@ column header renders through the unified `Highlight::spatial` overlay
 with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `swimlanes`, `drag`, `column`) lays
 columns and cards out with Rune flow layout using shared tokens and components from `ui/tokens.rs`
 and `ui/components/` (`radius::COLUMN`, `motion::hover_fade`, `motion::layout_glide_spring`,
-`motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, native `scroll_fade` / `clip_fade_linear`,
+`motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, `segmented_progress_rail`,
+`progress_summary`, native `scroll_fade` / `clip_fade_linear`,
 `Highlight`), reports rects via `live_only` `El::on_layout_tx` (`BoardLayout`), and routes
 both horizontal (`board-scroll`) and vertical (`board-col-scroll:*`) touchpad scrolling, inertial
 throw, fling boost, `touchpad_hold`, and `Shift+wheel` directly through Rune's single native

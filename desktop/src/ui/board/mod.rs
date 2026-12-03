@@ -19,7 +19,10 @@ use header::board_header_el;
 use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
 use tags::{board_controls_el, tags_dropdown_els};
 
-use super::components::{Highlight, checkbox_box, mini_bar, mini_button, popup_frame, subtask_progress, tag_badge};
+use super::components::{
+    Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame, progress_summary,
+    segmented_progress_rail, subtask_progress, tag_badge,
+};
 use super::icons;
 use super::map as ui_map;
 use super::preview::{Cx, Look, look_ui_at};

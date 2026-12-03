@@ -288,6 +288,12 @@ pub fn small() -> TextStyle {
     sans(scale::SMALL, weight::REGULAR)
 }
 
+/// Enables tabular numerals (`INTER_FEATURES_TNUM`) on a chrome text style so changing counts
+/// never shift horizontally.
+pub fn tabular(style: TextStyle) -> TextStyle {
+    style.features(INTER_FEATURES_TNUM)
+}
+
 /// Readable error text colour on `p.bg` (`>= 5.0:1` across every theme, LK-09).
 pub fn error_ink(p: &Pal) -> Color {
     Roles::new(p).readable_err()
@@ -400,6 +406,7 @@ mod tests {
         assert_eq!(title().weight, weight::SEMIBOLD);
         assert_eq!(row_title().weight, weight::MEDIUM);
         assert_eq!(control_medium().weight, weight::MEDIUM);
+        assert_eq!(tabular(small()).features, INTER_FEATURES_TNUM);
     }
 
     /// Verifies Linear's Inter Variable and UI monospace tokens (weights, size scale, tracking,

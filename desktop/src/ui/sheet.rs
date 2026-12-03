@@ -10,7 +10,10 @@
 use rune::{El, Key, KeyEvent, ScrollFade, ScrollSpec, TextHighlight, Tx, col, el, row, text, text_input};
 
 use super::V;
-use super::components::{Control, MiniCard, branch_bar, dots, error_line, key_hint, mini_button, status_toggle, subtask_progress};
+use super::components::{
+    Control, MAX_SUBTASK_DOTS, MiniCard, ProgressRailSize, branch_bar, dots, error_line, key_hint, mini_button,
+    progress_summary, status_toggle, subtask_progress,
+};
 use super::icons;
 use super::layer::Card;
 use super::map as ui_map;
@@ -108,7 +111,9 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
             let mut hints = row()
                 .key("sheet-keys")
                 .min_h(KEY_ROW)
-                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
                 .gap(space::PX_8)
                 .center_y()
                 .child(
@@ -379,8 +384,8 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
                 .child(branch_bar(dot_col, 12.0))
                 .child(text(col_name).font(styles::small()).color(c.readable_dim()).truncate()),
         );
-        if !subtask_dots.is_empty() {
-            meta = meta.child(subtask_progress(&subtask_dots, dot_col, c.readable_dim(), "card-sheet-dots"));
+        if !subtask_dots.is_empty() && subtask_dots.len() <= MAX_SUBTASK_DOTS {
+            meta = meta.child(subtask_progress(v.p, &subtask_dots, dot_col, c.readable_dim(), "card-sheet-dots"));
         }
     }
     if show_status_pill {
@@ -515,11 +520,29 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             .child(sheet_editor(v, sh, measure, gutter, limit))
     };
 
+    let show_subtask_rail = subtask_dots.len() > MAX_SUBTASK_DOTS
+        && (!card.editing || (sh.problem.is_none() && !armed));
+    let subtask_footer = show_subtask_rail.then(|| {
+        let done_n = subtask_dots.iter().filter(|&&d| d).count();
+        let total_n = subtask_dots.len();
+        progress_summary(
+            v.p,
+            "card-sheet-subtask-progress",
+            done_n,
+            total_n,
+            Roles::panel(v.p).faint,
+            ProgressRailSize::Sm,
+            format!("{done_n} of {total_n} subtasks done"),
+        )
+    });
+
     let foot = if !card.editing {
         let mut r = row()
             .key("card-sheet-keys")
             .min_h(KEY_ROW)
-            .w_full()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
             .gap(space::PX_12)
             .center_y()
             .child(key_hint(v.p, "e", "edits", c.faint));
@@ -537,8 +560,10 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .min_h(FOOTER_H)
         .px(PAD_X)
         .py(space::PX_12)
+        .gap(space::PX_12)
         .center_y()
-        .child(foot);
+        .child(foot)
+        .children(subtask_footer);
 
     let aria = if is_new {
         "New task".to_string()

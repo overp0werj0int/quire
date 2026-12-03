@@ -268,7 +268,7 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
     let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), panel_surf, 4.5);
     let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci));
     let visible_n = col_data.filtered_cards(t, rc.filters).len();
-    let hidden_n = col_data.cards.len();
+    let (done_n, hidden_n) = col_data.stats(t);
     let count_text = if visible_n == hidden_n {
         hidden_n.to_string()
     } else {
@@ -331,16 +331,26 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
     } else {
         cards_label.clone()
     };
-    let center_box = row()
+    let mut center_box = row()
         .key(format!("board-folded-summary:{id}"))
         .w_full()
         .h(28.0)
+        .gap(space::PX_8)
         .center()
         .child(
             text(center_msg)
-                .font(styles::small())
+                .font(styles::tabular(styles::small()))
                 .color(if is_drop { c.accent } else { c.readable_dim() }),
         );
+    if !is_drop && hidden_n > 0 {
+        center_box = center_box.child(segmented_progress_rail(
+            rc.v.p,
+            format!("board-folded-rail:{id}"),
+            done_n,
+            hidden_n,
+            ProgressRailSize::Sm,
+        ));
+    }
 
     let drop_ring = is_drop.then(|| {
         super::super::components::drop_zone(rc.v.p, format!("board-folded-drop:{id}"), radius::COLUMN, 0.06, 0.75)
@@ -925,7 +935,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             meta_row = meta_row.child(handle);
 
             let dots_states = card_data.subtask_dots(t);
-            let dots_wrap = subtask_progress(&dots_states, dot_col, c.faint, format!("board-dots:{id}"))
+            let dots_wrap = subtask_progress(rc.v.p, &dots_states, dot_col, c.faint, format!("board-dots:{id}"))
                 .grow(1.0)
                 .min_w(0.0);
             meta_row = meta_row.child(dots_wrap);
@@ -1112,6 +1122,163 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.active_text(), initial);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn segmented_progress_rail_header_collapse_subtasks_footer_and_folded_dock() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-board-seg-rail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+
+        let small_board = concat!(
+            "---\nkanban-plugin: board\n---\n\n",
+            "# Sprint\n\n",
+            "## Todo\n\n",
+            "- [ ] Small subtasks\n",
+            "  - [x] One\n",
+            "  - [ ] Two\n",
+            "- [ ] Big subtasks\n",
+            "  - [x] S1\n",
+            "  - [x] S2\n",
+            "  - [x] S3\n",
+            "  - [ ] S4\n",
+            "  - [ ] S5\n",
+            "  - [ ] S6\n",
+            "  - [ ] S7\n\n",
+            "## Done\n\n",
+            "- [x] Shipped A\n",
+            "- [x] Shipped B\n",
+        );
+        let mut large_board = String::from("---\nkanban-plugin: board\n---\n\n# Large\n\n## Todo\n\n");
+        for i in 1..=19 {
+            large_board.push_str(&format!("- [ ] Pending {i}\n"));
+        }
+        large_board.push_str("\n## Done\n\n");
+        for i in 1..=12 {
+            large_board.push_str(&format!("- [x] Done {i}\n"));
+        }
+        std::fs::write(vault.join("Small.md"), small_board).unwrap();
+        std::fs::write(vault.join("Large.md"), &large_board).unwrap();
+
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let app = crate::app::init();
+        let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_vault(vault.clone(), tx);
+            s.open_file("Small.md", None, tx);
+            s.mode = Mode::Board;
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // 1. Header shows `2 of 4` + 96 x 2 pt segmented rail with 4 discrete segments (2 done, 2 pending).
+        let els = rt.elements();
+        let prog = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress")).expect("board-progress");
+        let prog_path = prog.path.clone();
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&prog_path) && e.text.as_deref() == Some("2 of 4")));
+        let rail = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress-rail")).expect("rail");
+        assert_eq!((rail.rect[2], rail.rect[3]), (96.0, 2.0));
+        assert_eq!(
+            els.iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-progress-rail-seg:"))).count(),
+            4
+        );
+        // No per-open-column progress rails.
+        assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-folded-rail:"))));
+
+        // 2. Fold Done column -> dock summary keeps 82 pt height and adds quiet 72 x 2 pt rail.
+        let (t, model) = rt.state.board_model();
+        let done_col_id = model.columns[1].key_id(&t);
+        let small_card_id = t.nodes[model.columns[0].cards[0].node].id;
+        let big_card_id = t.nodes[model.columns[0].cards[1].node].id;
+        rt.update(|s, tx| s.board_toggle_fold_column(done_col_id, tx));
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let fcol = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-folded-col:{done_col_id}").as_str()))
+            .expect("folded col");
+        assert_eq!(fcol.rect[3], 82.0, "folded column height stays 82 pt");
+        let frail = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-folded-rail:{done_col_id}").as_str()))
+            .expect("folded rail");
+        assert_eq!((frail.rect[2], frail.rect[3]), (72.0, 2.0));
+
+        // 3. Card Mini-Editor for <= 5 subtasks keeps dots in header and omits footer rail.
+        rt.update(|s, tx| s.board_open_card(small_card_id, false, tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        assert!(els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-dots")));
+        assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-subtask-progress")));
+
+        // 4. Card Mini-Editor for > 5 subtasks (3 of 7) shows compact rail in footer (Preview & Edit).
+        rt.update(|s, tx| {
+            s.close_layer(tx);
+            s.board_open_card(big_card_id, false, tx);
+        });
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-dots")));
+        let fprog = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-subtask-progress"))
+            .expect("footer subtask progress in preview");
+        let fprog_path = fprog.path.clone();
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&fprog_path) && e.text.as_deref() == Some("3 of 7")));
+        let srail = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-subtask-progress-rail"))
+            .expect("footer subtask rail");
+        assert_eq!((srail.rect[2], srail.rect[3]), (72.0, 2.0));
+        assert_eq!(
+            els.iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("card-sheet-subtask-progress-rail-seg:"))).count(),
+            7
+        );
+
+        rt.update(|s, tx| s.sheet_enter_edit(tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        assert!(
+            els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("card-sheet-subtask-progress-rail")),
+            "footer subtask rail remains visible in Card Mini-Editor edit mode"
+        );
+
+        // 5. Large board (12 of 31 cards > 24): collapses gracefully to continuous 96 x 2 pt hairline.
+        rt.update(|s, tx| {
+            s.close_layer(tx);
+            s.open_file("Large.md", None, tx);
+            s.mode = Mode::Board;
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let prog = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress")).expect("large progress");
+        let prog_path = prog.path.clone();
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&prog_path) && e.text.as_deref() == Some("12 of 31")));
+        assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-progress-rail-seg:"))));
+        let fill = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress-rail-fill")).expect("continuous fill");
+        assert_eq!((fill.rect[2], fill.rect[3]), (37.0, 2.0));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
