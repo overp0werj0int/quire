@@ -959,7 +959,9 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
                 .aria_label(tag_lbl);
             let mut chip = if interactive {
                 let tag_click = tg.clone();
-                badge.on_press("link", move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx))
+                badge
+                    .on_press("link", move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx))
+                    .focusable(false)
             } else {
                 badge.el()
             };
