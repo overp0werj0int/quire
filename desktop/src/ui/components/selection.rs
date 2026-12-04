@@ -57,13 +57,16 @@ pub fn selection_bar(
         .child(toolbar_surface(bar, p, 1.0))
 }
 
+/// Alpha of the accent wash [`selection_overlay`] lays over what it selects.
+pub const SELECTION_FILL_A: f32 = 0.08;
+
 /// Accent multi-selection overlay pinned across a card, column, or map node.
 pub fn selection_overlay(p: &Pal, key: impl Into<String>, rad: f32, border_w: f32, border_alpha: f32) -> El {
     let c = Roles::new(p);
     el().key(key.into())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .radius(rad)
-        .fill(c.accent.alpha(0.08))
+        .fill(c.accent.alpha(SELECTION_FILL_A))
         .border(border_w, c.accent.alpha(border_alpha))
         .border_layout()
         .inert()
@@ -117,7 +120,8 @@ pub fn fold_pill(
 }
 
 /// Shared 2-button hover quick-actions mini-bar (`Toggle done` + `Edit`) for task cards on Board
-/// and task nodes on Map.
+/// and task nodes on Map. With `surface`, the colour of the card under the bar, a `space::PX_24`
+/// fade into that colour leads the bar, so text running under it dissolves instead of being cut.
 #[allow(clippy::too_many_arguments)]
 pub fn task_hover_bar(
     p: &Pal,
@@ -126,13 +130,22 @@ pub fn task_hover_bar(
     edit_key: &str,
     done: bool,
     scale: f32,
+    surface: Option<Color>,
     toggle_help: &str,
     edit_help: &str,
     on_toggle: impl Fn(&mut App, &mut Tx) + 'static,
     on_edit: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
     let toggle_icon = if done { &RESET } else { &CHECK };
-    mini_bar_at(p, bar_key, scale)
+    let bar = mini_bar_at(p, bar_key, scale)
         .child(mini_button_at(p, toggle_key, toggle_icon, toggle_help, None, scale).on_press_tx(on_toggle))
-        .child(mini_button_at(p, edit_key, &PENCIL, edit_help, None, scale).on_press_tx(on_edit))
+        .child(mini_button_at(p, edit_key, &PENCIL, edit_help, None, scale).on_press_tx(on_edit));
+    let Some(bg) = surface else { return bar };
+    let fade = el()
+        .key(format!("{bar_key}-fade"))
+        .w(space::PX_24 * scale)
+        .h(size::MINI_BAR_H * scale)
+        .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, bg.alpha(0.0)), (1.0, bg)])
+        .inert();
+    row().child(fade).child(bar)
 }

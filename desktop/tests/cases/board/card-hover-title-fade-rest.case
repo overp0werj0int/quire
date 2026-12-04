@@ -1,0 +1,38 @@
+At rest, with the pointer off every card, the fade that leads a card's hover buttons is hidden with them.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: hover:400,880@0.2
+expect: opacity:board-card-actions:7677977372580407595-fade: 0.0
+--- before
+---
+kanban-plugin: board
+---
+
+# Quire Board Polish
+
+## Backlog
+
+- [ ] Refine column cadence and spacing #design
+- [ ] This is a deliberately long task card description that spans well past three lines so we can verify both the soft bottom fade at rest and the temporary three-line search viewport that scrolls right to the hidden needleword buried deep on line five #ux #polish
+- [ ] Subtask checklist with more than five children #board
+  - [x] One
+  - [x] Two
+  - [ ] Three
+  - [ ] Four
+  - [ ] Five
+  - [ ] Six
+  - [ ] Seven
+
+## In Progress
+
+- [ ] Audit card hover quick-actions and contrast #design
+  - Notes live under the task body so the details icon shows quietly.
+- [ ] Verify quick-move column picker on M #ux
+  - [x] Branch bar indicator
+  - [ ] Digit shortcuts 1-9
+
+## Review
+
+## Done
+
+- [x] Flat highlight across menus and settings #design
+- [x] Phosphor icons inside keycap badges #polish

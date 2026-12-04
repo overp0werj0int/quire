@@ -975,6 +975,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             &format!("map-task-edit:{tail}"),
             done,
             k,
+            None,
             toggle_tip,
             "Edit node",
             move |s: &mut App, tx| s.map_task_click(i, tx),
