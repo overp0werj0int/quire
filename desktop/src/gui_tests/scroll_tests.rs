@@ -827,7 +827,7 @@ fn rd_86_help_fits_and_holds_the_note() {
 }
 
 #[test]
-fn help_sheet_scrolls_by_keyboard_and_lists_mode_and_f1() {
+fn help_sheet_scrolls_by_keyboard_and_lists_primary_chords() {
     use crate::bench::DT;
     use rune::{Key, KeyEvent, Mods};
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -854,8 +854,10 @@ fn help_sheet_scrolls_by_keyboard_and_lists_mode_and_f1() {
         .filter_map(|e| if e.role == "kbd" { e.label } else { e.text })
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(all_text.contains(&crate::keymap::label_of("Ctrl+P")), "lists Ctrl+P: {all_text}");
-    assert!(all_text.contains("F1"), "lists F1: {all_text}");
+    // One chord per action, the primary: `p` for Preview, `?` for this sheet (Ctrl+P and F1 are
+    // alternates the search finds, RD-90).
+    assert!(all_text.contains("P P / M M / K K Source / preview / map / board"), "lists the mode keys: {all_text}");
+    assert!(all_text.contains("? ? This sheet"), "lists ? for this sheet: {all_text}");
     for _ in 0..3 {
         rt.key(KeyEvent { key: Key::PageDown, mods: Mods::default() });
         settle(&mut rt);

@@ -1,0 +1,9 @@
+From the first row of the right column, Up goes back to the last row of the left one ("Copy the whole note"), and Enter runs it (RD-105).
+state: {"mode": "preview"}
+events: tap:doc-col@0.2 key:F1@0.5 type:in@0.8 key:Down@1.4 key:Down@1.5 key:Down@1.6 key:Down@1.7 key:Down@1.8 key:Down@1.9 key:Down@2.0 key:Down@2.1 key:Down@2.2 key:Up@2.5 key:Enter@2.8
+expect: rect:help-card: None
+expect: text:toast-row: 'Copied the whole note'
+--- before
+# Note
+
+Body.

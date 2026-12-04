@@ -5201,15 +5201,15 @@ fn settings_keybinding_editor_rebinds_validates_and_persists() {
 }
 
 #[test]
-fn help_secondary_chords_and_settings_contexts_search_and_rebind() {
+fn help_primary_chords_and_settings_contexts_search_and_rebind() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-key-p04-{}", std::process::id()));
     let mut rt = garden(&dir, Mode::Preview);
 
-    // 1. Reader Keyboard Help displays secondary chords separated by muted `or` / `,` / `/`.
+    // 1. Reader Keyboard Help shows one chord per action, `/` between actions.
     key(&mut rt, Key::Text("?".into()), Mods { shift: true, ..Mods::default() });
     glide(&mut rt);
-    let help_tokens = |group_key: &str| -> Vec<String> {
+    let help_tokens = |rt: &Runtime<App>, group_key: &str| -> Vec<String> {
         let needle = format!("/{group_key}/");
         let els: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&needle)).collect();
         let kbd_prefixes: Vec<String> = els.iter().filter(|e| e.role == "kbd").map(|e| format!("{}/", e.path)).collect();
@@ -5225,22 +5225,30 @@ fn help_secondary_chords_and_settings_contexts_search_and_rebind() {
             })
             .collect()
     };
-    let read_toks = help_tokens("help-Read");
-    assert!(read_toks.contains(&"␣".to_string()) && read_toks.contains(&"⇟".to_string()), "PageDown shows beside Space: {read_toks:?}");
-    let find_toks = help_tokens("help-Find & copy");
+    let read_toks = help_tokens(&rt, "help-Read");
+    assert!(read_toks.contains(&"␣".to_string()) && !read_toks.contains(&"⇟".to_string()), "Page down shows only Space, its primary: {read_toks:?}");
+    let find_toks = help_tokens(&rt, "help-Find & copy");
     let ctrl_f = crate::keymap::label_of("Ctrl+F");
-    let ctrl_g = crate::keymap::label_of("Ctrl+G");
+    assert!(find_toks.windows(2).any(|w| w == [ctrl_f.as_str(), "Find"]), "Find renders `⌃ F` alone: {find_toks:?}");
     assert!(
-        find_toks.windows(3).any(|w| w == [ctrl_f.as_str(), "or", "/"]),
-        "Find renders `⌃ F or /`: {find_toks:?}"
+        find_toks.windows(4).any(|w| w == ["N", "/", "⇧ N", "Next / previous match"]),
+        "Next / previous match renders `N / ⇧ N`: {find_toks:?}"
     );
     assert!(
-        find_toks.windows(5).any(|w| w == ["N", ",", "F3", ",", ctrl_g.as_str()]),
-        "Next match renders `N , F3 , ⌃ G`: {find_toks:?}"
+        find_toks.windows(2).any(|w| w == ["Right-click", "Copy or edit a block"]),
+        "Block menu renders `Right-click` alone: {find_toks:?}"
     );
+    // An alternate typed in the search finds its row and shows on it.
+    rt.update(|s, _| {
+        if let Some(h) = s.help_search_mut() {
+            h.q = rune::TextEdit::new("f3");
+        }
+    });
+    glide(&mut rt);
+    let found_toks = help_tokens(&rt, "help-Find & copy");
     assert!(
-        find_toks.windows(3).any(|w| w == ["Right-click", "or", "⇧ F10"]),
-        "Block menu renders `Right-click or ⇧ F10`: {find_toks:?}"
+        found_toks.windows(4).any(|w| w == ["F3", "/", "⇧ N", "Next / previous match"]),
+        "`f3` shows F3 on its row: {found_toks:?}"
     );
 
     // 2. Settings -> Shortcuts exposes Sheet, Find, Palette, MapEdit, and Sidebar/Open shelf.

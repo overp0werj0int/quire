@@ -302,9 +302,9 @@ mod tests {
                 }
             }
         }
-        // Shifted chords (e.g. Sidebar `B` / Move card `M` / Previous match `N`) always display `⇧` explicitly.
+        // Shifted chords (e.g. Move card `M` / Previous match `N`) always display `⇧` explicitly.
         let help_labels: Vec<&str> = help_kbds.iter().filter_map(|e| e.label.as_deref()).collect();
-        assert!(help_labels.contains(&"B") && help_labels.contains(&"⇧ B"), "Sidebar displays B and ⇧ B: {help_labels:?}");
+        assert!(help_labels.contains(&"B"), "Sidebar displays B: {help_labels:?}");
         assert!(help_labels.contains(&"⇧ M"), "Move card to column displays ⇧ M: {help_labels:?}");
         assert!(help_labels.contains(&"⇧ N"), "Previous match displays ⇧ N: {help_labels:?}");
 

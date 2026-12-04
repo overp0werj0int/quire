@@ -11,9 +11,9 @@ use crate::layout::{FolderLayout, Layout};
 pub struct Row {
     pub what: &'static str,
     pub ids: &'static [&'static str],
-    /// Static chord labels for focus-scoped navigation hints (e.g. sidebar & Open shelf keys)
-    /// that are not top-level keymap table entries.
-    pub keys: &'static [&'static str],
+    /// Static chord specs for focus-scoped navigation hints (e.g. sidebar & Open shelf keys)
+    /// that are not top-level keymap table entries: one list per action, its primary chord first.
+    pub keys: &'static [&'static [&'static str]],
     /// Whether Enter or a click runs the row's first action. A range ("Heading 1 to 6") or a
     /// key that only acts in a field shows its keys and runs nothing.
     pub runs: bool,
@@ -31,7 +31,7 @@ const fn k(what: &'static str, ids: &'static [&'static str]) -> Row {
 }
 
 /// A row that lists literal chord specs (e.g. sidebar/shelf list navigation) and runs nothing.
-const fn s(what: &'static str, keys: &'static [&'static str]) -> Row {
+const fn s(what: &'static str, keys: &'static [&'static [&'static str]]) -> Row {
     Row { what, ids: &[], keys, runs: false }
 }
 
@@ -39,11 +39,11 @@ const fn s(what: &'static str, keys: &'static [&'static str]) -> Row {
 const SIDEBAR: Group = (
     "Sidebar & tabs",
     &[
-        s("Rename selected note or folder", &["F2"]),
-        s("Move selected note or tab to trash", &["Delete"]),
-        s("Reorder open tab up / down", &["Alt+Up", "Alt+Down"]),
-        s("Fold / unfold folder in tree", &["Left", "Right"]),
-        s("Row context menu", &["Shift+F10"]),
+        s("Rename selected note or folder", &[&["F2"]]),
+        s("Move selected note or tab to trash", &[&["Delete"]]),
+        s("Reorder open tab up / down", &[&["Alt+Up"], &["Alt+Down"]]),
+        s("Fold / unfold folder in tree", &[&["Left"], &["Right"]]),
+        s("Row context menu", &[&["Shift+F10"]]),
     ],
 );
 
@@ -331,27 +331,27 @@ const ATTACHMENTS: &[Group] = &[
     (
         "Browse",
         &[
-            s("Navigate grid", &["Left", "Right", "Up", "Down"]),
-            s("Page down / up", &["PageDown", "PageUp"]),
-            s("First / last item", &["Home", "End"]),
-            s("Preview image", &["Space"]),
-            s("Open linking note", &["Enter"]),
-            s("Find in attachments", &["Ctrl+F", "/"]),
-            s("Next / previous match", &["n", "F3", "N", "Shift+F3"]),
-            s("Close find or leave zen", &["Esc"]),
+            s("Navigate grid", &[&["Left"], &["Right"], &["Up"], &["Down"]]),
+            s("Page down / up", &[&["PageDown"], &["PageUp"]]),
+            s("First / last item", &[&["Home"], &["End"]]),
+            s("Preview image", &[&["Space"]]),
+            s("Open linking note", &[&["Enter"]]),
+            s("Find in attachments", &[&["Ctrl+F", "/"]]),
+            s("Next / previous match", &[&["n", "F3"], &["N", "Shift+F3"]]),
+            s("Close find or leave zen", &[&["Esc"]]),
         ],
     ),
     (
         "Actions",
         &[
-            s("Copy Markdown link", &["Ctrl+C"]),
-            s("Move to trash", &["Delete", "Backspace"]),
-            s("Item context menu", &["Right-click", "Shift+F10"]),
+            s("Copy Markdown link", &[&["Ctrl+C"]]),
+            s("Move to trash", &[&["Delete", "Backspace"]]),
+            s("Item context menu", &[&["Right-click", "Shift+F10"]]),
             h("Read from disk", &["app.read-from-disk"]),
             h("Inspector panel", &["app.toggle-outline"]),
             h("Next / previous tab", &["app.next-tab", "app.previous-tab"]),
             h("Close / reopen tab", &["app.close-tab", "app.reopen-tab"]),
-            s("This sheet", &["?", "F1"]),
+            s("This sheet", &[&["?", "F1"]]),
         ],
     ),
     APP,
@@ -380,27 +380,76 @@ pub fn is_range(a: &str, b: &str) -> bool {
     a.strip_suffix("-1").is_some_and(|stem| b.strip_prefix(stem).is_some_and(|n| matches!(n, "-6" | "-9")))
 }
 
-/// Every user-facing chord of `id` from `km` (showing secondary chords too for discoverability).
+/// A chord as its spec (`Ctrl+F`) and its keycap label (`⌃ F`).
+type Chord = (String, String);
+
+/// Every user-facing chord of `id` from `km`, primary first (hiding internal shifted-key aliases
+/// like `Ctrl+?`).
+fn chord_pairs(km: &Overrides, id: &str) -> Vec<Chord> {
+    km.chords(id).into_iter().filter(|s| !keymap::is_display_alias(s)).map(|s| (s.to_string(), keymap::label_of(s))).collect()
+}
+
+/// Every user-facing chord label of `id` from `km`, primary first.
 pub fn chords(km: &Overrides, id: &str) -> Vec<String> {
     km.display_labels(id)
 }
 
+/// The actions a row shows keys for, in order, each with its chords, primary first. An action
+/// merges into the one before it when both have the same name (`reader.save` and `app.save`),
+/// and a chord an earlier action already showed is dropped.
+fn row_actions(km: &Overrides, r: &Row) -> Vec<Vec<Chord>> {
+    let mut groups: Vec<(Option<&'static str>, Vec<Chord>)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let fresh = |list: Vec<Chord>, seen: &mut Vec<String>| -> Vec<Chord> {
+        list.into_iter()
+            .filter(|(_, lbl)| {
+                let new = !seen.contains(lbl);
+                if new {
+                    seen.push(lbl.clone());
+                }
+                new
+            })
+            .collect()
+    };
+    for &id in r.ids {
+        let name = keymap::action(id).map(|a| a.name);
+        let mut list = chord_pairs(km, id);
+        if id == "map.node-menu" {
+            list.retain(|(_, lbl)| *lbl != keymap::label_of("Shift+F10"));
+            list.insert(0, ("Shift+F10".to_string(), keymap::label_of("Shift+F10")));
+        }
+        let list = fresh(list, &mut seen);
+        if list.is_empty() {
+            continue;
+        }
+        match groups.last_mut() {
+            Some((last, chords)) if last.is_some() && *last == name => chords.extend(list),
+            _ => groups.push((name, list)),
+        }
+    }
+    let mut out: Vec<Vec<Chord>> = groups.into_iter().map(|(_, g)| g).collect();
+    for keys in r.keys {
+        let list = fresh(keys.iter().map(|k| ((*k).to_string(), keymap::label_of(k))).collect(), &mut seen);
+        if !list.is_empty() {
+            out.push(list);
+        }
+    }
+    out
+}
+
 /// One visual token inside a help row's keycap column: either a compact `<kbd>` badge or a muted
-/// separator (`or`, `,`, `/`, or `–` for numbered ranges).
+/// separator (`/` between actions, or `–` for numbered ranges).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyToken {
     Kbd(String),
     Sep(&'static str),
 }
 
-/// Formats a help row's chords into `<kbd>` badges and muted separators:
-/// - Numbered ranges (`app.tab-1`..`app.tab-9`, `*.heading-1`..`*.heading-6`) use `–`.
-/// - Consecutive action ids that share the same action name (such as `reader.save` + `app.save`
-///   or `reader.toggle-outline` + `app.toggle-outline`) merge into one alternate group.
-/// - Single-action rows separate 2 alternates with `or` and 3+ alternates with `,`.
-/// - Multi-action rows where any action has secondary chords separate alternates with `,` and
-///   distinct actions with `/`.
-pub fn row_tokens(km: &Overrides, r: &Row) -> Vec<KeyToken> {
+/// A help row's keycaps: one chord per action, `/` between actions, and `–` between the ends of
+/// a numbered range (`app.tab-1`..`app.tab-9`). Each action shows its primary chord, the first
+/// the keymap lists, unless a word of the query `q` is one of its other chords: then that one,
+/// so a row found by an alternate shows it. The others still act, and Settings lists them.
+pub fn row_tokens(km: &Overrides, r: &Row, q: &str) -> Vec<KeyToken> {
     if r.ids.len() == 2 && is_range(r.ids[0], r.ids[1]) {
         let mut out = Vec::new();
         if let Some(a) = chords(km, r.ids[0]).into_iter().next() {
@@ -412,67 +461,15 @@ pub fn row_tokens(km: &Overrides, r: &Row) -> Vec<KeyToken> {
         }
         return out;
     }
-
-    let mut groups: Vec<(Option<&'static str>, Vec<String>)> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for &id in r.ids {
-        let name = keymap::action(id).map(|a| a.name);
-        let list: Vec<String> = if id == "map.node-menu" {
-            let mut v = vec![keymap::label_of("Shift+F10")];
-            for k in chords(km, id) {
-                if !v.contains(&k) {
-                    v.push(k);
-                }
-            }
-            v
-        } else {
-            chords(km, id)
-        };
-        let fresh: Vec<String> = list
-            .into_iter()
-            .filter(|k| {
-                if seen.contains(k) {
-                    false
-                } else {
-                    seen.push(k.clone());
-                    true
-                }
-            })
-            .collect();
-        if fresh.is_empty() {
-            continue;
-        }
-        if let Some((last_name, last_chords)) = groups.last_mut()
-            && last_name.is_some()
-            && *last_name == name
-        {
-            last_chords.extend(fresh);
-        } else {
-            groups.push((name, fresh));
-        }
-    }
-
+    let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    let typed = |(spec, lbl): &&Chord| words.iter().any(|w| *w == spec.to_lowercase() || *w == lbl.to_lowercase());
     let mut out = Vec::new();
-    let any_multi = groups.iter().any(|(_, g)| g.len() > 1);
-    for (gi, (_, g)) in groups.iter().enumerate() {
-        if gi > 0 && any_multi {
+    for (i, chords) in row_actions(km, r).iter().enumerate() {
+        if i > 0 {
             out.push(KeyToken::Sep("/"));
         }
-        let inner_sep = if groups.len() == 1 && g.len() == 2 { "or" } else { "," };
-        for (ci, k) in g.iter().enumerate() {
-            if ci > 0 {
-                out.push(KeyToken::Sep(inner_sep));
-            }
-            out.push(KeyToken::Kbd(k.clone()));
-        }
-    }
-
-    for &k in r.keys {
-        let lbl = keymap::label_of(k);
-        if !seen.contains(&lbl) {
-            seen.push(lbl.clone());
-            out.push(KeyToken::Kbd(lbl));
-        }
+        let (_, lbl) = chords.iter().find(typed).unwrap_or(&chords[0]);
+        out.push(KeyToken::Kbd(lbl.clone()));
     }
     out
 }
@@ -502,7 +499,7 @@ pub fn filter_for(km: &Overrides, layout: Layout, q: &str) -> Vec<(&'static str,
                                 .chain(km.chords(id).into_iter().map(str::to_string))
                                 .chain(chords(km, id))
                         }))
-                        .chain(r.keys.iter().flat_map(|k| [(*k).to_string(), keymap::label_of(k)]))
+                        .chain(r.keys.iter().flat_map(|a| a.iter()).flat_map(|k| [(*k).to_string(), keymap::label_of(k)]))
                         .collect::<Vec<_>>()
                         .join(" ")
                         .to_lowercase();
@@ -524,6 +521,34 @@ pub fn filter(km: &Overrides, mode: Mode, q: &str) -> Vec<(&'static str, Vec<&'s
 /// The rows Up and Down step through, in order: those that run something.
 pub fn picks(found: &[(&'static str, Vec<&'static Row>)]) -> Vec<&'static Row> {
     found.iter().flat_map(|(_, rows)| rows.iter().copied()).filter(|r| action(r).is_some()).collect()
+}
+
+/// How many of the kept groups `found` make the left column of a two-column sheet. With no
+/// query, the layout's own split (WR-163), so each group keeps its place. With one, the kept
+/// groups flow from the top of the left column: all of them there while they fit in `room` rows
+/// (a group's caption counts as one), else split where the two columns come out most even.
+pub fn left_groups(layout: Layout, found: &[(&'static str, Vec<&'static Row>)], query: bool, room: usize) -> usize {
+    if !query {
+        let (all, left) = groups_for(layout);
+        return found.iter().take_while(|(t, _)| all.iter().position(|(g, _)| g == t).is_some_and(|gi| gi < left)).count();
+    }
+    let rows: Vec<usize> = found.iter().map(|(_, r)| r.len() + 1).collect();
+    let total: usize = rows.iter().sum();
+    if total <= room {
+        return found.len();
+    }
+    let mut best = (usize::MAX, 0);
+    let mut left = 0;
+    for split in 0..=rows.len() {
+        let tallest = left.max(total - left);
+        if tallest <= best.0 {
+            best = (tallest, split);
+        }
+        if let Some(n) = rows.get(split) {
+            left += n;
+        }
+    }
+    best.1
 }
 
 /// The help sheet's search: its query, which layout's sheet it displays, and which runnable row is selected (if any).
@@ -613,17 +638,17 @@ impl App {
         picks(found).into_iter().filter(|r| self.help_row_runnable(layout, r)).collect()
     }
 
-    /// Runnable row indices split into the left and right columns of the two-column Help sheet.
+    /// Runnable row indices split into the left and right columns of the two-column Help sheet,
+    /// for `Left` and `Right`, which pick across them only with no query.
     fn help_column_picks(&self, layout: Layout, found: &[(&'static str, Vec<&'static Row>)]) -> (Vec<usize>, Vec<usize>) {
-        let (all, left_split) = groups_for(layout);
+        let split = left_groups(layout, found, false, 0);
         let mut left = Vec::new();
         let mut right = Vec::new();
         let mut n = 0usize;
-        for (title, rows) in found {
-            let gi = all.iter().position(|(t, _)| t == title).unwrap_or(0);
+        for (gi, (_, rows)) in found.iter().enumerate() {
             for r in rows {
                 if self.help_row_runnable(layout, r) {
-                    if gi < left_split {
+                    if gi < split {
                         left.push(n);
                     } else {
                         right.push(n);
@@ -865,136 +890,66 @@ mod tests {
         assert!(filter(&km, Mode::Map, "zzz").is_empty());
     }
 
+    /// With no query each group keeps its column; with one the kept groups start at the top-left,
+    /// all in the left column while they fit, else split evenly in order.
     #[test]
-    fn column_picks_partition_two_column_help() {
+    fn a_query_flows_groups_from_the_top_left() {
         let km = Overrides::default();
-        let (all_groups, left_n) = groups(Mode::Board);
-        let found = filter(&km, Mode::Board, "");
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        let mut idx = 0usize;
-        for (title, rows) in &found {
-            let gi = all_groups.iter().position(|(t, _)| t == title).unwrap_or(0);
-            for r in rows {
-                if r.runs {
-                    if gi < left_n { left.push(idx); } else { right.push(idx); }
-                    idx += 1;
-                }
-            }
-        }
-        assert!(!left.is_empty() && !right.is_empty(), "Board help splits across two runnable columns");
-        assert_eq!(left.last().unwrap() + 1, right[0], "right column continues directly after left column");
+        let board = Layout::File(Mode::Board);
+        let all = filter_for(&km, board, "");
+        assert_eq!(left_groups(board, &all, false, 0), groups_for(board).1);
+        let tab = filter_for(&km, board, "tab");
+        let tab_rows: usize = tab.iter().map(|(_, r)| r.len() + 1).sum();
+        assert!(tab.len() > 1 && groups_for(board).0.iter().position(|(t, _)| *t == tab[0].0).unwrap() >= groups_for(board).1);
+        assert_eq!(left_groups(board, &tab, true, tab_rows), tab.len(), "matches that fit all sit in the left column");
+        let split = left_groups(board, &tab, true, tab_rows - 1);
+        assert!(split > 0 && split < tab.len(), "matches that overflow continue in the right column");
     }
 
+    /// A row shows one chord per action, its primary one, `/` between actions; a query naming
+    /// an alternate shows that one instead.
     #[test]
-    fn row_tokens_render_secondary_chords_with_muted_separators() {
+    fn row_tokens_show_one_chord_per_action() {
         let km = Overrides::default();
         let primary = keymap::label_of("Ctrl");
-        let find_row = |mode: Mode, what: &str| -> &'static Row {
-            groups(mode)
+        let find_row = |layout: Layout, what: &str| -> &'static Row {
+            groups_for(layout)
                 .0
                 .iter()
                 .flat_map(|(_, rows)| rows.iter())
                 .find(|r| r.what == what)
-                .unwrap_or_else(|| panic!("row {what:?} not found in {mode:?}"))
+                .unwrap_or_else(|| panic!("row {what:?} not found in {layout:?}"))
         };
+        let kbd = |k: &str| KeyToken::Kbd(k.to_string());
+        let preview = Layout::File(Mode::Preview);
+        let source = Layout::File(Mode::Source);
+        let attachments = Layout::Folder(FolderLayout::Attachments);
+        let ctrl = |k: &str| kbd(&format!("{primary} {k}"));
+        let slash = KeyToken::Sep("/");
 
-        // Single action with 2 chords uses muted `or`.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Find")),
-            vec![KeyToken::Kbd(format!("{primary} F")), KeyToken::Sep("or"), KeyToken::Kbd("/".into())],
-        );
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Copy or edit a block")),
-            vec![KeyToken::Kbd("Right-click".into()), KeyToken::Sep("or"), KeyToken::Kbd("⇧ F10".into())],
-        );
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Map, "Delete the branch")),
-            vec![KeyToken::Kbd("⌦".into()), KeyToken::Sep("or"), KeyToken::Kbd("⌫".into())],
-        );
-
-        // Single action with 3+ chords uses muted `,`.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Sidebar")),
-            vec![
-                KeyToken::Kbd("B".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd("⇧ B".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd(format!("{primary} B")),
-            ],
-        );
-
-        // Same-name mode + global actions merge into one alternate group.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Save now")),
-            vec![KeyToken::Kbd("S".into()), KeyToken::Sep("or"), KeyToken::Kbd(format!("{primary} S"))],
-        );
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "This sheet")),
-            vec![
-                KeyToken::Kbd("?".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd(format!("{primary} /")),
-                KeyToken::Sep(","),
-                KeyToken::Kbd("F1".into()),
-            ],
-        );
-
-        // Multi-action rows with secondary chords separate alternates with `,` and actions with `/`.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Page down / up")),
-            vec![
-                KeyToken::Kbd("␣".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd("⇟".into()),
-                KeyToken::Sep("/"),
-                KeyToken::Kbd("⇧ ␣".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd("⇞".into()),
-            ],
-        );
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Next / previous match")),
-            vec![
-                KeyToken::Kbd("N".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd("F3".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd(format!("{primary} G")),
-                KeyToken::Sep("/"),
-                KeyToken::Kbd("⇧ N".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd("⇧ F3".into()),
-                KeyToken::Sep(","),
-                KeyToken::Kbd(format!("{primary} ⇧ G")),
-            ],
-        );
-
-        // Numbered ranges keep `–`.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Switch tab 1 to 9")),
-            vec![KeyToken::Kbd(format!("{primary} 1")), KeyToken::Sep("\u{2013}"), KeyToken::Kbd(format!("{primary} 9"))],
-        );
-
-        // Deduplicated Esc across reader.escape + app.escape shows once without separators.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Preview, "Close find or clear the selection")),
-            vec![KeyToken::Kbd("⎋".into())],
-        );
-
-        // Multi-action row where every action has a single chord stays compact without separators.
-        assert_eq!(
-            row_tokens(&km, find_row(Mode::Source, "Bold / italic")),
-            vec![KeyToken::Kbd(format!("{primary} B")), KeyToken::Kbd(format!("{primary} I"))],
-        );
-
-        // Next / previous tab exposes Ctrl+PageDown / Ctrl+PageUp alongside Ctrl+Tab / Ctrl+Shift+Tab.
-        let tab_tokens = row_tokens(&km, find_row(Mode::Preview, "Next / previous tab"));
-        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇥"))));
-        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇟"))));
-        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇧ ⇥"))));
-        assert!(tab_tokens.contains(&KeyToken::Kbd(format!("{primary} ⇞"))));
-        assert!(tab_tokens.contains(&KeyToken::Sep("/")));
+        assert_eq!(row_tokens(&km, find_row(preview, "Find"), ""), vec![ctrl("F")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Find"), "/"), vec![kbd("/")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Copy or edit a block"), ""), vec![kbd("Right-click")]);
+        assert_eq!(row_tokens(&km, find_row(Layout::File(Mode::Map), "Delete the branch"), ""), vec![kbd("⌦")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Sidebar"), ""), vec![kbd("B")]);
+        // Same-name mode and global actions are one action.
+        assert_eq!(row_tokens(&km, find_row(preview, "Save now"), ""), vec![kbd("S")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "This sheet"), ""), vec![kbd("?")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Page down / up"), ""), vec![kbd("␣"), slash.clone(), kbd("⇧ ␣")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Next / previous match"), ""), vec![kbd("N"), slash.clone(), kbd("⇧ N")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Next / previous match"), "f3"), vec![kbd("F3"), slash.clone(), kbd("⇧ N")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Source / preview / map / board"), ""), vec![ctrl("E"), slash.clone(), kbd("P"), slash.clone(), kbd("M"), slash.clone(), kbd("K")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Next / previous tab"), ""), vec![ctrl("⇥"), slash.clone(), ctrl("⇧ ⇥")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Switch tab 1 to 9"), ""), vec![ctrl("1"), KeyToken::Sep("\u{2013}"), ctrl("9")]);
+        // Esc from reader.escape and app.escape shows once.
+        assert_eq!(row_tokens(&km, find_row(preview, "Close find or clear the selection"), ""), vec![kbd("⎋")]);
+        assert_eq!(row_tokens(&km, find_row(source, "Bold / italic"), ""), vec![ctrl("B"), slash.clone(), ctrl("I")]);
+        // Static rows: one chord per action too, and an alternate found by the query shows.
+        assert_eq!(row_tokens(&km, find_row(attachments, "Next / previous match"), ""), vec![kbd("N"), slash.clone(), kbd("⇧ N")]);
+        assert_eq!(row_tokens(&km, find_row(attachments, "Move to trash"), "backspace"), vec![kbd("⌫")]);
+        // Alternates stay findable.
+        for (q, what) in [("f3", "Next / previous match"), ("ctrl+pagedown", "Next / previous tab"), ("f1", "This sheet")] {
+            assert!(filter_for(&km, preview, q).iter().flat_map(|(_, r)| r.iter()).any(|r| r.what == what), "{q} finds {what}");
+        }
     }
 }

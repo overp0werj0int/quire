@@ -275,8 +275,8 @@ pub(super) fn help_sheet(v: V) -> Card {
     const COL_W: f32 = 510.0;
     const COL_GAP: f32 = 40.0;
     let menu_label = styles::nav(styles::scale::CONTROL, false);
-    let (all, left) = crate::help::groups_for(help_layout);
     let (found, pick) = v.s.help_found();
+    let query = !search.q.text.is_empty();
     let cols = if v.vw > 1040.0 { 2 } else { 1 };
     let content = COL_W * cols as f32 + COL_GAP * (cols - 1) as f32;
     let w = (v.vw - 48.0).min(content + 48.0);
@@ -366,7 +366,8 @@ pub(super) fn help_sheet(v: V) -> Card {
                 h.idx = None;
             }
         })
-        .trailing(hint(if cols == 2 { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "select"))
+        // Left and Right pick across the columns only with no query; with one they move the caret.
+        .trailing(hint(if cols == 2 && !query { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "select"))
         .build(
             text_input(&search.q, menu_label)
                 .key(crate::reader::HELP_SEARCH)
@@ -390,13 +391,18 @@ pub(super) fn help_sheet(v: V) -> Card {
         .px(24.0);
     let card = col().key("help-body").w(w).px(24.0).py(18.0).gap(18.0);
     let mut columns: Vec<El> = (0..cols).map(|i| col().key(format!("help-col-{i}")).w(COL_W.min(w - 48.0)).gap(18.0)).collect();
+    let scroll_h = (v.vh - space::DIALOG_MARGIN_BOTH - header_h - search_h - footer_h).clamp(80.0, 620.0);
+    // With no query each group keeps its column; with one the matches flow from the top-left
+    // (WR-163, RD-105), so a few never sit under an empty left half. Rows run in that order too,
+    // so Up and Down step through them as they are drawn.
+    let room = ((scroll_h - 36.0) / (ROW_H + ROW_GAP)).max(0.0) as usize;
+    let split = if cols == 2 { crate::help::left_groups(help_layout, &found, query, room) } else { found.len() };
     let mut n = 0;
-    for (title, rows) in &found {
-        let gi = all.iter().position(|(t, _)| t == title).unwrap_or(0);
+    for (gi, (title, rows)) in found.iter().enumerate() {
         let mut g = col().key(format!("help-{title}")).w_full().gap(ROW_GAP).child(caption(title, false, v.p).mb(6.0));
         for (i, r) in rows.iter().enumerate() {
             let mut keys = row().gap(4.0).w(KEYS_W).flex_wrap().center_y();
-            for tok in crate::help::row_tokens(km, r) {
+            for tok in crate::help::row_tokens(km, r, &search.q.text) {
                 keys = match tok {
                     crate::help::KeyToken::Kbd(k) => keys.child(kbd(v.p, k)),
                     crate::help::KeyToken::Sep(sep) => keys.child(text(sep).font(styles::small()).color(help_muted)),
@@ -428,7 +434,7 @@ pub(super) fn help_sheet(v: V) -> Card {
             }
             g = g.child(line);
         }
-        let k = if cols == 2 && gi >= left { 1 } else { 0 };
+        let k = usize::from(gi >= split);
         let slot = std::mem::replace(&mut columns[k], el());
         columns[k] = slot.child(g);
     }
@@ -441,7 +447,6 @@ pub(super) fn help_sheet(v: V) -> Card {
         }
     }
     let live = v.s.reader.help_scroll.clone();
-    let scroll_h = (v.vh - space::DIALOG_MARGIN_BOTH - header_h - search_h - footer_h).clamp(80.0, 620.0);
     // Fixed-size card (2 columns + padding on wide windows, 24 px clear of edges on shorter ones)
     // so switching between Source / Preview / Map / Board never resizes the modal.
     let scroll = col()

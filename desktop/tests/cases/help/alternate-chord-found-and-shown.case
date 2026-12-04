@@ -1,0 +1,8 @@
+A row shows one chord per action, its primary, unless the query names another (RD-90): typing f3 in Preview finds "Next / previous match" and shows F3 on it, where it shows N / ⇧ N unfiltered.
+state: {"mode": "preview"}
+events: tap:doc-col@0.2 key:F1@0.5 type:f3@0.8
+expect: text:help-Find & copy: 'FIND & COPY F3 / ⇧ N Next / previous match'
+--- before
+# Note
+
+Body.

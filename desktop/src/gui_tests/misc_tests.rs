@@ -1000,23 +1000,28 @@ mod edit_menu_tests {
         for _ in 0..5 {
             rt.frame(DT);
         }
-        let find_copy_labels: Vec<String> = rt
-            .elements()
-            .into_iter()
-            .filter(|e| !e.exiting && e.path.contains("/help-Find & copy/"))
-            .filter_map(|e| {
-                if e.role == "kbd" {
-                    e.label
-                } else {
-                    e.text
-                }
-            })
-            .collect();
+        let labels = |rt: &rune::Runtime<crate::app::App>| -> Vec<String> {
+            rt.elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.path.contains("/help-Find & copy/"))
+                .filter_map(|e| if e.role == "kbd" { e.label } else { e.text })
+                .collect()
+        };
+        let find_copy_labels = labels(&rt);
         let ctrl_a = crate::keymap::label_of("Ctrl+A");
         assert!(find_copy_labels.iter().any(|s| s == &ctrl_a), "Reader Help shows {ctrl_a}: {find_copy_labels:?}");
         assert!(find_copy_labels.iter().any(|s| s == "Select all"), "Reader Help shows Select all: {find_copy_labels:?}");
         assert!(find_copy_labels.iter().any(|s| s == "Right-click"), "Reader Help shows Right-click: {find_copy_labels:?}");
-        assert!(find_copy_labels.iter().any(|s| s == "⇧ F10"), "Reader Help shows ⇧ F10 alongside Right-click: {find_copy_labels:?}");
+        // Shift+F10 is the block menu's alternate: typed in the search, it shows on the row.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("shift+f10".into()), mods: rune::Mods::default() });
+        for _ in 0..5 {
+            rt.frame(DT);
+        }
+        let found = labels(&rt);
+        assert!(
+            found.iter().any(|s| s == "⇧ F10") && found.iter().any(|s| s == "Copy or edit a block") && !found.iter().any(|s| s == "Right-click"),
+            "Searching shift+f10 shows ⇧ F10 on the block menu row: {found:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
