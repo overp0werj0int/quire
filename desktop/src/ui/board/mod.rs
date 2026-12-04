@@ -13,7 +13,7 @@ mod header;
 mod swimlanes;
 mod tags;
 
-use column::{column_el, folded_column_el, new_column_el};
+use column::{column_el, new_column_el, rail_el};
 use drag::{col_slot_el, col_slot_space_el, hold_overlay, slot_el};
 use header::board_header_el;
 use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
@@ -22,7 +22,7 @@ pub(super) use tags::tags_menu;
 
 use super::components::{
     BarAction, Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame,
-    progress_summary, segmented_progress_rail, subtask_progress, tag_badge,
+    progress_summary, subtask_progress, tag_badge,
 };
 use super::icons;
 use super::map as ui_map;
@@ -40,7 +40,7 @@ use crate::page;
 use crate::roles::Roles;
 
 /// Column inner padding (BRD-008).
-pub(super) const COL_PAD: f32 = space::PX_8;
+pub(super) const COL_PAD: f32 = crate::page::BOARD_COL_PAD;
 /// Gap between cards inside a column (BRD-010).
 pub(super) const CARD_GAP: f32 = space::GAP_CONTROL;
 /// Card padding: 10 px top/bottom, 12 px left/right (BRD-010).
@@ -149,7 +149,6 @@ pub(super) struct RenderCtx<'a> {
     card_inner_w: f32,
     filters: board::BoardFilters<'a>,
     target_lane: Option<Option<String>>,
-    fold_anim: Option<(NodeId, bool)>,
 }
 
 impl RenderCtx<'_> {
@@ -169,16 +168,10 @@ impl RenderCtx<'_> {
         motion::slide_reversible(motion::Travel::Down, self.glide_spring(), true)
     }
 
-    /// Folded-column dock and tiles: drop in from above (`Travel::Down`) on fold and lift upward
-    /// toward the open board (`Travel::Up`) on unfold.
-    fn folded_col_transition(&self) -> Transition {
-        motion::slide_reversible(motion::Travel::Down, self.glide_spring(), true)
-    }
-
-    /// Open column leaving for or returning from the bottom folded dock: opens from below
-    /// (`Travel::Up`) on unfold and drops downward (`Travel::Down`) on fold.
-    fn open_col_transition(&self) -> Transition {
-        motion::slide_reversible(motion::Travel::Up, self.glide_spring(), true)
+    /// Whether column `id`'s host is gliding between rail and open column, when it clips to its
+    /// gliding frame (`BoardState::fold_glide`).
+    fn fold_gliding(&self, id: NodeId) -> bool {
+        self.v.s.board.fold_glide.as_ref().is_some_and(|(ids, _)| ids.contains(&id))
     }
 }
 
@@ -219,15 +212,13 @@ pub(super) fn board(v: V) -> El {
     let slot = hold.slot();
     let target_lane = hold.target_lane().cloned();
     let col_drag_slot = hold.col_slot();
-    let slot_h = match hold {
-        Hold::Held { size, .. } => size[1],
-        _ => 40.0,
+    // The held item's size: a card slot is as tall as the card, a column slot as wide and tall
+    // as the column or rail.
+    let [slot_w, slot_h] = match hold {
+        Hold::Held { size, .. } => *size,
+        _ => [col_w, 40.0],
     };
     let reduced = crate::motion::reduced();
-    let fold_anim = s.board.fold_anim;
-    if fold_anim.is_some() {
-        s.board.fold_anim_shown.set(true);
-    }
     let rc = RenderCtx {
         v,
         cx: &cx,
@@ -244,7 +235,6 @@ pub(super) fn board(v: V) -> El {
         card_inner_w,
         filters,
         target_lane,
-        fold_anim,
     };
 
     let header_el = board_header_el(&rc, &doc, &model, col_w, col_gap, outer_pad);
@@ -252,19 +242,6 @@ pub(super) fn board(v: V) -> El {
     let lanes = swimlanes_on
         .then(|| model.swimlanes(&t, filters, &ordered_tags))
         .filter(|l| !l.is_empty());
-
-    let folded_count = model.columns.iter().filter(|c| folded_cols.contains(&c.key_id(&t))).count();
-    let mut folded_els: Vec<El> = Vec::new();
-    for (ci, col_data) in model.columns.iter().enumerate() {
-        let hid = col_data.key_id(&t);
-        if folded_cols.contains(&hid) {
-            let mut tile = folded_column_el(&rc, ci, col_data, col_w);
-            if folded_count > 1 && fold_anim == Some((hid, true)) {
-                tile = tile.transition(rc.folded_col_transition());
-            }
-            folded_els.push(tile);
-        }
-    }
 
     let cols_row = if let Some(ref lanes) = lanes {
         let folded_lanes = s.board_folded_lanes_ref();
@@ -274,15 +251,10 @@ pub(super) fn board(v: V) -> El {
             lanes,
             folded_cols,
             folded_lanes,
-            SwimlaneDrag { held_col, settling_col, col_drag_slot },
+            SwimlaneDrag { held_col, settling_col, col_drag_slot, slot_w },
             SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad },
         )
     } else {
-        let row_exit = if fold_anim.is_some_and(|(_, folded)| folded) {
-            rc.open_col_transition()
-        } else {
-            Transition::none()
-        };
         let mut cols_row = row()
             .key("board-row")
             .items_start()
@@ -292,17 +264,14 @@ pub(super) fn board(v: V) -> El {
             .px(outer_pad)
             .h_full()
             .motion(rc.glide_spring())
-            .child_exit(row_exit)
+            .child_exit(Transition::none())
             .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx));
 
+        // Every column keeps its place in the row: a folded one as its rail (BRD-033).
         let mut col_slot_placed = false;
         let mut heading_k = 0usize;
         for (ci, col_data) in model.columns.iter().enumerate() {
             let hid = col_data.key_id(&t);
-            if folded_cols.contains(&hid) {
-                heading_k += 1;
-                continue;
-            }
             if held_col == Some(hid) {
                 cols_row = cols_row.child(held_col_host(hid));
                 continue;
@@ -311,15 +280,19 @@ pub(super) fn board(v: V) -> El {
                 continue;
             }
             if col_drag_slot == Some(heading_k) {
-                cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
+                cols_row = cols_row.child(col_slot_space_el(slot_w, slot_h));
                 col_slot_placed = true;
             }
             heading_k += 1;
             let col_settling = settling_col == Some(hid);
-            cols_row = cols_row.child(column_el(&rc, ci, col_data, col_w, top_pad, col_settling));
+            cols_row = cols_row.child(if folded_cols.contains(&hid) {
+                rail_el(&rc, ci, col_data, col_settling, None)
+            } else {
+                column_el(&rc, ci, col_data, col_w, top_pad, col_settling)
+            });
         }
         if col_drag_slot.is_some() && !col_slot_placed {
-            cols_row = cols_row.child(col_slot_space_el(col_w, slot_h));
+            cols_row = cols_row.child(col_slot_space_el(slot_w, slot_h));
         }
 
         if let Some(nc) = &s.board.new_column {
@@ -354,10 +327,9 @@ pub(super) fn board(v: V) -> El {
     };
 
     // Single persistent sliding glass selection outline (`components::SelectionGlass`), mounted
-    // once on `board-canvas` so it glides smoothly in both directions across open cards, open
-    // headers, and bottom-docked folded columns without ever remounting or sliding from origin.
-    // Horizontal board/dock scroll and vertical column scroll update `sel_scroll_offset` live on
-    // the GPU with zero view commits.
+    // once on `board-canvas` so it glides smoothly in both directions across cards, headers and
+    // rails without ever remounting or sliding from origin. Horizontal board scroll and vertical
+    // column scroll update `sel_scroll_offset` live on the GPU with zero view commits.
     let sel_rim = if !holding
         && let Some(sid) = sel
         && settling_card != Some(sid)
@@ -394,9 +366,8 @@ pub(super) fn board(v: V) -> El {
     // Native Rune horizontal scroll viewport: touchpad swipes, inertial throw, fling boost,
     // touchpad hold stop, and Shift+wheel all flow through Rune's single built-in scroll/throw
     // engine — identical to Preview, Source, wide code blocks, and tables (decision 0012).
-    // Wrapped as one composite Tab stop (`board-columns`): Tab enters unfolded columns, arrows
-    // navigate strictly among unfolded columns and cards, and Tab leaves for the folded dock or
-    // outline.
+    // Wrapped as one composite Tab stop (`board-columns`): Tab enters the columns, arrows walk
+    // columns, rails and cards, and Tab leaves for the outline.
     let scroll = super::focus::stop(el())
         .key("board-columns")
         .grow(1.0)
@@ -410,7 +381,7 @@ pub(super) fn board(v: V) -> El {
         .label("Kanban columns")
         .on_focus_change(|s: &mut App, focused, tx| {
             if focused {
-                s.board_focus_unfolded(tx);
+                s.board_focus_columns(tx);
             } else {
                 tx.live_only();
             }
@@ -436,9 +407,7 @@ pub(super) fn board(v: V) -> El {
                     move |at| {
                         let off_x = at.offset[0];
                         sx.set(off_x);
-                        if let Some(a) = anchor.get()
-                            && !a.in_folded_dock
-                        {
+                        if let Some(a) = anchor.get() {
                             let dx = a.base_offset_x - (off_x - a.base_scroll_x);
                             let dy = a.col_id.map_or(0.0, |cid| {
                                 let cur_y = col_map.borrow().get(&cid).copied().unwrap_or(a.base_scroll);
@@ -454,68 +423,6 @@ pub(super) fn board(v: V) -> El {
                 .child(cols_row),
         );
 
-    let folded_t = rc.folded_col_transition();
-    let dock_exit = if fold_anim.is_some_and(|(_, folded)| !folded) {
-        folded_t
-    } else {
-        Transition::none()
-    };
-    let folded_dock = (!folded_els.is_empty()).then(|| {
-        let mut dock_row = row()
-            .key("board-folded-row")
-            .px(outer_pad)
-            .pt(space::PX_8)
-            .pb(outer_pad)
-            .gap(col_gap)
-            .items_end()
-            .motion(rc.glide_spring())
-            .child_exit(dock_exit)
-            .on_layout_tx(|s: &mut App, r, tx| s.board_folded_row_laid_out(r, tx));
-        for f_el in folded_els {
-            dock_row = dock_row.child(f_el);
-        }
-        let mut dock = super::focus::stop(el())
-            .key("board-folded")
-            .w_full()
-            .focusable(true)
-            .no_focus_ring()
-            .role("group")
-            .label("Folded columns")
-            .on_focus_change(|s: &mut App, focused, tx| {
-                if focused {
-                    s.board_focus_folded(tx);
-                } else {
-                    tx.live_only();
-                }
-            })
-            .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_folded_key(ev, tx))
-            .child(
-                el().key("board-folded-dock")
-                    .w_full()
-                    .scroll_x()
-                    .scroll_margin(outer_pad)
-                    .on_layout_tx(|s: &mut App, r, tx| s.board_folded_dock_laid_out(r, tx))
-                    .on_scroll_offset({
-                        let dsx = s.board.dock_scroll_x.clone();
-                        let anchor = s.board.sel_col_anchor.clone();
-                        let sel_off = s.board.sel_scroll_offset.clone();
-                        move |at| {
-                            let off_x = at.offset[0];
-                            dsx.set(off_x);
-                            if let Some(a) = anchor.get()
-                                && a.in_folded_dock
-                            {
-                                sel_off.set([a.base_offset_x - (off_x - a.base_scroll_x), a.base_offset_y]);
-                            }
-                        }
-                    })
-                    .child(dock_row),
-            );
-        if fold_anim.is_some_and(|(_, folded)| folded) {
-            dock = dock.transition(folded_t);
-        }
-        dock
-    });
     let overlay = hold_overlay(&rc, &model, hold);
 
     let mut canvas = col()
@@ -528,14 +435,12 @@ pub(super) fn board(v: V) -> El {
         .fill(c.bg)
         .clip_soft(0.0)
         .transition(if s.mode_swapped { super::swap() } else { Transition::none() })
-        .child_exit(dock_exit)
         .role("region")
         .label("Board")
         .on_layout_tx(|s: &mut App, r, tx| s.board_view_laid_out(r, tx))
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_pan_drag(d, tx))
         .children(header_el)
         .child(scroll)
-        .children(folded_dock)
         .child(sel_layer);
     if let Some(bar) = board_multi_bar(&rc, &model) {
         canvas = canvas.child(bar);
@@ -625,8 +530,7 @@ pub(super) fn sel_card_alpha(vis_top: f32, card_h: f32, col_h: f32) -> f32 {
 }
 
 /// Computes the `board-canvas`-local rect, corner radius, scroll anchor, and current opacity for
-/// the single persistent sliding selection glass around selected open card, open header, or
-/// folded column `sid`.
+/// the single persistent sliding selection glass around the selected card, header or rail `sid`.
 fn selection_glass_rect(
     s: &App,
     sid: NodeId,
@@ -639,36 +543,6 @@ fn selection_glass_rect(
         return None;
     }
     let [off_x, off_y] = s.board.sel_scroll_offset.get();
-    if folded_cols.contains(&sid) {
-        if layout.folded_row_w <= 0.0 {
-            return None;
-        }
-        let &rel = layout.folded_col_rel.get(&sid)?;
-        let cur_dx = s.board.dock_scroll_x.get();
-        let dock_x = if layout.folded_dock_view[2] > 0.0 {
-            layout.folded_dock_view[0]
-        } else {
-            view[0]
-        };
-        let x = (dock_x - view[0]) + rel[0] - cur_dx;
-        let y = (layout.folded_row_origin[1] - view[1]) + rel[1];
-        let (mut rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
-        let rad = (radius::COLUMN * k).min(rect[3] * 0.5);
-        rect[0] -= off_x;
-        rect[1] -= off_y;
-        let anchor = crate::board_app::SelColAnchor {
-            in_folded_dock: true,
-            base_offset_x: off_x,
-            base_offset_y: off_y,
-            base_scroll_x: cur_dx,
-            col_id: None,
-            base_scroll: 0.0,
-            vis_top: 0.0,
-            card_h: 0.0,
-            col_h: 0.0,
-        };
-        return Some((rect, rad, Some(anchor), 1.0));
-    }
     if layout.row_w <= 0.0 {
         return None;
     }
@@ -703,7 +577,6 @@ fn selection_glass_rect(
         rect[0] -= off_x;
         rect[1] -= off_y;
         let anchor = crate::board_app::SelColAnchor {
-            in_folded_dock: false,
             base_offset_x: off_x,
             base_offset_y: off_y,
             base_scroll_x: cur_sx,
@@ -719,11 +592,12 @@ fn selection_glass_rect(
         let x = (sv_x - view[0]) + rel[0] - cur_sx;
         let y = (layout.row_origin[1] - view[1]) + rel[1];
         let (mut rect, k) = Highlight::scaled_rect([x, y, rel[2], rel[3]], reduced);
-        let rad = (radius::FIELD * k).min(rect[3] * 0.5);
+        // A rail is its whole column, so the outline takes the column's corners.
+        let corner = if folded_cols.contains(&sid) { radius::COLUMN } else { radius::FIELD };
+        let rad = (corner * k).min(rect[3] * 0.5).min(rect[2] * 0.5);
         rect[0] -= off_x;
         rect[1] -= off_y;
         let anchor = crate::board_app::SelColAnchor {
-            in_folded_dock: false,
             base_offset_x: off_x,
             base_offset_y: off_y,
             base_scroll_x: cur_sx,

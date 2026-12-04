@@ -35,6 +35,5 @@ Deferred items from `behavior/map.md` (decision 0014):
 Deferred items from `behavior/board.md` (decision 0015):
 
 - **Renaming on the board.** An inline field to rename a card or column in place (`BRD-036`).
-- **Folded columns.** A column folded on the map as a narrow strip (`BRD-033`).
 - **A board rooted at a heading.** A subheading's children as the columns (`BRD-034`).
 - **Holding several cards.** Moving a selection of cards in one drag (`BRD-035`).

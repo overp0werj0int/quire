@@ -80,19 +80,9 @@ pub struct BoardLayout {
     pub row_origin: [f32; 2],
     /// Total laid-out width of `board-row` for clamping horizontal scroll.
     pub row_w: f32,
-    /// Column outer rects by column heading `NodeId`.
+    /// Column outer rects by column heading `NodeId`, a folded column's rail included.
     pub cols: HashMap<u64, [f32; 4]>,
-    /// Folded column dock tile rects by column heading `NodeId` (dropzones at bottom-left).
-    pub folded_cols: HashMap<u64, [f32; 4]>,
-    /// Scroll-invariant `board-folded-row`-local `[x, y, w, h]` of each folded column.
-    pub folded_col_rel: HashMap<u64, [f32; 4]>,
-    /// Viewport `[x, y, w, h]` of `board-folded-dock` in window points.
-    pub folded_dock_view: [f32; 4],
-    /// Origin `[x, y]` of `board-folded-row` in window points when laid out.
-    pub folded_row_origin: [f32; 2],
-    /// Total laid-out width of `board-folded-row`.
-    pub folded_row_w: f32,
-    /// Column header rects by column heading `NodeId`.
+    /// Column header rects by column heading `NodeId`; a folded column's is its whole rail.
     pub heads: HashMap<u64, [f32; 4]>,
     /// Scroll-invariant `board-row`-local `[x, y, w, h]` of each column header for change detection.
     pub head_rel: HashMap<u64, [f32; 4]>,
@@ -144,12 +134,11 @@ pub struct TagDrag {
     pub moved: bool,
 }
 
-/// Anchor linking the mounted `board-selection` glass rim to horizontal board/dock scroll and
+/// Anchor linking the mounted `board-selection` glass rim to horizontal board scroll and
 /// vertical column scroll so scrolling translates and clips the rim live on the GPU with zero
-/// view commits while keeping one single persistent glass element across open and folded columns.
+/// view commits while keeping one single persistent glass element across columns and rails.
 #[derive(Clone, Copy)]
 pub struct SelColAnchor {
-    pub in_folded_dock: bool,
     pub base_offset_x: f32,
     pub base_offset_y: f32,
     pub base_scroll_x: f32,
@@ -187,8 +176,6 @@ pub struct BoardState {
     pub pan_drag: Option<(f32, f32)>,
     /// Current horizontal scroll offset of `board-scroll`.
     pub scroll_x: Rc<Cell<f32>>,
-    /// Current horizontal scroll offset of `board-folded-dock`.
-    pub dock_scroll_x: Rc<Cell<f32>>,
     /// Current vertical scroll offset per column (keyed by column heading `NodeId`).
     pub col_scroll: Rc<RefCell<HashMap<u64, f32>>>,
     /// Live vertical offset applied to `board-selection` while its owning column scrolls.
@@ -203,12 +190,12 @@ pub struct BoardState {
     pub sel_col_anchor: Rc<Cell<Option<SelColAnchor>>>,
     /// Expanded parent task cards per note path (default folded).
     pub expanded: HashMap<String, HashSet<NodeId>>,
-    /// Folded columns docked to the bottom-left corner per note path (ephemeral, default open).
+    /// Columns folded to rails in their place in the row, per note path (ephemeral, default open).
     pub folded_cols: HashMap<String, HashSet<NodeId>>,
-    /// One-frame directional fold/unfold animation hint: `Some((col_id, now_folded))`.
-    pub fold_anim: Option<(NodeId, bool)>,
-    /// Set by `ui::board::board` once `fold_anim` has rendered for one frame; cleared in `poll_board`.
-    pub fold_anim_shown: Cell<bool>,
+    /// Columns gliding between rail and open column, and the frame-clock time their glide ends.
+    /// Their hosts clip to the gliding frame until then, so an opening column's cards never
+    /// spill over the columns making room for it.
+    pub fold_glide: Option<(HashSet<NodeId>, f64)>,
     /// Notes whose H1 board header preamble is currently unfolded (default folded).
     pub header_expanded: HashSet<String>,
     /// Explicit per-note mode chosen by the user in this session/vault. A kanban note without
@@ -275,7 +262,6 @@ impl Default for BoardState {
             layout: RefCell::new(BoardLayout::default()),
             pan_drag: None,
             scroll_x: Rc::new(Cell::new(0.0)),
-            dock_scroll_x: Rc::new(Cell::new(0.0)),
             col_scroll: Rc::new(RefCell::new(HashMap::new())),
             sel_scroll_offset: Live::new([0.0, 0.0]),
             sel_scroll_opacity: Live::new(1.0),
@@ -284,8 +270,7 @@ impl Default for BoardState {
             sel_col_anchor: Rc::new(Cell::new(None)),
             expanded: HashMap::new(),
             folded_cols: HashMap::new(),
-            fold_anim: None,
-            fold_anim_shown: Cell::new(false),
+            fold_glide: None,
             header_expanded: HashSet::new(),
             note_modes: HashMap::new(),
             pending_reveal: None,
@@ -364,113 +349,47 @@ impl App {
             .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
     }
 
-    /// Folded column heading `NodeId`s docked at the bottom-left corner for the active note.
+    /// Folded column heading `NodeId`s (drawn as rails) for the active note.
     pub fn board_folded_cols(&self) -> HashSet<NodeId> {
         self.board_folded_cols_ref().clone()
     }
 
-    /// True when column heading `id` is currently folded to the bottom-left dock.
+    /// True when column heading `id` is currently folded to a rail.
     pub fn board_is_col_folded(&self, id: NodeId) -> bool {
         self.board_folded_cols_ref().contains(&id)
     }
 
-    /// Toggles folding column `id` into or out of the bottom-left folded-column dock.
+    /// Folds column `id` to a rail in its own place in the row, or opens its rail back into the
+    /// column (BRD-033).
     pub fn board_toggle_fold_column(&mut self, id: NodeId, tx: &mut Tx) {
-        if !self.board_editable() {
+        let fold = !self.board_is_col_folded(id);
+        self.board_set_columns_folded(&[id], fold, tx);
+    }
+
+    /// A press on a rail: opens the column, or with `Ctrl` or `Shift` adds the rail to the
+    /// column selection as a press on a header does (decision 0016).
+    pub fn board_click_rail(&mut self, id: NodeId, tx: &mut Tx) {
+        let m = tx.mods();
+        if m.cmd || m.ctrl || m.shift {
+            self.board_click(id, true, false, tx);
             return;
         }
-        let Some(rel) = self.active.clone() else { return };
-        let set = self.board.folded_cols.entry(rel).or_default();
-        let now_folded = if !set.remove(&id) {
-            set.insert(id);
-            true
-        } else {
-            false
-        };
-        {
-            let mut l = self.board.layout.borrow_mut();
-            l.cols.remove(&id);
-            l.heads.remove(&id);
-            l.head_rel.remove(&id);
-            l.col_views.remove(&id);
-            l.folded_cols.remove(&id);
-            l.folded_col_rel.remove(&id);
-        }
-        self.board_clear_multi();
-        if now_folded {
-            self.board_hold_row_for_fold(1, tx);
-            let t = self.map_tree();
-            let model = board::build(&t);
-            let folded = self.board_folded_cols();
-            let col_idx = model.columns.iter().position(|c| c.key_id(&t) == id);
-            let next_open = col_idx
-                .and_then(|ci| {
-                    model.columns[ci + 1..]
-                        .iter()
-                        .chain(model.columns[..ci].iter().rev())
-                        .find(|c| !folded.contains(&c.key_id(&t)))
-                        .map(|c| c.key_id(&t))
-                })
-                .or_else(|| {
-                    model
-                        .columns
-                        .iter()
-                        .find(|c| !folded.contains(&c.key_id(&t)))
-                        .map(|c| c.key_id(&t))
-                });
-            if let Some(open_id) = next_open {
-                self.board_select(open_id);
-            } else {
-                self.board_ensure_selection();
-            }
-        } else {
-            self.board_select(id);
-            self.board.pending_reveal = Some(id);
-            tx.wake_after(std::time::Duration::ZERO);
-        }
-        self.board.fold_anim = Some((id, now_folded));
-        self.board.fold_anim_shown.set(false);
-        self.keys_to_note(tx);
+        self.board_clear_drafts();
+        self.board_set_columns_folded(&[id], false, tx);
     }
 
-    /// Records the folded-column dock viewport rect in window points.
-    pub fn board_folded_dock_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
-        let mut l = self.board.layout.borrow_mut();
-        let changed = (l.folded_dock_view[0] - r[0]).abs() > 0.5 || (l.folded_dock_view[1] - r[1]).abs() > 0.5;
-        l.folded_dock_view = r;
-        drop(l);
-        let sel_folded = self.board_selected().is_some_and(|id| self.board_is_col_folded(id));
-        if !(changed && sel_folded) {
-            tx.live_only();
+    /// Clips the hosts of `ids` while their frames glide between rail and column, and wakes
+    /// when the glide ends to let go. Reduced motion has no glide to clip.
+    fn board_start_fold_glide(&mut self, ids: HashSet<NodeId>, tx: &mut Tx) {
+        if crate::motion::reduced() {
+            self.board.fold_glide = None;
+            return;
         }
-    }
-
-    /// Records the folded-column dock row's laid-out origin and width for selection glass placement.
-    pub fn board_folded_row_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
-        let mut l = self.board.layout.borrow_mut();
-        let first = l.folded_row_w <= 0.0 && r[2] > 0.0;
-        let y_changed = (l.folded_row_origin[1] - r[1]).abs() > 0.5;
-        l.folded_row_origin = [r[0], r[1]];
-        l.folded_row_w = r[2];
-        drop(l);
-        let sel_folded = self.board_selected().is_some_and(|id| self.board_is_col_folded(id));
-        if !((first || y_changed) && sel_folded) {
-            tx.live_only();
-        }
-    }
-
-    /// Records a folded column dock tile's outer window rect for card drag-drop targeting and
-    /// selection glass placement.
-    pub fn board_folded_col_laid_out(&self, col_key: u64, r: [f32; 4], tx: &mut Tx) {
-        let mut l = self.board.layout.borrow_mut();
-        let rel = [r[0] - l.folded_row_origin[0], r[1] - l.folded_row_origin[1], r[2], r[3]];
-        let prev = l.folded_col_rel.insert(col_key, rel);
-        l.folded_cols.insert(col_key, r);
-        drop(l);
-        let changed = prev.is_none_or(|p| (0..4).any(|k| (p[k] - rel[k]).abs() > 0.5));
-        if !(changed && self.board_selected() == Some(col_key)) {
-            tx.live_only();
-        }
+        // A spring of this response settles well within four of it.
+        let secs = f64::from(crate::motion::LAYOUT_GLIDE_SPRING_SECS) * 4.0;
+        self.board.fold_glide = Some((ids, self.now.get() + secs));
+        tx.animated();
+        tx.wake_after(std::time::Duration::from_secs_f64(secs));
     }
 
     /// Toggles the fold on the active board's H1 header preamble Markdown.
@@ -501,68 +420,21 @@ impl App {
         }
     }
 
-    /// Called when Tab enters the unfolded Kanban columns stop (`board-columns`): ensures an
-    /// unfolded column or card is selected and scrolled into view.
-    pub fn board_focus_unfolded(&mut self, tx: &mut Tx) {
+    /// Called when Tab enters the Kanban columns stop (`board-columns`): shows the selection,
+    /// or selects the first column's first visible card (else its header or rail).
+    pub fn board_focus_columns(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         let t = self.map_tree();
-        let model = board::build(&t);
-        let folded = self.board_folded_cols();
-        let expanded = self.board_expanded();
-        let filters = self.board_filters();
-        let cur_in_open = self.board_selected_index(&t).is_some_and(|i| {
-            if let Some(ci) = model.find_column(i) {
-                !folded.contains(&model.columns[ci].key_id(&t))
-            } else {
-                model.find_card_column(i).is_some_and(|ci| !folded.contains(&model.columns[ci].key_id(&t)))
-            }
-        });
-        if cur_in_open {
-            if let Some(i) = self.board_selected_index(&t) {
-                self.board_scroll_to_item(i, &t, tx);
-            }
-            return;
-        }
-        for col in &model.columns {
-            if folded.contains(&col.key_id(&t)) {
-                continue;
-            }
-            let target = col
-                .visible_cards_filtered(&t, &expanded, None, filters)
-                .first()
-                .map_or(col.heading, |&(n, _)| n);
-            self.board_select_and_show(target, &t, tx);
-            return;
+        if let Some(i) = self.board_selected_index(&t) {
+            self.board_select(t.nodes[i].id);
+            self.board_scroll_to_item(i, &t, tx);
         }
     }
 
-    /// Called when Tab enters the folded Kanban columns dock stop (`board-folded`): selects a
-    /// folded column tile so the highlight moves cleanly onto the bottom dock.
-    pub fn board_focus_folded(&mut self, tx: &mut Tx) {
-        if !self.board_editable() {
-            return;
-        }
-        let t = self.map_tree();
-        let model = board::build(&t);
-        let folded = self.board_folded_cols();
-        let cur_in_folded = self.board_selected_index(&t).is_some_and(|i| {
-            model.find_column(i).is_some_and(|ci| folded.contains(&model.columns[ci].key_id(&t)))
-        });
-        if cur_in_folded {
-            if let Some(i) = self.board_selected_index(&t) {
-                self.board_scroll_to_item(i, &t, tx);
-            }
-            return;
-        }
-        if let Some(col) = model.columns.iter().find(|c| folded.contains(&c.key_id(&t))) {
-            self.board_select_and_show(col.heading, &t, tx);
-        }
-    }
-
-    /// Vertical arrow movement strictly inside unfolded Kanban columns (never spilling into the
-    /// folded dock, which is its own Tab stop). Clears any active multi-selection.
+    /// Vertical arrow movement inside open Kanban columns; on a rail it stays put. Clears any
+    /// active multi-selection.
     pub fn board_move_sel_v_open(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -607,9 +479,9 @@ impl App {
         }
     }
 
-    /// Key handler while the unfolded Kanban columns Tab stop (`board-columns`) has focus:
-    /// Tab / Shift+Tab passes through to move between major components; arrows navigate strictly
-    /// within unfolded columns and cards; other Board shortcuts act on the selected item.
+    /// Key handler while the Kanban columns Tab stop (`board-columns`) has focus: Tab / Shift+Tab
+    /// passes through to move between major components; arrows walk columns, rails and cards in
+    /// row order; other Board shortcuts act on the selected item.
     pub fn board_columns_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
             return false;
@@ -685,110 +557,6 @@ impl App {
             .lookup(crate::keymap::Ctx::Board, ev)
             .into_iter()
             .find_map(|a| crate::keys::handler(a.id))
-        {
-            run(self, tx);
-            return true;
-        }
-        false
-    }
-
-    /// Key handler while the folded Kanban columns dock Tab stop (`board-folded`) has focus:
-    /// Left/Right move across folded column tiles, Up/Down stay within the folded dock (never
-    /// jumping back into open columns; Tab moves between open columns and folded columns),
-    /// Enter/e/F2 edit, Space previews, `]` or `f` unfolds, and Tab / Shift+Tab leaves cleanly.
-    pub fn board_folded_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
-        if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
-            return false;
-        }
-        if self.layer().is_some() || !self.board_editable() {
-            return false;
-        }
-        if ev.mods == rune::Mods::default() {
-            match &ev.key {
-                rune::Key::Left => {
-                    self.board_move_sel_h(-1, tx);
-                    return true;
-                }
-                rune::Key::Right => {
-                    self.board_move_sel_h(1, tx);
-                    return true;
-                }
-                rune::Key::Up | rune::Key::Down => {
-                    return true;
-                }
-                rune::Key::Enter => {
-                    self.board_edit_selected(tx);
-                    return true;
-                }
-                rune::Key::Text(t) if t == " " => {
-                    self.board_open_selected(tx);
-                    return true;
-                }
-                rune::Key::Text(t) if t == "e" => {
-                    self.board_edit_selected(tx);
-                    return true;
-                }
-                rune::Key::Function(2) => {
-                    self.board_edit_selected(tx);
-                    return true;
-                }
-                rune::Key::Text(t) if t == "]" || t == "f" => {
-                    let (t, model) = self.board_model();
-                    let sel_cols = self.board_selected_columns(&t, &model);
-                    let mut to_unfold: Vec<NodeId> = sel_cols
-                        .into_iter()
-                        .map(|ci| t.nodes[ci].id)
-                        .filter(|&id| self.board_is_col_folded(id))
-                        .collect();
-                    if to_unfold.is_empty()
-                        && let Some(id) = self.board_selected().filter(|&id| self.board_is_col_folded(id))
-                    {
-                        to_unfold.push(id);
-                    }
-                    if !to_unfold.is_empty() {
-                        self.board_set_columns_folded(&to_unfold, false, tx);
-                        tx.focus("board-columns", true);
-                    }
-                    return true;
-                }
-                rune::Key::Text(t) if t == "[" => {
-                    return true;
-                }
-                rune::Key::Escape => {
-                    if self.board_clear_multi() {
-                        return true;
-                    }
-                    if !self.esc_takes_notice() {
-                        self.keys_to_note(tx);
-                    }
-                    return true;
-                }
-                _ => {}
-            }
-        } else if ev.mods == (rune::Mods { shift: true, ..Default::default() }) {
-            match ev.key {
-                rune::Key::Left => {
-                    self.board_extend_sel_h(-1, tx);
-                    return true;
-                }
-                rune::Key::Right => {
-                    self.board_extend_sel_h(1, tx);
-                    return true;
-                }
-                _ => {}
-            }
-        } else if ev.mods.shift && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt && matches!(&ev.key, rune::Key::Text(t) if t == " ") {
-            self.board_toggle_select_current();
-            return true;
-        }
-        if !crate::focus::chord(ev)
-            && !self.board.hold.active()
-            && let Some(run) = self
-                .keymap
-                .lookup(crate::keymap::Ctx::Board, ev)
-                .into_iter()
-                .filter(|a| matches!(a.id, "board.mode-preview" | "board.mode-map" | "board.mode-board"))
-                .find_map(|a| crate::keys::handler(a.id))
         {
             run(self, tx);
             return true;
@@ -1627,15 +1395,10 @@ impl App {
             return;
         }
         let (t, model) = self.board_model();
-        let cols = self.board_selected_columns(&t, &model);
-        if !cols.is_empty() {
-            let ids: Vec<NodeId> = cols.into_iter().map(|i| t.nodes[i].id).collect();
-            if ids.len() == 1 {
-                self.board_toggle_fold_column(ids[0], tx);
-            } else {
-                let any_open = ids.iter().any(|&id| !self.board_is_col_folded(id));
-                self.board_set_columns_folded(&ids, any_open, tx);
-            }
+        let ids = self.board_fold_targets(&t, &model);
+        if !ids.is_empty() {
+            let any_open = ids.iter().any(|&id| !self.board_is_col_folded(id));
+            self.board_set_columns_folded(&ids, any_open, tx);
             return;
         }
         let cards = self.board_selected_cards(&t, &model);
@@ -1668,16 +1431,9 @@ impl App {
             return;
         }
         let (t, model) = self.board_model();
-        let cols = self.board_selected_columns(&t, &model);
-        if !cols.is_empty() {
-            let ids: Vec<NodeId> = cols.into_iter().map(|i| t.nodes[i].id).collect();
-            if ids.len() == 1 {
-                if self.board_is_col_folded(ids[0]) != fold {
-                    self.board_toggle_fold_column(ids[0], tx);
-                }
-            } else {
-                self.board_set_columns_folded(&ids, fold, tx);
-            }
+        let ids = self.board_fold_targets(&t, &model);
+        if !ids.is_empty() {
+            self.board_set_columns_folded(&ids, fold, tx);
             return;
         }
         let cards = self.board_selected_cards(&t, &model);
@@ -1705,52 +1461,80 @@ impl App {
         }
     }
 
-    /// Folds or unfolds a batch of column headings together (decision 0016).
+    /// The columns `[`, `]` and `f` act on: the selected columns, else the focused header or
+    /// rail, even while cards are marked.
+    fn board_fold_targets(&self, t: &map::Tree, model: &Board) -> Vec<NodeId> {
+        let mut cols = self.board_selected_columns(t, model);
+        if cols.is_empty()
+            && let Some(cur) = self.board_selected_index(t)
+            && model.find_column(cur).is_some()
+        {
+            cols.push(cur);
+        }
+        cols.into_iter().map(|i| t.nodes[i].id).collect()
+    }
+
+    /// Folds the columns `ids` to rails in their own places in the row, or opens them back
+    /// (BRD-033, decision 0016). Each changed column's frame glides between its two widths with
+    /// the columns beside it. A fold keeps the selection on the column (a card in it projects
+    /// to its rail); an unfold selects the first column opened and shows it.
     pub fn board_set_columns_folded(&mut self, ids: &[NodeId], fold: bool, tx: &mut Tx) {
-        if !self.board_editable() || ids.is_empty() {
+        if !self.board_editable() {
             return;
         }
-        let mut last_changed = None;
-        let mut changed = 0;
-        for &id in ids {
-            if self.board_is_col_folded(id) != fold {
-                changed += 1;
-                let Some(rel) = self.active.clone() else { return };
-                let set = self.board.folded_cols.entry(rel).or_default();
-                if fold {
-                    set.insert(id);
-                } else {
-                    set.remove(&id);
+        let Some(rel) = self.active.clone() else { return };
+        let changed: Vec<NodeId> = ids.iter().copied().filter(|&id| self.board_is_col_folded(id) != fold).collect();
+        let Some(&first) = changed.first() else { return };
+        let reduced = crate::motion::reduced();
+        let col_w = crate::page::r(self.settings().size as f32 * 20.0);
+        let set = self.board.folded_cols.entry(rel).or_default();
+        let mut l = self.board.layout.borrow_mut();
+        for &id in &changed {
+            if fold {
+                set.insert(id);
+            } else {
+                set.remove(&id);
+            }
+            // The column's rect changes shape; its header's stays until the rail or header
+            // reports, so the selection glides from one to the other. Under reduced motion
+            // nothing glides: an opening column's rect and header are known now (the rail's
+            // place at the column's width), and a rail's height is not, so the outline waits
+            // for it rather than showing a frame at the header it left.
+            match l.cols.remove(&id) {
+                Some(r) if reduced && !fold => {
+                    l.cols.insert(id, [r[0], r[1], col_w, r[3]]);
+                    l.row_w += col_w - r[2];
+                    let [ox, oy] = l.row_origin;
+                    let pad = crate::page::BOARD_COL_PAD;
+                    l.head_rel.insert(id, [r[0] - ox + pad, r[1] - oy + pad, col_w - 2.0 * pad, crate::page::BOARD_HEAD_H]);
                 }
-                let mut l = self.board.layout.borrow_mut();
-                l.cols.remove(&id);
-                l.heads.remove(&id);
-                l.head_rel.remove(&id);
-                l.col_views.remove(&id);
-                l.folded_cols.remove(&id);
-                l.folded_col_rel.remove(&id);
-                last_changed = Some(id);
+                _ if reduced => {
+                    l.head_rel.remove(&id);
+                }
+                _ => {}
+            }
+            l.col_views.remove(&id);
+        }
+        drop(l);
+        self.board_clear_multi();
+        if fold {
+            self.board_hold_row_for_fold(changed.len(), tx);
+            self.board_ensure_selection();
+        } else {
+            self.board_select(first);
+            let t = self.map_tree();
+            match t.find(first) {
+                // Nothing glides: show the column in the same frame it opens in.
+                Some(i) if reduced => self.board_scroll_to_item(i, &t, tx),
+                _ => {
+                    self.board.pending_reveal = Some(first);
+                    tx.wake_after(std::time::Duration::ZERO);
+                }
             }
         }
-        if let Some(id) = last_changed {
-            self.board_clear_multi();
-            if fold {
-                self.board_hold_row_for_fold(changed, tx);
-                let t = self.map_tree();
-                let model = board::build(&t);
-                let folded = self.board_folded_cols();
-                if let Some(open) = model.columns.iter().find(|c| !folded.contains(&c.key_id(&t))) {
-                    self.board_select(open.key_id(&t));
-                } else {
-                    self.board_select(id);
-                }
-            } else {
-                self.board_select(ids[0]);
-                self.board.pending_reveal = Some(ids[0]);
-                tx.wake_after(std::time::Duration::ZERO);
-            }
-            self.board.fold_anim = Some((id, fold));
-            self.board.fold_anim_shown.set(false);
+        self.board_start_fold_glide(changed.into_iter().collect(), tx);
+        // A rail is part of the columns stop, so a fold from there keeps the stop and its ring.
+        if tx.focused() != Some("board-columns") {
             self.keys_to_note(tx);
         }
     }
@@ -1802,7 +1586,7 @@ impl App {
     }
 
     /// Clicks a card (opens card mini window in Preview mode) or a column header (selects, or
-    /// opens the whole column preview mini window on double-click, matching folded columns).
+    /// opens the whole column preview mini window on double-click).
     /// `Ctrl+Click` toggles the item in multi-selection without moving keyboard focus; `Shift+Click`
     /// replaces selection with the contiguous range and moves focus; `Ctrl+Shift+Click` adds the
     /// range without moving focus (decision 0016).
@@ -1837,39 +1621,6 @@ impl App {
             }
         } else if !double {
             self.board_open_card(id, false, tx);
-        }
-    }
-
-    /// Clicks a folded column in the bottom dock: single click selects it, double click opens
-    /// the whole column's Markdown in the preview mini window; `Ctrl+Click` / `Shift+Click` /
-    /// `Ctrl+Shift+Click` multi-select folded columns for batch unfolding (decision 0016).
-    pub fn board_click_folded(&mut self, id: NodeId, double: bool, tx: &mut Tx) {
-        self.board_clear_drafts();
-        let m = tx.mods();
-        let ctrl = m.cmd || m.ctrl;
-        if (ctrl || m.shift) && double {
-            return;
-        }
-        if ctrl && m.shift {
-            self.board_range_select_to(id, true, true);
-            self.keys_to_note(tx);
-            return;
-        }
-        if ctrl {
-            self.board_toggle_multi_item(id, true);
-            self.keys_to_note(tx);
-            return;
-        }
-        if m.shift {
-            self.board_range_select_to(id, true, false);
-            self.keys_to_note(tx);
-            return;
-        }
-        self.board_clear_multi();
-        self.board_select(id);
-        self.keys_to_note(tx);
-        if double {
-            self.board_open_column(id, false, tx);
         }
     }
 
@@ -2498,7 +2249,7 @@ impl App {
         (layout.row_w - layout.view[2]).max(0.0)
     }
 
-    /// Before `count` open columns fold into the dock: when the board is scrolled past the
+    /// Before `count` open columns fold to rails: when the board is scrolled past the
     /// narrower row's end, holds `board-row` at its width and glides `board-scroll` to that end
     /// on the columns' spring, so the board slides over rather than jumping (`RowHold`).
     /// Reduced motion lets the offset clamp at once, as nothing glides there.
@@ -2514,8 +2265,8 @@ impl App {
             return;
         }
         let b = self.settings().size as f32;
-        let pitch = crate::page::r(b * 20.0) + crate::page::r(b * 12.0 / 14.0);
-        let natural = self.board.row_hold.map_or(w, |h| h.natural) - count as f32 * pitch;
+        let narrows_by = crate::page::r(b * 20.0) - crate::page::BOARD_RAIL_W;
+        let natural = self.board.row_hold.map_or(w, |h| h.natural) - count as f32 * narrows_by;
         let end = (natural - vw).max(0.0);
         if self.board.scroll_x.get() <= end + 0.5 {
             return;
@@ -2627,8 +2378,8 @@ impl App {
         tx.live_only();
     }
 
-    /// Records a column header's rect from `El::on_layout_tx`; commits only when the selected
-    /// header mounts or changes its row-local rect, never during scroll translation.
+    /// Records a column header's (or rail's) rect from `El::on_layout_tx`; commits only when the
+    /// selected header mounts or changes its row-local rect, never during scroll translation.
     pub fn board_head_laid_out(&self, col_key: u64, r: [f32; 4], tx: &mut Tx) {
         let mut l = self.board.layout.borrow_mut();
         let rel = [r[0] - l.row_origin[0], r[1] - l.row_origin[1], r[2], r[3]];
@@ -2638,6 +2389,10 @@ impl App {
         let moved = prev.is_none_or(|p| (0..4).any(|k| (p[k] - rel[k]).abs() > 0.5));
         if !(moved && self.board_selected() == Some(col_key)) {
             tx.live_only();
+        } else if self.board.fold_glide.as_ref().is_some_and(|(ids, _)| ids.contains(&col_key)) {
+            // The header became a rail or the rail a header: the outline glides over with the
+            // column, though this commit comes from layout rather than the key or click.
+            tx.animated();
         }
     }
 
@@ -2697,10 +2452,6 @@ impl App {
         let Some(cid) = col_id else { return };
         let scroll_cid = if self.board_swimlanes() { LANES_SCROLL_ID } else { cid };
         let cur_y = self.board.col_scroll.borrow().get(&scroll_cid).copied().unwrap_or(0.0);
-        if is_head && self.board_is_col_folded(cid) {
-            tx.scroll_into_view(format!("board-folded-col:{cid}"));
-            return;
-        }
         let reduced = crate::motion::reduced();
         let now = self.now.get();
         let b = self.settings().size as f32;
@@ -2821,10 +2572,8 @@ impl App {
         self.board_scroll_to_item(i, t, tx);
     }
 
-    /// `Up`/`k` (`dir = -1`) and `Down`/`j` (`dir = 1`) in Board mode (BRD-025), walking visible
-    /// `Up` (`dir = -1`) and `Down` (`dir = 1`) in Board mode (BRD-025): navigates strictly within
-    /// open columns (header, top-level cards, unfolded subtask rows) and never crosses into or out of
-    /// the bottom folded-column dock (Tab enters/leaves `board-folded`).
+    /// `Up` (`dir = -1`) and `Down` (`dir = 1`) in Board mode (BRD-025): walks the selected
+    /// column's header, top-level cards and unfolded subtask rows; a rail has nothing to walk.
     pub fn board_move_sel_v(&mut self, dir: isize, tx: &mut Tx) {
         self.board_move_sel_v_open(dir, tx);
     }
@@ -2877,11 +2626,10 @@ impl App {
         }
     }
 
-    /// `Left` (`dir = -1`) and `Right` (`dir = 1`) in Board mode (BRD-025):
-    /// from a card picks the visible card at the same vertical height in the adjacent column (else
-    /// its last visible card, else its header); from a header moves to the adjacent column's header;
-    /// from a folded column steps horizontally across folded columns in the bottom dock. Clears
-    /// any active multi-selection.
+    /// `Left` (`dir = -1`) and `Right` (`dir = 1`) in Board mode (BRD-025), walking columns and
+    /// rails in row order: from a card picks the visible card at the same vertical height in the
+    /// adjacent open column (else its last visible card, else its header); from a header, or into
+    /// a rail, selects the adjacent column's header or rail. Clears any active multi-selection.
     pub fn board_move_sel_h(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -2897,91 +2645,37 @@ impl App {
         } else {
             return;
         };
-        let folded = self.board_folded_cols();
-        if !is_card && folded.contains(&model.columns[ci].key_id(&t)) {
-            let folded_cols: Vec<usize> = model
-                .columns
-                .iter()
-                .enumerate()
-                .filter_map(|(k, c)| folded.contains(&c.key_id(&t)).then_some(k))
-                .collect();
-            let Some(pos) = folded_cols.iter().position(|&k| k == ci) else { return };
-            let Some(next_pos) = pos.checked_add_signed(dir) else { return };
-            if let Some(&next_ci) = folded_cols.get(next_pos) {
-                self.board_select_and_show(model.columns[next_ci].heading, &t, tx);
-            }
-            return;
-        }
-        let mut step_ci = ci;
-        let next_ci = loop {
-            let Some(cand) = step_ci.checked_add_signed(dir) else { return };
-            let Some(c) = model.columns.get(cand) else { return };
-            if !folded.contains(&c.key_id(&t)) {
-                break cand;
-            }
-            step_ci = cand;
-        };
+        let Some(next_ci) = ci.checked_add_signed(dir).filter(|&k| k < model.columns.len()) else { return };
         let next_col = &model.columns[next_ci];
-
-        let target = if is_card {
+        let target = if is_card && !self.board_is_col_folded(next_col.key_id(&t)) {
             self.board_adjacent_card_target(&t, &model, ci, cur, next_ci)
-                .or(Some(next_col.heading))
+                .unwrap_or(next_col.heading)
         } else {
-            Some(next_col.heading)
+            next_col.heading
         };
-        if let Some(target) = target {
-            self.board_select_and_show(target, &t, tx);
-        }
+        self.board_select_and_show(target, &t, tx);
     }
 
-    /// `Home` (BRD-025): selects the first open column's header (or first folded column when
-    /// currently in the folded dock or when all columns are folded) and glides smoothly to it.
+    /// `Home` (BRD-025): selects the first column's header (or rail) and glides smoothly to it.
     pub fn board_home(&mut self, tx: &mut Tx) {
-        if !self.board_editable() {
-            return;
-        }
-        self.board_clear_multi();
-        let t = self.map_tree();
-        let model = board::build(&t);
-        let folded = self.board_folded_cols();
-        let on_folded = self.board_selected().is_some_and(|id| folded.contains(&id));
-        let target = if on_folded {
-            model.columns.iter().find(|c| folded.contains(&c.key_id(&t)))
-        } else {
-            model
-                .columns
-                .iter()
-                .find(|c| !folded.contains(&c.key_id(&t)))
-                .or_else(|| model.columns.first())
-        };
-        if let Some(first) = target {
-            self.board_select_and_show(first.heading, &t, tx);
-        }
+        self.board_select_end_column(false, tx);
     }
 
-    /// `End` (BRD-025): selects the last open column's header (or last folded column when
-    /// currently in the folded dock or when all columns are folded) and glides smoothly to it.
+    /// `End` (BRD-025): selects the last column's header (or rail) and glides smoothly to it.
     pub fn board_end(&mut self, tx: &mut Tx) {
+        self.board_select_end_column(true, tx);
+    }
+
+    fn board_select_end_column(&mut self, last: bool, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         self.board_clear_multi();
         let t = self.map_tree();
         let model = board::build(&t);
-        let folded = self.board_folded_cols();
-        let on_folded = self.board_selected().is_some_and(|id| folded.contains(&id));
-        let target = if on_folded {
-            model.columns.iter().rev().find(|c| folded.contains(&c.key_id(&t)))
-        } else {
-            model
-                .columns
-                .iter()
-                .rev()
-                .find(|c| !folded.contains(&c.key_id(&t)))
-                .or_else(|| model.columns.last())
-        };
-        if let Some(last) = target {
-            self.board_select_and_show(last.heading, &t, tx);
+        let target = if last { model.columns.last() } else { model.columns.first() };
+        if let Some(col) = target {
+            self.board_select_and_show(col.heading, &t, tx);
         }
     }
 
@@ -3539,8 +3233,6 @@ impl App {
                     l.heads.remove(&id);
                     l.head_rel.remove(&id);
                     l.col_views.remove(&id);
-                    l.folded_cols.remove(&id);
-                    l.folded_col_rel.remove(&id);
                 }
                 self.board_clear_multi();
                 self.board_apply(&t, &s, tx);
@@ -3735,8 +3427,8 @@ impl App {
         hits.iter().position(|h| h.node >= sel).unwrap_or(0)
     }
 
-    /// Selects and scrolls to the current Board Find match, unfolding ancestor cards and clearing
-    /// conflicting ephemeral filters if needed.
+    /// Selects and scrolls to the current Board Find match, unfolding ancestor cards and a folded
+    /// column holding it, and clearing conflicting ephemeral filters if needed (BRD-030).
     pub(crate) fn board_show_hit(&mut self, tx: &mut Tx) {
         let hits = self.board_hits();
         if let Some(h) = hits.get(self.reader.find.cur) {
@@ -3773,6 +3465,22 @@ impl App {
                     }
                 }
                 self.board_expand_ancestors(h.node, &t, &model);
+                // A match on a card in a folded column opens its rail, as a folded lane opens,
+                // and shows the card once the column has laid out.
+                if let Some(cid) = model
+                    .find_card_column(h.node)
+                    .map(|ci| model.columns[ci].key_id(&t))
+                    .filter(|&cid| self.board_is_col_folded(cid))
+                    && let Some(set) = self.active.as_deref().and_then(|rel| self.board.folded_cols.get_mut(rel))
+                {
+                    set.remove(&cid);
+                    self.board.layout.borrow_mut().cols.remove(&cid);
+                    self.board_start_fold_glide(HashSet::from([cid]), tx);
+                    self.board_select(t.nodes[h.node].id);
+                    self.board.pending_reveal = Some(t.nodes[h.node].id);
+                    tx.wake_after(std::time::Duration::ZERO);
+                    return;
+                }
                 self.board_select_and_show(h.node, &t, tx);
             }
         }
@@ -4003,19 +3711,12 @@ impl App {
             self.board.multi_sel.clear();
         }
         let expanded = self.board_expanded();
-        let folded = self.board_folded_cols();
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(&t, &model);
         let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
 
         if is_head {
-            let want_folded = folded.contains(&id);
-            let cols: Vec<NodeId> = model
-                .columns
-                .iter()
-                .map(|c| c.key_id(&t))
-                .filter(|cid| folded.contains(cid) == want_folded)
-                .collect();
+            let cols: Vec<NodeId> = model.columns.iter().map(|c| c.key_id(&t)).collect();
             if let (Some(a), Some(b)) = (cols.iter().position(|&c| c == anchor), cols.iter().position(|&c| c == id)) {
                 let (lo, hi) = (a.min(b), a.max(b));
                 for &cid in &cols[lo..=hi] {
@@ -4105,8 +3806,9 @@ impl App {
     }
 
     /// `Shift+Left` / `Shift+Right` (`board.select-left` / `board.select-right`): extends
-    /// contiguous column selection on open or folded column headers, or adds the adjacent column's
-    /// height-matched card when on a card, marking BOTH outgoing and incoming items (decision 0016).
+    /// contiguous column selection across headers and rails in row order, or adds the adjacent
+    /// open column's height-matched card when on a card, marking BOTH outgoing and incoming items
+    /// (decision 0016).
     pub fn board_extend_sel_h(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -4116,31 +3818,22 @@ impl App {
         let folded = self.board_folded_cols();
         if let Some(ci) = model.find_column(cur) {
             let cur_id = model.columns[ci].key_id(&t);
-            let is_folded = folded.contains(&cur_id);
-            let cols: Vec<usize> = model
-                .columns
-                .iter()
-                .enumerate()
-                .filter_map(|(k, c)| (folded.contains(&c.key_id(&t)) == is_folded).then_some(k))
-                .collect();
-            let Some(pos) = cols.iter().position(|&k| k == ci) else { return };
-            let Some(next_pos) = pos.checked_add_signed(dir) else { return };
-            let Some(&next_ci) = cols.get(next_pos) else { return };
+            let Some(next_ci) = ci.checked_add_signed(dir).filter(|&k| k < model.columns.len()) else { return };
             let next_node = model.columns[next_ci].heading;
             self.board_enforce_multi_kind(&t, &model, true);
             let apos = self
                 .board
                 .multi_anchor
                 .filter(|_| self.board.multi_sel.contains(&cur_id))
-                .and_then(|a| cols.iter().position(|&k| model.columns[k].key_id(&t) == a))
+                .and_then(|a| model.columns.iter().position(|c| c.key_id(&t) == a))
                 .unwrap_or_else(|| {
                     self.board.multi_anchor = Some(cur_id);
-                    pos
+                    ci
                 });
             self.board.multi_sel.clear();
-            let (lo, hi) = (apos.min(next_pos), apos.max(next_pos));
-            for &k in &cols[lo..=hi] {
-                self.board.multi_sel.insert(model.columns[k].key_id(&t));
+            let (lo, hi) = (apos.min(next_ci), apos.max(next_ci));
+            for col in &model.columns[lo..=hi] {
+                self.board.multi_sel.insert(col.key_id(&t));
             }
             self.board_select_and_show(next_node, &t, tx);
             return;
@@ -4406,7 +4099,7 @@ mod tests {
             s.board_undo(false, tx);
             assert_eq!(s.active_text(), src, "Undo restores deleted column verbatim");
 
-            // Fold a column and delete it from the folded dock minibar.
+            // Fold a column to its rail and delete it, as Delete on the selected rail does.
             s.board_toggle_fold_column(done_id, tx);
             assert!(s.board_is_col_folded(done_id));
             s.board_delete_columns(&[done_id], tx);

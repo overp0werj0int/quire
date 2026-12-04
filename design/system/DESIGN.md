@@ -135,10 +135,9 @@ buttons lapse after 2 s in both the edit sheet and Trash.
     and header notes unfold moving `Down`).
   - Sequential views sweep along one continuous vector (`slide_pair`: next tab/palette mode moves
     `Left`, previous moves `Right`; next vertical Settings page moves `Up`, previous moves `Down`).
-  - Items moving between two regions travel along the line connecting them: folding a board column
-    to the bottom dock drops into the dock from above (`Travel::Down`) and leaves the open row
-    downward; unfolding it lifts out of the dock upward and opens into the board from below
-    (`Travel::Up`).
+  - Items moving between two regions travel along the line connecting them (a card moved to
+    another column glides across to it). A board column folding to its rail stays where it is and
+    narrows, and unfolding widens it back: neither slides.
   - **Verification gate**: every sliding transition under `desktop/src/ui/` must be built through
     `tokens::motion::slide_reversible` or `tokens::motion::slide_pair` using `tokens::motion::Travel`
     (enforced by `directional_transitions_use_motion_helpers` and
@@ -182,18 +181,19 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   and folded — Preview/Map code and diff blocks, Map gallery blocks, Preview front-matter panels)
   separate from the page by surface tone without an outer box border or resting drop shadow;
   `1 pt` hairlines frame interactive cards, inputs, tables, and floating popups/dialogs.
-- **Board folded columns**: folded columns share the exact container grammar of open columns —
-  same `c.panel` tonal background with no resting outline or shadow, identical `col_w`,
-  `radius::COLUMN`, `8 pt` vertical / `4 pt` horizontal padding, identical `32 pt` header
-  (`3 × 14` `branch_bar` + truncated title + quieter count) with the same top-right 3-button `mini_bar`
-  (`[Edit column]`, `[Fold/Unfold column]`, `[+ New task]`) revealed strictly on hovering the
-  header row itself (never on keyboard selection or body/card hover), and plain centered summary
-  text (`"N cards"`) paired with a quiet `72 × 2 pt` `segmented_progress_rail` directly over the
-  column background with no nested card/pill highlight. Folded
-  columns live in a dedicated bottom dock row below `board-scroll` so open columns (in both normal
-  and swimlane modes) cap and scroll cleanly above them without overlap, support keyboard arrow
-  navigation and unified `Highlight::spatial` selection outline, toggle fold symmetrically via `Space`, and open the whole
-  column's Markdown in the shared `MiniCard` for Preview/Edit.
+- **Board folded columns** (`BRD-033`): a folded column stays in the row, in its own place, as a
+  `40 pt` (`page::BOARD_RAIL_W`) rail, so the workflow's order survives the fold. The rail is the
+  column's own container turned on its side: the same `c.panel` tonal surface, `radius::COLUMN`
+  and no resting outline or shadow, holding top to bottom the header's `3 × 14` `branch_bar` laid
+  across it, the quieter card count (`visible/total` when filtered) and the column name in bold
+  `B` set vertically (turned a quarter clockwise, cut with an ellipsis past `200 pt`). It is as
+  tall as that content, not the column. A press opens it (`Ctrl`/`Shift` join the column
+  selection instead), dragging it moves the column, a card held over its slice of the row lands
+  at the end of the column (`drop_zone`), and it takes the one `Highlight::spatial` selection
+  outline as a header does. Folding and unfolding are one frame gliding between the column's
+  width and the rail's on `motion::layout_glide_spring()`, its neighbours gliding with it and the
+  outline with them; the frame clips while it glides. Under Swimlanes the rail keeps the header
+  row's height and hangs down over the lanes, whose cells leave its slice empty. There is no dock.
 - **Board new-card composer** (`BRD-032`): adding a card is inline, as adding a column is. The
   composer is the column's last card, built in `ui/board/column.rs` from parts that already exist
   rather than as a component: the board card surface (`c.card`, `1 pt` hairline, `radius::FIELD`,
@@ -372,8 +372,7 @@ enforced by `chrome_highlights_use_unified_highlight_codepath` and
   `vault-switcher` → `new-note`), Open tabs list, Vault tree, Search input (arrows navigate
   results), Sidebar footer toolbar, Topbar breadcrumb (`crumb`), Topbar right-side controls
   (`right-zone` / `zen-actions`), Preview sections (`preview-sec:*`, arrows scroll), Kanban header
-  (`board-title-fold`), Kanban unfolded columns (`board-columns`), Kanban folded dock
-  (`board-folded`), and Outline `Contents` / `Linked from` lists. Map and Source preserve their
+  (`board-title-fold`), Kanban columns and rails (`board-columns`), and Outline `Contents` / `Linked from` lists. Map and Source preserve their
   special `Tab`/`Enter` behaviors; `F6` moves between panes.
 - Esc closes the nearest thing: a notice, then find, then an inline field, then the layer. In
   the palette and help search, Esc clears a non-empty query before closing the layer.

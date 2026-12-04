@@ -197,14 +197,16 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         .py(COL_PAD)
         .radius(radius::COLUMN)
         .fill(c.panel)
+        .child_exit(Transition::none())
         .child(bounds_marker)
         .child(el().w_full().px(space::PX_8).child(header))
         .child(cards_scroll);
 
     if col_settling {
         column = column.opacity(0.0);
-    } else if rc.fold_anim == Some((key_id, false)) {
-        column = column.transition(rc.open_col_transition());
+    }
+    if rc.fold_gliding(key_id) {
+        column = column.clip_rounded(radius::COLUMN);
     }
     column
 }
@@ -353,151 +355,128 @@ pub(super) fn composer_el(rc: &RenderCtx, edit: &rune::TextEdit) -> El {
     .child(keys)
 }
 
-/// Compact folded column docked below the open columns: follows the exact same borderless tonal
-/// surface, width, radius, padding, 32 pt header, and hover `mini_bar` conventions as unfolded
-/// columns, with plain centered hidden-card count text directly over the column background.
-pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32) -> El {
+/// Longest a rail's name runs down it before it ends in an ellipsis.
+const RAIL_NAME_MAX: f32 = 200.0;
+/// A rail's padding above its bar and below its name.
+const RAIL_PY: f32 = space::PX_12;
+
+/// The rail's colour bar, count and name, top to bottom, as the column header reads them turned
+/// a quarter clockwise (BRD-033). Shared by the rail in the row and its lifted copy in a drag.
+pub(super) fn rail_face(rc: &RenderCtx, col_data: &Column) -> El {
     let c = &rc.cx.look.c;
-    let b = rc.cx.look.b;
+    let look = &rc.cx.look;
     let t = rc.t;
     let n = &t.nodes[col_data.heading];
     let id = n.id;
-    let hover_anim = rc.hover_anim();
-    let selected = rc.sel == Some(id);
-    let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
-    let panel_surf = c.on_page(c.panel);
-    let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), panel_surf, 4.5);
-    let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci));
+    let st = map_app::style(Tier::Head, look.b, look.family, look.mono);
+    let bar_col = Roles::readable_on(ui_map::branch_color(c, n.branch), c.on_page(c.panel), 4.5);
+    // The header's `3 × 14` branch bar, laid across the rail as the name turns down it.
+    let bar = el().size(BAR_H, BAR_W).child(
+        super::super::components::branch_bar(bar_col, BAR_H)
+            .key(format!("board-folded-bar:{id}"))
+            .pin(Some((BAR_H - BAR_W) * 0.5), Some((BAR_W - BAR_H) * 0.5), None, None)
+            .rotate(std::f32::consts::FRAC_PI_2),
+    );
     let visible_n = col_data.filtered_cards(t, rc.filters).len();
-    let (done_n, hidden_n) = col_data.stats(t);
-    let count_text = if visible_n == hidden_n {
-        hidden_n.to_string()
-    } else {
-        format!("{visible_n}/{hidden_n}")
-    };
-
-    let count_el = head_count(rc, count_text).key(format!("board-folded-count:{id}"));
-    let bar = el().key(format!("board-folded-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let total = col_data.cards.len();
+    let count_text = if visible_n == total { total.to_string() } else { format!("{visible_n}/{total}") };
+    let count = head_count(rc, count_text).key(format!("board-folded-count:{id}"));
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, col_data.heading);
     }
-    let title = rich.el(st, c.strong, None).focusable(false).truncate().shrink().min_w(0.0);
-
-    let can_add = rc.v.s.board_editable() && !rc.holding;
-    let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
-        .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_open_column(id, true, tx));
-    let unfold_btn = mini_button(rc.v.p, &format!("board-unfold-col:{id}"), &icons::CHEVRON_UP, "Unfold column", None)
-        .disabled(rc.holding)
-        .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
-    let del_btn = mini_button(rc.v.p, &format!("board-del-col:{id}"), &icons::TRASH, "Delete column", None)
-        .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_delete_columns(&[id], tx));
-    let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
-        .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
-    let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
-        .child(edit_btn)
-        .child(unfold_btn)
-        .child(del_btn)
-        .child(add_btn);
-    let actions_wrap = el()
-        .key(format!("board-add-wrap:{id}"))
-        .pin(None, Some(space::PX_2), Some(space::PX_2), None)
-        .child(actions.group_opacity(0.0, 1.0));
-
-    let mut head = row()
-        .key(format!("board-folded-head:{id}"))
+    let lh = if st.line_height > 0.0 { st.line_height } else { st.size * 1.25 };
+    let len = (rune::text::measure(&rich.text, &rich.spans, st, None).0.ceil() + 2.0).min(RAIL_NAME_MAX);
+    // Laid out upright as a `len × lh` line, then turned about its middle into the `lh × len`
+    // box that holds its place in the rail.
+    let name = rich
+        .el(st, c.strong, None)
+        .focusable(false)
+        .truncate()
+        .size(len, lh)
+        .pin(Some((lh - len) * 0.5), Some((len - lh) * 0.5), None, None)
+        .rotate(std::f32::consts::FRAC_PI_2);
+    col()
         .w_full()
-        .h(32.0)
-        .px(CARD_PX)
+        .py(RAIL_PY)
         .gap(space::PX_8)
-        .center_y()
-        .radius(radius::FIELD)
+        .items_center()
         .child(bar)
-        .child(title)
-        .child(count_el)
-        .child(actions_wrap);
-    if !rc.holding {
-        head = head.hover_group().hover_motion(hover_anim, hover_anim);
-    }
+        .child(count)
+        .child(el().key(format!("board-folded-name:{id}")).size(lh, len).child(name))
+}
 
-    let cards_label = if hidden_n == 1 {
-        "1 card".to_string()
-    } else {
-        format!("{hidden_n} cards")
+/// A folded column as a rail in its own place in the row (BRD-033): `BOARD_RAIL_W` wide, on the
+/// column's own `panel` surface and corners, as tall as its face. A press opens the column (with
+/// `Ctrl` or `Shift` it joins the column selection), dragging it moves the column, and a card
+/// held over it lands at the end of the column. In the row the rail's host is the column's host,
+/// so folding and unfolding glide one frame between the two widths. Under Swimlanes the host
+/// keeps the open headers' height `hang_h` and the rail hangs from it over the lanes.
+pub(super) fn rail_el(rc: &RenderCtx, ci: usize, col_data: &Column, settling: bool, hang_h: Option<f32>) -> El {
+    let c = &rc.cx.look.c;
+    let t = rc.t;
+    let n = &t.nodes[col_data.heading];
+    let id = n.id;
+    let hover_anim = rc.hover_anim();
+    let selected = rc.sel == Some(id) && !settling;
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
+    let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci));
+    let cards = match col_data.cards.len() {
+        1 => "1 card".to_string(),
+        k => format!("{k} cards"),
     };
-    let center_msg = if is_drop {
-        "Drop to add".to_string()
-    } else {
-        cards_label.clone()
-    };
-    let mut center_box = row()
-        .key(format!("board-folded-summary:{id}"))
-        .w_full()
-        .h(28.0)
-        .gap(space::PX_8)
-        .center()
-        .child(
-            text(center_msg)
-                .font(styles::tabular(styles::small()))
-                .color(if is_drop { c.accent } else { c.readable_dim() }),
-        );
-    if !is_drop && hidden_n > 0 {
-        center_box = center_box.child(segmented_progress_rail(
-            rc.v.p,
-            format!("board-folded-rail:{id}"),
-            done_n,
-            hidden_n,
-            ProgressRailSize::Sm,
-        ));
-    }
 
+    let mut rail = rail_face(rc, col_data)
+        .key(format!("board-folded-col:{id}"))
+        .radius(radius::COLUMN)
+        .focus_selected(selected || multi_selected)
+        .role("button")
+        .label(format!("{}, {cards}, folded", n.label))
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(id, r, tx));
+    if !rc.holding && !selected && !is_drop {
+        rail = rail.hover(c.hover).hover_motion(hover_anim, hover_anim);
+    }
+    let bounds_marker = el()
+        .key(if settling { format!("board-col-seat:{id}") } else { col_key(id) })
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert()
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(id, r, tx));
     let drop_ring = is_drop.then(|| {
         super::super::components::drop_zone(rc.v.p, format!("board-folded-drop:{id}"), radius::COLUMN, 0.06, 0.75)
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
     });
-
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
-    let mut tile = col()
-        .key(format!("board-folded-col:{id}"))
-        .w(col_w)
-        .py(COL_PAD)
-        .gap(space::PX_6)
-        .radius(radius::COLUMN)
-        .fill(panel_surf)
-        .hover_motion(hover_anim, hover_anim)
+    let multi_ring = multi_selected.then(|| {
+        let (bw, ba) = if selected { (1.0, 0.45) } else { (1.5, 0.75) };
+        super::super::components::selection_overlay(rc.v.p, format!("board-multi-sel:{id}"), radius::COLUMN, bw, ba)
+    });
+    let mut face = el()
+        .key(format!("board-head-host:{id}"))
+        .w(crate::page::BOARD_RAIL_W)
         .cursor(rune::Cursor::Pointer)
-        .focus_selected(selected || multi_selected)
-        .role("button")
-        .label(format!("{}, {}", n.label, cards_label))
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_folded_col_laid_out(id, r, tx))
-        .on_press_tx(move |s: &mut App, tx| s.board_click_folded(id, false, tx))
-        .on_double_press_tx(move |s: &mut App, tx| s.board_click_folded(id, true, tx))
-        .child(el().w_full().px(space::PX_8).child(head))
-        .child(el().w_full().px(space::PX_8).child(center_box))
-        .children(drop_ring);
-
-    if !rc.holding && !selected && !is_drop {
-        tile = tile.hover(c.hover);
+        .help(format!("Unfold {}", n.label))
+        .on_press_tx(move |s: &mut App, tx| s.board_click_rail(id, tx))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
+        .child(bounds_marker)
+        .child(rail)
+        .children(drop_ring)
+        .children(multi_ring);
+    let host_key = if settling { format!("board-col-seat-host:{id}") } else { format!("board-col-host:{id}") };
+    let mut host = match hang_h {
+        None => col().key(host_key).w(crate::page::BOARD_RAIL_W).radius(radius::COLUMN).fill(c.panel).child_exit(Transition::none()).child(face),
+        Some(h) => {
+            face = face.pin(Some(0.0), Some(0.0), None, None).radius(radius::COLUMN).fill(c.on_page(c.panel));
+            el().key(host_key).size(crate::page::BOARD_RAIL_W, h).child_exit(Transition::none()).child(face)
+        }
+    };
+    if settling {
+        host = host.opacity(0.0);
     }
-    if multi_selected {
-        let (bw, ba) = if !selected { (1.5, 0.75) } else { (1.0, 0.45) };
-        tile = tile.child(super::super::components::selection_overlay(
-            rc.v.p,
-            format!("board-multi-sel:{id}"),
-            radius::COLUMN,
-            bw,
-            ba,
-        ));
+    // In the row, the host clips to its frame while it glides from the column's width to the
+    // rail's; under Swimlanes the rail hangs outside its host, which clipping would cut off.
+    if hang_h.is_none() && rc.fold_gliding(id) {
+        host = host.clip_rounded(radius::COLUMN);
     }
-    if selected && !rc.holding {
-        let sz = rc.v.s.board.layout.borrow().folded_cols.get(&id).map(|r| [r[2], r[3]]);
-        let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
-        tile = Highlight::lift(tile.scale(grow).paint_order(10), rc.v.p, true);
-    }
-    tile
+    host
 }
 
 /// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted: an empty
@@ -821,7 +800,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     let mut head_row = row()
         .key(h_key)
         .w_full()
-        .h(32.0)
+        .h(crate::page::BOARD_HEAD_H)
         .px(CARD_PX)
         .gap(space::PX_8)
         .center_y()
@@ -1523,7 +1502,7 @@ mod tests {
     }
 
     #[test]
-    fn segmented_progress_rail_header_collapse_subtasks_footer_and_folded_dock() {
+    fn segmented_progress_rail_header_collapse_subtasks_footer_and_folded_rail() {
         let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("quire-board-seg-rail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1593,26 +1572,25 @@ mod tests {
         // No per-open-column progress rails.
         assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-folded-rail:"))));
 
-        // 2. Fold Done column -> dock summary keeps 82 pt height and adds quiet 72 x 2 pt rail.
+        // 2. Fold Done column -> a 40 pt rail in its place after Todo, counting its 2 cards.
         let (t, model) = rt.state.board_model();
+        let todo_col_id = model.columns[0].key_id(&t);
         let done_col_id = model.columns[1].key_id(&t);
         let small_card_id = t.nodes[model.columns[0].cards[0].node].id;
         let big_card_id = t.nodes[model.columns[0].cards[1].node].id;
         rt.update(|s, tx| s.board_toggle_fold_column(done_col_id, tx));
-        for _ in 0..8 {
+        for _ in 0..40 {
             rt.frame(1.0 / 60.0);
         }
         let els = rt.elements();
-        let fcol = els
-            .iter()
-            .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-folded-col:{done_col_id}").as_str()))
-            .expect("folded col");
-        assert_eq!(fcol.rect[3], 82.0, "folded column height stays 82 pt");
-        let frail = els
-            .iter()
-            .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-folded-rail:{done_col_id}").as_str()))
-            .expect("folded rail");
-        assert_eq!((frail.rect[2], frail.rect[3]), (72.0, 2.0));
+        let at = |key: String| els.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).map(|e| e.rect);
+        let rail = at(format!("board-folded-col:{done_col_id}")).expect("rail");
+        let todo = at(format!("board-col-host:{todo_col_id}")).expect("todo column");
+        assert_eq!(rail[2], crate::page::BOARD_RAIL_W, "a rail is 40 pt wide");
+        assert!(rail[0] > todo[0] + todo[2], "the rail keeps Done's place after Todo: {rail:?} {todo:?}");
+        assert!(els.iter().any(|e| !e.exiting && e.text.as_deref() == Some("2")
+            && e.key.as_deref() == Some(format!("board-folded-count:{done_col_id}").as_str())));
+        assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-folded-rail:"))));
 
         // 3. Card Mini-Editor for <= 5 subtasks keeps dots in header and omits footer rail.
         rt.update(|s, tx| s.board_open_card(small_card_id, false, tx));

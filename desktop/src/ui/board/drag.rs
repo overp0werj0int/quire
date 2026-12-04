@@ -1,5 +1,5 @@
 use super::*;
-use super::column::{ROW_H, ROW_PX, card_body, held_checklist, subtask_face};
+use super::column::{ROW_H, ROW_PX, card_body, held_checklist, rail_face, subtask_face};
 
 /// Transparent in-flow spacer opening room in the target column or checklist (one row tall) and
 /// reporting its laid-out rect so the visible `board-slot` overlay slides smoothly into place.
@@ -229,13 +229,30 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
     }
 }
 
-/// Visual representation of a lifted or settling column in the drag overlay (BRD-021).
+/// Visual representation of a lifted or settling column in the drag overlay (BRD-021): a folded
+/// column lifts as its rail.
 fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_border: bool) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
     let t = rc.t;
     let n = &t.nodes[col_data.heading];
     let id = n.id;
+    let bw = if accent_border { 1.5 } else { 0.0 };
+    if rc.v.s.board_is_col_folded(id) {
+        let mut frame = el()
+            .key(col_key(id))
+            .size(sz[0] + 2.0 * bw, sz[1] + 2.0 * bw)
+            .radius(radius::COLUMN)
+            .fill(c.on_page(c.panel))
+            .role("region")
+            .label(n.label.clone())
+            .focus_selected(true)
+            .child(rail_face(rc, col_data));
+        if accent_border {
+            frame = frame.border(bw, c.accent).border_layout();
+        }
+        return frame;
+    }
     let col_branch = n.branch;
     let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
     let bar_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.panel), 4.5);
@@ -272,7 +289,6 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
         stack = stack.child(card);
     }
 
-    let bw = if accent_border { 1.5 } else { 0.0 };
     let scroll_y = rc.v.s.board.col_scroll.borrow().get(&id).copied().unwrap_or(0.0);
     let mut frame = col()
         .key(col_key(id))

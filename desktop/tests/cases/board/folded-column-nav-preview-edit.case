@@ -1,8 +1,8 @@
-Arrow keys navigate into and across folded columns, Enter previews the whole column's Markdown, and e edits and saves it back to disk returning to Preview.
+Left and Right walk across folded rails in row order, Enter on a rail opens its whole column's Markdown in the editor, and saving writes it back to disk and returns to the board with the rail still selected (BRD-025, BRD-027, BRD-033).
 state: {"mode": "board", "right_open": false}
-events: tap:board-fold-col:10856064137881781609@0.2 tap:board-fold-col:3797247949787526136@0.4 key:Down@0.6 key:Down@0.75 key:Down@0.9 key:Right@1.1 key:Enter@1.3 key:e@1.6 key:Enter@1.8 type:Ship_folded_nav@2.0 key:Enter+cmd@3.0
-expect: text:card-sheet-meta: '3 cards'
-expect: text:card-sheet-keys: 'e edits ⎋ closes'
+events: tap:board-fold-col:10856064137881781609@0.2 tap:board-fold-col:3797247949787526136@0.4 key:Home@0.6 key:Right@0.8 key:Right@1.0 key:Enter@1.3 key:Enter@1.6 type:Ship_folded_nav@1.8 key:Enter+cmd@2.8
+expect: rect:card-sheet: None
+expect: selected: board-folded-col:3797247949787526136
 --- before
 ---
 kanban-plugin: board

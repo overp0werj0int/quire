@@ -1357,11 +1357,11 @@ mod note_mode_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Directional motion gate (runtime): folding a board column drops it into the bottom dock
-    /// from above (`rect[1] < target[1]`), and unfolding it lifts the dock tile upward and opens
-    /// the column into the board from below (`rect[1] > target[1]`).
+    /// Folding a board column glides it in place to its rail (BRD-033): its host keeps its place
+    /// in the row and narrows from the column's width to the rail's while the next column glides
+    /// left after it; unfolding widens it back the same way while the next column glides right.
     #[test]
-    fn board_column_fold_unfold_animates_in_direction_of_move() {
+    fn board_column_fold_and_unfold_glide_in_place() {
         let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("quire-fold-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1391,117 +1391,50 @@ mod note_mode_tests {
             let (t, m) = rt.state.board_model();
             (m.columns[1].key_id(&t), m.columns[2].key_id(&t))
         };
+        let host = |rt: &Runtime<crate::app::App>, id: u64| {
+            let key = format!("board-col-host:{id}");
+            let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting).expect("column host");
+            (e.rect, e.target)
+        };
+        let (open, _) = host(&rt, doing_id);
+        let (done_open, _) = host(&rt, done_id);
+        let rail_w = crate::page::BOARD_RAIL_W;
 
-        // 1. First fold (0 -> 1): folded column enters from above (rect.y < target.y),
-        //    exiting open column moves downward (rect.y > target.y).
+        // 1. Fold: Doing's host stays where it is and narrows toward the rail's width while
+        //    Done glides left after it, rather than either one jumping.
         rt.update(|s, tx| {
             s.board_select(doing_id);
             s.board_toggle_fold_column(doing_id, tx);
         });
         rt.frame(DT);
         rt.frame(DT);
-        let elems = rt.elements();
-        let dock_tile = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("board-folded-col:{doing_id}")) && !e.exiting)
-            .expect("folded tile mounted");
-        assert!(
-            dock_tile.rect[1] < dock_tile.target[1] - 2.0,
-            "first fold must drop from above (rect.y < target.y), got rect={:?} target={:?}",
-            dock_tile.rect,
-            dock_tile.target,
-        );
-        let exiting_open = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("board-col-host:{doing_id}")) && e.exiting)
-            .expect("exiting open column present mid-fold");
-        assert!(
-            exiting_open.rect[1] > exiting_open.target[1] + 2.0,
-            "folding open column must exit downward (rect.y > target.y), got rect={:?} target={:?}",
-            exiting_open.rect,
-            exiting_open.target,
-        );
-        for _ in 0..30 {
+        let (rect, target) = host(&rt, doing_id);
+        assert_eq!(target[2], rail_w, "the host's frame lands at the rail's width");
+        assert!((rect[0] - open[0]).abs() < 0.5, "the rail keeps the column's place: {rect:?} vs {open:?}");
+        assert!(rect[2] > rail_w + 2.0 && rect[2] < open[2] - 2.0, "mid-glide width between column and rail: {rect:?}");
+        let (done_rect, done_target) = host(&rt, done_id);
+        assert!(done_rect[0] > done_target[0] + 2.0 && done_rect[0] < done_open[0], "Done glides left: {done_rect:?} -> {done_target:?}");
+        for _ in 0..40 {
             rt.frame(DT);
         }
+        let (rest, _) = host(&rt, doing_id);
+        assert_eq!(rest[2], rail_w);
+        let (done_rest, _) = host(&rt, done_id);
+        assert!((done_rest[0] - (done_open[0] - (open[2] - rail_w))).abs() < 0.5, "Done ends one column's width minus a rail further left");
 
-        // 2. Second fold (1 -> 2): new folded tile also drops from above (rect.y < target.y).
-        rt.update(|s, tx| {
-            s.board_select(done_id);
-            s.board_toggle_fold_column(done_id, tx);
-        });
-        rt.frame(DT);
-        rt.frame(DT);
-        let elems = rt.elements();
-        let tile2 = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("board-folded-col:{done_id}")) && !e.exiting)
-            .expect("second folded tile mounted");
-        assert!(
-            tile2.rect[1] < tile2.target[1] - 2.0,
-            "second fold must drop from above (rect.y < target.y), got rect={:?} target={:?}",
-            tile2.rect,
-            tile2.target,
-        );
-        for _ in 0..30 {
-            rt.frame(DT);
-        }
-
-        // 3. Unfold second column (2 -> 1): open column enters from below (rect.y > target.y),
-        //    exiting dock tile lifts upward (rect.y < target.y).
-        rt.update(|s, tx| s.board_toggle_fold_column(done_id, tx));
-        rt.frame(DT);
-        rt.frame(DT);
-        let elems = rt.elements();
-        let reopened2 = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("board-col-host:{done_id}")) && !e.exiting)
-            .expect("unfolded open column mounted");
-        assert!(
-            reopened2.rect[1] > reopened2.target[1] + 2.0,
-            "unfolding column (2->1) must open from below (rect.y > target.y), got rect={:?} target={:?}",
-            reopened2.rect,
-            reopened2.target,
-        );
-        let exiting_tile2 = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("board-folded-col:{done_id}")) && e.exiting)
-            .expect("exiting folded tile present mid-unfold");
-        assert!(
-            exiting_tile2.rect[1] < exiting_tile2.target[1] - 2.0,
-            "unfolding folded tile must lift upward (rect.y < target.y), got rect={:?} target={:?}",
-            exiting_tile2.rect,
-            exiting_tile2.target,
-        );
-        for _ in 0..30 {
-            rt.frame(DT);
-        }
-
-        // 4. Unfold last column (1 -> 0): open column enters from below, dock exits upward.
+        // 2. Unfold: the host widens back from the rail while Done glides right again.
         rt.update(|s, tx| s.board_toggle_fold_column(doing_id, tx));
         rt.frame(DT);
         rt.frame(DT);
-        let elems = rt.elements();
-        let reopened1 = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("board-col-host:{doing_id}")) && !e.exiting)
-            .expect("last unfolded open column mounted");
-        assert!(
-            reopened1.rect[1] > reopened1.target[1] + 2.0,
-            "unfolding last column (1->0) must open from below (rect.y > target.y), got rect={:?} target={:?}",
-            reopened1.rect,
-            reopened1.target,
-        );
-        let exiting_dock = elems
-            .iter()
-            .find(|e| e.key.as_deref() == Some("board-folded-dock") && e.exiting)
-            .expect("exiting folded dock present mid-unfold");
-        assert!(
-            exiting_dock.rect[1] < exiting_dock.target[1] - 2.0,
-            "unfolding last column must lift dock upward (rect.y < target.y), got rect={:?} target={:?}",
-            exiting_dock.rect,
-            exiting_dock.target,
-        );
+        let (rect, target) = host(&rt, doing_id);
+        assert_eq!(target[2], open[2], "the host's frame lands at the column's width");
+        assert!(rect[2] > rail_w + 2.0 && rect[2] < open[2] - 2.0, "mid-glide width between rail and column: {rect:?}");
+        let (done_rect, done_target) = host(&rt, done_id);
+        assert!(done_rect[0] < done_target[0] - 2.0, "Done glides right: {done_rect:?} -> {done_target:?}");
+        for _ in 0..40 {
+            rt.frame(DT);
+        }
+        assert_eq!(host(&rt, doing_id).0, open, "the column is back where and as wide as it was");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

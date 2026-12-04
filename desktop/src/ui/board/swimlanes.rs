@@ -1,11 +1,13 @@
 use super::*;
-use super::column::{board_undo_row_el, card_tree_el, column_header, composer_el, held_card_host, new_column_header_box};
+use super::column::{board_undo_row_el, card_tree_el, column_header, composer_el, held_card_host, new_column_header_box, rail_el};
 use super::drag::col_slot_space_el;
 
 pub(super) struct SwimlaneDrag {
     pub(super) held_col: Option<NodeId>,
     pub(super) settling_col: Option<NodeId>,
     pub(super) col_drag_slot: Option<usize>,
+    /// Width of the held column (or rail), for its slot.
+    pub(super) slot_w: f32,
 }
 
 pub(super) struct SwimlaneMetrics {
@@ -26,7 +28,7 @@ pub(super) fn swimlanes_board_row(
     drag: SwimlaneDrag,
     metrics: SwimlaneMetrics,
 ) -> El {
-    let SwimlaneDrag { held_col, settling_col, col_drag_slot } = drag;
+    let SwimlaneDrag { held_col, settling_col, col_drag_slot, slot_w } = drag;
     let SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad } = metrics;
     let c = &rc.cx.look.c;
     let t = rc.t;
@@ -38,44 +40,48 @@ pub(super) fn swimlanes_board_row(
         .enumerate()
         .filter(|(_, col_data)| !folded_cols.contains(&col_data.key_id(t)))
         .collect();
-    let open_n = open_cols.len() + usize::from(rc.v.s.board.new_column.is_some());
-    let row_inner_w = if open_n > 0 {
-        open_n as f32 * col_w + (open_n - 1) as f32 * col_gap
-    } else {
+    // Every column keeps its place: open ones `col_w` wide, folded ones as `BOARD_RAIL_W` rails.
+    let widths: Vec<f32> = model
+        .columns
+        .iter()
+        .map(|c| if folded_cols.contains(&c.key_id(t)) { crate::page::BOARD_RAIL_W } else { col_w })
+        .chain(rc.v.s.board.new_column.as_ref().map(|_| col_w))
+        .collect();
+    let row_inner_w = if widths.is_empty() {
         col_w
-    };
-
-    // 1. Sticky top column headers row matching the exact open-column header grammar.
-    let head_exit = if rc.fold_anim.is_some_and(|(_, folded)| folded) {
-        rc.open_col_transition()
     } else {
-        Transition::none()
+        widths.iter().sum::<f32>() + (widths.len() - 1) as f32 * col_gap
     };
+    let head_h = 32.0 + 2.0 * COL_PAD;
+
+    // 1. Sticky top column headers row matching the exact open-column header grammar. A rail
+    // keeps the headers' height and hangs down over the lanes, so this row paints over them.
     let mut headers_row = row()
         .key("board-lane-headers")
         .w(row_inner_w)
         .gap(col_gap)
         .pb(space::PX_8)
+        .paint_order(1)
         .motion(rc.glide_spring())
-        .child_exit(head_exit);
+        .child_exit(Transition::none());
     let mut col_slot_placed = false;
     let mut heading_k = 0usize;
     for (ci, col_data) in model.columns.iter().enumerate() {
         let hid = col_data.key_id(t);
-        if folded_cols.contains(&hid) {
-            heading_k += 1;
-            continue;
-        }
         if held_col == Some(hid) {
             headers_row = headers_row.child(held_col_host(hid));
             continue;
         }
         if col_drag_slot == Some(heading_k) {
-            headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+            headers_row = headers_row.child(col_slot_space_el(slot_w, head_h));
             col_slot_placed = true;
         }
         heading_k += 1;
         let col_settling = settling_col == Some(hid);
+        if folded_cols.contains(&hid) {
+            headers_row = headers_row.child(rail_el(rc, ci, col_data, col_settling, Some(head_h)));
+            continue;
+        }
         let h_key = head_key(hid);
         let head_selected = rc.sel == Some(hid) && !col_settling;
         let visible_cards = col_data.filtered_cards(t, rc.filters);
@@ -91,6 +97,7 @@ pub(super) fn swimlanes_board_row(
             .py(COL_PAD)
             .radius(radius::COLUMN)
             .fill(panel_surf)
+            .child_exit(Transition::none())
             .child(bounds_marker)
             .child(el().w_full().px(space::PX_8).child(header));
         // Swimlanes split a column's cards across lanes, so its composer sits under its header,
@@ -104,14 +111,14 @@ pub(super) fn swimlanes_board_row(
         }
         if col_settling {
             head_box = head_box.opacity(0.0);
-        } else if rc.fold_anim == Some((hid, false)) {
-            head_box = head_box.transition(rc.open_col_transition());
+        }
+        if rc.fold_gliding(hid) {
+            head_box = head_box.clip_rounded(radius::COLUMN);
         }
         headers_row = headers_row.child(head_box);
-        let _ = ci;
     }
     if col_drag_slot.is_some() && !col_slot_placed {
-        headers_row = headers_row.child(col_slot_space_el(col_w, 48.0));
+        headers_row = headers_row.child(col_slot_space_el(slot_w, head_h));
     }
     if let Some(nc) = &rc.v.s.board.new_column {
         headers_row = headers_row.child(new_column_header_box(rc, model.columns.len(), col_w, &nc.edit));
@@ -259,9 +266,14 @@ pub(super) fn swimlanes_board_row(
                 .items_stretch()
                 .transition(sub_t);
 
-            for &(ci, col_data) in &open_cols {
+            for (ci, col_data) in model.columns.iter().enumerate() {
                 let hid = col_data.key_id(t);
                 if held_col == Some(hid) {
+                    continue;
+                }
+                // A rail's slice of the lane stays empty under the rail hanging over it.
+                if folded_cols.contains(&hid) {
+                    lane_row = lane_row.child(el().key(format!("board-lane-rail:{hid}:{lane_key}")).w(crate::page::BOARD_RAIL_W));
                     continue;
                 }
                 let col_branch = t.nodes[col_data.heading].branch;
@@ -388,8 +400,8 @@ pub(super) fn swimlanes_board_row(
         lanes_stack = lanes_stack.child(lane_section);
     }
 
-    // Cap swimlane viewport height to `board-scroll` (above `board-folded-dock`), matching
-    // `column_el`, so swimlanes scroll vertically without ever covering folded columns.
+    // Cap swimlane viewport height to `board-scroll`, matching `column_el`, so swimlanes scroll
+    // vertically inside the board.
     let view_h = {
         let l = rc.v.s.board.layout.borrow();
         if l.scroll_view[3] > 0.0 {
@@ -401,7 +413,7 @@ pub(super) fn swimlanes_board_row(
         }
     };
     let row_h = view_h.max(160.0);
-    let head_row_h = 32.0 + 2.0 * COL_PAD + space::PX_8;
+    let head_row_h = head_h + space::PX_8;
     let lanes_max_h = (row_h - top_pad - head_row_h).max(100.0);
 
     let lanes_scroll = bind_col_scroll(

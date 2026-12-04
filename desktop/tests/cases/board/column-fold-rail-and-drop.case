@@ -1,0 +1,54 @@
+Folding a Board column leaves it in its place in the row as a narrow rail with its card count, and dragging a card onto the rail moves the card into that column on disk (BRD-033).
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold-col:3797247949787526136@0.2 drag:board-card:1902670188444756756>172,20,0.4@0.8 key:s+cmd@1.6
+expect: rect:board-folded-col:3797247949787526136: [848.0, 95.0, 40.0, 100.0]
+expect: text:board-folded-count:3797247949787526136: '3'
+expect: text:board-count:10856064137881781609: '1'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+--- after
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux
+- [ ] Fix folded column dock dropzone #ui

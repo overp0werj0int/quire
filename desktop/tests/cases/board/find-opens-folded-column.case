@@ -1,0 +1,30 @@
+Find matching a card inside a folded column opens the column and selects the card (BRD-030, BRD-033).
+state: {"mode": "board", "right_open": false}
+at: 2.6
+events: key:End@0.3 key:[@0.6 key:f+cmd@1.0 type:tonal@1.2 key:Enter@1.6
+expect: rect:board-folded-col:3797247949787526136: None
+expect: selected: board-card:6881970210111815100
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

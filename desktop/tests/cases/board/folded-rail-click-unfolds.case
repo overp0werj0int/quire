@@ -1,0 +1,31 @@
+Clicking a folded column's rail unfolds the column in its place, with the selection on its header; the note stays as it was (BRD-033).
+state: {"mode": "board", "right_open": false}
+at: 2.0
+events: key:End@0.3 key:[@0.6 tap:board-folded-col:3797247949787526136@1.2
+expect: rect:board-folded-col:3797247949787526136: None
+expect: rect:board-col-host:3797247949787526136: [848.0, 95.0, 280.0, 200.0]
+expect: selected: board-head:3797247949787526136
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

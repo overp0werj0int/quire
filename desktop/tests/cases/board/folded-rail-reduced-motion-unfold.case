@@ -1,0 +1,31 @@
+Under reduced motion f on a selected rail opens the column in the next frame, with no glide, the outline already on its header (BRD-022, BRD-033).
+state: {"mode": "board", "right_open": false}
+env: QUIRE_REDUCED_MOTION=1
+events: key:End@0.3 key:f@0.6 key:f@1.2
+at: 1.212
+expect: rect:board-col-host:3797247949787526136: [848.0, 95.0, 280.0, 200.0]
+expect: rect:board-selection: [856.0, 103.0, 264.0, 32.0]
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

@@ -1,4 +1,4 @@
-Board header renders tabular "done of total" + 96 x 2 pt segmented hairline rail (2 px gaps), folded column dock summaries carry a quiet 72 x 2 pt rail with zero height growth, and cards with >5 subtasks show the compact segmented rail in the Card Mini-Editor footer.
+Board header renders tabular "done of total" + 96 x 2 pt segmented hairline rail (2 px gaps), a folded column is a narrow rail with its count, and cards with >5 subtasks show the compact segmented rail in the Card Mini-Editor footer.
 state: {"mode": "board", "right_open": false}
 events: tap:board-fold-col:3797247949787526136@0.2 tap:board-card-title:11913474227877327771@0.5
 expect: text:board-progress: '2 of 4'
@@ -8,9 +8,8 @@ expect: rect:board-progress-rail-seg:0: [1168.0, 69.0, 22.5, 2.0]
 expect: rect:board-progress-rail-seg:1: [1192.5, 69.0, 22.5, 2.0]
 expect: rect:board-progress-rail-seg:3: [1241.5, 69.0, 22.5, 2.0]
 expect: rect:board-progress-rail-fill: None
-expect: text:board-folded-summary:3797247949787526136: '2 cards'
-expect: rect:board-folded-col:3797247949787526136: [264.0, 702.0, 280.0, 82.0]
-expect: rect:board-folded-rail:3797247949787526136: [391.58, 761.0, 72.0, 2.0]
+expect: text:board-folded-count:3797247949787526136: '2'
+expect: rect:board-folded-col:3797247949787526136: [556.0, 95.0, 40.0, 100.0]
 expect: rect:card-sheet-dots: None
 expect: text:card-sheet-subtask-progress: '3 of 7'
 expect: label:card-sheet-subtask-progress: '3 of 7 subtasks done'

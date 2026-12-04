@@ -17,6 +17,11 @@ pub const FIND_BACKING_PAD: f32 = 8.0;
 pub const TOOLBAR_TOP: f32 = 10.0;
 /// Top/bottom scroll reveal cushion inside a Kanban column (`SCROLL_FADE_PANEL` 14 + `PX_6` 6).
 pub const BOARD_COL_REVEAL_PAD: f32 = 20.0;
+/// Width of a folded Kanban column's rail, which keeps the column's place in the row (BRD-033).
+pub const BOARD_RAIL_W: f32 = 40.0;
+/// A Kanban column's inner padding (BRD-008) and its header row's height (BRD-009).
+pub const BOARD_COL_PAD: f32 = 8.0;
+pub const BOARD_HEAD_H: f32 = 32.0;
 
 /// Total height of the top Find header slot for a given note-area width when Find is open
 /// without a formatting toolbar (`FINDMODEL`, `FINDSTATE`).

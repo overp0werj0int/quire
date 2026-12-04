@@ -632,17 +632,17 @@ impl App {
         let py = view[1] + at[1];
         let mid_y = view[1] + (at[1] - grab[1]) + size[1] * 0.5;
 
-        // 0. Folded columns docked at bottom-left act as floating dropzones: check them first.
+        // 0. A rail takes a card held anywhere over its own slice of the row, at any height, and
+        // half the gap either side of it: it is narrow, and its column sits there whole.
+        let half_gap = crate::page::r(self.settings().size as f32 * 12.0 / 14.0) * 0.5;
         for (ci, col) in model.columns.iter().enumerate() {
             let cid = col.key_id(&t);
             if !folded.contains(&cid) {
                 continue;
             }
-            if let Some(&fr) = layout.folded_cols.get(&cid)
-                && px >= fr[0] - 8.0
-                && px <= fr[0] + fr[2] + 8.0
-                && py >= fr[1] - 8.0
-                && py <= fr[1] + fr[3] + 8.0
+            if let Some(&fr) = layout.cols.get(&cid)
+                && px >= fr[0] - half_gap
+                && px <= fr[0] + fr[2] + half_gap
             {
                 drop(layout);
                 let want = Slot { parent: SlotParent::Column(ci), index: col.cards.len() };
@@ -779,7 +779,8 @@ impl App {
         let view = layout.view;
         if let SlotParent::Column(ci) = slot.parent
             && let Some(col) = model.columns.get(ci)
-            && let Some(&fr) = layout.folded_cols.get(&col.key_id(t))
+            && self.board_is_col_folded(col.key_id(t))
+            && let Some(&fr) = layout.cols.get(&col.key_id(t))
         {
             return Some([fr[0] - view[0], fr[1] - view[1]]);
         }
@@ -1075,8 +1076,9 @@ impl App {
     /// Per-frame board animation step: settle glide, edge auto-scroll (BRD-018), and velocity
     /// tilt relaxation when the hand pauses (BRD-015).
     pub(crate) fn poll_board(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if self.board.fold_anim_shown.take() || self.mode != Mode::Board {
-            self.board.fold_anim = None;
+        let glide_done = self.board.fold_glide.as_ref().is_some_and(|&(_, until)| now >= until || self.mode != Mode::Board);
+        if glide_done {
+            self.board.fold_glide = None;
         }
         if self
             .board
@@ -1091,7 +1093,7 @@ impl App {
             self.board_cancel_hold();
             return true;
         }
-        let row_released = self.board_release_row_hold(now, tx);
+        let row_released = self.board_release_row_hold(now, tx) || glide_done;
         let mut undo_changed = false;
         if let Some(u) = &self.board.inline_undo {
             let stale = !self.board_editable() || !u.origin.matches(self.active_text_key());

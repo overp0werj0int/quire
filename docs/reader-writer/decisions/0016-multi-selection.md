@@ -30,7 +30,7 @@ Users frequently reorganize batches of Kanban cards across columns, fold/unfold 
 
 - **Keyboard**:
   - `Shift+Up` / `Shift+Down` (`board.select-up` / `board.select-down`): extends or contracts contiguous card selection within the active column from `multi_anchor`, marking BOTH outgoing/anchor and incoming cards in `multi_sel`.
-  - `Shift+Left` / `Shift+Right` (`board.select-left` / `board.select-right`): on column headers (open or folded dock) extends contiguous column selection marking both outgoing and incoming columns; on cards adds both the outgoing card and the adjacent open column's height-matched card.
+  - `Shift+Left` / `Shift+Right` (`board.select-left` / `board.select-right`): on column headers and folded rails extends contiguous column selection marking both outgoing and incoming columns; on cards adds both the outgoing card and the adjacent open column's height-matched card.
   - `Ctrl+Shift+Space` (`board.toggle-select`): toggles the focused card or column in/out of `multi_sel` without clearing the rest of the set (for non-contiguous keyboard multi-select).
   - `Alt+Up` / `Alt+Down` / `Alt+Left` / `Alt+Right`: moves all selected cards as a contiguous block (toasting if vertical reorder spans multiple columns), or rearranges all selected columns left/right together, including single items selected via `Ctrl+Click` away from focus.
   - `M` (`board.move-to-column`): opens the column picker targeting all selected cards (`"Move N cards to column"`), moving the entire selection atomically in one undo step.

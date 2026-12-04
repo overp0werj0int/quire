@@ -344,7 +344,7 @@ pub const PROGRESS_RAIL_GAP: f32 = space::PX_2;
 /// Width presets for [`segmented_progress_rail`] (locked to 2 sizes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgressRailSize {
-    /// Compact `72 × 2 pt` rail (Card Mini-Editor footer `> 5` subtasks, board cards, folded dock).
+    /// Compact `72 × 2 pt` rail (Card Mini-Editor footer `> 5` subtasks, board cards).
     Sm,
     /// Standard `96 × 2 pt` rail (Board header `board-progress`).
     Md,

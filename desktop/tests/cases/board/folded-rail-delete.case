@@ -1,8 +1,7 @@
-Folding a Board column docks it in the bottom-left corner with its hidden card count, and dragging a card onto the folded column moves the card into it on disk.
+Delete on a selected folded rail deletes the column and its cards from the note (BRD-009, BRD-033).
 state: {"mode": "board", "right_open": false}
-events: tap:board-fold-col:3797247949787526136@0.2 drag:board-card:1902670188444756756>-300,575,0.4@0.5 key:s+cmd@1.2
-expect: text:board-folded-summary:3797247949787526136: '3 cards'
-expect: text:board-count:10856064137881781609: '1'
+events: key:End@0.3 key:[@0.6 key:Delete@1.0 key:s+cmd@1.6
+expect: rect:board-folded-col:3797247949787526136: None
 --- before
 ---
 kanban-plugin: board
@@ -44,10 +43,5 @@ Notes before the columns describing the sprint scope and key milestones.
 
 ## Doing
 
-- [ ] Wire sliding palette mode selector #ux
-
-## Done
-
-- [x] Ship tonal containers #ui
-- [x] Add M quick move picker #ux
 - [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux

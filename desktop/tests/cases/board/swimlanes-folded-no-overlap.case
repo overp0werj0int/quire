@@ -1,9 +1,10 @@
-In swimlane mode, tall open columns cap and scroll inside board-lanes-scroll cleanly above the folded-column dock instead of overlapping folded columns, folded columns show "N cards", and swimlane labels use standard #tag chips.
+In swimlane mode, folded columns keep their rails in the header row with their card counts, the lanes leave the rails' slices empty instead of overlapping them, and swimlane labels use standard #tag chips (BRD-009, BRD-033).
 state: {"mode": "board", "right_open": false}
 events: tap:board-fold-col:10856064137881781609@0.2 tap:board-fold-col:3797247949787526136@0.4 tap:board-swimlanes@0.6
-expect: rect:board-lanes-scroll: [264.0, 151.0, 280.0, 543.0]
-expect: rect:board-folded-dock: [248.0, 694.0, 1032.0, 106.0]
-expect: text:board-folded-summary:10856064137881781609: '2 cards'
+expect: rect:board-lanes-scroll: [264.0, 151.0, 384.0, 649.0]
+expect: rect:board-folded-col:10856064137881781609: [556.0, 95.0, 40.0, 104.0]
+expect: rect:board-folded-col:3797247949787526136: [608.0, 95.0, 40.0, 100.0]
+expect: text:board-folded-count:10856064137881781609: '2'
 expect: text:board-lane-title:tag:ui: '#ui'
 --- before
 ---

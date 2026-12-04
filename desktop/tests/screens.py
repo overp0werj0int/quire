@@ -71,7 +71,12 @@ shot(g, "board-column-selected", "A column header selected", "key:Up@0.3", "boar
 shot(g, "board-card-hover", "Card hover buttons", "hover:board-card:{card:Pricing~page}@0.3", "board-card-actions:{card:Pricing~page}")
 shot(g, "board-column-hover", "Column header hover buttons", "hover:board-head:{col:Next~up}@0.3", "board-col-actions:{col:Next~up}")
 shot(g, "board-subtasks", "Subtasks unfolded as a checklist in a card", "tap:board-fold:{card:Realtime~sync}@0.3", "board-subs:{card:Realtime~sync}", at=1.6)
-shot(g, "board-column-folded", "A column folded into the bottom dock", "key:End@0.3 key:[@0.6", "board-folded-dock", at=1.8)
+shot(g, "board-column-folded", "A column folded to a rail in its place", "key:End@0.3 key:[@0.6", "board-folded-col:{col:Done} !board-folded-dock", at=1.8)
+shot(g, "board-columns-folded", "Three columns folded to rails", "key:Home@0.3 key:[@0.5 key:End@0.8 key:[@1.0 key:Left@1.3 key:[@1.5",
+     "board-folded-col:{col:Backlog} board-folded-col:{col:Blocked} board-folded-col:{col:Done}", at=2.4)
+shot(g, "board-lanes-column-folded", "Swimlanes with two columns folded to rails",
+     "key:End@0.3 key:[@0.6 key:Left@0.9 key:[@1.1 tap:board-swimlanes@1.5 hover:1420,880@1.9",
+     "board-lanes-scroll board-folded-col:{col:Blocked} board-folded-col:{col:Done}", at=2.6)
 shot(g, "board-hide-done", "Done tasks hidden", "tap:board-filter-done@0.3 hover:900,860@0.9", "board-filter-done", at=1.6)
 shot(g, "board-swimlanes", "Swimlanes by tag", "tap:board-swimlanes@0.3 hover:1420,880@1.0", "board-lanes-scroll", at=1.8)
 shot(g, "board-lane-folded", "One swimlane folded", "tap:board-swimlanes@0.3 tap:board-lane-fold:tag:design@1.0 hover:1420,880@1.6", "board-lanes-scroll", at=2.4)
@@ -300,7 +305,7 @@ shot(g, "hidpi-preview", "Preview at 2x", mode="preview", expect="doc-col", scal
 # ---- Dark: the busiest screens again in the default dark theme ----
 g = "12-dark"
 for source in ("board-outline", "board-card-hover", "board-card-sheet", "board-card-menu", "board-card-menu-move", "board-tags-menu", "map", "source", "attachments", "palette-results", "settings-appearance",
-               "map-fit", "preview-rich", "board-help", "board-empty", "welcome"):
+               "map-fit", "preview-rich", "board-help", "board-empty", "welcome", "board-columns-folded", "board-lanes-column-folded"):
     base = next(s for s in SHOTS if s["id"] == source)
     SHOTS.append(dict(base, group=g, id="dark-" + source, title="Dark: " + base["title"], settings=dict(base["settings"], **theme("ink"))))
 

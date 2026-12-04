@@ -448,7 +448,7 @@ or the outline. A test checks that every focusable element in the panes is in it
   icon buttons, choice cards/pills, switches, segmented controls, sidebar and outline rows,
   toolbars, titlebar crumb, Settings, menus, Command Palette, Tag Picker, Keyboard Help, Editor
   Autocomplete, text inputs, and Preview sections — plus spatial views (Map nodes, Kanban Board
-  cards/columns/folded dock, Attachments Gallery tiles) share one customizable Fey/Linear-inspired
+  cards/columns/rails, Attachments Gallery tiles) share one customizable Fey/Linear-inspired
   accent selection codepath (`ui::components::Selectable`, `SelectionStyle`, `Highlight`),
   rendering a crisp `1.5 pt` contrast-verified accent border, subtle backlit accent wash, and
   diffused inner accent edge glow (with a `2 pt` outset ring on solid-filled controls) completely
@@ -492,7 +492,7 @@ or the outline. A test checks that every focusable element in the panes is in it
   the sidebar, so the header roves its one stop itself: `ui::sidebar::head_control`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
   Search (`search`), Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`), Topbar right zone
   (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll) or Kanban stops
-  (`board-title-fold` → `board-columns` → `board-folded`), and Outline filter (`outline-filter`,
+  (`board-title-fold` → `board-columns`), and Outline filter (`outline-filter`,
   `App::outline_escape` clearing query before returning to the note or closing the drawer) /
   `Contents` (with per-tab `10 pt` collapsible heading groups, `Left`/`Right` collapse/expand) or
   Board `Columns` / `Linked from` lists, with arrow keys navigating inside each composite stop while Map and Source keep their

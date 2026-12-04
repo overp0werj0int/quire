@@ -246,7 +246,7 @@ pub mod motion {
     /// Design-system rule (`design/system/DESIGN.md`, Motion -> Directional continuity):
     /// every sliding animation must move in the direction of the underlying state change.
     /// Naming the travel direction rather than a raw `Edge` prevents inverted slides (such as a
-    /// bottom-docked folded column entering from below instead of dropping from above).
+    /// card's subtask checklist entering from below instead of unfolding downward).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Travel {
         Up,

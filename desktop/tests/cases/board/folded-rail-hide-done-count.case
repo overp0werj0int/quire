@@ -1,0 +1,29 @@
+With Hide done on, a folded Done column's rail counts its visible cards out of all of them (BRD-009, BRD-033).
+state: {"mode": "board", "right_open": false}
+at: 1.8
+events: key:End@0.3 key:[@0.6 tap:board-filter-done@1.0
+expect: text:board-folded-count:3797247949787526136: '0/2'
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

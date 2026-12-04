@@ -218,9 +218,9 @@ fn tab_through_preview_full_cycle_and_arrows() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 /// Kanban composite Tab-through:
-/// Top bar -> Kanban header (Right/Left unfold/fold preamble) -> Unfolded columns (arrows stay
-/// strictly inside unfolded columns) -> Folded columns dock (Left/Right across folded tiles,
-/// Enter unfolds) -> Outline -> cycles back to `toggle-left`.
+/// Top bar -> Kanban header (Right/Left unfold/fold preamble) -> Kanban columns (arrows walk
+/// columns, cards and a folded column's rail in row order, `]` opens the rail) -> Outline ->
+/// cycles back to `toggle-left`.
 #[test]
 fn tab_through_kanban_header_columns_folded_and_outline() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -262,7 +262,7 @@ Sprint scope notes that fold and unfold.
         settle(&mut rt);
         id
     };
-    // Fold the third column ("Done") into the bottom folded dock.
+    // Fold the third column ("Done") to its rail.
     rt.update(|s, tx| s.board_toggle_fold_column(done_id, tx));
     settle(&mut rt);
 
@@ -299,9 +299,10 @@ Sprint scope notes that fold and unfold.
     });
     assert!(!expanded, "`[` on Kanban header folds preamble");
 
-    // 2. Unfolded columns stop (`board-columns`): Down arrows stay strictly inside unfolded columns.
+    // 2. Columns stop (`board-columns`): Down walks the open column; Right walks on to the
+    // Done rail, where Down has nothing to walk and `]` opens the column.
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("board-columns"), "Tab enters unfolded Kanban columns");
+    assert_eq!(focused(&rt).as_deref(), Some("board-columns"), "Tab enters Kanban columns");
     for _ in 0..5 {
         send_key(&mut rt, Key::Down, Mods::default());
     }
@@ -310,20 +311,29 @@ Sprint scope notes that fold and unfold.
         sel_is_folded = s.board_selected().is_some_and(|id| s.board_is_col_folded(id));
         false
     });
-    assert!(!sel_is_folded, "Down arrow inside board-columns stays in unfolded columns");
-
-    // 3. Folded columns dock stop (`board-folded`): selects the folded column tile.
-    send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("board-folded"), "Tab enters folded columns dock");
+    assert!(!sel_is_folded, "Down arrow walks the open column");
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Down, Mods::default());
+    let mut on_rail = false;
     rt.update_if(|s, _| {
-        sel_is_folded = s.board_selected() == Some(done_id);
+        on_rail = s.board_selected() == Some(done_id) && s.board_is_col_folded(done_id);
         false
     });
-    assert!(sel_is_folded, "board-folded selects the folded column tile");
+    assert!(on_rail, "Right walks onto the Done rail in row order, and Down stays on it");
+    send_key(&mut rt, Key::Text("]".into()), Mods::default());
+    settle(&mut rt);
+    let mut opened = false;
+    rt.update_if(|s, _| {
+        opened = !s.board_is_col_folded(done_id) && s.board_selected() == Some(done_id);
+        false
+    });
+    assert!(opened, "`]` on the rail opens the column and keeps it selected");
+    assert_eq!(focused(&rt).as_deref(), Some("board-columns"));
 
     // 4. Outline filter -> Outline Columns stop, then wrap to `toggle-left`.
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "Tab moves from folded dock into Outline filter");
+    assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "Tab moves from the columns into Outline filter");
     send_key(&mut rt, Key::Tab, Mods::default());
     assert!(focused(&rt).is_some_and(|k| k.starts_with("ol-")), "Tab moves from Outline filter into Outline Columns");
     send_key(&mut rt, Key::Tab, Mods::default());
@@ -1381,20 +1391,12 @@ Paragraph leaf with details.
     settle(&mut rt);
     assert!(rt.state.board_is_col_folded(todo_id), "[ folds open Kanban column");
 
-    // Arrow isolation: Up/Down from open columns never enter folded dock, and Up from folded dock
-    // never jumps back to open columns.
+    // The fold keeps the selection on the column, now its rail, where Up and Down have nothing
+    // to walk.
+    assert_eq!(rt.state.board_selected(), Some(todo_id), "[ keeps the folded column selected as its rail");
     send_key(&mut rt, Key::Down, Mods::default());
-    send_key(&mut rt, Key::Down, Mods::default());
-    send_key(&mut rt, Key::Down, Mods::default());
-    assert!(
-        rt.state.board_selected().is_some_and(|id| !rt.state.board_is_col_folded(id)),
-        "Down arrow from open columns must never jump into folded columns"
-    );
-    rt.update(|_, tx| tx.focus("board-folded", true));
-    settle(&mut rt);
-    assert_eq!(rt.state.board_selected(), Some(todo_id), "Tabbing into board-folded selects folded column");
     send_key(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.board_selected(), Some(todo_id), "Up arrow inside board-folded must not jump back into open columns");
+    assert_eq!(rt.state.board_selected(), Some(todo_id), "Up and Down stay on the rail");
 
     // --- 3. Board folded column: Space previews, Enter edits, ] unfolds ---
     rt.key(space());
@@ -2491,13 +2493,14 @@ fn board_multi_select_cards_and_columns_keyboard_stack_drag_and_batch_actions() 
         "[ with 2 columns selected folds BOTH columns together"
     );
 
-    // Tab to folded dock, Shift+Right across both folded columns -> BOTH marked; `]` unfolds BOTH.
-    rt.update(|_, tx| tx.focus("board-folded", true));
+    // From the first rail, Shift+Right across both rails in row order -> BOTH marked; `]`
+    // unfolds BOTH.
+    rt.update(|s, _| s.board_select(todo_id));
     settle(&mut rt);
     send_key(&mut rt, Key::Right, Mods { shift: true, ..Default::default() });
     assert!(
         has_key(&rt, &format!("board-multi-sel:{todo_id}")) && has_key(&rt, &format!("board-multi-sel:{doing_id}")),
-        "Shift+Right on folded dock marks BOTH folded columns"
+        "Shift+Right across rails marks BOTH folded columns"
     );
     rt.key(KeyEvent { key: Key::Text("]".into()), mods: Mods::default() });
     settle(&mut rt);
@@ -3108,7 +3111,8 @@ fn map_multi_select_keyboard_marquee_and_group_delete() {
 }
 
 /// Mode switch shortcuts (`p` Preview, `k` Board, `m` Map) are strictly one-directional, work
-/// across non-typing stops (`preview-sec:*` and `board-folded`), and `Ctrl+Shift+K` is unbound.
+/// across non-typing stops (`preview-sec:*` and `board-columns` on a rail), and `Ctrl+Shift+K` is
+/// unbound.
 #[test]
 fn mode_shortcuts_are_one_directional_across_stops_and_ctrl_shift_k_is_unbound() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -3193,7 +3197,7 @@ kanban-plugin: board
     send_key(&mut rt, Key::Text("m".into()), Mods::default());
     assert_eq!(rt.state.mode, Mode::Map, "m on preview-sec:* switches to Map");
 
-    // (b) p, k, m work while focus is on `board-folded`.
+    // (b) p, k, m work while focus is on `board-columns` with a rail selected.
     let done_id = {
         let mut id = 0u64;
         rt.update_if(|s, tx| {
@@ -3205,24 +3209,28 @@ kanban-plugin: board
         settle(&mut rt);
         id
     };
-    rt.update(|s, tx| s.board_toggle_fold_column(done_id, tx));
+    rt.update(|s, tx| {
+        s.board_select(done_id);
+        s.board_toggle_fold_column(done_id, tx);
+    });
     settle(&mut rt);
 
-    rt.update(|_, tx| tx.focus("board-folded", true));
+    rt.update(|_, tx| tx.focus("board-columns", true));
     settle(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("board-folded"));
+    assert_eq!(focused(&rt).as_deref(), Some("board-columns"));
+    assert_eq!(rt.state.board_selected(), Some(done_id), "the rail is selected");
     send_key(&mut rt, Key::Text("k".into()), Mods::default());
-    assert_eq!(rt.state.mode, Mode::Board, "k on board-folded stays in Board");
+    assert_eq!(rt.state.mode, Mode::Board, "k on a rail stays in Board");
     send_key(&mut rt, Key::Text("p".into()), Mods::default());
-    assert_eq!(rt.state.mode, Mode::Preview, "p on board-folded switches to Preview");
+    assert_eq!(rt.state.mode, Mode::Preview, "p on a rail switches to Preview");
 
     rt.update(|s, tx| crate::commands::show(Mode::Board)(s, tx));
     settle(&mut rt);
-    rt.update(|_, tx| tx.focus("board-folded", true));
+    rt.update(|_, tx| tx.focus("board-columns", true));
     settle(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("board-folded"));
+    assert_eq!(focused(&rt).as_deref(), Some("board-columns"));
     send_key(&mut rt, Key::Text("m".into()), Mods::default());
-    assert_eq!(rt.state.mode, Mode::Map, "m on board-folded switches to Map");
+    assert_eq!(rt.state.mode, Mode::Map, "m on a rail switches to Map");
 
     // (c) Ctrl+Shift+K is unbound and does not switch modes from Source, Preview, Map, or Board.
     assert!(
@@ -3250,7 +3258,7 @@ kanban-plugin: board
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pressing `Down` through a tall scrollable column (with a folded column docked at the bottom)
+/// Pressing `Down` through a tall scrollable column (beside a folded column's rail)
 /// all the way to the last card and pressing `Down` again on the last card must never draw
 /// `board-selection` visibly outside `board-col-scroll`'s vertical bounds during animated scrolling,
 /// and must settle at full `opacity == 1.0` on both the first and last cards.
@@ -3289,8 +3297,8 @@ fn board_down_to_last_card_keeps_selection_inside_column_bounds() {
     };
     let col_scroll_key = format!("board-col-scroll:{tall_id}");
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("board-folded-dock")),
-        "folded column dock is visible at bottom"
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-folded-col:"))),
+        "the folded column shows as its rail"
     );
 
     let assert_sel_in_bounds = |rt: &Runtime<App>, label: &str| {
@@ -3437,7 +3445,7 @@ fn multi_select_and_tall_column_edge_cases_behave_cleanly() {
     assert!(!rt.state.board.multi_sel.contains(&beta_id), "second rapid Ctrl+Click unselects Beta without double-click bounce");
     assert_eq!(rt.state.board_selected(), Some(alpha_id), "Ctrl+Click never moved focus off Alpha");
 
-    // 2. Single Ctrl+Clicked column folded clears multi_sel, and `]` in board-folded unfolds even
+    // 2. Single Ctrl+Clicked column folded clears multi_sel, and `]` on its rail unfolds it even
     // when an open card is in multi_sel.
     rt.update(|s, tx| {
         s.board.multi_sel.clear();
@@ -3451,11 +3459,11 @@ fn multi_select_and_tall_column_edge_cases_behave_cleanly() {
     rt.update(|s, tx| {
         s.board.multi_sel.insert(alpha_id);
         s.board_select(dest_id);
-        tx.focus("board-folded", true);
+        tx.focus("board-columns", true);
     });
     settle(&mut rt);
     send_key(&mut rt, Key::Text("]".into()), Mods::default());
-    assert!(!rt.state.board_is_col_folded(dest_id), "] in board-folded unfolds focused folded column despite card multi_sel");
+    assert!(!rt.state.board_is_col_folded(dest_id), "] on a rail unfolds the focused folded column despite card multi_sel");
     assert!(rt.state.board.multi_sel.is_empty(), "unfolding clears incompatible card multi_sel");
 
     // 3. Alt+Right moving Alpha into the off-screen bottom of Tall Dest cancels the settling overlay

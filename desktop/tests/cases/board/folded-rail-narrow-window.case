@@ -1,0 +1,32 @@
+In a narrow window a folded column keeps its rail in its place at the end of the row, and the board scrolls to show it (BRD-033).
+state: {"mode": "board", "right_open": false}
+size: 560x700
+at: 1.8
+events: key:End@0.3 key:[@0.6
+expect: selected: board-folded-col:3797247949787526136
+expect: rect:board-folded-col:3797247949787526136: [504.0, 95.0, 40.0, 100.0]
+expect: rect:board-row: [-96.0, 87.0, 656.0, 613.0]
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

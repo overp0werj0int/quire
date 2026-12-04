@@ -1,0 +1,31 @@
+Shift+Right across two folded rails selects both, and the selection bar's Unfold opens both columns in place (BRD-033, BRD-035).
+state: {"mode": "board", "right_open": false}
+at: 3.0
+events: key:Home@0.3 key:[@0.5 key:Right@0.8 key:[@1.0 key:Home@1.4 key:Right+shift@1.6 tap:board-multi-unfold@2.0
+expect: rect:board-folded-col:10736194977767075865: None
+expect: rect:board-folded-col:10856064137881781609: None
+expect: rect:board-col-host:10856064137881781609: [556.0, 95.0, 280.0, 200.0]
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+Notes before the columns describing the sprint scope and key milestones.
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] A much longer task card that wraps across three full lines of prose so we can inspect the selection glass uniformity across small and tall cards #ui #polish
+- [ ] Draft release notes #docs
+
+## Doing
+
+- [ ] Fix folded column dock dropzone #ui
+- [ ] Wire sliding palette mode selector #ux
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

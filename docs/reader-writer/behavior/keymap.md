@@ -298,8 +298,8 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the new-card composer at the end of the active column (BRD-032); on a board with no columns it starts the first column (BRD-006).
 - **KEY-236** [adapted: 0015] [verify: unit, script] board.move-to-column (board): `M`. Opens a quick-move column picker popup for the selected card with `1`..`9` shortcuts (BRD-028).
 - **KEY-246** [adapted: 0015] [verify: unit, script] board.tags (board): `t`. Opens the card tag input-multiselect picker split into board and all-notes tags (BRD-027).
-- **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `[`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).
-- **KEY-242** [adapted: 0015] [verify: unit, script] board.unfold (board): `]`. Unfolds the selected folded column or unfolds the selected card's subtasks (BRD-004, BRD-033).
+- **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `[`. Folds the selected open column to its rail in place or folds the selected card's subtasks (BRD-004, BRD-033).
+- **KEY-242** [adapted: 0015] [verify: unit, script] board.unfold (board): `]`. Unfolds the selected folded column in place or unfolds the selected card's subtasks (BRD-004, BRD-033).
 - **KEY-219** [adapted: 0015] [verify: unit, script] board.toggle-fold (board): `f`. Folds or unfolds the selected column or task card's subtasks (BRD-004, BRD-027).
 - **KEY-207** [adapted: 0015] [verify: unit, script] board.delete (board): `Delete` or `Backspace`. Deletes the selected card as the map does, or the selected column as its delete button does (BRD-009, BRD-027).
 - **KEY-208** [adapted: 0015] [verify: unit, script] board.copy (board): `Ctrl+C`. Copies the selected card's Markdown (BRD-027).
