@@ -1765,16 +1765,20 @@ impl App {
         due
     }
 
-    /// A tab's first camera: the whole map when it fits at 0.7 or more, else 1.0 with the
-    /// selected node at the edge its branches grow away from when it has children, or
-    /// centred for a lone root or leaf target (MAP-065, MAP-071).
+    /// A tab's first camera: the whole map when it fits at 0.7 or more, or does once its blocks
+    /// and subtask lists fold, else 1.0 with the selected node at the edge its branches grow
+    /// away from when it has children, or centred for a lone root or leaf target (MAP-065,
+    /// MAP-071).
     fn place_camera(&mut self) {
-        let fit = self.fit_camera();
         // An empty note's lone root opens at 100%, centred, not fitted up to 200% (MAP-071).
         let t = self.map_tree();
         let sel = self.map_selected();
         let alone = t.nodes.len() == 1;
         let leaf = t.nodes[sel].children.is_empty();
+        let mut fit = self.fit_camera();
+        if fit.1 < 0.7 && !alone {
+            fit = self.fold_to_fit(&t, sel).unwrap_or(fit);
+        }
         let cam = if fit.1 >= 0.7 && !alone {
             fit
         } else if alone || leaf {
@@ -1787,6 +1791,36 @@ impl App {
         if let Some(v) = self.map_view_mut() {
             v.placed = true;
         }
+    }
+
+    /// The fitted camera once the map's blocks and subtask lists fold (`Tree::detail_folds`),
+    /// when that clears 0.7 (MAP-065). Otherwise None, with the folds left as they were. Only
+    /// while the tab's folds are still the note's own, and never on a node above `sel`. The
+    /// folds are the tab's like any other: the note is not written, and `]` opens them.
+    fn fold_to_fit(&mut self, t: &Tree, sel: usize) -> Option<([f32; 2], f32)> {
+        let sides = crate::map_fold::sides(t);
+        let v = self.map_view_mut().filter(|v| v.fold_ver == 0)?;
+        let shut = |i: usize| std::iter::successors(Some(i), |&a| t.nodes[a].parent).any(|a| v.folds.whole(t.nodes[a].id));
+        let above_sel = |i: usize| i < sel && sel < t.nodes[i].end;
+        let fold: Vec<usize> = t.detail_folds().into_iter().filter(|&i| !shut(i) && !above_sel(i)).collect();
+        if fold.is_empty() {
+            return None;
+        }
+        let set = |s: &mut Self, shut: bool| {
+            if let Some(v) = s.map_view_mut() {
+                for &i in &fold {
+                    v.folds.set(t, &sides, i, None, shut);
+                }
+                v.fold_ver += 1;
+            }
+        };
+        set(self, true);
+        let fit = self.fit_camera();
+        if fit.1 >= 0.7 {
+            return Some(fit);
+        }
+        set(self, false);
+        None
     }
 
     /// The camera finds the selected node and centres it (MAP-065). The node is the one holding

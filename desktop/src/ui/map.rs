@@ -80,15 +80,41 @@ fn map_look(v: V) -> Look {
 }
 
 /// Node `n`'s text as the reader sets it, in `st` (MAP-038): its inline runs after an ordered
-/// item's number, or its label as it is.
+/// item's number, with the `#tag`s at either end of its first line after that line's text
+/// (MAP-053), or its label as it is. A done task's tags are neutral, as on its board card.
 pub(super) fn label(cx: &Cx, n: &Node, st: TextStyle, color: Color) -> Rich {
     let plain = |t: String| Run { t, ..Run::default() };
     let runs = match (&n.body, &n.kind) {
-        (Body::Runs(r), NodeKind::Item { marker, ordered: true, .. }) => std::iter::once(plain(format!("{marker} "))).chain(r.iter().cloned()).collect(),
-        (Body::Runs(r), _) => r.clone(),
+        (Body::Runs(r), NodeKind::Item { marker, ordered: true, .. }) => std::iter::once(plain(format!("{marker} "))).chain(tags_last(r)).collect(),
+        (Body::Runs(r), _) => tags_last(r),
         _ => vec![plain(map_app::shown_label(n))],
     };
+    let cx = match n.kind {
+        NodeKind::Item { task: crate::blocks::Task::Done, .. } => cx.tag_tone(super::components::TagTone::Neutral),
+        _ => *cx,
+    };
     cx.rich(&runs, Tone::top(color, st.size, 1.45))
+}
+
+/// `runs` with the `#tag`s at either end of the first line moved after its text, as a board
+/// card's title reads before its tags (`board::split_card_edge_tags`). More lines start on a
+/// line of their own, so the tags end the first.
+fn tags_last(runs: &[Run]) -> Vec<Run> {
+    let k = runs.iter().position(|r| r.soft || r.br);
+    let first = &runs[..k.unwrap_or(runs.len())];
+    let (mut out, tags) = crate::board::split_card_edge_tags(first);
+    if tags.is_empty() {
+        return runs.to_vec();
+    }
+    for tag in tags {
+        out.push(Run { t: " ".into(), ..Run::default() });
+        out.push(Run { t: format!("#{tag}"), link: Some(crate::blocks::Link::Tag(tag)), ..Run::default() });
+    }
+    if let Some(k) = k {
+        out.push(Run { t: "\n".into(), br: true, ..Run::default() });
+        out.extend_from_slice(&runs[k + 1..]);
+    }
+    out
 }
 
 /// Bottom alpha fade height on overflowing mindmap text nodes (~1 line height so the final line

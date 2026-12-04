@@ -1,8 +1,9 @@
 //! Unified badges, tags, count pills, status/progress dots, and error lines (`SZ-09`, `LK-09`).
 //!
 //! `TagBadge` is the single canonical tag/chip component across the entire application (Board
-//! cards, swimlanes, Board Tags dropdown, Tag Picker removable chips, Palette mode chip, Preview
-//! tag lines and YAML frontmatter, and Settings capability/custom badges).
+//! cards, swimlanes, Board Tags dropdown, map node labels (`TagBadge::inline`), Tag Picker
+//! removable chips, Palette mode chip, Preview tag lines and YAML frontmatter, and Settings
+//! capability/custom badges).
 
 use rune::{Color, Cursor, El, Icon, Tx, el, icon, row, text};
 
@@ -62,6 +63,16 @@ pub enum TagTone {
     Neutral,
     /// Custom semantic tint (e.g. frontmatter status `active` / `done` / `blocked`).
     Tinted(Color),
+}
+
+/// A [`TagBadge`] drawn as a span of text (`TagBadge::inline`).
+pub struct InlineTag {
+    pub fill: Color,
+    pub ink: Color,
+    pub size: f32,
+    pub weight: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
 }
 
 /// Builder for Quire's single canonical tag/chip badge (`radius::INNER`, soft borderless fill,
@@ -125,7 +136,6 @@ impl<'a> TagBadge<'a> {
     }
 
     /// Zoom scale multiplier for canvas-embedded tags (defaults to `1.0`).
-    #[allow(dead_code)]
     pub fn scale(mut self, k: f32) -> Self {
         self.scale = k;
         self
@@ -158,6 +168,14 @@ impl<'a> TagBadge<'a> {
             TagTone::Tinted(col) => (wash(col), col),
         };
         (fill, Roles::readable_on(col, fill, 4.8))
+    }
+
+    /// The chip as a run inside a line of text, where it has to wrap with the words around it
+    /// (a map node's label, MAP-053): the same fill, ink, font and padding as [`Self::el`].
+    pub fn inline(&self) -> InlineTag {
+        let (fill, ink) = self.colors();
+        let k = self.scale;
+        InlineTag { fill, ink, size: styles::scale::SMALL * k, weight: styles::weight::MEDIUM, pad_x: space::PX_6 * k, pad_y: space::PX_2 * k }
     }
 
     fn display_text(&self) -> String {

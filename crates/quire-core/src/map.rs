@@ -202,6 +202,29 @@ impl Tree {
         }
         out
     }
+
+    /// What a map that would not fit folds to open whole (MAP-065): each outermost list item
+    /// holding a block other than a paragraph (a table, code, a quote, an image), and each
+    /// outermost task holding a list of subtasks.
+    pub fn detail_folds(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut i = 1;
+        while i < self.nodes.len() {
+            let n = &self.nodes[i];
+            let detail = |c: &usize| match (&n.kind, &self.nodes[*c].kind) {
+                (NodeKind::Item { .. }, NodeKind::Block(k)) => *k != BlockKind::Paragraph,
+                (NodeKind::Item { task, .. }, NodeKind::Item { .. }) => *task != Task::None,
+                _ => false,
+            };
+            if n.children.iter().any(detail) {
+                out.push(i);
+                i = n.end;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
 }
 
 pub fn build(doc: &Doc, src: &str, name: &str) -> Tree {

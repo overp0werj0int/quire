@@ -193,7 +193,10 @@ citation, as the page's footnotes do. A wiki link opens its note on the map and 
 same way. Ctrl+Enter follows the selected node's first link (`App::map_follow_link`). A tab
 shown on the map for the first time gets its first camera once the canvas has a size
 (`App::place_due`). The canvas reports its size only when it changes, so a note opened while
-the map shows is placed from `App::poll`.
+the map shows is placed from `App::poll`. A map that does not fit at 70% first folds its
+tasks' blocks and subtask lists (`Tree::detail_folds`, `App::fold_to_fit`) and opens fitted if
+that is enough. Those folds live only in the tab's `MapView`, as every map fold does, so the
+note is not written.
 
 The rest of the window works on the map as it does on the page. Find (`map_find.rs`) matches
 the find bar's query in each node's label and in a card's pieces, folded branches included,

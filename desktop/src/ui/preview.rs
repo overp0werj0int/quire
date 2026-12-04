@@ -189,8 +189,14 @@ impl Rich {
             }
             match &run.link {
                 Some(Link::Tag(tag)) => {
-                    let ink = Roles::readable_on(c.accent, c.code_bg, 4.8);
-                    self.chip(&run.t, code, tone.size, look, Some(ink));
+                    let ink = match cx.tags {
+                        Some(t) => self.tag_badge(&run.t, &super::components::TagBadge::new(cx.v.p, tag.as_str()).tone(t).scale(look.b / super::styles::scale::BODY), look),
+                        None => {
+                            let ink = Roles::readable_on(c.accent, c.code_bg, 4.8);
+                            self.chip(&run.t, code, tone.size, look, Some(ink));
+                            ink
+                        }
+                    };
                     self.links.push((a..self.text.len(), format!("tag:{tag}"), ink));
                     continue;
                 }
@@ -254,6 +260,28 @@ impl Rich {
         self.chips.push((a, d, look.c.chip_edge));
         self.uncopied.push(a..b);
         self.uncopied.push(c..d);
+    }
+
+    /// A `#tag` as a [`TagBadge`](super::components::TagBadge) set in the line (MAP-053): its
+    /// fill, ink, size and weight, with no-break mono spaces for its side padding, as `chip`
+    /// has. Returns the ink.
+    fn tag_badge(&mut self, t: &str, badge: &super::components::TagBadge, look: &Look) -> Color {
+        let tag = badge.inline();
+        let side = tag.pad_x / look.mono_w;
+        let a = self.text.len();
+        self.text.push('\u{a0}');
+        let b = self.text.len();
+        self.text.push_str(t);
+        let c = self.text.len();
+        self.text.push('\u{a0}');
+        let d = self.text.len();
+        let edge = Span { mono: true, size: Some(side), bg: Some(tag.fill), bg_pad: tag.pad_y, ..Span::default() };
+        self.spans.push(Span { start: a as u32, end: b as u32, ..edge });
+        self.spans.push(Span { size: Some(tag.size), weight: Some(tag.weight), color: Some(tag.ink), bg: Some(tag.fill), bg_pad: tag.pad_y, ..Span::new(b, c) });
+        self.spans.push(Span { start: c as u32, end: d as u32, ..edge });
+        self.uncopied.push(a..b);
+        self.uncopied.push(c..d);
+        tag.ink
     }
 
     /// Inline `<kbd>` keycap badge (`P-MD-06`): raised surface fill, crisp 1 pt hairline border,
@@ -531,7 +559,7 @@ pub fn preview(v: V) -> El {
                     }
                 }
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true, tags: None };
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -672,7 +700,7 @@ pub fn preview(v: V) -> El {
 pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None };
     let tone = Tone { color: look.c.dim, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
@@ -683,7 +711,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 #[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None };
     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -692,7 +720,7 @@ pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
 /// Card Mini Window, keeping Preview's `render_blocks` untouched.
 pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_ui_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -736,6 +764,9 @@ pub(super) struct Cx<'a> {
     /// A Mermaid fence draws as its diagram (`P-MD-06`). Off only on the map's nodes and the
     /// board's cards (`Cx::map`), which show its source.
     diagrams: bool,
+    /// `#tag`s draw as `TagBadge` chips in this tone, as on the board (`Cx::map`, MAP-053), else
+    /// as inline-code chips (BLK-101).
+    tags: Option<super::components::TagTone>,
 }
 
 impl Hl {
@@ -748,12 +779,18 @@ impl Hl {
 impl<'a> Cx<'a> {
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent) }
+    }
+
+    /// The same, with `#tag` chips in `tone` where they draw as `TagBadge`s: a done task's are
+    /// neutral, as on its board card.
+    pub(super) fn tag_tone(self, tone: super::components::TagTone) -> Cx<'a> {
+        Cx { tags: self.tags.map(|_| tone), ..self }
     }
 
     /// Standalone reader renderer for modal previews (such as the expanded table `MiniCard`).
     pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true }
+        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None }
     }
 }
 
