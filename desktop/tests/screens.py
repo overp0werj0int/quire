@@ -111,7 +111,7 @@ shot(g, "board-long-column", "A column longer than the window", expect="board-ca
 shot(g, "board-long-column-scrolled", "A long column scrolled down", "scroll:-900,420,500@0.3", "board-canvas", open="Long.md", folder="long", at=1.4)
 shot(g, "board-tag-solo", "One tag soloed from a card", "tap:board-card-tag:{card:Pricing~page}:0@0.3 hover:900,860@0.9", "board-canvas", at=1.8)
 shot(g, "board-tag-drag", "Reordering tags in the Tags menu", "tap:board-tags-btn@0.3 drag:board-tag-grip:design>0,60,1.5@0.8", "board-tag-slot", at=1.8)
-shot(g, "board-delete-column-refused", "Delete refused on a column", "key:Up@0.3 key:Delete@0.7", "toast-row", at=1.3)
+shot(g, "board-delete-column", "Delete removes a selected column with an Undo notice", "key:Up@0.3 key:Delete@0.7", "toast-row", at=1.3)
 shot(g, "board-narrow-find", "Find in a narrow window", "key:f+cmd@0.3 type:the@0.6", "find-bar", size="640x820", at=1.6)
 
 shot("05-note-mode", "no-note-open", "A folder with no note open", expect="sidebar !board-canvas !editor !doc-col", mode="source", open=None)

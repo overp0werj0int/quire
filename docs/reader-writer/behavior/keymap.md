@@ -300,7 +300,7 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `[`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).
 - **KEY-242** [adapted: 0015] [verify: unit, script] board.unfold (board): `]`. Unfolds the selected folded column or unfolds the selected card's subtasks (BRD-004, BRD-033).
 - **KEY-219** [adapted: 0015] [verify: unit, script] board.toggle-fold (board): `f`. Folds or unfolds the selected column or task card's subtasks (BRD-004, BRD-027).
-- **KEY-207** [adapted: 0015] [verify: unit, script] board.delete (board): `Delete` or `Backspace`. Deletes the selected card as the map does, and refuses on a column header (BRD-027).
+- **KEY-207** [adapted: 0015] [verify: unit, script] board.delete (board): `Delete` or `Backspace`. Deletes the selected card as the map does, or the selected column as its delete button does (BRD-009, BRD-027).
 - **KEY-208** [adapted: 0015] [verify: unit, script] board.copy (board): `Ctrl+C`. Copies the selected card's Markdown (BRD-027).
 - **KEY-209** [adapted: 0015] [verify: unit, script] board.undo (board): `Ctrl+Z`. Undoes one edit in the note's shared history (BRD-027).
 - **KEY-210** [adapted: 0015] [verify: unit, script] board.redo (board): `Ctrl+Shift+Z` or `Ctrl+Y`. Redoes one edit in the note's shared history (BRD-027).

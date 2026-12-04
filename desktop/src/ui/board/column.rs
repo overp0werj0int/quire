@@ -349,7 +349,7 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
     let del_btn = mini_button(rc.v.p, &format!("board-del-col:{id}"), &icons::TRASH, "Delete column", None)
         .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_delete_column(id, tx));
+        .on_press_tx(move |s: &mut App, tx| s.board_delete_columns(&[id], tx));
     let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
         .disabled(!can_add)
         .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
@@ -615,7 +615,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
     let del_btn = mini_button(rc.v.p, &format!("board-del-col:{id}"), &icons::TRASH, "Delete column", None)
         .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_delete_column(id, tx));
+        .on_press_tx(move |s: &mut App, tx| s.board_delete_columns(&[id], tx));
     let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
         .disabled(!can_add)
         .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));

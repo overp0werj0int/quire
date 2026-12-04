@@ -1,8 +1,7 @@
-Delete on a column header refuses with the spec toast and leaves the note unchanged.
+Delete with two column headers selected deletes both columns in one step with one Undo toast.
 state: {"mode": "board", "right_open": false}
-at: 0.8
-events: tap:board-head:10736194977767075865@0.2 key:Delete@0.5
-expect: text:toast: 'Delete a column in Source or on the map'
+events: tap:board-head:10736194977767075865@0.2 key:Right+shift@0.5 key:Delete@0.8
+expect: text:toast: 'Deleted 2 columns · ⌃ Z to undo'
 --- before
 ---
 kanban-plugin: board
@@ -27,6 +26,18 @@ Intro note before columns.
 ## Doing
 
 - [ ] Build kanban board
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
 
 ## Done
 

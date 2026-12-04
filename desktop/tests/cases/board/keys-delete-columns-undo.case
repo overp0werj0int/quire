@@ -1,0 +1,31 @@
+Delete with two column headers selected and then one Ctrl+Z put both columns back.
+state: {"mode": "board", "right_open": false}
+events: tap:board-head:10736194977767075865@0.2 key:Right+shift@0.5 key:Delete@0.8 key:z+cmd@1.2 key:s+cmd@1.6
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design

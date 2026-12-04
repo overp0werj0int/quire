@@ -1,0 +1,48 @@
+Delete on a selected column header deletes the column and its cards, as the column's delete button does.
+state: {"mode": "board", "right_open": false}
+events: tap:board-head:10736194977767075865@0.2 key:Delete@0.5
+expect: text:toast: 'Deleted column “Todo” · ⌃ Z to undo'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design

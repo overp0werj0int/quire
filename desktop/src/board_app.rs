@@ -3264,7 +3264,7 @@ impl App {
 
     /// `Delete` / `Backspace` (BRD-027, decision 0016): deletes the selected card(s) with Map's
     /// toast and an inline `4 s` draining `UndoRow` in the deleted card's slot (`P-MOT-05`), or
-    /// refuses on column headers with the exact spec message.
+    /// the selected column(s) as the column's own delete button does (`BRD-009`).
     pub fn board_delete(&mut self, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -3272,7 +3272,8 @@ impl App {
         let (t, model) = self.board_model();
         let cols = self.board_selected_columns(&t, &model);
         if !cols.is_empty() {
-            self.toast("Delete a column in Source or on the map", tx);
+            let ids: Vec<NodeId> = cols.iter().map(|&i| t.nodes[i].id).collect();
+            self.board_delete_columns(&ids, tx);
             return;
         }
         let cards = self.board_selected_cards(&t, &model);
@@ -3320,27 +3321,28 @@ impl App {
         }
     }
 
-    /// Deletes column heading `id` and its subtree directly from the column mini-bar in one shared
-    /// undo step (`BRD-009`), clearing folded/layout/multi-selection state and surfacing an Undo
-    /// toast so `Ctrl+Z` restores the column and all its cards cleanly.
-    pub fn board_delete_column(&mut self, id: NodeId, tx: &mut Tx) {
+    /// Deletes the column headings `ids` and their subtrees in one shared undo step (`BRD-009`),
+    /// from the column mini-bar or `Delete` on selected headers, clearing folded/layout/
+    /// multi-selection state and surfacing an Undo toast so `Ctrl+Z` restores the columns and all
+    /// their cards cleanly.
+    pub fn board_delete_columns(&mut self, ids: &[NodeId], tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
         let (t, model) = self.board_model();
-        let Some(col) = model.columns.iter().find(|c| c.key_id(&t) == id) else {
-            return;
-        };
-        let i = col.heading;
-        let label = t.nodes[i].label.trim().to_string();
-        match map::delete(self.active_text(), &t, i) {
-            Ok((s, _)) => {
-                if let Some(rel) = self.active.as_deref()
-                    && let Some(set) = self.board.folded_cols.get_mut(rel)
-                {
-                    set.remove(&id);
-                }
-                {
+        let heads: Vec<usize> =
+            model.columns.iter().filter(|c| ids.contains(&c.key_id(&t))).map(|c| c.heading).collect();
+        let Some(&first) = heads.first() else { return };
+        let label = t.nodes[first].label.trim().to_string();
+        match map::delete_many(self.active_text(), &t, &heads) {
+            Ok(s) => {
+                for &h in &heads {
+                    let id = t.nodes[h].id;
+                    if let Some(rel) = self.active.as_deref()
+                        && let Some(set) = self.board.folded_cols.get_mut(rel)
+                    {
+                        set.remove(&id);
+                    }
                     let mut l = self.board.layout.borrow_mut();
                     l.cols.remove(&id);
                     l.heads.remove(&id);
@@ -3353,10 +3355,10 @@ impl App {
                 self.board_apply(&t, &s, tx);
                 self.board_ensure_selection();
                 let undo = self.keymap.label("board.undo");
-                let msg = if label.is_empty() {
-                    format!("Deleted column · {undo} to undo")
-                } else {
-                    format!("Deleted column “{label}” · {undo} to undo")
+                let msg = match heads.len() {
+                    1 if label.is_empty() => format!("Deleted column · {undo} to undo"),
+                    1 => format!("Deleted column “{label}” · {undo} to undo"),
+                    n => format!("Deleted {n} columns · {undo} to undo"),
                 };
                 self.toast(&msg, tx);
             }
@@ -4193,7 +4195,7 @@ mod tests {
             let done_id = model.columns[2].key_id(&t);
 
             // Delete an open column directly without editing.
-            s.board_delete_column(doing_id, tx);
+            s.board_delete_columns(&[doing_id], tx);
             assert!(!s.active_text().contains("## Doing"), "Doing column removed");
             assert!(!s.active_text().contains("Active task"), "Doing subtree removed");
             assert!(s.active_text().contains("## Todo") && s.active_text().contains("## Done"));
@@ -4205,7 +4207,7 @@ mod tests {
             // Fold a column and delete it from the folded dock minibar.
             s.board_toggle_fold_column(done_id, tx);
             assert!(s.board_is_col_folded(done_id));
-            s.board_delete_column(done_id, tx);
+            s.board_delete_columns(&[done_id], tx);
             assert!(!s.board_is_col_folded(done_id), "folded state cleared on delete");
             assert!(!s.active_text().contains("## Done"), "folded column deleted");
             assert!(!s.active_text().contains("Shipped"), "folded column cards deleted");
