@@ -62,6 +62,8 @@ pub struct Images {
     /// Counts what changes the pictures the reader page shows: a load, or the folder's image
     /// files. Part of the page's memo version (`ui::preview`).
     pub epoch: std::cell::Cell<u64>,
+    /// The folder the last inserted image came from, this session. Insert image starts there.
+    pub came_from: Option<PathBuf>,
 }
 
 impl Images {
@@ -279,6 +281,7 @@ impl App {
         if !self.sheet_editing() && self.mode == crate::app::Mode::Map && self.map_image_place(tx).is_none() {
             return false;
         }
+        self.images.came_from = images.last().and_then(|p| p.parent()).map(Path::to_path_buf);
         let mut rels = Vec::new();
         for p in images {
             let inside = p.canonicalize().ok().zip(root.canonicalize().ok()).and_then(|(p, r)| p.strip_prefix(&r).ok().map(Path::to_path_buf));
@@ -393,12 +396,15 @@ impl App {
         true
     }
 
-    /// Asks for an image file, then links it in the active note.
+    /// Asks for an image file, then links it in the active note. The chooser starts in the
+    /// folder the last inserted image came from, else in the note's own folder.
     pub fn pick_image(&mut self, tx: &mut Tx) {
         if !self.has_active_note() {
             return;
         }
-        let options = FileDialogOptions { title: "Insert an image".into(), directory: Some(crate::store::documents_dir()), ..Default::default() }.filter("Images", &md::IMAGE_EXT);
+        let note_dir = self.vault.as_ref().zip(self.active.as_deref()).map(|(v, a)| v.path.join(md::dir(a)));
+        let directory = self.images.came_from.clone().filter(|d| d.is_dir()).or(note_dir).unwrap_or_else(crate::store::documents_dir);
+        let options = FileDialogOptions { title: "Insert an image".into(), directory: Some(directory), ..Default::default() }.filter("Images", &md::IMAGE_EXT);
         tx.open_file(options, |s: &mut App, result, tx| match result {
             Ok(Some(path)) => {
                 s.insert_images(&[path], tx);
@@ -1818,6 +1824,38 @@ mod tests {
         assert!(copied_plain.contains("Heading") && copied_plain.contains("Bold and marked"));
         assert_eq!(rt.state.reader.toast.as_ref().map(|t| t.0.as_str()), Some("Copied as rich text / HTML"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Insert image starts in the note's own folder, then in the folder the last image came from.
+    #[test]
+    fn insert_image_starts_in_the_notes_folder_then_where_the_last_image_came_from() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-pick-image-{}", std::process::id()));
+        let (mut rt, _) = crate::bench::open(&dir, "", crate::app::Mode::Source);
+        let (root, photos) = (dir.join("notes"), dir.join("Photos"));
+        std::fs::create_dir_all(root.join("Trips")).unwrap();
+        std::fs::write(root.join("Trips/Lisbon.md"), "# Lisbon\n").unwrap();
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(photos.join("tram.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let start = |rt: &mut rune::Runtime<crate::app::App>| {
+            rt.update(|s, tx| s.pick_image(tx));
+            rt.file_dialog().and_then(|(_, o)| o.directory.clone()).expect("the chooser is up with a folder")
+        };
+
+        let r = root.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(r, tx);
+            s.open_file("Trips/Lisbon.md", None, tx);
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(start(&mut rt), root.join("Trips"), "the first image comes from the note's folder");
+        rt.resolve_file_dialog(Some(photos.join("tram.png"))).unwrap();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.active_text().contains("tram.png"), "the image is linked: {:?}", rt.state.active_text());
+
+        assert_eq!(start(&mut rt), photos, "the next one starts where the last came from");
+        rt.resolve_file_dialog(None).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

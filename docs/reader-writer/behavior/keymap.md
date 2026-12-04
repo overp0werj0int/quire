@@ -48,7 +48,7 @@ Notes on reading this file:
 - **KEY-15** [quire] [verify: -] app.focus-mode (global): `Ctrl+.`. Enters or leaves Zen mode, which hides the panels (WR-223).
 - **KEY-16** [quire] [verify: -] app.new-note (global): `Ctrl+N`. Makes a note named "Untitled" and opens it in a tab.
 - **KEY-17** [quire] [verify: -] app.quit (global): `Ctrl+Q`. Quits on Linux and Windows. On macOS the app menu's Cmd+Q quits instead.
-- **KEY-18** [quire] [verify: -] app.insert-image (global): `Ctrl+Shift+I`. Picks an image and links it into the active note.
+- **KEY-18** [quire] [verify: -] app.insert-image (global): `Ctrl+Shift+I`. Picks an image and links it into the active note. The system chooser starts in the folder the last inserted image came from in this session, else in the active note's own folder (`quire: desktop/src/images.rs`, `pick_image`).
 - **KEY-19** [in] [verify: unit, script] app.save (global): `Ctrl+S`. Writes the active note now and toasts "Saved", in any mode (WR-64, WR-111).
 - **KEY-20** [in] [verify: unit, script] app.close-tab (global): `Ctrl+W`. Writes any unsaved text and closes the active tab. The window stays (RD-82, WR-68).
 - **KEY-161** [quire] [verify: -] app.reopen-tab (global): `Ctrl+Shift+T`. Reopens the most recently closed tab in the active folder.

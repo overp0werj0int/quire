@@ -297,8 +297,11 @@ for name, side in (("everforest", "dark"), ("kanagawa", "dark"), ("matte-black",
     on = {"theme": side, side + "_theme": "omarchy"}
     shot(g, "omarchy-board-" + name, "Board in Omarchy " + name, expect="board-canvas", settings=on, omarchy=name)
     shot(g, "omarchy-preview-" + name, "Preview in Omarchy " + name, mode="preview", expect="doc-col", settings=on, omarchy=name)
-shot("13-omarchy", "omarchy-settings", "Settings with the Omarchy theme card", scene="settings", mode="preview",
-     expect="set-nav swatches", settings={"theme": "dark", "dark_theme": "omarchy"}, omarchy="everforest")
+# The Omarchy card sits only in the list of its theme's own mode: Dark, below the fold, for everforest.
+shot("13-omarchy", "omarchy-settings", "Settings with the Omarchy theme card", "scroll:-450,720,450@0.4", scene="settings", mode="preview",
+     expect="set-nav theme-dark-omarchy !theme-light-omarchy", settings={"theme": "dark", "dark_theme": "omarchy"}, omarchy="everforest", at=1.6)
+shot("13-omarchy", "omarchy-settings-light", "Settings with a light Omarchy theme's card", scene="settings", mode="preview",
+     expect="set-nav theme-light-omarchy !theme-dark-omarchy", settings={"theme": "light", "light_theme": "omarchy"}, omarchy="flexoki-light")
 
 # ---- HiDPI: three screens at twice the pixels ----
 g = "14-hidpi"

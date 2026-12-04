@@ -107,6 +107,11 @@ fn distance(a: Color, b: Color) -> f32 {
     (0..3).map(|i| ((x[i] - y[i]) * 255.0).powi(2)).sum::<f32>().sqrt()
 }
 
+/// An accent within RGB distance 24 of the text reads as text, so it marks nothing (PAGE-43).
+pub(crate) fn reads_as_text(accent: Color, fg: Color) -> bool {
+    distance(accent, fg) <= 24.0
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Roles {
     pub bg: Color,
@@ -308,7 +313,7 @@ impl Roles {
             magenta: named(n.magenta),
             cyan: named(n.cyan),
             orange: n.orange.unwrap_or(p.err),
-            link: if distance(accent, fg) <= 24.0 { blue } else { accent },
+            link: if reads_as_text(accent, fg) { blue } else { accent },
             mark: mix(accent, bg, 0.15),
             editor_ghost: mix(fg, bg, 0.72),
             code_text: mix(fg, accent, 0.12),

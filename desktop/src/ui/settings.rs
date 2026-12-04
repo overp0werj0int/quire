@@ -381,7 +381,8 @@ fn theme_grid(v: V, dark: bool) -> El {
     let picked = s.theme_id(dark);
     let accent = s.settings().accent.clone();
     let mut items: Vec<(&'static str, &'static str)> = theme::THEMES.iter().filter(|t| t.dark == dark).map(|t| (t.id, t.name)).collect();
-    if theme::omarchy().is_some() {
+    // The Omarchy theme is one theme, so it sits in the list of its own mode.
+    if theme::omarchy().is_some_and(|o| o.dark == dark) {
         items.push(("omarchy", "Omarchy"));
     }
     const THEME_CARD_H: f32 = 93.0;

@@ -428,13 +428,16 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 }
 
 /// Quire's palette made from an Omarchy theme: its background is the paper, its foreground
-/// the ink, its accent the accent. The rest mixes from those, as the design's tones do.
+/// the ink, its accent the accent. The rest mixes from those, as the design's tones do. An
+/// accent that reads as the text (Kanagawa sets the two equal) gives way to the theme's blue,
+/// the colour its links already take (PAGE-43), so the selection, tags and buttons still stand out.
 pub fn omarchy_pal(src: &str) -> Option<Pal> {
     let m = parse_colors(src);
     let c = |k: &str| m.get(k).and_then(|v| rune::color::hex(v));
     let bg = c("background")?;
     let fg = c("foreground")?;
-    let acc = c("accent").or_else(|| c("blue"))?;
+    let blue = c("blue").or_else(|| c("color4"));
+    let acc = c("accent").filter(|a| !crate::roles::reads_as_text(*a, fg)).or(blue).or_else(|| c("accent"))?;
     let dark = match m.get("mode").map(String::as_str) {
         Some("light") => false,
         Some("dark") => true,
@@ -659,6 +662,25 @@ mod theme_tests {
             let under = p.bg.mix(p.scrim.alpha(1.0), p.scrim.a);
             assert!(p.scrim.a >= 0.4 && p.scrim.alpha(1.0).luminance() <= 0.15 * p.bg.luminance() + 0.001, "{}: scrim {:?}", t.id, p.scrim);
             assert!(under.luminance() <= 0.8 * p.bg.luminance(), "{}: the scrim leaves {:.2} of the page's luminance", t.id, under.luminance() / p.bg.luminance());
+        }
+    }
+
+    /// PAGE-43: Kanagawa's accent is its text colour, so its blue takes the accent's place.
+    /// Every theme with an accent of its own keeps it.
+    #[test]
+    fn page_43_an_omarchy_accent_like_the_text_gives_way_to_blue() {
+        let kanagawa = include_str!("../tests/fixtures/omarchy-themes/kanagawa/colors.toml");
+        let p = omarchy_pal(kanagawa).unwrap();
+        assert_eq!(format!("{:?}", p.acc), format!("{:?}", hex("#7e9cd8")));
+        assert!(contrast(p.acc, p.bg) >= 3.0 && !crate::roles::reads_as_text(p.acc, p.ink));
+        for src in [
+            include_str!("../tests/fixtures/omarchy-themes/everforest/colors.toml"),
+            include_str!("../tests/fixtures/omarchy-themes/matte-black/colors.toml"),
+            include_str!("../tests/fixtures/omarchy-themes/flexoki-light/colors.toml"),
+            include_str!("../tests/fixtures/omarchy-themes/tokyo-night/colors.toml"),
+        ] {
+            let own = parse_colors(src).get("accent").and_then(|a| rune::color::hex(a)).unwrap();
+            assert_eq!(format!("{:?}", omarchy_pal(src).unwrap().acc), format!("{own:?}"));
         }
     }
 
