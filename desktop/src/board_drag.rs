@@ -1084,7 +1084,7 @@ impl App {
             .as_ref()
             .is_some_and(|nc| !self.board_editable() || !nc.origin.matches(self.active_text_key()))
         {
-            self.board_clear_new_column();
+            self.board_clear_drafts();
             return true;
         }
         if self.board_hold_stale() {

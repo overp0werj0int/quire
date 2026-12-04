@@ -1,0 +1,33 @@
+The empty column's New task slot opens the composer in that column; Shift+Enter adds the card and opens it in the card editor for a longer task, and Esc there returns to the board with the card kept (BRD-032).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-col-empty-add:10856064137881781609@0.3 type:Plan_the_launch@0.5 key:Enter+shift@1.2 key:Escape@2.2
+at: 1.8
+expect: focus: sheet-editor (no ring)
+expect: rect:board-composer: None
+expect: text:board-count:10856064137881781609: '1'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing
+
+- [ ] Plan the launch

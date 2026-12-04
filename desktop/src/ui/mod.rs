@@ -213,6 +213,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let ac_target = s.ac_target();
     let (caret, caret_view) = match ac_target {
         Some(crate::writer::AcTarget::Sheet) => (cx.caret(crate::sheet::EDITOR), Some([0.0, 0.0, vw, vh])),
+        Some(crate::writer::AcTarget::BoardComposer) => (cx.caret(crate::board_app::COMPOSER_FIELD), cx.layout("board-canvas")),
         Some(crate::writer::AcTarget::MapInline) => {
             let vr = cx.layout("map-canvas");
             let cr = cx.caret(crate::map_app::FIELD).and_then(|cr| {

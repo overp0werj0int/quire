@@ -1,0 +1,30 @@
+Esc in the composer with a title typed closes it with nothing written and gives the keyboard back to the board, where the next key acts on the board again (BRD-032).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: key:c@0.3 type:Not_this_one@0.5 key:Escape@1.2
+expect: focus: note-keys (no ring)
+expect: rect:board-composer: None
+expect: text:board-count:10736194977767075865: '1'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing

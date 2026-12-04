@@ -1,0 +1,33 @@
+Enter in the composer adds the card and leaves the composer open and focused with an empty field, so a second title and Enter add a second card under the first (BRD-032).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-add:10856064137881781609@0.3 type:Write_the_spec@0.5 key:Enter@1.2 type:Review_it@1.4 key:Enter@2.0
+expect: focus: board-composer-input (no ring)
+expect: text:board-composer-input: ''
+expect: text:board-count:10856064137881781609: '2'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Existing task
+
+## Doing
+
+- [ ] Write the spec
+- [ ] Review it

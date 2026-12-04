@@ -1,0 +1,32 @@
+A `#tag` typed in the composer's title offers the note's tags as the card editor does; Enter takes the suggestion, a second Enter adds the card with the tag in its task line, and the new card shows it as a tag chip (BRD-032, BRD-010).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: key:c@0.3 type:Legal_review_#mar@0.5 key:Enter@1.4 key:Enter@1.7 key:Escape@2.0
+expect: focus: note-keys (no ring)
+expect: rect:ac-pop: None
+expect: selected: board-card:1011842887133764222
+expect: text:board-card-tags:1011842887133764222: '#marketing'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Pricing page copy #marketing
+
+## Doing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Pricing page copy #marketing
+- [ ] Legal review #marketing
+
+## Doing

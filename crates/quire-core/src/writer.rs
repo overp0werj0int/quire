@@ -1382,6 +1382,8 @@ pub enum AcTarget {
     Source,
     Sheet,
     MapInline,
+    /// The board's new-card composer (`BRD-032`).
+    BoardComposer,
 }
 
 /// One suggestion in the inline `[[wiki]]` / `#tag` / URL autocomplete popover.

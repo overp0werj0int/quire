@@ -197,7 +197,10 @@ pub(super) fn board(v: V) -> El {
     let (t, model) = s.board_model();
     let expanded = s.board_expanded_ref();
     let folded_cols = s.board_folded_cols_ref();
-    let sel = s.board_selected();
+    // While a draft field (a new column or card) has the keyboard nothing shows as selected:
+    // no glass, and no selected card without its border.
+    let drafting = s.board.new_column.is_some() || s.board_composer_col().is_some();
+    let sel = s.board_selected().filter(|_| !drafting);
     let filters = s.board_filters();
     let ordered_tags = s.board_ordered_tags(&t, &model);
     let swimlanes_on = s.board_swimlanes();
@@ -356,7 +359,6 @@ pub(super) fn board(v: V) -> El {
     // Horizontal board/dock scroll and vertical column scroll update `sel_scroll_offset` live on
     // the GPU with zero view commits.
     let sel_rim = if !holding
-        && s.board.new_column.is_none()
         && let Some(sid) = sel
         && settling_card != Some(sid)
         && settling_col != Some(sid)
@@ -538,7 +540,9 @@ pub(super) fn board(v: V) -> El {
     if let Some(bar) = board_multi_bar(&rc, &model) {
         canvas = canvas.child(bar);
     }
-    canvas.children(overlay)
+    canvas
+        .children(overlay)
+        .children(super::editor::ac_popover_for(v, crate::writer::AcTarget::BoardComposer, None))
 }
 
 /// Floating bottom-center batch selection pill (`board-multi-bar`, decision 0016) shown whenever

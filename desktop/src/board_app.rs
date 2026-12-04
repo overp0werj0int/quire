@@ -32,6 +32,20 @@ pub struct NewColumn {
     pub scroll_pending: bool,
 }
 
+/// Element key of the inline new-card composer's title field (`BRD-032`).
+pub const COMPOSER_FIELD: &str = "board-composer-input";
+/// Element key of the inline new-card composer card (`BRD-032`).
+pub const COMPOSER: &str = "board-composer";
+
+/// The inline new-card composer open at the end of one column (`BRD-032`).
+pub struct Composer {
+    /// The note it adds to; it shows and commits only while that note is active.
+    pub rel: String,
+    /// The column heading's `NodeId`.
+    pub col: NodeId,
+    pub edit: rune::TextEdit,
+}
+
 /// Active `4 s` inline draining-Undo row anchoring a recently deleted Board card (or multi-card
 /// batch) in place so clicking `Undo` reverses the deletion with no layout hole (`P-MOT-05`).
 #[derive(Clone, Debug)]
@@ -242,6 +256,10 @@ pub struct BoardState {
     pub new_column: Option<NewColumn>,
     /// Scratch `TextEdit` returned by `on_edit` if a trailing input event lands after `new_column` closes.
     pub new_column_spare: rune::TextEdit,
+    /// The inline new-card composer, when one is open (`BRD-032`).
+    pub composer: Option<Composer>,
+    /// Scratch `TextEdit` returned by `on_edit` if a trailing input event lands after `composer` closes.
+    pub composer_spare: rune::TextEdit,
     /// Active `4 s` inline draining-Undo row for a recently deleted Board card (`P-MOT-05`).
     pub inline_undo: Option<BoardInlineUndo>,
 }
@@ -287,6 +305,8 @@ impl Default for BoardState {
             multi_anchor: None,
             new_column: None,
             new_column_spare: rune::TextEdit::new(""),
+            composer: None,
+            composer_spare: rune::TextEdit::new(""),
             inline_undo: None,
         }
     }
@@ -594,7 +614,7 @@ impl App {
         if self.layer().is_some() || !self.board_editable() {
             return false;
         }
-        if tx.focused() == Some(NEW_COL_FIELD) {
+        if matches!(tx.focused(), Some(NEW_COL_FIELD | COMPOSER_FIELD)) {
             return false;
         }
         if ev.mods == rune::Mods::default() {
@@ -616,7 +636,7 @@ impl App {
                     return true;
                 }
                 rune::Key::Escape => {
-                    if self.board_cancel_new_column(tx) {
+                    if self.board_cancel_new_column(tx) || self.board_close_composer(tx) {
                         return true;
                     }
                     if self.board_clear_multi() {
@@ -1201,7 +1221,7 @@ impl App {
         if !self.board_editable() {
             return;
         }
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         let Some(rel) = self.active.clone() else { return };
         if !self.board.swimlanes.remove(&rel) {
             self.board.swimlanes.insert(rel);
@@ -1239,7 +1259,7 @@ impl App {
         if !self.board_editable() {
             return;
         }
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         let Some(rel) = self.active.clone() else { return };
         if !self.board.hide_done.remove(&rel) {
             self.board.hide_done.insert(rel);
@@ -1326,7 +1346,7 @@ impl App {
     pub(crate) fn board_enforce_kanban(&mut self, tx: Option<&mut Tx>) {
         if self.mode == Mode::Board && !self.active_is_kanban() {
             self.board_cancel_hold();
-            self.board_clear_new_column();
+            self.board_clear_drafts();
             self.board.pan_drag = None;
             self.board_clear_tag_drag();
             let back = match self.board.back {
@@ -1416,7 +1436,7 @@ impl App {
         self.mode_source = crate::motion::InputSource::from_tx(tx);
         self.mode = Mode::Board;
         self.board_cancel_hold();
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         self.board.pan_drag = None;
         self.close_find(tx);
         self.keys_to_note(tx);
@@ -1440,7 +1460,7 @@ impl App {
             return;
         }
         self.board_cancel_hold();
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         self.board.pan_drag = None;
         self.board_clear_tag_drag();
         let line = if self.active_locked() {
@@ -1784,7 +1804,7 @@ impl App {
     /// replaces selection with the contiguous range and moves focus; `Ctrl+Shift+Click` adds the
     /// range without moving focus (decision 0016).
     pub fn board_click(&mut self, id: NodeId, is_head: bool, double: bool, tx: &mut Tx) {
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
         if (ctrl || m.shift) && double {
@@ -1821,7 +1841,7 @@ impl App {
     /// the whole column's Markdown in the preview mini window; `Ctrl+Click` / `Shift+Click` /
     /// `Ctrl+Shift+Click` multi-select folded columns for batch unfolding (decision 0016).
     pub fn board_click_folded(&mut self, id: NodeId, double: bool, tx: &mut Tx) {
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         let m = tx.mods();
         let ctrl = m.cmd || m.ctrl;
         if (ctrl || m.shift) && double {
@@ -1886,10 +1906,165 @@ impl App {
         }
     }
 
-    /// Opens the card mini editor for a brand-new task in column `col_heading`, seeded with
-    /// `"- [ ] "` and the caret positioned after `"- [ ] "` for immediate name input.
+    /// Opens the inline composer at the end of column `col_heading` and gives it the keyboard
+    /// (`BRD-032`). A folded column unfolds first. A composer open elsewhere moves here with its
+    /// text.
     pub fn board_new_card(&mut self, col_heading: NodeId, tx: &mut Tx) {
-        self.open_new_card_sheet(col_heading, tx);
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        let t = self.map_tree();
+        if !t.find(col_heading).is_some_and(|i| board::is_heading(&t, i)) {
+            return;
+        }
+        if self.board_is_col_folded(col_heading) {
+            self.board_toggle_fold_column(col_heading, tx);
+        }
+        self.board_cancel_hold();
+        self.board_clear_multi();
+        self.board_cancel_new_column(tx);
+        let mut edit = match self.board.composer.take() {
+            Some(cm) if cm.rel == rel => cm.edit,
+            _ => rune::TextEdit::new(""),
+        };
+        edit.focused = true;
+        self.board.composer = Some(Composer { rel, col: col_heading, edit });
+        self.ac_reset();
+        tx.focus(COMPOSER_FIELD, false);
+        tx.scroll_into_view(COMPOSER);
+    }
+
+    /// The composer's `TextEdit`, or a scratch one once it has closed.
+    pub fn board_composer_edit(&mut self) -> &mut rune::TextEdit {
+        match &mut self.board.composer {
+            Some(cm) => &mut cm.edit,
+            None => &mut self.board.composer_spare,
+        }
+    }
+
+    /// The composer's column on the active note, when one is open there.
+    pub fn board_composer_col(&self) -> Option<NodeId> {
+        self.board.composer.as_ref().filter(|cm| Some(cm.rel.as_str()) == self.active.as_deref()).map(|cm| cm.col)
+    }
+
+    /// A key in the composer's field (`BRD-032`): the tag list's keys while it shows, then
+    /// `field.submit` adds the card and keeps the composer open, `field.submit-open` adds it and
+    /// opens it in the card editor, and `field.cancel` or `Tab` closes it.
+    pub fn board_composer_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == rune::Key::Escape && !ev.mods.logo && self.ac_dismiss() {
+            return true;
+        }
+        let plain = ev.mods == rune::Mods::default();
+        let shift_only = ev.mods == rune::Mods { shift: true, ..Default::default() };
+        if self.ac_active() {
+            match ev.key {
+                rune::Key::Down if plain => {
+                    self.ac_step(true);
+                    return true;
+                }
+                rune::Key::Up if plain => {
+                    self.ac_step(false);
+                    return true;
+                }
+                rune::Key::Enter | rune::Key::Tab if plain => {
+                    self.ac_accept(None, tx);
+                    return true;
+                }
+                rune::Key::Tab if shift_only => {
+                    self.ac_step(false);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        for a in self.keymap.lookup(crate::keymap::Ctx::Field, ev) {
+            match a.id {
+                "field.submit" => {
+                    self.board_composer_commit(false, tx);
+                    return true;
+                }
+                "field.submit-open" => {
+                    self.board_composer_commit(true, tx);
+                    return true;
+                }
+                "field.cancel" => {
+                    if !self.esc_takes_notice() {
+                        self.board_close_composer(tx);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if ev.key == rune::Key::Tab && !crate::focus::chord(ev) {
+            self.board_close_composer(tx);
+            return true;
+        }
+        false
+    }
+
+    /// Adds the composer's text as `- [ ] <text>` at the end of its column in one undo step and
+    /// selects the new card. With `open` the composer closes and the card opens in the card
+    /// editor; otherwise the composer empties and stays for the next card. Nothing typed closes
+    /// the composer, or with `open` opens the card editor on a new task instead.
+    pub fn board_composer_commit(&mut self, open: bool, tx: &mut Tx) {
+        let Some(col) = self.board_composer_col() else {
+            self.board_close_composer(tx);
+            return;
+        };
+        let title = self.board.composer.as_ref().map(|cm| cm.edit.text.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        self.ac_reset();
+        if title.is_empty() {
+            self.board_close_composer(tx);
+            if open {
+                self.open_new_card_sheet(col, tx);
+            }
+            return;
+        }
+        let old_tree = self.map_tree();
+        let old_text = self.active_text().to_string();
+        let Some(splice) = old_tree
+            .find(col)
+            .filter(|&ci| board::is_heading(&old_tree, ci))
+            .and_then(|ci| board::new_task_splice(&old_text, &old_tree, ci, &format!("- [ ] {title}")))
+        else {
+            self.board_close_composer(tx);
+            return;
+        };
+        let focus_line = splice.focus.unwrap_or(splice.lines.start);
+        self.board_apply(&old_tree, &splice, tx);
+        self.flush_notes();
+        let new_tree = self.map_tree();
+        let at = new_tree.at_line(focus_line);
+        let new_id = board::is_task(&new_tree, at).then(|| new_tree.nodes[at].id);
+        if let Some(id) = new_id {
+            self.board_select(id);
+        }
+        if open {
+            self.board_close_composer(tx);
+            if let Some(id) = new_id {
+                self.board_open_card(id, true, tx);
+            }
+            return;
+        }
+        if let Some(cm) = self.board.composer.as_mut() {
+            cm.edit = rune::TextEdit::new("");
+            cm.edit.focused = true;
+        }
+        tx.focus(COMPOSER_FIELD, false);
+        tx.scroll_into_view(COMPOSER);
+    }
+
+    /// Closes the composer with nothing written and gives the keyboard back to the board.
+    /// Returns whether one was open.
+    pub fn board_close_composer(&mut self, tx: &mut Tx) -> bool {
+        if self.board.composer.take().is_none() {
+            return false;
+        }
+        self.ac_reset();
+        self.keys_to_note(tx);
+        true
     }
 
     /// Starts inline column creation (`P-BRD-03`): appends a draft column on the right with an
@@ -1902,6 +2077,7 @@ impl App {
         self.board_cancel_hold();
         self.board_clear_tag_drag();
         self.board_clear_multi();
+        self.board.composer = None;
         let origin = self.active_text_key().to_owned();
         if let Some(nc) = self.board.new_column.as_mut() {
             nc.origin = origin;
@@ -1999,11 +2175,13 @@ impl App {
         false
     }
 
-    /// Drops any active inline new-column draft without moving focus (for mode/note/layer changes).
-    pub(crate) fn board_clear_new_column(&mut self) {
+    /// Drops the inline new-column draft and the new-card composer without moving focus (for
+    /// mode, note and layer changes and clicks elsewhere on the board).
+    pub(crate) fn board_clear_drafts(&mut self) {
         if self.board.new_column.take().is_some() {
             self.board.layout.borrow_mut().new_col = None;
         }
+        self.board.composer = None;
     }
 
     /// Records the inline new-column draft's laid-out window rect and wakes `poll_board` to glide
@@ -2072,7 +2250,7 @@ impl App {
         true
     }
 
-    /// `c` (`board.new-task`): opens the new-task mini editor in the active column (the selected
+    /// `c` (`board.new-task`): opens the new-card composer in the active column (the selected
     /// card's or header's column, falling back to the first column).
     pub fn board_new_card_in_active_column(&mut self, tx: &mut Tx) {
         if !self.board_editable() {

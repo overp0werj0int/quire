@@ -106,7 +106,11 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
     if col_slot.is_some() && !slot_placed {
         cards_stack = cards_stack.child(slot_space_el(rc, true));
     }
-    if rendered_cards == 0 && col_slot.is_none() && !undo_placed {
+    let composing = rc.v.s.board_composer_col() == Some(key_id) && !rc.holding;
+    if composing && let Some(cm) = &rc.v.s.board.composer {
+        cards_stack = cards_stack.child(el().w_full().px(space::PX_4).child(composer_el(rc, &cm.edit)));
+    }
+    if rendered_cards == 0 && col_slot.is_none() && !undo_placed && !composing {
         let can_add = rc.v.s.board_editable() && !rc.holding;
         let inner = if col_data.cards.is_empty() {
             let ic = icon(&icons::PLUS, 12.0).color(if can_add { c.dim } else { c.faint });
@@ -301,6 +305,52 @@ pub(super) fn new_column_header_box(rc: &RenderCtx, next_branch: usize, col_w: f
         .fill(panel_surf)
         .on_layout_tx(|s: &mut App, r, tx| s.board_new_col_laid_out(r, tx))
         .child(el().w_full().px(space::PX_8).child(header))
+}
+
+/// The new-card composer (`BRD-032`): a card at the end of its column holding a title field in
+/// the card title's style and, under it, its keys. It wears the input ring while it has the
+/// keyboard, as the new-column field does.
+pub(super) fn composer_el(rc: &RenderCtx, edit: &rune::TextEdit) -> El {
+    use super::super::components::{input_focus_ring, key_hint};
+    let c = &rc.cx.look.c;
+    let p = rc.v.p;
+    let km = &rc.v.s.keymap;
+    let field = super::super::focus::stop(rune::text_input(edit, card_title_style(rc.cx.look.b)))
+        .key(crate::board_app::COMPOSER_FIELD)
+        .w_full()
+        .wrap_anywhere()
+        .color(c.text)
+        .hint("Task title", styles::placeholder_ink(p))
+        .caret(p.ink, p.sel)
+        .label("New task title")
+        .spellcheck(rc.v.s.settings().spellcheck)
+        .reveal_caret_on_focus(true)
+        .on_edit(|s: &mut App| s.board_composer_edit())
+        .on_input_change(|s: &mut App, _| s.ac_after_edit())
+        .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_composer_key(ev, tx));
+    let keys = row()
+        .key("board-composer-keys")
+        .w_full()
+        .gap(space::PX_10)
+        .center_y()
+        .child(key_hint(p, km.label("field.submit"), "add", c.faint))
+        .child(key_hint(p, km.label("field.submit-open"), "add and open", c.faint))
+        .child(key_hint(p, km.label("field.cancel"), "done", c.faint));
+    input_focus_ring(
+        col()
+            .key(crate::board_app::COMPOSER)
+            .w_full()
+            .py(CARD_PY)
+            .px(CARD_PX)
+            .gap(space::PX_8)
+            .radius(radius::FIELD)
+            .fill(c.on_page(c.card))
+            .border(1.0, c.hairline)
+            .border_layout(),
+        p,
+    )
+    .child(field)
+    .child(keys)
 }
 
 /// Compact folded column docked below the open columns: follows the exact same borderless tonal
@@ -1343,9 +1393,11 @@ mod tests {
         for _ in 0..10 {
             rt.frame(1.0 / 60.0);
         }
+        assert!(!rt.state.layer_is(crate::layer::Kind::Sheet), "New task opens no sheet over the board (BRD-032)");
+        assert!(rt.state.board_composer_col().is_some(), "clicking New task in an empty column opens the composer there");
         assert!(
-            rt.state.layer_is(crate::layer::Kind::Sheet),
-            "clicking New task in an empty column opens the new-task edit sheet"
+            rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(crate::board_app::COMPOSER)),
+            "the composer takes the empty slot's place"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

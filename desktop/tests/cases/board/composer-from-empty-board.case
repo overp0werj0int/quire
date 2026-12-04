@@ -1,0 +1,20 @@
+On a board with no columns yet, the top bar's add-column field makes the first column, and `c` then opens the composer in it, so the first card goes in without leaving the board (BRD-032, BRD-006).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-add-column@0.3 type:Ideas@0.5 key:Enter@0.9 key:c@1.2 type:First_idea@1.4 key:Enter@1.9 key:Escape@2.2
+expect: focus: note-keys (no ring)
+--- before
+---
+kanban-plugin: board
+---
+
+# Brainstorm
+--- after
+---
+kanban-plugin: board
+---
+
+# Brainstorm
+
+## Ideas
+
+- [ ] First idea

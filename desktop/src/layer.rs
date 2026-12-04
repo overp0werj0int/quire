@@ -773,7 +773,7 @@ impl App {
         self.quiet_typing.wake(false);
         self.reader.bloom.reset();
         self.board_cancel_hold();
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         let back = match (&layer, replaced.into_iter().next()) {
             (Layer::Menu(Menu { of: MenuOf::Edit(field), .. }), _) => Some(field.to_string()),
             (_, Some(first)) => first.back,
@@ -859,7 +859,7 @@ impl App {
         self.quiet_typing.wake(false);
         self.reader.bloom.reset();
         self.board_cancel_hold();
-        self.board_clear_new_column();
+        self.board_clear_drafts();
         self.layers.push(Open { layer, opened_by: crate::motion::InputSource::Pointer, back: None, over: self.context(), size: self.window_size() });
     }
 

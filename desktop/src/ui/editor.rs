@@ -1452,7 +1452,7 @@ pub(super) fn ac_popover_for(v: V, target: crate::writer::AcTarget, fallback: Op
                     source_column(v).gutter.clamp(16.0, (doc_w - POP_W - 16.0).max(16.0)),
                     (top_band(v) + 56.0).min((v.vh - pop_h - 48.0).max(24.0)),
                 ),
-                crate::writer::AcTarget::Sheet | crate::writer::AcTarget::MapInline => (
+                crate::writer::AcTarget::Sheet | crate::writer::AcTarget::MapInline | crate::writer::AcTarget::BoardComposer => (
                     ((v.vw - POP_W) * 0.5).max(12.0),
                     (v.vh * 0.5 + 16.0).min((v.vh - pop_h - 16.0).max(12.0)),
                 ),

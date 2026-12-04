@@ -997,6 +997,9 @@ impl App {
         if self.mode == Mode::Map && self.map.inline.as_ref().is_some_and(|e| Some(e.rel.as_str()) == self.active.as_deref()) {
             return Some(writer::AcTarget::MapInline);
         }
+        if self.mode == Mode::Board && self.board_composer_col().is_some() {
+            return Some(writer::AcTarget::BoardComposer);
+        }
         if self.mode == Mode::Source && self.active.is_some() {
             return Some(writer::AcTarget::Source);
         }
@@ -1029,6 +1032,10 @@ impl App {
             writer::AcTarget::MapInline => {
                 let (rel, edit, base, own_bytes) = self.map_inline_edit_context()?;
                 (rel, edit, Some((base, own_bytes)))
+            }
+            writer::AcTarget::BoardComposer => {
+                let cm = self.board.composer.as_ref()?;
+                (cm.rel.as_str(), &cm.edit, Some((self.active_text(), None)))
             }
         };
         if !edit.focused || edit.anchor != edit.focus {
@@ -1341,6 +1348,13 @@ impl App {
                 };
                 (e.rel.as_str(), e.edit.text.as_str(), e.edit.focus.min(e.edit.text.len()))
             }
+            writer::AcTarget::BoardComposer => {
+                let Some(cm) = self.board.composer.as_ref() else {
+                    self.wstate.ac_dismissed = None;
+                    return;
+                };
+                (cm.rel.as_str(), cm.edit.text.as_str(), cm.edit.focus.min(cm.edit.text.len()))
+            }
         };
         let keep = writer::ac_trigger(text, focus).is_some_and(|trig| {
             self.wstate.ac_dismissed.as_ref().is_some_and(|(t, p, st)| *t == target && p == rel && *st == trig.start)
@@ -1364,6 +1378,7 @@ impl App {
             writer::AcTarget::Source => self.active.clone(),
             writer::AcTarget::Sheet => self.sheet().map(|sh| sh.rel.clone()),
             writer::AcTarget::MapInline => self.map.inline.as_ref().map(|e| e.rel.clone()),
+            writer::AcTarget::BoardComposer => self.board.composer.as_ref().map(|cm| cm.rel.clone()),
         };
         self.wstate.ac_dismissed = rel.map(|a| (target, a, trig.start));
         true
@@ -1379,6 +1394,10 @@ impl App {
             writer::AcTarget::MapInline => (
                 self.map.inline.as_ref().map(|e| e.rel.clone()),
                 self.map.inline.as_ref().map_or_else(String::new, |e| e.edit.text.clone()),
+            ),
+            writer::AcTarget::BoardComposer => (
+                self.board.composer.as_ref().map(|cm| cm.rel.clone()),
+                self.board.composer.as_ref().map_or_else(String::new, |cm| cm.edit.text.clone()),
             ),
         };
         let mut end = trig.end;
@@ -1396,6 +1415,7 @@ impl App {
             writer::AcTarget::Source => self.cur_edit_opt(),
             writer::AcTarget::Sheet => self.sheet_edit(),
             writer::AcTarget::MapInline => self.map.inline.as_mut().map(|e| &mut e.edit),
+            writer::AcTarget::BoardComposer => self.board.composer.as_mut().map(|cm| &mut cm.edit),
         };
         if let Some(e) = edit_opt {
             e.undo_group(|e| {
@@ -1425,6 +1445,7 @@ impl App {
                 self.map_disarm_esc();
                 tx.focus(crate::map_app::FIELD, false);
             }
+            writer::AcTarget::BoardComposer => tx.focus(crate::board_app::COMPOSER_FIELD, false),
         }
         true
     }
@@ -1436,7 +1457,7 @@ impl App {
         let mode = match target {
             writer::AcTarget::Sheet => writer::SlotTabMode::Sheet,
             writer::AcTarget::MapInline => writer::SlotTabMode::MapInline,
-            writer::AcTarget::Source => return false,
+            writer::AcTarget::Source | writer::AcTarget::BoardComposer => return false,
         };
         let next = match target {
             writer::AcTarget::Sheet => {
@@ -1447,7 +1468,7 @@ impl App {
                 let Some(e) = self.map.inline.as_ref() else { return false };
                 writer::next_completion_slot(&e.edit.text, e.edit.anchor, e.edit.focus, backwards, mode)
             }
-            writer::AcTarget::Source => None,
+            writer::AcTarget::Source | writer::AcTarget::BoardComposer => None,
         };
         let Some((start, end)) = next else { return false };
         match target {
@@ -1463,7 +1484,7 @@ impl App {
                 }
                 tx.focus(crate::map_app::FIELD, false);
             }
-            writer::AcTarget::Source => {}
+            writer::AcTarget::Source | writer::AcTarget::BoardComposer => {}
         }
         self.ac_after_edit();
         true

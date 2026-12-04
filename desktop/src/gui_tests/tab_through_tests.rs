@@ -766,8 +766,9 @@ Second paragraph.
     };
     assert!(has_body_img, "First task card's item_content_blocks includes the pasted image");
 
-    // 2. Kanban New Task Mini Edit Window: paste PNG goes into the new task editor.
-    rt.update(|s, tx| s.board_new_card(col_id, tx));
+    // 2. Kanban New Task Mini Edit Window (the composer's Shift+Enter with nothing typed): paste
+    // PNG goes into the new task editor.
+    rt.update(|s, tx| s.open_new_card_sheet(col_id, tx));
     settle(&mut rt);
     rt.update(|s, tx| {
         s.target_edit().paste("New task with image");

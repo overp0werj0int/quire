@@ -1,6 +1,6 @@
-Board header ephemeral filters (Hide done and the top-bar Tags dropdown) hide non-matching cards without editing the note, Esc closes the dropdown and clears filters, and c opens the new-task mini editor in the active column.
+Board header ephemeral filters (Hide done and the top-bar Tags dropdown) hide non-matching cards without editing the note, Esc closes the dropdown and clears filters, and c opens the new-card composer in the active column, where Enter adds the task (BRD-032).
 state: {"mode": "board", "left_open": false, "right_open": false}
-events: tap:board-filter-done@0.2 tap:board-tags-btn@0.35 tap:board-tag-toggle:ux@0.5 key:Escape@0.65 key:Escape@0.8 key:c@0.95 type:Ship_board_polish@1.15 key:Enter+cmd@1.85 key:s+cmd@2.0
+events: tap:board-filter-done@0.2 tap:board-tags-btn@0.35 tap:board-tag-toggle:ux@0.5 key:Escape@0.65 key:Escape@0.8 key:c@0.95 type:Ship_board_polish@1.15 key:Enter@1.85 key:s+cmd@2.0
 expect: rect:board-progress: [{any}]
 expect: rect:board-tags-btn: [{any}]
 --- before

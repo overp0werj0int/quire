@@ -165,7 +165,7 @@ const NOTE_BUTTONS: &[&str] = &[
 /// and a new folder's. While one has focus its own keys edit it, and the writer's chords at
 /// the caret (`at_caret`) do nothing; the window's shortcuts still act. The palette's,
 /// Settings' and the lock dialog's fields sit in layers, which take only the window's keys.
-pub const FIELDS: &[&str] = &["search", "outline-filter", "find-input", "replace-input", "rename", "new-folder", "rename-folder", crate::map_app::FIELD, crate::map_app::ZOOM_FIELD, crate::board_app::NEW_COL_FIELD];
+pub const FIELDS: &[&str] = &["search", "outline-filter", "find-input", "replace-input", "rename", "new-folder", "rename-folder", crate::map_app::FIELD, crate::map_app::ZOOM_FIELD, crate::board_app::NEW_COL_FIELD, crate::board_app::COMPOSER_FIELD];
 
 /// Whether the element keyed `key` is one of the page's text fields.
 pub fn field(key: &str) -> bool {

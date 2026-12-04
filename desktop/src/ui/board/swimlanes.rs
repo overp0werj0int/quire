@@ -1,5 +1,5 @@
 use super::*;
-use super::column::{board_undo_row_el, card_tree_el, column_header, held_card_host, new_column_header_box};
+use super::column::{board_undo_row_el, card_tree_el, column_header, composer_el, held_card_host, new_column_header_box};
 use super::drag::col_slot_space_el;
 
 pub(super) struct SwimlaneDrag {
@@ -93,6 +93,13 @@ pub(super) fn swimlanes_board_row(
             .fill(panel_surf)
             .child(bounds_marker)
             .child(el().w_full().px(space::PX_8).child(header));
+        // Swimlanes split a column's cards across lanes, so its composer sits under its header.
+        if rc.v.s.board_composer_col() == Some(hid)
+            && !rc.holding
+            && let Some(cm) = &rc.v.s.board.composer
+        {
+            head_box = head_box.child(el().w_full().px(space::PX_8).pt(space::PX_8).child(composer_el(rc, &cm.edit)));
+        }
         if col_settling {
             head_box = head_box.opacity(0.0);
         } else if rc.fold_anim == Some((hid, false)) {

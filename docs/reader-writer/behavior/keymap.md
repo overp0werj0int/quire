@@ -172,7 +172,8 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 ## Field
 
 - **KEY-86** [quire] [verify: -] field.submit (field): `Enter`. Commits a rename or a new folder, and submits the lock, welcome and sync forms.
-- **KEY-87** [quire] [verify: -] field.cancel (field): `Esc`. Cancels a rename or a new folder.
+- **KEY-87** [quire] [verify: -] field.cancel (field): `Esc`. Cancels a rename or a new folder, and closes the board's new-card composer (BRD-032).
+- **KEY-258** [quire] [verify: -] field.submit-open (field): `Shift+Enter`. In the board's new-card composer, adds the card and opens it in the card editor (BRD-032).
 
 ## Help
 
@@ -294,7 +295,7 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-205** [adapted: 0015] [verify: unit, script] board.toggle-task (board): `x`. Toggles the task checkbox on the selected task card (BRD-027).
 - **KEY-206** [adapted: 0015] [verify: unit, script] board.edit (board): `Enter`, `e` or `F2`. Opens the card or column mini window directly in Edit mode (BRD-027).
 - **KEY-218** [adapted: 0015] [verify: unit, script] board.open (board): `Space`. Opens the card or column mini window in Preview mode (BRD-027).
-- **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the card mini editor for a new task in the active column, seeded with `- [ ] ` (BRD-009).
+- **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the new-card composer at the end of the active column (BRD-032).
 - **KEY-236** [adapted: 0015] [verify: unit, script] board.move-to-column (board): `M`. Opens a quick-move column picker popup for the selected card with `1`..`9` shortcuts (BRD-028).
 - **KEY-246** [adapted: 0015] [verify: unit, script] board.tags (board): `t`. Opens the card tag input-multiselect picker split into board and all-notes tags (BRD-027).
 - **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `[`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).

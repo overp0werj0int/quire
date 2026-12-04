@@ -257,7 +257,13 @@ Board mode rewrites no Markdown on its own: every card, subtask row, or column m
 draft (`board-new-col`, `26 pt` title field `board-new-col-input` inside a `32 pt` header) on the
 right and glides it smoothly into view; `Enter` commits `## <Title>` via `board::new_column_splice`
 and `App::board_apply` in one undo step and selects the new column, while `Esc` or an empty commit
-cancels untouched. Selection is the tab's
+cancels untouched. Cards are added the same way (`BRD-032`): `c`, a column's `+` and an empty
+column's `New task` slot open `BoardState::composer`, a card-shaped field (`board-composer-input`)
+at the end of the column. `Enter` writes `- [ ] <title>` via `board::new_task_splice` and
+`App::board_apply` and keeps the composer open for the next card, `Shift+Enter` adds the card and
+opens it in the card editor, and `Esc` closes it with nothing written. Its `#tag` completion is the
+editor's (`writer::AcTarget::BoardComposer`). `App::board_clear_drafts` drops both drafts when a
+layer opens or the board changes under them. Selection is the tab's
 `MapView::selected`, so switching between Map and Board keeps the node; `doc-main` keeps one stable
 `focus::NOTE` anchor across selection moves and drags (while links inside board cards stay clickable
 and followable via `Ctrl+Enter` without taking keyboard focus), and the selected card, subtask row, or

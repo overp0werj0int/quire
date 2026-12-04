@@ -231,6 +231,7 @@ pub const TABLE: &[Action] = &[
     // Field.
     a(86, "field.submit", "Submit", &[Field], Quire, &["Enter"]),
     a(87, "field.cancel", "Cancel", &[Field], Quire, &["Esc"]),
+    a(258, "field.submit-open", "Submit and open", &[Field], Quire, &["Shift+Enter"]),
     // Help.
     a(88, "help.close", "Close help", &[Help], Adapted, &["Esc", "?", "F1", "Ctrl+/", "Ctrl+?"]),
     // Rewrite.

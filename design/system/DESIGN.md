@@ -194,6 +194,12 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   and swimlane modes) cap and scroll cleanly above them without overlap, support keyboard arrow
   navigation and unified `Highlight::spatial` selection outline, toggle fold symmetrically via `Space`, and open the whole
   column's Markdown in the shared `MiniCard` for Preview/Edit.
+- **Board new-card composer** (`BRD-032`): adding a card is inline, as adding a column is. The
+  composer is the column's last card, built in `ui/board/column.rs` from parts that already exist
+  rather than as a component: the board card surface (`c.card`, `1 pt` hairline, `radius::FIELD`,
+  card padding), the input focus ring (`input_focus_ring`) while its field has the keyboard, a
+  bare `rune::text_input` in the card title style (as the map's inline field and the new-column
+  field are), and a row of `key_hint`s for add, add and open, and done.
 - **Top bar 3-section layout**: the 40 pt window title bar (`titlebar.rs`) organizes right-side
   controls into three hairline-separated sections: `[mode-specific tools] | [mode switches] |
   [global all-mode actions (Find, Help, Zen, Outline)]`. Both the mode switches and global actions
