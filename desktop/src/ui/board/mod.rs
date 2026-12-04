@@ -17,7 +17,8 @@ use column::{column_el, folded_column_el, new_column_el};
 use drag::{col_slot_el, col_slot_space_el, hold_overlay, slot_el};
 use header::board_header_el;
 use swimlanes::{SwimlaneDrag, SwimlaneMetrics, swimlanes_board_row};
-use tags::{board_controls_el, tags_dropdown_els};
+use tags::board_controls_el;
+pub(super) use tags::tags_menu;
 
 use super::components::{
     Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame, progress_summary,
@@ -102,6 +103,21 @@ pub(super) fn find_marks(c: &Roles, text: &str, f: BoardFind, node: usize) -> Ve
         .collect()
 }
 
+/// The spring rows and slots glide on, none under reduced motion.
+fn glide_spring(reduced: bool) -> Spring {
+    if reduced { Spring::NONE } else { motion::layout_glide_spring() }
+}
+
+/// A drop slot's fade in and out, none under reduced motion.
+fn slot_transition(reduced: bool) -> Transition {
+    if reduced {
+        Transition::none()
+    } else {
+        let s = motion::modal_spring();
+        Transition::opacity().springs(SpringPair::new(s, s))
+    }
+}
+
 /// Shared rendering parameters threaded down column and recursive card builders.
 pub(super) struct RenderCtx<'a> {
     v: V<'a>,
@@ -128,16 +144,11 @@ impl RenderCtx<'_> {
     }
 
     fn glide_spring(&self) -> Spring {
-        if self.reduced { Spring::NONE } else { motion::layout_glide_spring() }
+        glide_spring(self.reduced)
     }
 
     fn slot_transition(&self) -> Transition {
-        if self.reduced {
-            Transition::none()
-        } else {
-            let s = motion::modal_spring();
-            Transition::opacity().springs(SpringPair::new(s, s))
-        }
+        slot_transition(self.reduced)
     }
 
     fn sub_transition(&self) -> Transition {
@@ -486,8 +497,6 @@ pub(super) fn board(v: V) -> El {
         dock
     });
     let overlay = hold_overlay(&rc, &model, hold);
-    let tags_popup = (s.board.tags_menu_open && !ordered_tags.is_empty())
-        .then(|| tags_dropdown_els(&rc, &model, &ordered_tags, outer_pad));
 
     let mut canvas = col()
         .key("board-canvas")
@@ -508,9 +517,6 @@ pub(super) fn board(v: V) -> El {
         .child(scroll)
         .children(folded_dock)
         .child(sel_layer);
-    if let Some((scrim, menu)) = tags_popup {
-        canvas = canvas.child(scrim).child(menu);
-    }
     if let Some(bar) = board_multi_bar(&rc, &model) {
         canvas = canvas.child(bar);
     }

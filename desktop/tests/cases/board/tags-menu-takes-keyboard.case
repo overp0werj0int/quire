@@ -1,0 +1,20 @@
+The top-bar Tags menu takes the keyboard as it opens, even from a click: its first tag row has focus, Down moves through the menu, and Enter toggles the focused tag, which leaves the note on disk as it was.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-tags-btn@0.3 key:Down@0.8 key:Down@1.0 key:Enter@1.2
+expect: focus: board-tag-host:docs (ring shown)
+expect: role:board-tags-menu: menu
+expect: rect:board-tags-menu: [786.0, 45.0, 252.0, 178.0]
+expect: rect:board-tags-reset: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] One #ui
+- [ ] Two #docs
+- [ ] Three #ux
+- [ ] Four

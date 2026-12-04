@@ -150,4 +150,4 @@ Five automated tests lock in the lower-triangular boundaries achieved across pas
 1. **Extract shared `DocumentServices` out of `Reader`**: move `Doc` cache, `FindBar` state, `Toast`, and shared `FoldStore` below all four modes so `writer_app`, `map_app`, and `board_app` stop reaching into `App::reader` and Preview heading folds stop borrowing `MapView::folds`.
 2. **Split `App` into domain sub-structs**: group `App`'s fields into `Workspace` (vault, tabs, history, note-mode parking, external ingestion), `Chrome` (mode, zen, notices, panels), `McpHost`, `TrashController`, and `KeyCapture`.
 3. **Inject a `MapSizer` trait into `map_app`**: supply text/card measurement through a trait hook from `ui/`, clearing the last `L6 -> L9` cell.
-4. **Move `board.tags_menu_open` into `Layer::Menu`**: eliminate manual scrim/popup mounting in `ui/board/tags.rs` and manual resets in `ui/titlebar.rs`.
+4. ~~**Move `board.tags_menu_open` into `Layer::Menu`**~~: done, the Tags menu is `MenuOf::BoardTags`.

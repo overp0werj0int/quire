@@ -198,8 +198,8 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   toggles (`IconButtonSize::Sm`, `24 × 24`, `14 pt` glyphs) are `Hide done` (`icons::CIRCLE_DASHED`,
   Linear-style open-tasks icon), `Swimlanes` (`icons::ROWS`), and `Tags` (`icons::TAG`), leaving
   the board header clean with only the H1 title and right-aligned task progress counter. Clicking
-  `Tags` opens a 1-column `popup_frame` dropdown (`board-tags-menu`, `size::MENU_ROW` rows, flat
-  `p.hover`, drag-to-reorder with an animated sliding dashed `drop_zone` `board-tag-slot` + up/down
+  `Tags` opens a 1-column `popup_frame` menu layer (`board-tags-menu`, `size::MENU_ROW` rows with
+  the `Highlight::menu` selection, first row focused on open, drag-to-reorder with an animated sliding dashed `drop_zone` `board-tag-slot` + up/down
   `IconButton(Sm)` chevrons) anchored below the top bar whose tag order locks
   on first show so card moves never reshuffle swimlanes; toggling tags controls visible cards and
   swimlanes. In swimlane mode, sticky column headers (`board-lane-headers`) sit above a

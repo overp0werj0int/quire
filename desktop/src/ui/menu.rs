@@ -112,6 +112,7 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::MapMove(id) => map_move(v, *id, m.at),
         MenuOf::BoardCard(id) => list(v, "board-card-menu", m.at, 216.0, None, 0.0, board_card(v, *id)),
         MenuOf::BoardMove(id) => board_move(v, *id, m.at),
+        MenuOf::BoardTags => super::board::tags_menu(v, m.at),
         MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
         MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
         MenuOf::TableCopy(line) => list(v, "table-copy-menu", m.at, 168.0, None, 0.0, table_copy(*line)),

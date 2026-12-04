@@ -51,8 +51,6 @@ fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::I
 pub(super) fn act(f: fn(&mut App, &mut Tx)) -> impl Fn(&mut App, &mut Tx) + 'static {
     move |s, tx| {
         s.close_layers(tx);
-        s.board.tags_menu_open = false;
-        s.board_clear_tag_drag();
         f(s, tx);
     }
 }
@@ -263,17 +261,14 @@ fn actions(v: V, mut r: El) -> El {
                             s.board_swimlanes(),
                             act(|s, tx| s.board_toggle_swimlanes(tx)),
                         ));
-                        let tags_active = s.board.tags_menu_open || filters.has_tag_filtering();
+                        let tags_active = s.board_tags_menu_open() || filters.has_tag_filtering();
                         let tags_btn = bar_toggle(
                             p,
                             "board-tags-btn",
                             &TAG,
                             "Filter and order tags",
                             tags_active,
-                            |s, tx| {
-                                s.close_layers(tx);
-                                s.board_toggle_tags_menu(tx);
-                            },
+                            |s, tx| s.board_toggle_tags_menu(tx),
                         )
                         .on_layout_tx(|s: &mut App, rect, tx| s.board_tags_btn_laid_out(rect, tx));
                         r = r.child(tags_btn);

@@ -1,0 +1,19 @@
+Tab inside the open Tags menu stays in it and comes round to the first tag row, rather than walking the board under it.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-tags-btn@0.3 key:Tab@0.6 key:Tab@0.7 key:Tab@0.8 key:Tab@0.9 key:Tab@1.0
+events: key:Tab@1.1 key:Tab@1.2 key:Tab@1.3 key:Tab@1.4 key:Tab@1.5
+expect: focus: board-tag-host:ui (ring shown)
+expect: role:board-tags-menu: menu
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] One #ui
+- [ ] Two #docs
+- [ ] Three #ux
+- [ ] Four

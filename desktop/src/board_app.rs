@@ -12,6 +12,7 @@ use rune::{Drag, Live, Phase, Tx};
 use crate::app::{App, Mode};
 use crate::board::{self, Board, Slot, SlotParent};
 use crate::board_drag::Hold;
+use crate::layer::MenuOf;
 use crate::map::{self, NodeId};
 
 /// Sentinel column scroll key used by the shared vertical swimlanes viewport (`board-lanes-scroll`)
@@ -198,8 +199,6 @@ pub struct BoardState {
     pub hidden_tags: HashMap<String, HashSet<String>>,
     /// Notes whose untagged cards are toggled off in the Tags dropdown.
     pub hide_untagged: HashSet<String>,
-    /// True while the top-bar Tags dropdown is open.
-    pub tags_menu_open: bool,
     /// Active drag-to-reorder state for a row inside the Tags dropdown.
     pub tag_drag: Option<TagDrag>,
     /// Live `board-tags-list`-local rect of the active tag drop slot (`board-tag-slot`), smoothed
@@ -259,7 +258,6 @@ impl Default for BoardState {
             tag_order: RefCell::new(HashMap::new()),
             hidden_tags: HashMap::new(),
             hide_untagged: HashSet::new(),
-            tags_menu_open: false,
             tag_drag: None,
             tag_slot_live: Live::new([0.0; 4]),
             tag_drag_offset: Live::new([0.0, 0.0]),
@@ -894,37 +892,41 @@ impl App {
         self.board.layout.borrow_mut().tag_slot_rel = None;
     }
 
-    /// Toggles the top-bar Tags dropdown open or closed.
+    /// The top bar's Tags menu (`MenuOf::BoardTags`) is open.
+    pub fn board_tags_menu_open(&self) -> bool {
+        self.menu().is_some_and(|m| matches!(m.of, MenuOf::BoardTags))
+    }
+
+    /// Opens the top bar's Tags menu under `board-tags-btn`, or closes it when open. It is a
+    /// menu layer, so it takes the keyboard as it opens and gives it back as it closes.
     pub fn board_toggle_tags_menu(&mut self, tx: &mut Tx) {
+        if self.board_tags_menu_open() {
+            self.close_layer(tx);
+            return;
+        }
         if !self.board_editable() {
             return;
         }
-        self.board_clear_new_column();
-        self.board.tags_menu_open = !self.board.tags_menu_open;
+        // The title bar stays live over a drawer: the drawer closes rather than holding the menu.
+        self.close_layers(tx);
         self.board_clear_tag_drag();
-        if !self.board.tags_menu_open {
-            self.board.layout.borrow_mut().tag_rows.clear();
-        }
-        self.keys_to_note(tx);
+        let at = {
+            let mut l = self.board.layout.borrow_mut();
+            l.tag_rows.clear();
+            let [x, y, w, h] = l.tags_btn;
+            (x + w, y + h)
+        };
+        self.open_menu(MenuOf::BoardTags, at, tx);
     }
 
-    /// Closes the top-bar Tags dropdown if open.
-    pub fn board_close_tags_menu(&mut self, tx: &mut Tx) {
-        if self.board.tags_menu_open {
-            self.board.tags_menu_open = false;
-            self.board_clear_tag_drag();
-            self.board.layout.borrow_mut().tag_rows.clear();
-            self.keys_to_note(tx);
-        }
-    }
-
-    /// Records the window rect of `board-tags-btn` so `board-tags-menu` anchors right underneath.
-    pub fn board_tags_btn_laid_out(&self, r: [f32; 4], tx: &mut Tx) {
-        let mut l = self.board.layout.borrow_mut();
-        let changed = (l.tags_btn[0] - r[0]).abs() > 0.5 || (l.tags_btn[1] - r[1]).abs() > 0.5;
-        l.tags_btn = r;
-        if !(changed && self.board.tags_menu_open) {
-            tx.live_only();
+    /// Records the window rect of `board-tags-btn` and keeps the open Tags menu anchored under
+    /// its bottom-right corner.
+    pub fn board_tags_btn_laid_out(&mut self, r: [f32; 4], tx: &mut Tx) {
+        self.board.layout.borrow_mut().tags_btn = r;
+        let at = (r[0] + r[2], r[1] + r[3]);
+        match self.menu_mut().filter(|m| matches!(m.of, MenuOf::BoardTags)) {
+            Some(m) if (m.at.0 - at.0).abs() > 0.5 || (m.at.1 - at.1).abs() > 0.5 => m.at = at,
+            _ => tx.live_only(),
         }
     }
 
@@ -977,7 +979,7 @@ impl App {
 
     /// Toggles visibility of `tag` from the Tags dropdown (controls both displayed cards and
     /// swimlanes).
-    pub fn board_toggle_tag_visible(&mut self, tag: &str, tx: &mut Tx) {
+    pub fn board_toggle_tag_visible(&mut self, tag: &str) {
         if !self.board_editable() {
             return;
         }
@@ -990,11 +992,10 @@ impl App {
         }
         self.board_clear_lane_layout();
         self.board_ensure_selection();
-        self.keys_to_note(tx);
     }
 
     /// Toggles visibility of untagged cards from the Tags dropdown.
-    pub fn board_toggle_untagged_visible(&mut self, tx: &mut Tx) {
+    pub fn board_toggle_untagged_visible(&mut self) {
         if !self.board_editable() {
             return;
         }
@@ -1005,11 +1006,10 @@ impl App {
         }
         self.board_clear_lane_layout();
         self.board_ensure_selection();
-        self.keys_to_note(tx);
     }
 
     /// Clears tag-only visibility filters (from "Show all" inside the Tags dropdown).
-    pub fn board_reset_tag_filters(&mut self, tx: &mut Tx) {
+    pub fn board_reset_tag_filters(&mut self) {
         if !self.board_editable() {
             return;
         }
@@ -1020,12 +1020,11 @@ impl App {
         if a || b || c {
             self.board_clear_lane_layout();
             self.board_ensure_selection();
-            self.keys_to_note(tx);
         }
     }
 
     /// Moves `tag` up (`dir = -1`) or down (`dir = 1`) in the active note's locked tag order.
-    pub fn board_move_tag_order(&mut self, tag: &str, dir: isize, tx: &mut Tx) {
+    pub fn board_move_tag_order(&mut self, tag: &str, dir: isize) {
         if !self.board_editable() {
             return;
         }
@@ -1036,11 +1035,11 @@ impl App {
         if target >= ordered.len() {
             return;
         }
-        self.board_reorder_tag_to(tag, target, tx);
+        self.board_reorder_tag_to(tag, target);
     }
 
     /// Moves `tag` to `target_idx` within the currently present ordered tags for the active note.
-    pub fn board_reorder_tag_to(&mut self, tag: &str, target_idx: usize, tx: &mut Tx) {
+    pub fn board_reorder_tag_to(&mut self, tag: &str, target_idx: usize) {
         if !self.board_editable() {
             return;
         }
@@ -1068,13 +1067,12 @@ impl App {
         }
         self.board_clear_lane_layout();
         self.board_ensure_selection();
-        self.keys_to_note(tx);
     }
 
     /// Vertical drag-to-reorder handler on a tag row inside `board-tags-menu`, driving an animated
     /// sliding dropzone (`board-tag-slot`) and lifted row overlay while sibling rows glide clear.
     pub fn board_tag_row_drag(&mut self, tag: &str, d: &Drag, tx: &mut Tx) {
-        if !self.board_editable() || !self.board.tags_menu_open {
+        if !self.board_editable() || !self.board_tags_menu_open() {
             return;
         }
         let wy = d.window_point()[1];
@@ -1173,7 +1171,7 @@ impl App {
                     && td.moved
                     && td.target_idx != td.from_idx
                 {
-                    self.board_reorder_tag_to(&td.tag, td.target_idx, tx);
+                    self.board_reorder_tag_to(&td.tag, td.target_idx);
                 }
             }
         }
@@ -1311,7 +1309,6 @@ impl App {
             self.board_cancel_hold();
             self.board_clear_new_column();
             self.board.pan_drag = None;
-            self.board.tags_menu_open = false;
             self.board_clear_tag_drag();
             let back = match self.board.back {
                 Mode::Preview => Mode::Preview,
@@ -1426,7 +1423,6 @@ impl App {
         self.board_cancel_hold();
         self.board_clear_new_column();
         self.board.pan_drag = None;
-        self.board.tags_menu_open = false;
         self.board_clear_tag_drag();
         let line = if self.active_locked() {
             0
@@ -1882,7 +1878,6 @@ impl App {
             return;
         }
         self.board_cancel_hold();
-        self.board.tags_menu_open = false;
         self.board_clear_tag_drag();
         self.board_clear_multi();
         let origin = self.active_text_key().to_owned();
@@ -3393,18 +3388,15 @@ impl App {
         }
     }
 
-    /// `Esc` in Board mode (BRD-019, BRD-030, decision 0016): cancels an active hold, else closes
-    /// the Tags dropdown, else clears multi-selection, else dismisses notice, else closes Find,
-    /// else clears active ephemeral board filters, else runs `app.escape`.
+    /// `Esc` in Board mode (BRD-019, BRD-030, decision 0016): cancels an active hold, else the new
+    /// column draft, else clears multi-selection, else dismisses notice, else closes Find, else
+    /// clears active ephemeral board filters, else runs `app.escape`. The open Tags menu is a
+    /// layer, so its Esc never reaches here.
     pub fn board_escape(&mut self, tx: &mut Tx) -> bool {
         if self.board_escape_hold(tx) {
             return true;
         }
         if self.board_cancel_new_column(tx) {
-            return true;
-        }
-        if self.board.tags_menu_open {
-            self.board_close_tags_menu(tx);
             return true;
         }
         if self.board_clear_multi() {

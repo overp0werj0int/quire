@@ -20,38 +20,32 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
     ))
 }
 
-/// 1-column Tags dropdown anchored below the top bar's `board-tags-btn` on `board-canvas`: lets
-/// the user toggle tag visibility (controlling displayed cards and swimlanes) and rearrange tags
-/// (via drag or up/down buttons) to set swimlane order.
-pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_tags: &[String], outer_pad: f32) -> (El, El) {
-    let p = rc.v.p;
-    let c = &rc.cx.look.c;
-    let s = rc.v.s;
-    let hover_anim = rc.hover_anim();
+/// The board's Tags menu (`MenuOf::BoardTags`, BRD-009), a 1-column menu layer hanging under
+/// the top bar's `board-tags-btn` with its right edge on `at`, the button's bottom-right corner:
+/// it shows or hides each tag (controlling displayed cards and swimlanes) and sets the swimlane
+/// order (by drag or the up/down buttons). As a menu it takes the keyboard when it opens, with
+/// the first tag row focused; Up and Down move through its rows and Space or Enter toggles one.
+pub(in crate::ui) fn tags_menu(v: V, at: (f32, f32)) -> El {
+    let p = v.p;
+    let s = v.s;
+    let look = super::board_look(v, v.vw);
+    let c = &look.c;
+    let (t, model) = s.board_model();
+    let ordered_tags = s.board_ordered_tags(&t, &model);
+    let filters = s.board_filters();
+    let reduced = crate::motion::reduced();
+    let glide = glide_spring(reduced);
+    let outer_pad = page::r(s.settings().size as f32 * 16.0 / 14.0);
     let menu_w: f32 = 252.0;
 
+    // Kept inside the board's view.
     let (left, top, max_h) = {
-        let l = s.board.layout.borrow();
-        let view = l.view;
-        let vw = if view[2] > 0.0 { view[2] } else { rc.v.vw };
-        let vh = if view[3] > 0.0 { view[3] } else { rc.v.vh };
-        if l.tags_btn[2] > 0.0 && view[2] > 0.0 {
-            let right_x = l.tags_btn[0] + l.tags_btn[2] - view[0];
-            let x = (right_x - menu_w).clamp(outer_pad, (vw - menu_w - outer_pad).max(outer_pad));
-            let y = ((l.tags_btn[1] + l.tags_btn[3] + space::PX_8) - view[1]).max(space::PX_4);
-            (x, y, (vh - y - outer_pad).max(140.0))
-        } else {
-            let x = (vw - menu_w - outer_pad).max(outer_pad);
-            let y = space::PX_4;
-            (x, y, (vh - y - outer_pad).max(140.0))
-        }
+        let view = s.board.layout.borrow().view;
+        let (vx, vy, vw, vh) = if view[2] > 0.0 { (view[0], view[1], view[2], view[3]) } else { (0.0, 0.0, v.vw, v.vh) };
+        let x = (at.0 - menu_w).clamp(vx + outer_pad, (vx + vw - menu_w - outer_pad).max(vx + outer_pad));
+        let y = (at.1 + space::PX_8).max(vy + space::PX_4);
+        (x, y, (vy + vh - y - outer_pad).max(140.0))
     };
-
-    let scrim = el()
-        .key("board-tags-scrim")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .paint_order(28)
-        .on_press_tx(|s: &mut App, tx| s.board_close_tags_menu(tx));
 
     let mut head_row = row()
         .w_full()
@@ -60,12 +54,19 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         .center_y()
         .child(text("Tags").font(styles::small()).color(c.readable_dim()))
         .child(el().grow(1.0));
-    if rc.filters.has_tag_filtering() {
+    if filters.has_tag_filtering()
+        && let Some(first) = ordered_tags.first()
+    {
+        let first_row = format!("board-tag-host:{first}");
         head_row = head_row.child(
             super::super::components::Button::ghost_accent(p, "board-tags-reset", "Show all")
                 .sm()
                 .aria_label("Show all tags")
-                .on_press(|s: &mut App, tx| s.board_reset_tag_filters(tx)),
+                .on_press(move |s: &mut App, tx| {
+                    s.board_reset_tag_filters();
+                    // The button goes as the filters clear: the first row keeps the keyboard.
+                    tx.focus(first_row.clone(), tx.focus_visible());
+                }),
         );
     }
 
@@ -76,7 +77,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         .key("board-tags-order")
         .w_full()
         .gap(space::GAP_MICRO)
-        .motion(rc.glide_spring())
+        .motion(glide)
         .child_exit(Transition::none())
         .on_layout_tx(|s: &mut App, r, tx| s.board_tags_list_laid_out(r, tx));
 
@@ -95,7 +96,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
 
     for (idx, tag) in ordered_tags.iter().enumerate() {
         let checked = s.board_tag_is_visible(tag);
-        let card_n = model.tag_card_count(rc.t, Some(tag), rc.filters.hide_done);
+        let card_n = model.tag_card_count(&t, Some(tag), filters.hide_done);
         let is_held = active_drag.is_some_and(|td| td.tag.eq_ignore_ascii_case(tag));
         let tg_drag = tag.clone();
 
@@ -104,6 +105,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             // Keep drag capture alive out of flow while the row lifts into the floating overlay.
             order_list = order_list.child(
                 el().key(format!("board-tag-host:{tag}"))
+                    .focusable(true)
                     .pin(Some(0.0), Some(0.0), None, None)
                     .size(0.0, 0.0)
                     .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx)),
@@ -157,9 +159,6 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .center_y()
             .gap(space::PX_8)
             .cursor(rune::Cursor::Pointer)
-            .role("checkbox")
-            .checked(checked)
-            .label(format!("Toggle {tag} tag"))
             .child(checkbox_box(p, checked))
             .child(tag_badge(p, tag.clone()))
             .child(el().grow(1.0))
@@ -170,13 +169,13 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .zone(crate::ui::tokens::Zone::Page)
             .inner_radius()
             .disabled(idx == 0)
-            .on_press(move |s: &mut App, tx| s.board_move_tag_order(&tg_up, -1, tx));
+            .on_press(move |s: &mut App, _| s.board_move_tag_order(&tg_up, -1));
         let dn_btn = super::super::components::IconButton::new(p, format!("board-tag-down:{tag}"), &icons::CHEVRON_DOWN, "Move tag down")
             .size(super::super::components::IconButtonSize::Sm)
             .zone(crate::ui::tokens::Zone::Page)
             .inner_radius()
             .disabled(idx + 1 >= n_tags)
-            .on_press(move |s: &mut App, tx| s.board_move_tag_order(&tg_dn, 1, tx));
+            .on_press(move |s: &mut App, _| s.board_move_tag_order(&tg_dn, 1));
 
         let drag_area = row()
             .grow(1.0)
@@ -192,7 +191,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             )
             .child(toggle_area);
 
-        let mut row_el = row()
+        let row_el = row()
             .key(format!("board-tag-row:{tag}"))
             .w_full()
             .h(size::MENU_ROW)
@@ -204,15 +203,25 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .child(drag_area)
             .child(row().center_y().gap(space::GAP_MICRO).child(up_btn).child(dn_btn));
 
-        if !dragging_any {
-            row_el = row_el.hover(p.hover).hover_motion(hover_anim, hover_anim);
-        }
-        let host = el()
+        // The host is the menu item: it takes the keyboard (the first one as the menu opens),
+        // and Space or Enter toggles it.
+        let mut host = el()
             .key(format!("board-tag-host:{tag}"))
             .w_full()
-            .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_visible(&tg_toggle, tx))
+            .radius(radius::CONTROL)
+            .focusable(true)
+            .role("checkbox")
+            .checked(checked)
+            .label(format!("Toggle {tag} tag"))
+            .on_press(move |s: &mut App| s.board_toggle_tag_visible(&tg_toggle))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx))
             .child(row_el);
+        if idx == 0 {
+            host = host.autofocus();
+        }
+        if !dragging_any {
+            host = Highlight::menu(p).apply(host);
+        }
         order_list = order_list.child(host);
     }
 
@@ -225,8 +234,8 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
                 super::super::components::drop_zone(p, "board-tag-slot", radius::CONTROL, 0.10, 0.55)
                     .pin(Some(sr[0]), Some(sr[1]), None, None)
                     .size(sr[2], sr[3].max(size::MENU_ROW))
-                    .live_rect(s.board.tag_slot_live.smooth(rc.glide_spring()))
-                    .transition(rc.slot_transition())
+                    .live_rect(s.board.tag_slot_live.smooth(glide))
+                    .transition(slot_transition(reduced))
                     .paint_order(6),
             );
         }
@@ -241,15 +250,15 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         .gap(space::GAP_MICRO)
         .child(order_list);
 
-    if model.has_untagged(rc.t) {
+    if model.has_untagged(&t) {
         let untagged_checked = s.board_untagged_is_visible();
-        let untagged_n = model.tag_card_count(rc.t, None, rc.filters.hide_done);
+        let untagged_n = model.tag_card_count(&t, None, filters.hide_done);
         let untagged_badge = super::super::components::TagBadge::new(p, "Untagged")
             .tone(super::super::components::TagTone::Neutral)
             .el();
         list = list
             .child(el().w_full().h(1.0).my(space::PX_4).fill(c.hairline))
-            .child(
+            .child(Highlight::menu(p).apply(
                 row()
                     .key("board-tag-toggle:untagged")
                     .w_full()
@@ -258,13 +267,12 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
                     .gap(space::PX_6)
                     .center_y()
                     .radius(radius::CONTROL)
-                    .hover(p.hover)
-                    .hover_motion(hover_anim, hover_anim)
+                    .focusable(true)
                     .cursor(rune::Cursor::Pointer)
                     .role("checkbox")
                     .checked(untagged_checked)
                     .label("Toggle untagged cards")
-                    .on_press_tx(|s: &mut App, tx| s.board_toggle_untagged_visible(tx))
+                    .on_press(|s: &mut App| s.board_toggle_untagged_visible())
                     .child(el().w(12.0))
                     .child(
                         row()
@@ -277,7 +285,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
                             .child(el().grow(1.0))
                             .child(text(untagged_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint)),
                     ),
-            );
+            ));
     }
 
     let list_scroll = col()
@@ -286,7 +294,7 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
         .scroll(ScrollSpec { stick_bottom: false })
         .child(list);
 
-    let card = popup_frame(
+    popup_frame(
         col()
             .key("board-tags-menu")
             .w(menu_w)
@@ -294,14 +302,12 @@ pub(super) fn tags_dropdown_els(rc: &RenderCtx, model: &board::Board, ordered_ta
             .radius(radius::FIELD)
             .role("menu")
             .label("Board tags")
+            .focus_group()
             .child(head_row)
             .child(el().w_full().h(1.0).mb(space::PX_4).fill(c.hairline))
             .child(list_scroll),
         p,
     )
-    .pin(Some(left), Some(top), None, None)
-    .paint_order(30);
-
-    (scrim, card)
+    .absolute(left, top)
 }
 

@@ -250,6 +250,9 @@ pub enum MenuOf {
     BoardCard(crate::map::NodeId),
     /// Quick-move column picker for a board card (`M`).
     BoardMove(crate::map::NodeId),
+    /// The board's Tags menu under the top bar's `board-tags-btn` (BRD-009): show or hide each
+    /// tag and set the swimlane order. `Menu::at` is the button's bottom-right corner.
+    BoardTags,
     /// A recent folder row on the welcome screen.
     RecentVault(std::path::PathBuf),
     /// An Open shelf tab in the sidebar: rename, copy path, close, close others.

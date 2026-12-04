@@ -294,7 +294,7 @@ subcommand, such as `quire mcp`, `cli::run_subcommand` runs it and no window ope
 Everything that opens over the page goes through one model, in `desktop/src/layer.rs`. That
 covers the palette and the quick switcher, Settings, the lock dialog, the Trash recovery modal (`Layer::Trash`), help, the edit sheet,
 the sidebar and outline drawers, the map's image lightbox, the expanded Preview table modal (`Layer::Table`), the expanded zoomable Mermaid modal (`Layer::Mermaid`), the map's layout picker, and every menu: the folder's, the
-tree's, the sidebar sort picker (`MenuOf::NoteSort`), the editor's, the block menu, the table copy menu (`MenuOf::TableCopy`), the map's node menu and the board's card menu (`MenuOf::BoardCard`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
+tree's, the sidebar sort picker (`MenuOf::NoteSort`), the editor's, the block menu, the table copy menu (`MenuOf::TableCopy`), the map's node menu, the board's card menu (`MenuOf::BoardCard`) and the board's Tags menu (`MenuOf::BoardTags`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
 `Layer` (which overlay, with its own state), its opening `motion::InputSource` (`Pointer` or
 `Keyboard`, `P-MOT-01`), the element focus goes back to, and what the page showed when it opened.
 Overlay transitions pass that `InputSource` to `ui::tokens::motion` helpers (`modal_fade`,
