@@ -295,7 +295,7 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-205** [adapted: 0015] [verify: unit, script] board.toggle-task (board): `x`. Toggles the task checkbox on the selected task card (BRD-027).
 - **KEY-206** [adapted: 0015] [verify: unit, script] board.edit (board): `Enter`, `e` or `F2`. Opens the card or column mini window directly in Edit mode (BRD-027).
 - **KEY-218** [adapted: 0015] [verify: unit, script] board.open (board): `Space`. Opens the card or column mini window in Preview mode (BRD-027).
-- **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the new-card composer at the end of the active column (BRD-032).
+- **KEY-235** [adapted: 0015] [verify: unit, script] board.new-task (board): `c`. Opens the new-card composer at the end of the active column (BRD-032); on a board with no columns it starts the first column (BRD-006).
 - **KEY-236** [adapted: 0015] [verify: unit, script] board.move-to-column (board): `M`. Opens a quick-move column picker popup for the selected card with `1`..`9` shortcuts (BRD-028).
 - **KEY-246** [adapted: 0015] [verify: unit, script] board.tags (board): `t`. Opens the card tag input-multiselect picker split into board and all-notes tags (BRD-027).
 - **KEY-241** [adapted: 0015] [verify: unit, script] board.fold (board): `[`. Folds the selected open column into the bottom dock or folds the selected card's subtasks (BRD-004, BRD-033).

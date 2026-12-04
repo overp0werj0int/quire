@@ -1,0 +1,17 @@
+On a board with no columns, `c` (`board.new-task`) has no column to add to, so it starts the first column as the empty state's button does; Enter on its name opens the composer in it (BRD-006, BRD-032, KEY-235).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: key:c@0.3 type:Ideas@0.6 key:Enter@1.0 type:First_idea@1.3 key:Enter@1.9 key:Escape@2.2
+expect: focus: note-keys (no ring)
+expect: rect:board-composer: None
+--- before
+---
+kanban-plugin: board
+---
+--- after
+---
+kanban-plugin: board
+---
+
+## Ideas
+
+- [ ] First idea

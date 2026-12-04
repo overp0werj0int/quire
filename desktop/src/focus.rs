@@ -156,6 +156,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "conflict-keep-this",
     "conflict-discard",
     "first-note",
+    "board-empty-add",
     "fm-toggle",
     "anchor",
     "marker",

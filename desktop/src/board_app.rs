@@ -2151,18 +2151,22 @@ impl App {
             return;
         };
         let focus_line = splice.focus.unwrap_or(splice.lines.start);
+        let first = !board::build(&old_tree).has_headings();
         self.board_clear_multi();
         self.board_apply(&old_tree, &splice, tx);
         self.flush_notes();
         let new_tree = self.map_tree();
         let at = new_tree.at_line(focus_line);
+        self.keys_to_note(tx);
         if board::is_heading(&new_tree, at) {
             let new_id = new_tree.nodes[at].id;
             self.board_select(new_id);
             self.board.pending_reveal = Some(new_id);
             tx.wake_after(std::time::Duration::ZERO);
+            if first {
+                self.board_new_card(new_id, tx);
+            }
         }
-        self.keys_to_note(tx);
     }
 
     /// Cancels an active inline new-column draft without modifying the `.md` file.
@@ -2262,7 +2266,10 @@ impl App {
             .board_selected_index(&t)
             .and_then(|cur| model.find_column(cur).or_else(|| model.find_card_column(cur)))
             .or_else(|| (!model.columns.is_empty()).then_some(0));
-        let Some(ci) = col_idx else { return };
+        let Some(ci) = col_idx else {
+            self.board_start_add_column(tx);
+            return;
+        };
         let hid = model.columns[ci].key_id(&t);
         self.board_new_card(hid, tx);
     }

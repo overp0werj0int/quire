@@ -21,8 +21,8 @@ use tags::board_controls_el;
 pub(super) use tags::tags_menu;
 
 use super::components::{
-    Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame, progress_summary,
-    segmented_progress_rail, subtask_progress, tag_badge,
+    Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame,
+    progress_summary, segmented_progress_rail, subtask_progress, tag_badge,
 };
 use super::icons;
 use super::map as ui_map;
@@ -325,7 +325,7 @@ pub(super) fn board(v: V) -> El {
         if let Some(nc) = &s.board.new_column {
             cols_row = cols_row.child(new_column_el(&rc, model.columns.len(), col_w, &nc.edit));
         } else if !model.has_headings() {
-            cols_row = cols_row.child(empty_hint(v, outer_pad));
+            cols_row = cols_row.child(empty_board(v));
         }
 
         // Single persistent dashed dropzone overlays pinned inside `board-row` (which has
@@ -727,16 +727,22 @@ fn selection_glass_rect(
     None
 }
 
-/// Quiet empty-board hint when a kanban note has no column headings yet (BRD-006).
-fn empty_hint(v: V, pad: f32) -> El {
-    el().key("board-empty-hint")
-        .pt(pad * 0.5)
-        .px(space::PX_8)
-        .child(
-            text("Headings become columns and tasks become cards. Add one in Source to start a board.")
-                .font(styles::desc())
-                .color(styles::caption_ink(v.p)),
-        )
+/// The board of a kanban note with no columns yet (BRD-006): an `EmptyState` whose one action
+/// starts the first column, after which the new-card composer takes over (BRD-032).
+fn empty_board(v: V) -> El {
+    let p = v.p;
+    let mut empty = EmptyState::new(p, "board-empty", "No columns yet")
+        .icon(&icons::KANBAN)
+        .subtitle("Each heading is a column. Each task under it is a card.");
+    if v.s.board_editable() {
+        empty = empty.action(
+            Button::primary(p, "board-empty-add", "Add a column")
+                .leading(icon(&icons::PLUS, 13.0).color(p.on_acc))
+                .focus_stop()
+                .on_press(|s: &mut App, tx| s.board_start_add_column(tx)),
+        );
+    }
+    col().grow(1.0).h_full().center().child(empty.el().max_w(380.0))
 }
 
 

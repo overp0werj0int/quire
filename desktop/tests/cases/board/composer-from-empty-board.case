@@ -1,6 +1,6 @@
-On a board with no columns yet, the top bar's add-column field makes the first column, and `c` then opens the composer in it, so the first card goes in without leaving the board (BRD-032, BRD-006).
+On a board with no columns yet, the top bar's add-column field makes the first column and opens the composer in it, so the first card goes in without leaving the board (BRD-032, BRD-006).
 state: {"mode": "board", "left_open": false, "right_open": false}
-events: tap:board-add-column@0.3 type:Ideas@0.5 key:Enter@0.9 key:c@1.2 type:First_idea@1.4 key:Enter@1.9 key:Escape@2.2
+events: tap:board-add-column@0.3 type:Ideas@0.5 key:Enter@0.9 type:First_idea@1.2 key:Enter@1.8 key:Escape@2.1
 expect: focus: note-keys (no ring)
 --- before
 ---

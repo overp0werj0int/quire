@@ -98,7 +98,7 @@ shot(g, "board-drag-stack", "Dragging several cards", "key:Down+shift@0.3 drag:b
 shot(g, "board-zen", "Zen mode on the board", "key:.+cmd@0.3", "focus-hint !sidebar", at=1.2)
 shot(g, "board-zen-pill", "Zen mode tool pill", "key:.+cmd@0.3 hover:720,16@0.9", "zen-actions", at=1.9)
 shot(g, "board-zen-edge", "Zen mode left edge panel", "key:.+cmd@0.3 hover:4,200@0.9", "zen-tabs-card", at=1.8)
-shot(g, "board-empty", "Empty board", expect="board-empty-hint", open="Empty.md")
+shot(g, "board-empty", "Empty board", expect="board-empty board-empty-add", open="Empty.md")
 shot(g, "board-help", "Shortcuts sheet", "key:F1@0.3", "help-card", at=1.2)
 shot(g, "board-narrow", "Board in a narrow window", expect="board-canvas !sidebar", size="640x820")
 shot(g, "board-card-menu-subtasks", "Card menu of a card with subtasks", "rtap:board-card:{card:Realtime~sync}@0.3", "menu-board-open")
@@ -299,7 +299,7 @@ shot(g, "hidpi-preview", "Preview at 2x", mode="preview", expect="doc-col", scal
 # ---- Dark: the busiest screens again in the default dark theme ----
 g = "12-dark"
 for source in ("board-outline", "board-card-hover", "board-card-sheet","board-card-menu", "map", "source", "attachments", "palette-results", "settings-appearance",
-               "map-fit", "preview-rich", "board-help", "welcome"):
+               "map-fit", "preview-rich", "board-help", "board-empty", "welcome"):
     base = next(s for s in SHOTS if s["id"] == source)
     SHOTS.append(dict(base, group=g, id="dark-" + source, title="Dark: " + base["title"], settings=dict(base["settings"], **theme("ink"))))
 

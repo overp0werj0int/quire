@@ -257,7 +257,9 @@ Board mode rewrites no Markdown on its own: every card, subtask row, or column m
 draft (`board-new-col`, `26 pt` title field `board-new-col-input` inside a `32 pt` header) on the
 right and glides it smoothly into view; `Enter` commits `## <Title>` via `board::new_column_splice`
 and `App::board_apply` in one undo step and selects the new column, while `Esc` or an empty commit
-cancels untouched. Cards are added the same way (`BRD-032`): `c`, a column's `+` and an empty
+cancels untouched. A board with no columns shows an `EmptyState` whose `Add a column` button
+(`board-empty-add`, or `c`) starts the same draft, and committing a board's first column opens the
+card composer in it. Cards are added the same way (`BRD-032`): `c`, a column's `+` and an empty
 column's `New task` slot open `BoardState::composer`, a card-shaped field (`board-composer-input`)
 at the end of the column. `Enter` writes `- [ ] <title>` via `board::new_task_splice` and
 `App::board_apply` and keeps the composer open for the next card, `Shift+Enter` adds the card and
