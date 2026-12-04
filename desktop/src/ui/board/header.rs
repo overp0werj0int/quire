@@ -156,7 +156,6 @@ pub(super) fn board_header_el(
             .pt(outer_pad)
             .px(outer_pad)
             .pb(space::PX_4)
-            .motion(rc.glide_spring())
             .child_exit(Transition::none())
             .child(head_line)
             .child(body_clip),
