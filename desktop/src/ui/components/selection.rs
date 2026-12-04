@@ -5,9 +5,9 @@
 //! - [`fold_pill`]: clickable `+N` folded-branch/section count pill (Preview & Map).
 //! - [`task_hover_bar`]: shared 2-button (`Toggle done` + `Edit`) task hover mini-bar (Board & Map).
 
-use rune::{Color, Cursor, El, Tx, el, row, text};
+use rune::{Color, Cursor, El, Icon, Tx, el, icon, row, text};
 
-use super::{Control, Highlight, bar_sep, mini_bar_at, mini_button, mini_button_at, toolbar_surface};
+use super::{Button, Control, Highlight, bar_sep, kbd, mini_bar_at, mini_button, mini_button_at, toolbar_surface};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
@@ -16,18 +16,68 @@ use crate::ui::icons::{CHECK, CLOSE, PENCIL, RESET};
 use crate::ui::styles;
 use crate::ui::tokens::{Zone, radius, size, space};
 
+/// One action on a [`selection_bar`]: its element key, glyph, name and shortcut.
+pub struct BarAction {
+    key: &'static str,
+    glyph: &'static Icon,
+    name: &'static str,
+    /// The shortcut as `Keymap::label` gives it; empty when the action has none.
+    keys: String,
+    run: super::menu::MenuAction,
+}
+
+impl BarAction {
+    pub fn new(
+        key: &'static str,
+        glyph: &'static Icon,
+        name: &'static str,
+        keys: String,
+        run: impl Fn(&mut App, &mut Tx) + 'static,
+    ) -> Self {
+        Self { key, glyph, name, keys, run: Box::new(run) }
+    }
+
+    /// An action shown only as its glyph, after the bar's divider (Delete).
+    pub fn quiet(key: &'static str, glyph: &'static Icon, name: &'static str, run: impl Fn(&mut App, &mut Tx) + 'static) -> Self {
+        Self::new(key, glyph, name, String::new(), run)
+    }
+
+    /// A ghost `Button`: glyph, name, then the shortcut's keycap.
+    fn labelled(self, p: &Pal) -> El {
+        let mut b = Button::ghost(p, self.key, self.name)
+            .sm()
+            .zone(Zone::Page)
+            .leading(icon(self.glyph, size::MINI_ICON).color(Zone::Page.icon_rest(p)));
+        if !self.keys.is_empty() {
+            b = b.aria_label(format!("{} ({})", self.name, self.keys)).trailing(kbd(p, self.keys));
+        }
+        let run = self.run;
+        b.on_press(move |s, tx| run(s, tx))
+    }
+
+    /// An icon-only `mini_button` with the name as its tooltip.
+    fn icon_only(self, p: &Pal) -> El {
+        let run = self.run;
+        mini_button(p, self.key, self.glyph, self.name, None).on_press_tx(move |s, tx| run(s, tx))
+    }
+}
+
 /// Bottom-center floating batch-selection pill (`toolbar_surface`, `h(CONTROL_DIALOG)`,
-/// `radius::FIELD`, tabular summary, `bar_sep`, action `mini_button`s, trailing `CLOSE` button).
+/// `radius::FIELD`): the tabular summary, then each of `labelled` as glyph, name and keycap,
+/// then after a `bar_sep` each of `quiet` as an icon-only `mini_button` (Delete), and last the
+/// `CLOSE` button that clears the selection.
 pub fn selection_bar(
     p: &Pal,
     key: impl Into<String>,
     summary: String,
-    actions: Vec<El>,
+    labelled: Vec<BarAction>,
+    quiet: Vec<BarAction>,
     clear_key: impl Into<String>,
     on_clear: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
     let key = key.into();
     let clear_k = clear_key.into();
+    let has_labelled = !labelled.is_empty();
     let mut bar = row()
         .key(key)
         .h(size::CONTROL_DIALOG)
@@ -44,8 +94,14 @@ pub fn selection_bar(
                 .color(p.ink),
         )
         .child(bar_sep(p, "multi-bar-sep", 14.0));
-    for act in actions {
-        bar = bar.child(act);
+    for act in labelled {
+        bar = bar.child(act.labelled(p));
+    }
+    if has_labelled {
+        bar = bar.child(bar_sep(p, "multi-bar-sep-2", 14.0));
+    }
+    for act in quiet {
+        bar = bar.child(act.icon_only(p));
     }
     bar = bar.child(
         mini_button(p, &clear_k, &CLOSE, "Clear selection (Esc)", None).control(on_clear),

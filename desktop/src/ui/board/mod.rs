@@ -21,7 +21,7 @@ use tags::board_controls_el;
 pub(super) use tags::tags_menu;
 
 use super::components::{
-    Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame,
+    BarAction, Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame,
     progress_summary, segmented_progress_rail, subtask_progress, tag_badge,
 };
 use super::icons;
@@ -553,7 +553,6 @@ fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     }
     let s = rc.v.s;
     let p = rc.v.p;
-    let c = &rc.cx.look.c;
     let cards = s.board_selected_cards(rc.t, model);
     let cols = s.board_selected_columns(rc.t, model);
     let (is_cards, count) = if !cards.is_empty() {
@@ -574,29 +573,41 @@ fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     } else {
         format!("{count} columns selected")
     };
-    let actions: Vec<El> = if is_cards {
-        vec![
-            mini_button(p, "board-multi-tags", &icons::TAG, "Edit tags", None)
-                .on_press_tx(|s: &mut App, tx| s.board_open_tag_picker(tx)),
-            mini_button(p, "board-multi-done", &icons::CHECK, "Toggle done", None)
-                .on_press_tx(|s: &mut App, tx| s.board_toggle_selected_task(tx)),
-            mini_button(p, "board-multi-del", &icons::TRASH, "Delete cards", None)
-                .on_press_tx(|s: &mut App, tx| s.board_delete(tx)),
-        ]
+    let keys = |id: &str| s.keymap.label(id);
+    let (labelled, quiet) = if is_cards {
+        (
+            vec![
+                BarAction::new("board-multi-move", &icons::ARROW_RIGHT, "Move", keys("board.move-to-column"), |s, tx| {
+                    s.board_move_menu(tx)
+                }),
+                BarAction::new("board-multi-tags", &icons::TAG, "Tags", keys("board.tags"), |s, tx| {
+                    s.board_open_tag_picker(tx)
+                }),
+                BarAction::new("board-multi-done", &icons::CHECK, "Done", keys("board.toggle-task"), |s, tx| {
+                    s.board_toggle_selected_task(tx)
+                }),
+            ],
+            vec![BarAction::quiet("board-multi-del", &icons::TRASH, "Delete cards", |s, tx| s.board_delete(tx))],
+        )
     } else {
-        vec![
-            mini_button(p, "board-multi-fold", &icons::CHEVRON_DOWN, "Fold columns", None)
-                .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(true, tx)),
-            mini_button(p, "board-multi-unfold", &icons::CHEVRON_UP, "Unfold columns", None)
-                .on_press_tx(|s: &mut App, tx| s.board_set_selected_fold(false, tx)),
-        ]
+        (
+            vec![
+                BarAction::new("board-multi-fold", &icons::CHEVRON_DOWN, "Fold", keys("board.fold"), |s, tx| {
+                    s.board_set_selected_fold(true, tx)
+                }),
+                BarAction::new("board-multi-unfold", &icons::CHEVRON_UP, "Unfold", keys("board.unfold"), |s, tx| {
+                    s.board_set_selected_fold(false, tx)
+                }),
+            ],
+            Vec::new(),
+        )
     };
-    let _ = c;
     Some(super::components::selection_bar(
         p,
         "board-multi-bar",
         summary,
-        actions,
+        labelled,
+        quiet,
         "board-multi-clear",
         |s: &mut App, _| {
             s.board_clear_multi();

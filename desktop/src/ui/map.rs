@@ -379,10 +379,10 @@ pub(super) fn canvas(v: V) -> El {
                 v.p,
                 "map-multi-bar",
                 summary,
-                vec![
-                    super::components::mini_button(v.p, "map-multi-del", &super::icons::TRASH, "Delete nodes", None)
-                        .on_press_tx(|s: &mut App, tx| s.map_delete(tx)),
-                ],
+                Vec::new(),
+                vec![super::components::BarAction::quiet("map-multi-del", &super::icons::TRASH, "Delete nodes", |s, tx| {
+                    s.map_delete(tx)
+                })],
                 "map-multi-clear",
                 |s: &mut App, _| {
                     s.map_clear_multi();

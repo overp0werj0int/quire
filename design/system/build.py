@@ -309,9 +309,9 @@ def components():
         [("Kinds", "DiffLineKind::{Add, Del, Hunk, Context} with theme-derived diff_line_colors()"),
          ("Used by", "Preview fenced diff blocks (ui/preview/code.rs) and Editor sync-conflict comparison (ui/editor.rs)")]))
     c.append(comp("selection.chrome", "Spatial selection, drop zone and fold pill", "ui/components/selection.rs selection_bar / selection_overlay / drop_zone / fold_pill / task_hover_bar",
-        f'<span class="q-minibar"><span style="font-size:12px;font-weight:500;padding:0 6px">3 selected</span><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>'
+        f'<span class="q-minibar"><span style="font-size:12px;font-weight:500;padding:0 6px">3 cards selected</span><span style="font-size:12px;padding:0 6px">Move <span class="q-kbd">⇧ M</span></span><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>'
         '<span style="display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1.5px dashed var(--q-acc);border-radius:6px;font-size:11px;color:var(--q-acc)">Drop zone</span>',
-        [("Primitives", "selection_bar (floating multi-select bar), selection_overlay (accent multi-select highlight), drop_zone (animated dashed target), fold_pill (branch collapse counter), task_hover_bar (hover mini-bar)"),
+        [("Primitives", "selection_bar (floating multi-select bar: labelled BarActions with keycaps, then icon-only ones and Clear), selection_overlay (accent multi-select highlight), drop_zone (animated dashed target), fold_pill (branch collapse counter), task_hover_bar (hover mini-bar)"),
          ("Used by", "Kanban Board (ui/board/*) and Mind Map (ui/map.rs)")]))
     c.append(comp("panel.card", "Panel card, headers and indicator bars", "ui/components/panel_card.rs panel_card / panel_scroll / section_header / active_bar / branch_bar",
         '<span class="q-panel" style="width:220px;border:1px solid var(--q-line);border-radius:12px;padding:8px 0;box-shadow:var(--q-sh-card)"><span class="q-slabel">Open<b>2</b></span>'

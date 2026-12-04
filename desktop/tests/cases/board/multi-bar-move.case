@@ -1,0 +1,46 @@
+Three cards selected move together to the Done column through the selection bar's Move button and the picker it opens.
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: key:Down+shift@0.3 key:Down+shift@0.5 tap:board-multi-move@0.9 key:2@1.3 key:s+cmd@1.8
+expect: rect:board-move-menu: None
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Write spec
+- [ ] Draw icons
+- [ ] Pick fonts
+- [ ] Plan launch
+
+## Doing
+
+- [ ] Build board
+
+## Done
+
+- [x] Ship map
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan launch
+
+## Doing
+
+- [ ] Build board
+
+## Done
+
+- [x] Ship map
+- [ ] Write spec
+- [ ] Draw icons
+- [ ] Pick fonts
