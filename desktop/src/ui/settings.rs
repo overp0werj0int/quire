@@ -4,7 +4,7 @@ use rune::{Color, El, Key, ScrollSpec, Tx, col, el, row, text, text_input};
 
 use super::V;
 use super::components::{
-    Button, ButtonVariant, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded,
+    Hint, Button, ButtonVariant, Control, EmptyState, InputSize, SCROLL_FADE, SearchField, choice_pill, dialog_frame, faded,
     kbd, label, section_header, seg, segmented_sm, settings_seg, stepper, switch, tag_badge,
 };
 use super::layer::Card;
@@ -296,7 +296,7 @@ fn system_font_picker(v: V, slot: FontSlot) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .color(p.ink)
-                        .placeholder("Filter installed fonts…", super::styles::placeholder_ink(p))
+                        .hint("Filter installed fonts…", super::styles::placeholder_ink(p))
                         .caret(p.ink, p.sel)
                         .label("Filter installed system fonts")
                         .on_edit(|s: &mut App| &mut s.sys_font_query)
@@ -565,16 +565,16 @@ fn editor(v: V) -> El {
     let lh_opt = |step: LineHeight, key: &'static str| {
         seg(step.label(), lh_cur == step, move |s, _| s.settings_mut().line_height = step).key(key)
     };
-    let lh_ctl = segmented_sm(
-        p,
+    let lh_ctl = settings_seg(
+        v,
         "set-line-height",
-        "Line height",
         vec![
             lh_opt(LineHeight::Compact, "set-line-height-compact"),
             lh_opt(LineHeight::Default, "set-line-height-default"),
             lh_opt(LineHeight::Relaxed, "set-line-height-relaxed"),
         ],
-    );
+    )
+    .label("Line height");
     let width = |id: &'static str, l: &str| seg(l, set.width == id, move |s, _| s.settings_mut().width = id.into());
     let mut c = col()
         .key("editor-set")
@@ -671,17 +671,17 @@ fn files(v: V) -> El {
             "trash-expiry",
             "Trash auto-expiry",
             Some("Automatically remove items from .trash after the chosen number of days."),
-            segmented_sm(
-                p,
+            settings_seg(
+                v,
                 "set-trash-expiry",
-                "Trash auto-expiry",
                 vec![
                     te_opt(0, "set-trash-expiry-off", "Off"),
                     te_opt(7, "set-trash-expiry-7d", "7d"),
                     te_opt(14, "set-trash-expiry-14d", "14d"),
                     te_opt(30, "set-trash-expiry-30d", "30d"),
                 ],
-            ),
+            )
+            .label("Trash auto-expiry"),
         ))
         .child(row_(v, "clean-attachments", "Unused attachments", Some(&clean_desc), clean_btn))
         .child(row_(
@@ -804,7 +804,7 @@ fn keys(v: V) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .color(p.ink)
-                .placeholder("Filter shortcuts by name, group, or key…", super::styles::placeholder_ink(p))
+                .hint("Filter shortcuts by name, group, or key…", super::styles::placeholder_ink(p))
                 .caret(p.ink, p.sel)
                 .label("Filter shortcuts")
                 .on_edit(|s: &mut App| &mut s.keys_query)
@@ -1044,7 +1044,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         };
 
-        assert!(has_key(&rt, "set-line-height"), "Editor settings must mount set-line-height segmented_sm");
+        assert!(has_key(&rt, "set-line-height"), "Editor settings must mount set-line-height settings_seg");
         assert!(has_key(&rt, "set-line-height-compact"));
         assert!(has_key(&rt, "set-line-height-default"));
         assert!(has_key(&rt, "set-line-height-relaxed"));

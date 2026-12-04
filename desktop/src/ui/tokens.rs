@@ -683,6 +683,33 @@ mod tests {
         }
     }
 
+    /// Guardrail: every text field's placeholder goes through `components::Hint::hint`, which
+    /// keeps its first letter clear of the caret.
+    #[test]
+    fn field_placeholders_clear_the_caret() {
+        let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut files = Vec::new();
+        walk_rs(&ui_dir, &mut files);
+        let mut hits = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&ui_dir).unwrap().to_string_lossy().replace('\\', "/");
+            if rel == "tokens.rs" {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("").trim();
+                // `Hint` itself and the preview's and map's own `placeholder` builders call
+                // through `self.` or `cx.`; a field's chain calls `.placeholder(` bare.
+                let bare = code.replace("self.placeholder(", "").replace("cx.placeholder(", "");
+                if bare.contains(".placeholder(") {
+                    hits.push(format!("{rel}:{}: {code}", i + 1));
+                }
+            }
+        }
+        assert!(hits.is_empty(), "set a field's placeholder with components::Hint::hint:\n{}", hits.join("\n"));
+    }
+
     /// Guardrail: no screen outside `tokens.rs` constructs raw outset drop shadows, calls
     /// `.shadow(`, or calls the retired `theme::*_shadows` helpers.
     #[test]

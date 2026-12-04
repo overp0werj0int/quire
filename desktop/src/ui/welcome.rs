@@ -3,7 +3,7 @@
 use rune::{El, ScrollSpec, col, el, row, text, text_input};
 
 use super::components::{
-    Button, Control, Highlight, MARK, MARK_ON_INK, TagBadge, TagTone, action_card, choice_card, dots, label,
+    Hint, Button, Control, Highlight, MARK, MARK_ON_INK, TagBadge, TagTone, action_card, choice_card, dots, label,
     section_header,
 };
 use super::tokens::{Zone, space};
@@ -71,7 +71,7 @@ pub fn welcome(v: V) -> El {
                                 .grow(1.0)
                                 .color(p.ink)
                                 .label("Folder name")
-                                .placeholder("My notes", super::styles::placeholder_ink(p))
+                                .hint("My notes", super::styles::placeholder_ink(p))
                                 .caret(p.ink, p.sel)
                                 .on_edit(|s: &mut App| s.creating.get_or_insert_with(|| rune::TextEdit::new("")))
                                 .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {

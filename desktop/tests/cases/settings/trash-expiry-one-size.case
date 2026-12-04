@@ -1,0 +1,8 @@
+Trash auto-expiry on the Files page is the same size as Auto-lock above it.
+note: Home.md
+events: key:,+cmd@0.3 key:Down@0.6 key:Down@0.9
+expect: rect:set-autolock: [{any}, {any}, {any}, 32.0]
+expect: rect:set-trash-expiry: [{any}, {any}, {any}, 32.0]
+expect: label:set-trash-expiry: 'Trash auto-expiry'
+--- before
+# Home

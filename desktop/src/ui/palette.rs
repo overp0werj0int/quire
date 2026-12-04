@@ -5,7 +5,7 @@ use crate::roles::Roles;
 use rune::{Color, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::V;
-use super::components::{TagBadge, TagTone, kbd, key_hint, label, tag_badge};
+use super::components::{Hint, TagBadge, TagTone, kbd, key_hint, label, tag_badge};
 use super::icons::{self, LOCK, WARNING};
 use super::layer::Card;
 use super::styles::{self, nav};
@@ -99,6 +99,13 @@ pub(super) fn prepare_commands(v: V) -> rune::El {
     col().w_full().items_center().px(20.0).child(card.el)
 }
 
+/// A section's caption with its count of matches, or none when its one row is the offer to
+/// create a note.
+fn section_title(sec: PalSection, count: usize, empty_all: bool) -> String {
+    let title = sec.title_for(empty_all).to_uppercase();
+    if count == 0 { title } else { format!("{title} · {count}") }
+}
+
 fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool, empty_all: bool) -> rune::El {
     let ink = styles::caption_ink(p);
     let cap_font = styles::sans(styles::CAPTION, styles::weight::SEMIBOLD)
@@ -110,7 +117,7 @@ fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool
         .px(space::PX_8)
         .center_y()
         .transition(rune::Transition::none())
-        .child(text(format!("{} · {count}", sec.title_for(empty_all).to_uppercase())).font(cap_font).color(ink));
+        .child(text(section_title(sec, count, empty_all)).font(cap_font).color(ink));
     if first {
         r = r.h(SEC_HDR_H);
     } else {
@@ -174,7 +181,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             .min_w(0.0)
             .color(p.ink)
             .label(input_lbl)
-            .placeholder(input_ph, super::styles::placeholder_ink(p))
+            .hint(input_ph, super::styles::placeholder_ink(p))
             .caret(p.ink, p.sel)
             .on_edit(pal_field)
             .on_input_change(|s: &mut App, tx| {

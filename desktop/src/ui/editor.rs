@@ -6,7 +6,7 @@
 
 use rune::{Color, El, Key, KeyEvent, ScrollFade, ScrollSpec, TextEdit, TextHighlight, TextStyle, Tx, col, el, icon, row, text, text_input};
 
-use super::components::{Control, IconButton, IconButtonSize, input_focus_ring, label, name_tip};
+use super::components::{Hint, Control, IconButton, IconButtonSize, input_focus_ring, label, name_tip};
 use super::{V, outline, preview};
 use crate::app::{App, Mode};
 use crate::keymap::Ctx;
@@ -1307,7 +1307,7 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
         .w_full()
         .color(ink.text);
     let input = writer_caret(input, &c)
-        .placeholder("Start writing…", c.ghost)
+        .hint("Start writing…", c.ghost)
         .spellcheck(s.settings().spellcheck)
         .label("Note")
         .spans(spans)

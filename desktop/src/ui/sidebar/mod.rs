@@ -18,7 +18,7 @@ use super::V;
 use super::panel;
 use super::styles::{medium, nav};
 use super::icons::{CHEVRON_DOWN, CIRCLE_DASHED, GEAR, PLUS, TAG, TRASH};
-use super::components::{Button, ButtonVariant, IconButton, IconButtonSize, InputSize, SearchField, ToggleKind, panel_scroll, status_dot};
+use super::components::{Hint, Button, ButtonVariant, IconButton, IconButtonSize, InputSize, SearchField, ToggleKind, panel_scroll, status_dot};
 use super::tokens::Zone;
 use crate::app::App;
 use crate::roles::Roles;
@@ -262,7 +262,7 @@ fn search_field(v: V) -> El {
         .grow(1.0)
         .min_w(0.0)
         .color(c.text)
-        .placeholder("Search notes", c.faint)
+        .hint("Search notes", c.faint)
         .caret(p.ink, p.sel)
         .label("Search notes")
         .help(s.keymap.tip("Search notes", "app.search-notes"))

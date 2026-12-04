@@ -13,6 +13,20 @@ use crate::ui::V;
 use crate::ui::styles::{self, literal, placeholder_ink};
 use crate::ui::tokens::{FocusRing, Zone, radius, size, space};
 
+/// A text field's placeholder, set through [`Hint::hint`] and never `El::placeholder` directly:
+/// Rune draws a focused field's 1.5 pt caret at the text's start, where the placeholder's first
+/// letter also starts, so the hint leads with a four-per-em space (a quarter of the font size,
+/// 3 pt at 13 pt) to keep that letter clear of the caret.
+pub trait Hint {
+    fn hint(self, ph: impl AsRef<str>, ink: rune::Color) -> El;
+}
+
+impl Hint for El {
+    fn hint(self, ph: impl AsRef<str>, ink: rune::Color) -> El {
+        self.placeholder(format!("\u{2005}{}", ph.as_ref()), ink)
+    }
+}
+
 /// Standard single-line input heights and corner radii (Decisions 3A and 6A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputSize {
@@ -132,7 +146,7 @@ pub fn password_field(
                 .min_w(0.0)
                 .px(space::PAD_INPUT_X)
                 .color(p.ink)
-                .placeholder(ph, placeholder_ink(p))
+                .hint(ph, placeholder_ink(p))
                 .caret(p.ink, p.sel)
                 .label(ph)
                 .on_edit(move |s: &mut App| s.field(key, String::new))
@@ -184,7 +198,7 @@ pub fn literal_field(
             .px(space::PAD_INPUT_X)
             .color(p.ink)
             .label(aria_label)
-            .placeholder(ph, placeholder_ink(p))
+            .hint(ph, placeholder_ink(p))
             .caret(p.ink, p.sel)
             .on_edit(move |s: &mut App| s.field(&fk_edit, || init.clone()))
             .on_input_change(move |s: &mut App, _| {

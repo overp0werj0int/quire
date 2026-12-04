@@ -5,7 +5,7 @@ use rune::{Color, El, TextEdit, Tx, col, row, text, text_input};
 
 use super::V;
 use super::settings::{block, body_width, desc_text, row_};
-use super::components::{Button, error_line, label, mono_box, seg, settings_seg, switch};
+use super::components::{Hint, Button, error_line, label, mono_box, seg, settings_seg, switch};
 use crate::app::{App, SyncStatus};
 pub use crate::sync::{PROVIDERS, Provider};
 use super::styles::{self, literal, sans, scale, weight};
@@ -389,7 +389,7 @@ fn field(v: V, pid: &str, fd: &Field, bad: bool) -> El {
                         .w_full()
                         .color(p.ink)
                         .label(fd.label)
-                        .placeholder(fd.ph, super::styles::placeholder_ink(p))
+                        .hint(fd.ph, super::styles::placeholder_ink(p))
                         .caret(p.ink, p.sel)
                         .on_edit(move |s: &mut App| s.field(&fk, || init.clone()))
                         .on_submit(|s: &mut App, _| {

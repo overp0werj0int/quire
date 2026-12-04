@@ -5,7 +5,7 @@
 use rune::{El, Key, KeyEvent, Live, Mods, col, el, row, text, text_input};
 
 use super::components::{
-    IconButton, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill,
+    Hint, IconButton, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill,
     count_pill_on, label, name_tip, panel_scroll, section_header,
 };
 use super::editor::group;
@@ -115,7 +115,7 @@ fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Optio
         .grow(1.0)
         .min_w(0.0)
         .color(c.text)
-        .placeholder(ph, c.faint)
+        .hint(ph, c.faint)
         .caret(p.ink, p.sel)
         .label(ph)
         .on_edit(|s: &mut App| &mut s.outline_query)

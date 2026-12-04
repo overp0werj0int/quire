@@ -8,7 +8,7 @@ use rune::{El, TextEdit, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
 use super::components::{
-    Button, ButtonSize, CheckboxSize, DiffLineKind, DiffRow, DiffView, EmptyState, IconButton,
+    Hint, Button, ButtonSize, CheckboxSize, DiffLineKind, DiffRow, DiffView, EmptyState, IconButton,
     IconButtonSize, InputSize, Keycap, MiniCard, ProgressRailSize, SearchField, SegmentedSize, Selectable, TagBadge,
     TagTone, ToggleKind, UndoRow, checkbox_box_sized, checkbox_control, choice_card, choice_pill, count_pill, dialog_frame,
     diff_line_colors, error_line, input_frame, kbd, key_hint, label, mini_bar, mini_button, mono_box, panel_card,
@@ -262,7 +262,7 @@ fn inputs_section(v: V) -> El {
         .label("Filter components")
         .single_line()
         .color(p.ink)
-        .placeholder("Filter components…", styles::placeholder_ink(p))
+        .hint("Filter components…", styles::placeholder_ink(p))
         .grow(1.0)
         .min_w(0.0)
         .on_edit(|s: &mut App| &mut s.gallery.search);
@@ -287,7 +287,7 @@ fn inputs_section(v: V) -> El {
                 .single_line()
                 .color(p.ink)
                 .caret(p.ink, p.sel)
-                .placeholder("Type here…", styles::placeholder_ink(p))
+                .hint("Type here…", styles::placeholder_ink(p))
                 .grow(1.0)
                 .min_w(0.0)
                 .on_edit(|s: &mut App| &mut s.gallery.input_text),

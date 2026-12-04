@@ -5,7 +5,7 @@
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
-use super::components::{Button, Highlight, checkbox_box, key_hint, tag_badge};
+use super::components::{Hint, Button, Highlight, checkbox_box, key_hint, tag_badge};
 use super::icons::PLUS;
 use super::layer::Card;
 use super::styles::{self, nav};
@@ -62,7 +62,7 @@ pub(super) fn tag_picker(v: V, tp: &TagPicker) -> Card {
                 .min_w(140.0)
                 .color(p.ink)
                 .label("Filter or add tags")
-                .placeholder("Filter or add tags…", super::styles::placeholder_ink(p))
+                .hint("Filter or add tags…", super::styles::placeholder_ink(p))
                 .caret(p.ink, p.sel)
                 .on_edit(tag_field)
                 .on_input_change(|s: &mut App, _| {

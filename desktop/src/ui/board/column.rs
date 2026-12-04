@@ -1,5 +1,6 @@
 use super::*;
 use super::drag::slot_space_el;
+use crate::ui::components::Hint;
 
 /// Renders the `4 s` inline draining-Undo row in a deleted Kanban card's slot (`P-MOT-05`).
 pub(super) fn board_undo_row_el(rc: &RenderCtx, undo: &crate::board_app::BoardInlineUndo, top_level: bool) -> El {
@@ -238,7 +239,7 @@ fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) 
             .grow(1.0)
             .min_w(0.0)
             .color(c.strong)
-            .placeholder("Column title", styles::placeholder_ink(rc.v.p))
+            .hint("Column title", styles::placeholder_ink(rc.v.p))
             .caret(rc.v.p.ink, rc.v.p.sel)
             .label("New column title")
             .on_edit(|s: &mut App| s.board_new_column_edit())

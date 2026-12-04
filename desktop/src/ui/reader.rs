@@ -5,7 +5,7 @@ use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text, t
 
 use super::V;
 use super::components::{
-    Button, Control, EmptyState, Highlight, IconButton, IconButtonSize, MiniCard, SCROLL_FADE, SearchField, ToggleKind,
+    Hint, Button, Control, EmptyState, Highlight, IconButton, IconButtonSize, MiniCard, SCROLL_FADE, SearchField, ToggleKind,
     bar_edge, error_line, faded, input_focus_ring_when, kbd, key_hint, mini_button, popup_frame, seg, segmented_sm,
     status_dot, toast_bar,
 };
@@ -91,7 +91,7 @@ pub fn find_bar(v: V) -> El {
         .grow(1.0)
         .min_w(0.0)
         .color(c.text)
-        .placeholder(find_lbl, quiet.faint)
+        .hint(find_lbl, quiet.faint)
         .label(find_lbl)
         .caret(c.text, c.selection)
         .on_edit(|s: &mut App| &mut s.reader.find.q)
@@ -193,7 +193,7 @@ pub fn find_bar(v: V) -> El {
             .grow(1.0)
             .min_w(0.0)
             .color(c.text)
-            .placeholder("Replace with…", quiet.faint)
+            .hint("Replace with…", quiet.faint)
             .label("Replace with")
             .caret(c.text, c.selection)
             .on_edit(|s: &mut App| &mut s.reader.find.replace)
@@ -375,7 +375,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                 .min_w(0.0)
                 .color(c.text)
                 .label("Search shortcuts")
-                .placeholder("Search shortcuts", super::styles::placeholder_ink(v.p))
+                .hint("Search shortcuts", super::styles::placeholder_ink(v.p))
                 .caret(c.text, c.selection)
                 .on_edit(help_field)
                 .on_input_change(|s: &mut App, _| {

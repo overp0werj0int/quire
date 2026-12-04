@@ -864,7 +864,7 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
             let (note_items, note_total, _) = build_note_items(s, q, 50, true);
             total = note_total;
             if !note_items.is_empty() {
-                section_counts.push((PalSection::Notes, note_total.max(note_items.len())));
+                section_counts.push((PalSection::Notes, note_total));
             }
             items = note_items;
         }
@@ -992,8 +992,8 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                         unlocked: false,
                         conflict: false,
                     });
-                    section_counts.push((PalSection::Notes, 1));
-                    sum = 1;
+                    // The offer to create a note is no match: its section counts none.
+                    section_counts.push((PalSection::Notes, 0));
                 }
                 total = sum;
             }

@@ -1,0 +1,9 @@
+Every segmented control in Settings is one size: Line height is as tall as Code font and Line width on the Editor page.
+note: Home.md
+events: key:,+cmd@0.3 key:Down@0.6
+expect: rect:code-seg: [{any}, {any}, {any}, 32.0]
+expect: rect:set-line-height: [{any}, {any}, {any}, 32.0]
+expect: rect:width-seg: [{any}, {any}, {any}, 32.0]
+expect: label:set-line-height: 'Line height'
+--- before
+# Home

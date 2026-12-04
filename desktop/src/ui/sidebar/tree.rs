@@ -9,7 +9,7 @@ use super::super::panel;
 use super::super::styles::{medium, nav};
 use super::super::icons::{FILE_TEXT, FOLDER, FOLDER_OPEN, IMAGE, PIN, PLUS};
 use super::super::components::{
-    Button, EmptyState, IconButton, IconButtonSize, UndoRow, active_bar, drain_remaining, input_focus_ring, label,
+    Hint, Button, EmptyState, IconButton, IconButtonSize, UndoRow, active_bar, drain_remaining, input_focus_ring, label,
     name_tip, note_status_icons, popup_frame,
 };
 use super::super::tokens::Zone;
@@ -493,7 +493,7 @@ fn inline_folder_row(
                     .single_line()
                     .w_full()
                     .color(p.ink)
-                    .placeholder("Folder name", c.faint)
+                    .hint("Folder name", c.faint)
                     .caret(p.ink, p.sel)
                     .label(aria_label)
                     .on_edit(on_edit)

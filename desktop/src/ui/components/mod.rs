@@ -62,7 +62,7 @@ pub use highlight::{
 #[allow(unused_imports)]
 pub use icon_button::{IconButton, IconButtonSize, ToggleKind};
 #[allow(unused_imports)]
-pub use input::{InputSize, area_frame, input_frame, literal_field, mono_box, password_field, secret_display};
+pub use input::{Hint, InputSize, area_frame, input_frame, literal_field, mono_box, password_field, secret_display};
 #[allow(unused_imports)]
 pub use kbd::{Keycap, kbd, kbd_measure_w, kbd_spacer, key_hint};
 #[allow(unused_imports)]

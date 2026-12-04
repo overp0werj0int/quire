@@ -1,0 +1,9 @@
+With nothing matched, the palette offers to create the note but counts no match: the Notes heading has no count and the footer names none.
+note: Home.md
+state: {"mode": "source", "right_open": false}
+events: key:k+cmd@0.2 type:zzzz@0.6
+expect: text:pal-sec-notes: 'NOTES'
+expect: text:pal-0: 'Create note “zzzz” new'
+expect: text:pal-foot: '↑ ↓ Navigate ⏎ Open ⌃ ⏎ New tab ⇥ Scope'
+--- before
+# Home
