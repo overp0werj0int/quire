@@ -1371,9 +1371,9 @@ impl Cx<'_> {
         match self.pic(img) {
             Pic::Ready(i) => {
                 let mut pic = el().pixels(i.pixels()).radius(4.0).clip_rounded(4.0).role("img").label(alt.clone()).help(alt);
-                match (size, i.size()) {
+                match (size, self.v.s.images.size(&i)) {
                     (Some((w, h)), _) => pic = pic.size(w, h),
-                    (None, Some([w, h])) if w > 0 && h > 0 => {
+                    (None, Some([w, h])) => {
                         let w_shown = (w as f32).min(look.width);
                         pic = pic.size(w_shown, w_shown * h as f32 / w as f32);
                     }
@@ -1414,10 +1414,10 @@ impl Cx<'_> {
         (2.0 * r(b * 1.2) + r(b * 1.05) + r(b * 0.5) + rune::text::advance(msg, self.look.mono_at(r(b * 0.76), 1.3))).ceil()
     }
 
-    /// The natural size of an image once it has loaded.
+    /// The natural size of an image, from its file's header while it decodes.
     pub(in crate::ui) fn natural(&self, img: &Img) -> Option<[f32; 2]> {
         match self.pic(img) {
-            Pic::Ready(i) => i.size().filter(|[w, h]| *w > 0 && *h > 0).map(|[w, h]| [w as f32, h as f32]),
+            Pic::Ready(i) => self.v.s.images.size(&i).map(|[w, h]| [w as f32, h as f32]),
             _ => None,
         }
     }

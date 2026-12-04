@@ -44,6 +44,9 @@ pub struct Images {
     /// Handles of the files the preview shows, by path and file time. The cache frees an image
     /// when its last handle drops, so these keep a loading image alive between frames.
     files: std::cell::RefCell<HashMap<(PathBuf, u128), rune::Image>>,
+    /// The size each of those files' headers gives, read when the file is first asked for, so a
+    /// picture takes its room before its decode is done.
+    heads: std::cell::RefCell<HashMap<rune::ImageId, [u32; 2]>>,
     /// Async thumbnail handles for the Attachments Gallery Tab (320 pt max decode width), keyed
     /// by `(path, modified_ns)` so rendering tiles performs zero `fs::metadata` syscalls.
     thumbs: std::cell::RefCell<HashMap<(PathBuf, u128), rune::Image>>,
@@ -66,10 +69,24 @@ impl Images {
         let cache = self.cache.as_ref()?;
         let t = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
         let mut files = self.files.borrow_mut();
+        let mut heads = self.heads.borrow_mut();
         if files.len() > 96 {
             files.clear();
+            heads.clear();
         }
-        Some(files.entry((path.to_path_buf(), t)).or_insert_with(|| cache.file(path, 1200.0, crate::theme::scale())).clone())
+        let image = files.entry((path.to_path_buf(), t)).or_insert_with(|| {
+            let image = cache.file(path, 1200.0, crate::theme::scale());
+            if let Some(size) = header_size(path) {
+                heads.insert(image.id(), size);
+            }
+            image
+        });
+        Some(image.clone())
+    }
+
+    /// An image's size in pixels: decoded, or while it decodes, what its file's header says.
+    pub fn size(&self, image: &rune::Image) -> Option<[u32; 2]> {
+        image.size().or_else(|| self.heads.borrow().get(&image.id()).copied()).filter(|[w, h]| *w > 0 && *h > 0)
     }
 
     /// An attachment thumbnail decoded asynchronously at gallery tile resolution (`320 pt` max),
@@ -138,6 +155,16 @@ impl Images {
         });
         Remote::Loading
     }
+}
+
+/// A raster file's size from its header. An SVG gets none: Rune rasterizes it at the size it
+/// draws, not at the size its header gives.
+fn header_size(path: &Path) -> Option<[u32; 2]> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("svgz") {
+        return None;
+    }
+    crate::attachments::read_attachment_details(path, ext).dimensions.map(|(w, h)| [w, h])
 }
 
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
