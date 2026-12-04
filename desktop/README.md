@@ -122,6 +122,7 @@ Use `./dev` while you work. It checks and tests an edit in seconds, and it leave
 ```
 
 - To see what the app does with a click or a key, without opening a window, run `tests/probe.py` (`tests/probe.py --help`). It replays input headless and prints focus, an element's place, the page's scroll position or the saved notes, once or sampled over time.
+- To see every screen at once, run `./dev app`, then `tests/screens.py`. It screenshots the views, menus, dialogs, settings and themes, one variant per line of the script, on the demo folder in `tests/fixtures/screens`, into `target/screens` with an `index.html` and contact sheets. A variant whose click missed is reported as a failure. `tests/screens.py --help` says how to add one.
 - Shared desktop UI tokens, text styles and components live in `src/ui/tokens.rs`, `src/ui/styles.rs` and `src/ui/components/` (documented in `../design/system/`).
 - Check first. Run `./dev check` after each edit, `./dev test` with a filter for what you changed, and the full suite and `./dev app` only for the last pass.
 - `./dev` compiles this crate unoptimized with the Cranelift backend on a nightly toolchain, in its own profile (`fast`) and its own folder (`target/fast`). Dependencies stay on LLVM. Install the toolchain once:
