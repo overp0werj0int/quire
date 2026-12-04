@@ -2024,9 +2024,6 @@ impl App {
         let [mx, my] = p.menu_at();
         let under = (ox + px + mx * z, oy + py + my * z);
         self.open_menu(crate::layer::MenuOf::Node(id), at.unwrap_or(under), tx);
-        if at.is_none() {
-            tx.focus("node-menu", true);
-        }
     }
 
     /// `M` (`map.move-to-heading`): opens a quick-move heading picker popup (`1`..`9`) anchored
@@ -2058,7 +2055,6 @@ impl App {
         let [mx, my] = p.menu_at();
         let under = (ox + px + mx * z, oy + py + my * z);
         self.open_menu(crate::layer::MenuOf::MapMove(t.nodes[anchor].id), under, tx);
-        tx.focus("map-move-menu", true);
     }
 
     /// Moves Map node `id` (or the entire multi-selected group when `id` is part of it) to become

@@ -1,0 +1,59 @@
+Pressing M on a board card opens the quick-move picker with its first column marked, so Enter at once moves the card there on disk (WR-193, BRD-028).
+state: {"mode": "board", "right_open": false}
+events: key:Down@0.5 key:M+shift@1.0 key:Enter@1.4 key:s+cmd@1.8
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+- [x] Ship map mode
+
+## Done
+
+- [ ] Review design

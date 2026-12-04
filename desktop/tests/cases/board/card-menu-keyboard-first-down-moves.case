@@ -1,0 +1,59 @@
+Shift+F10 on a board card marks the menu's first item, so the first Down already moves: it goes to Edit, and Enter opens the card in the edit sheet, where typing changes the card on disk (WR-193).
+state: {"mode": "board", "right_open": false}
+events: key:Down@0.5 key:F10+shift@1.0 key:Down@1.4 key:Enter@1.8 type:!@2.4 key:s+cmd@2.8
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode!
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design

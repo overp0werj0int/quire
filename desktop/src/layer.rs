@@ -270,6 +270,30 @@ pub enum MenuOf {
     Attachment(String),
 }
 
+impl MenuOf {
+    /// The key of the menu's card, which the view gives it and a keyboard open focuses.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Folder => "vault-menu",
+            Self::Tree(_) | Self::DeleteFolder(_) => "tree-menu",
+            Self::Edit(_) => "edit-menu",
+            Self::Block(_) => "block-menu",
+            Self::Node(_) => "node-menu",
+            Self::MapMove(_) => "map-move-menu",
+            Self::BoardCard(_) => "board-card-menu",
+            Self::BoardMove(_) => "board-move-menu",
+            Self::BoardTags => "board-tags-menu",
+            Self::RecentVault(_) => "recent-menu",
+            Self::Tab(_) => "tab-menu",
+            Self::TableCopy(_) => "table-copy-menu",
+            Self::NoteSort => "sort-menu",
+            Self::AttachmentFilter => "att-filter-menu",
+            Self::AttachmentSort => "att-sort-menu",
+            Self::Attachment(_) => "att-menu",
+        }
+    }
+}
+
 /// Which layer, without its state: what a key toggles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -811,13 +835,16 @@ impl App {
         tx.focus(tile_key(now), tx.by_keys());
     }
 
-    /// Opens a menu of `of` at `at`. Single-action pointer menus that arm Enter immediately
+    /// Opens a menu of `of` at `at`. A key that opens it (Shift+F10, the Menu key, `M`, Enter)
+    /// marks its first item, as a native menu does (WR-193): the keys that come next land on a
+    /// highlight the user can see. Single-action pointer menus that arm Enter immediately
     /// (`RecentVault`) show visible focus on their item right away (`REVEALWEL`).
     pub fn open_menu(&mut self, of: MenuOf, at: (f32, f32), tx: &mut Tx) {
-        let arm = matches!(of, MenuOf::RecentVault(_));
+        let mark = tx.by_keys() || matches!(of, MenuOf::RecentVault(_));
+        let key = of.key();
         self.open_layer(Layer::Menu(Menu::new(at, of)), tx);
-        if arm {
-            tx.focus("recent-menu", true);
+        if mark {
+            tx.focus(key, true);
         }
     }
 

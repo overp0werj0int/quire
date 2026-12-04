@@ -1,0 +1,33 @@
+Shift+F10 on a board card opens its menu with the first item marked: focus is on Open and its ring shows (WR-193).
+state: {"mode": "board", "right_open": false}
+at: 1.4
+events: key:Down@0.5 key:F10+shift@1.0
+expect: focus: menu-board-open (ring shown)
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design

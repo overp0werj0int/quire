@@ -1678,8 +1678,6 @@ impl App {
         let at = self.reader.map.borrow().menu_at(i, self.reader.scroll.get()[0], self.b() * self.settings().line_height.preview_lead());
         if let Some(at) = at {
             self.open_menu(crate::layer::MenuOf::Block(lines.start), at, tx);
-            // Opened from the keyboard, its first item shows marked, as the writer's does.
-            tx.focus("block-menu", true);
         }
     }
 
@@ -1713,9 +1711,6 @@ impl App {
             return;
         }
         self.open_menu(crate::layer::MenuOf::TableCopy(line), at, tx);
-        if tx.by_keys() {
-            tx.focus("table-copy-menu", true);
-        }
     }
 
     /// Copies the table starting at source `line` in `fmt` (`Markdown`, `CSV`, or `TSV`), updates

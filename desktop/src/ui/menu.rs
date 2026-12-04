@@ -102,24 +102,25 @@ fn push_sep(entries: &mut Vec<Entry>) {
 /// The open menu's card, gated by `source`: keyboard opens (`Shift+F10`, `M`, Menu key) appear
 /// instantly (`Transition::none()`); pointer clicks keep `modal_spring()` feedback (`P-MOT-01`).
 pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
+    let key = m.of.key();
     let el = match &m.of {
-        MenuOf::Folder => folder(v, m.at),
-        MenuOf::Tree(on) => list(v, "tree-menu", m.at, 208.0, None, 0.0, tree(v, on, m.at)),
-        MenuOf::DeleteFolder(f) => confirm_delete_folder(v, f, m.at),
-        MenuOf::Edit(_) => list(v, "edit-menu", m.at, 208.0, None, 0.0, edit(v)),
-        MenuOf::Block(line) => list(v, "block-menu", m.at, 208.0, None, 0.0, block(v, *line)),
-        MenuOf::Node(id) => list(v, "node-menu", m.at, 224.0, None, 0.0, node(v, *id)),
-        MenuOf::MapMove(id) => map_move(v, *id, m.at),
-        MenuOf::BoardCard(id) => list(v, "board-card-menu", m.at, 216.0, None, 0.0, board_card(v, *id)),
-        MenuOf::BoardMove(id) => board_move(v, *id, m.at),
-        MenuOf::BoardTags => super::board::tags_menu(v, m.at),
-        MenuOf::RecentVault(path) => list(v, "recent-menu", m.at, 196.0, None, 0.0, recent_vault(path)),
-        MenuOf::Tab(t) => list(v, "tab-menu", m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
-        MenuOf::TableCopy(line) => list(v, "table-copy-menu", m.at, 168.0, None, 0.0, table_copy(*line)),
-        MenuOf::NoteSort => list(v, "sort-menu", m.at, 160.0, None, 0.0, note_sort_menu(v)),
-        MenuOf::AttachmentFilter => list(v, "att-filter-menu", m.at, 188.0, None, 0.0, attachment_filter_menu(v)),
-        MenuOf::AttachmentSort => list(v, "att-sort-menu", m.at, 160.0, None, 0.0, attachment_sort_menu(v)),
-        MenuOf::Attachment(rel) => list(v, "att-menu", m.at, 212.0, None, 0.0, attachment_tile_menu(v, rel)),
+        MenuOf::Folder => folder(v, key, m.at),
+        MenuOf::Tree(on) => list(v, key, m.at, 208.0, None, 0.0, tree(v, on, m.at)),
+        MenuOf::DeleteFolder(f) => confirm_delete_folder(v, key, f, m.at),
+        MenuOf::Edit(_) => list(v, key, m.at, 208.0, None, 0.0, edit(v)),
+        MenuOf::Block(line) => list(v, key, m.at, 208.0, None, 0.0, block(v, *line)),
+        MenuOf::Node(id) => list(v, key, m.at, 224.0, None, 0.0, node(v, *id)),
+        MenuOf::MapMove(id) => map_move(v, key, *id, m.at),
+        MenuOf::BoardCard(id) => list(v, key, m.at, 216.0, None, 0.0, board_card(v, *id)),
+        MenuOf::BoardMove(id) => board_move(v, key, *id, m.at),
+        MenuOf::BoardTags => super::board::tags_menu(v, key, m.at),
+        MenuOf::RecentVault(path) => list(v, key, m.at, 196.0, None, 0.0, recent_vault(path)),
+        MenuOf::Tab(t) => list(v, key, m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
+        MenuOf::TableCopy(line) => list(v, key, m.at, 168.0, None, 0.0, table_copy(*line)),
+        MenuOf::NoteSort => list(v, key, m.at, 160.0, None, 0.0, note_sort_menu(v)),
+        MenuOf::AttachmentFilter => list(v, key, m.at, 188.0, None, 0.0, attachment_filter_menu(v)),
+        MenuOf::AttachmentSort => list(v, key, m.at, 160.0, None, 0.0, attachment_sort_menu(v)),
+        MenuOf::Attachment(rel) => list(v, key, m.at, 212.0, None, 0.0, attachment_tile_menu(v, rel)),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -158,7 +159,7 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
 
 /// The vault label's menu, where it was opened: the folder's path, then Switch folder and New
 /// folder, which names a folder at the root and unfolds a folded vault first (SB-110, SB-111).
-fn folder(v: V, at: (f32, f32)) -> El {
+fn folder(v: V, key: &str, at: (f32, f32)) -> El {
     let p = v.p;
     let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
     let min_w: f32 = 228.0;
@@ -196,7 +197,7 @@ fn folder(v: V, at: (f32, f32)) -> El {
             )
         }),
     ];
-    list(v, "vault-menu", at, min_w, head, head_h, entries)
+    list(v, key, at, min_w, head, head_h, entries)
 }
 
 /// A recent folder row's context menu on the welcome screen.
@@ -1009,7 +1010,7 @@ fn picker_head(title: &str, p: &crate::theme::Pal) -> (Option<El>, f32) {
 
 /// Quick-move column picker popup (`M` in Board mode): lists destination columns with each
 /// column's branch-colour bar and `1`..`9` single-key shortcuts.
-fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
+fn board_move(v: V, key: &str, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
     let c = crate::roles::Roles::new(p);
     let (t, model) = v.s.board_model();
@@ -1061,12 +1062,12 @@ fn board_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
         "Move to column".to_string()
     };
     let (head, head_h) = picker_head(&title, p);
-    list(v, "board-move-menu", at, 208.0, head, head_h, entries)
+    list(v, key, at, 208.0, head, head_h, entries)
 }
 
 /// Quick-move heading picker popup (`M` in Map mode): lists valid destination headings with each
 /// branch's `3 × 12` colour bar and `1`..`9` single-key shortcuts.
-fn map_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
+fn map_move(v: V, key: &str, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
     let c = crate::roles::Roles::new(p);
     let t = v.s.map_tree();
@@ -1109,17 +1110,17 @@ fn map_move(v: V, id: crate::map::NodeId, at: (f32, f32)) -> El {
         "Move to heading".to_string()
     };
     let (head, head_h) = picker_head(&title, p);
-    list(v, "map-move-menu", at, 208.0, head, head_h, entries)
+    list(v, key, at, 208.0, head, head_h, entries)
 }
 
 /// The tree menu's second step for a folder with notes: what moves to the trash, and two
 /// buttons. Tab moves between them, Enter or Space presses the focused one, Esc cancels.
-fn confirm_delete_folder(v: V, folder: &str, at: (f32, f32)) -> El {
+fn confirm_delete_folder(v: V, key: &str, folder: &str, at: (f32, f32)) -> El {
     let n = v.s.notes_in(folder).len();
     let name = folder.rsplit('/').next().unwrap_or(folder);
     let msg = format!("Move {name} and its {n} {} to the trash?", if n == 1 { "note" } else { "notes" });
     let f = folder.to_string();
-    super::components::confirm_popover(v, "tree-menu", at, msg, "tm-cancel", "tm-delete", "Delete", move |s: &mut App, tx| {
+    super::components::confirm_popover(v, key, at, msg, "tm-cancel", "tm-delete", "Delete", move |s: &mut App, tx| {
         s.close_layer(tx);
         s.delete_folder(&f);
         s.row_deleted(tx);

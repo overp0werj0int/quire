@@ -25,7 +25,7 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
 /// it shows or hides each tag (controlling displayed cards and swimlanes) and sets the swimlane
 /// order (by drag or the up/down buttons). As a menu it takes the keyboard when it opens, with
 /// the first tag row focused; Up and Down move through its rows and Space or Enter toggles one.
-pub(in crate::ui) fn tags_menu(v: V, at: (f32, f32)) -> El {
+pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
     let p = v.p;
     let s = v.s;
     let look = super::board_look(v, v.vw);
@@ -296,7 +296,7 @@ pub(in crate::ui) fn tags_menu(v: V, at: (f32, f32)) -> El {
 
     popup_frame(
         col()
-            .key("board-tags-menu")
+            .key(key)
             .w(menu_w)
             .padding(space::PX_4)
             .radius(radius::FIELD)
