@@ -68,7 +68,10 @@ pub fn corner(v: V) -> El {
     let p = v.p;
     let sidebar_action = v.layout().map_or("app.toggle-sidebar", Layout::sidebar_action);
     let sidebar_tip = v.s.keymap.tip(crate::commands::sidebar_name(v.s), sidebar_action);
-    super::quiet_chrome(
+    let toggle = bar_toggle(p, "toggle-left", &SIDEBAR_LEFT, &sidebar_tip, v.left_visible() || v.left_over(), |s: &mut App, tx| s.toggle_left(tx)).no_window_drag();
+    // With the sidebar docked, the toggle is the first of its header's controls (SB-80).
+    let zone = super::sidebar::head_arrows(
+        v,
         row()
             .key("left-zone")
             .pin(Some(0.0), Some(0.0), None, None)
@@ -82,9 +85,9 @@ pub fn corner(v: V) -> El {
             .window_drag()
             .preserve_focus_on_press(true)
             .children((DOTS_W > 0.0).then(|| dots(p)))
-            .child(bar_toggle(p, "toggle-left", &SIDEBAR_LEFT, &sidebar_tip, v.left_visible() || v.left_over(), |s: &mut App, tx| s.toggle_left(tx)).no_window_drag()),
-        v,
-    )
+            .child(super::sidebar::head_control(v, "toggle-left", toggle)),
+    );
+    super::quiet_chrome(zone, v)
 }
 
 /// The room under the corner, at the sidebar's top or the title bar's start.

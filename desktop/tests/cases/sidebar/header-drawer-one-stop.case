@@ -1,0 +1,9 @@
+Over the narrow window's sidebar drawer the header is one Tab stop of the folder switcher and "+", and Left wraps to "+" (SB-80).
+size: 640x820
+state: {"mode": "source", "left_open": false, "right_open": false}
+events: key:b+cmd+shift@0.4 key:Tab@0.8 key:Tab@1.0 key:Left@1.2
+expect: focus: new-note (ring shown)
+--- before
+# Note
+
+Some text.

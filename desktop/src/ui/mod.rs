@@ -315,8 +315,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .children(editor::progress(v))
             } else {
                 // Mount the pinned corner (`toggle-left`, `paint_order(37)`) before `frame` so
-                // Tab visits the 3 header controls in visual left-to-right order: `toggle-left`,
-                // `vault-switcher`, `new-note`.
+                // the sidebar header's one Tab stop (`toggle-left`, `vault-switcher`,
+                // `new-note`, SB-80) keeps its place ahead of the sidebar's lists.
                 root.child(titlebar::corner(v)).child(frame)
             }
         }

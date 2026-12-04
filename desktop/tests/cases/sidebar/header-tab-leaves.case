@@ -1,0 +1,9 @@
+Tab from the folder switcher leaves the sidebar header for the Open tabs, not for "+" (SB-80).
+state: {"mode": "source", "left_open": true, "right_open": false}
+events: tap:search@0.3 key:Tab+shift@0.5 key:Tab+shift@0.7 key:Tab+shift@0.9
+events: key:Right@1.1 key:Tab@1.3
+expect: focus: tab:Note.md (ring shown)
+--- before
+# Note
+
+Some text.

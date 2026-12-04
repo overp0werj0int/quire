@@ -461,7 +461,8 @@ or the outline. A test checks that every focusable element in the panes is in it
   unless a layer is open: Rune cycles its own landmarks on F6 first, and the board's canvas and
   a conflict banner are labelled regions that would keep focus inside. Tab moves across
   composite stops in visual tree order: Sidebar header
-  (`toggle-left` → `vault-switcher` → `new-note`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
+  (`toggle-left` → `vault-switcher` → `new-note`; the toggle lies in the window corner, outside
+  the sidebar, so the header roves its one stop itself: `ui::sidebar::head_control`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
   Search (`search`), Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`), Topbar right zone
   (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll) or Kanban stops
   (`board-title-fold` → `board-columns` → `board-folded`), and Outline filter (`outline-filter`,

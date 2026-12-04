@@ -31,7 +31,7 @@ fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
 }
 
 /// Full Tab-through cycle in Preview mode with Outline open:
-/// - Header has 3 distinct Tab stops (`toggle-left`, `vault-switcher`, `new-note`).
+/// - Header is 1 Tab stop (Left/Right navigate `toggle-left`, `vault-switcher`, `new-note`).
 /// - Open tabs is 1 Tab stop (Up/Down navigate tabs).
 /// - Vault tree is 1 Tab stop (Up/Down navigate files/folders).
 /// - Search is 1 Tab stop (Down/Up navigate results when searching).
@@ -71,16 +71,30 @@ fn tab_through_preview_full_cycle_and_arrows() {
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("toggle-left"));
 
-    // 1. Header: 3 distinct stops (`toggle-left` -> `vault-switcher` -> `new-note`).
+    // 1. Header: 1 Tab stop; Right/Left move across `toggle-left`, `vault-switcher`, `new-note`
+    // and wrap, and Shift+Tab from inside it leaves it.
+    for expected in ["vault-switcher", "new-note", "toggle-left", "vault-switcher"] {
+        send_key(&mut rt, Key::Right, Mods::default());
+        assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow in the header steps to {expected}");
+    }
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("toggle-left"), "Left arrow in the header steps back to the toggle");
+    send_key(&mut rt, Key::Right, Mods::default());
+    send_key(&mut rt, Key::Tab, Mods { shift: true, ..Mods::default() });
+    assert!(
+        !matches!(focused(&rt).as_deref(), Some("toggle-left" | "vault-switcher" | "new-note")),
+        "Shift+Tab leaves the header, got {:?}",
+        focused(&rt)
+    );
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("vault-switcher"), "Tab 1: header vault switcher");
-    send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("new-note"), "Tab 2: header + button");
+    assert_eq!(focused(&rt).as_deref(), Some("vault-switcher"), "Tab comes back to the header control the arrows left");
+    send_key(&mut rt, Key::Left, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("toggle-left"));
 
     // 2. Open tabs (1 Tab stop; Down/Up navigate inside).
     send_key(&mut rt, Key::Tab, Mods::default());
     let shelf_first = focused(&rt).unwrap_or_default();
-    assert!(shelf_first.starts_with("tab:"), "Tab 3: lands directly in Open tabs, got {shelf_first:?}");
+    assert!(shelf_first.starts_with("tab:"), "Tab leaves the header for Open tabs, got {shelf_first:?}");
     send_key(&mut rt, Key::Down, Mods::default());
     let shelf_moved = focused(&rt).unwrap_or_default();
     assert_ne!(shelf_moved, shelf_first, "Down arrow moves inside Open tabs group");

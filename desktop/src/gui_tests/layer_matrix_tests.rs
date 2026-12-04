@@ -4101,7 +4101,8 @@ fn every_stop_follows_the_focus_rule() {
     // topbar actions, Preview sections, Outline Contents & Linked from), and arrows step inside
     // each composite group.
     let mut rt = garden(&dir, Mode::Preview);
-    let wants = ["toggle-left", "vault-switcher", "new-note", "tab:", "file:", "search", "foot-tags", "copy-path", "copy-all", "preview-sec:", "ol-", "bl-"];
+    // The sidebar header is one stop (SB-80): Tab reaches the toggle, arrows the rest.
+    let wants = ["toggle-left", "tab:", "file:", "search", "foot-tags", "copy-path", "copy-all", "preview-sec:", "ol-", "bl-"];
     let mut reached = Vec::new();
     for _ in 0..120 {
         key(&mut rt, Key::Tab, Mods::default());

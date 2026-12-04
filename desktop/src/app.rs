@@ -817,6 +817,9 @@ pub struct App {
     /// The result row that has the keyboard, by its key, as the last frame saw it: the row
     /// the list fills (SB-65).
     pub res_focus: Option<String>,
+    /// The sidebar header's control that Tab reaches, by its key: the last one the keyboard
+    /// was on. The header is one Tab stop with arrows inside (SB-80).
+    pub side_head: &'static str,
     /// True when `Ctrl+Shift+F` auto-opened a collapsed docked sidebar so Esc step 2 collapses
     /// it back (`P-PAL-04`). Cleared whenever the user manually toggles the sidebar or interacts
     /// outside search.
@@ -1164,6 +1167,7 @@ pub fn init() -> App {
         search: Default::default(),
         tree: Default::default(),
         res_focus: None,
+        side_head: "",
         search_opened_sidebar: false,
         search_spinner: crate::search::SearchSpinner::default(),
         search_job: None,

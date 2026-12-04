@@ -12,7 +12,7 @@ mod tree;
 
 pub use tree::drag_ghost;
 
-use rune::{El, col, el, icon, row, text, text_input};
+use rune::{El, Key, KeyEvent, Mods, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
 use super::panel;
@@ -159,8 +159,65 @@ fn header(v: V) -> El {
         .focus_stop()
         .keeps_text_selection()
         .on_press(|s: &mut App, tx| s.new_note(None, tx));
-    head = head.child(switcher).child(new_note);
-    head
+    head = head.child(head_control(v, "vault-switcher", switcher)).child(head_control(v, "new-note", new_note));
+    head_arrows(v, head)
+}
+
+/// The header's controls, left to right: the window corner's toggle while the sidebar is
+/// docked (over the drawer it lies outside), the folder switcher and "+". They are one Tab stop
+/// with arrows inside (SB-80). The toggle sits in the window corner, outside the sidebar, so no
+/// one element holds all three and the header roves its Tab stop itself.
+fn head_keys(v: V) -> &'static [&'static str] {
+    if v.s.note_mode() {
+        &[]
+    } else if v.left_visible() {
+        &["toggle-left", "vault-switcher", "new-note"]
+    } else if v.left_over() {
+        &["vault-switcher", "new-note"]
+    } else {
+        &[]
+    }
+}
+
+/// A header control: only the one the keyboard was on last stays a Tab stop, and the one the
+/// keyboard lands on becomes it.
+pub(super) fn head_control(v: V, key: &'static str, control: El) -> El {
+    let keys = head_keys(v);
+    if !keys.contains(&key) {
+        return control;
+    }
+    let stop = keys.iter().copied().find(|k| *k == v.s.side_head).unwrap_or(keys[0]);
+    let control = if key == stop { control } else { control.tab_index(-1) };
+    control.on_focus_change(move |s: &mut App, focused, _| {
+        if focused {
+            s.side_head = key;
+        }
+    })
+}
+
+/// Left and Right move across the header's controls and wrap, Home and End go to its ends.
+pub(super) fn head_arrows(v: V, bar: El) -> El {
+    let keys = head_keys(v);
+    if keys.is_empty() {
+        return bar;
+    }
+    bar.on_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+        if ev.mods != Mods::default() {
+            return false;
+        }
+        let Some(at) = tx.focused().and_then(|f| keys.iter().position(|k| *k == f)) else { return false };
+        let n = keys.len();
+        let to = match ev.key {
+            Key::Left => (at + n - 1) % n,
+            Key::Right => (at + 1) % n,
+            Key::Home => 0,
+            Key::End => n - 1,
+            _ => return false,
+        };
+        s.side_head = keys[to];
+        tx.focus(keys[to], true);
+        true
+    })
 }
 
 /// A list that scrolls in the room left to it. A focused row's ring reaches RING_ROOM past the
