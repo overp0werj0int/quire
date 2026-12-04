@@ -242,7 +242,8 @@ upgrading past 5 subtasks to tabular `done of total` + a compact `72 × 2 pt`
 unfold as a checklist inside the card: one `24 pt` row per subtask (`ui::board::column`'s
 `subtask_row_el`), with a checkbox, nested subtasks indented under their row; a row is its
 subtask's card for selection, keys, drag and the menu, keyed by the same `NodeId`. `board::card_face` gives what a
-card draws: a title (the task's first source line), a body, the footer tags and one
+card draws: a title (the task's first source line), a body, the first image (drawn as a `3:1`
+strip from the preview's image cache, `Images::file`), the footer tags and one
 `board::CardMark` per kind of block under the task. Clicking a card or double-clicking a column header (open or folded) opens the Card/Column
 Mini Window inside `Layer::Sheet` (`Sheet::card: Some(CardView)`), rendering content under the task
 or column node via `ui::preview::render_blocks_ui` (`blocks::item_content_blocks`, Inter Variable) with a hover/focus-revealed header

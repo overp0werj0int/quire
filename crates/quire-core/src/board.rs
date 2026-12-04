@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::blocks::{Doc, Kind, Link, Run, Task};
 use crate::map::{self, Add, NodeId, NodeKind, ROOT, Refused, Tree};
+use crate::md::Img;
 
 fn is_kanban_entry(key: &str, value: &str) -> bool {
     key.eq_ignore_ascii_case("kanban-plugin")
@@ -257,8 +258,8 @@ impl CardMark {
 pub const QUOTE_BODY_MAX: usize = 120;
 
 /// What a card draws (BRD-010): the task's first source line as its title, its other lines (or
-/// else its first paragraph, or a short quote) as the body, the edge `#tag`s for the footer, and
-/// one mark per kind of block under it.
+/// else its first paragraph, or a short quote) as the body, the first image, the edge `#tag`s for
+/// the footer, and one mark per kind of block under it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardFace {
     pub title: Vec<Run>,
@@ -267,6 +268,9 @@ pub struct CardFace {
     pub quote: bool,
     pub tags: Vec<String>,
     pub marks: Vec<CardMark>,
+    /// The first image that gives the card its image mark, in source order: the card shows it
+    /// as a strip (BRD-010).
+    pub image: Option<Img>,
 }
 
 pub fn card_face(t: &Tree, card: &Card) -> CardFace {
@@ -280,9 +284,10 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
         None => (&runs[..], &[][..]),
     };
     let mut marks = Vec::new();
+    let mut image = None;
     let (mut title, mut tags) = split_card_edge_tags(first);
     if title.iter().any(|r| r.img.is_none() && !r.t.trim().is_empty()) {
-        title = without_images(&title, &mut marks);
+        title = without_images(&title, &mut marks, &mut image);
     }
     let (body, body_tags) = split_card_edge_tags(rest);
     let only_tags = body.iter().all(|r| matches!(r.link, Some(Link::Tag(_))) || (r.t.trim().is_empty() && r.img.is_none()));
@@ -294,7 +299,7 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
         Vec::new()
     } else {
         tags.extend(body_tags);
-        without_images(&body, &mut marks)
+        without_images(&body, &mut marks, &mut image)
     };
     let mut seen = HashSet::new();
     tags.retain(|tg| seen.insert(tg.to_ascii_lowercase()));
@@ -311,7 +316,7 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
             _ if is_task(t, c) => continue,
             NodeKind::Block(map::BlockKind::Paragraph) => match &child.body {
                 map::Body::Runs(runs) if body.is_empty() => {
-                    body = without_images(runs, &mut marks);
+                    body = without_images(runs, &mut marks, &mut image);
                     continue;
                 }
                 _ => CardMark::Details,
@@ -322,7 +327,17 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
             },
             NodeKind::Block(map::BlockKind::Diff) => CardMark::Code,
             NodeKind::Block(map::BlockKind::Table) => CardMark::Table,
-            NodeKind::Block(map::BlockKind::Image | map::BlockKind::Gallery) => CardMark::Image,
+            NodeKind::Block(map::BlockKind::Image | map::BlockKind::Gallery) => {
+                let first = match block {
+                    Some(Kind::Image { img, .. }) => Some(img),
+                    Some(Kind::Gallery { items }) => items.first().map(|it| &it.img),
+                    _ => None,
+                };
+                if image.is_none() {
+                    image = first.cloned();
+                }
+                CardMark::Image
+            }
             NodeKind::Block(map::BlockKind::Quote) => match block {
                 Some(Kind::Quote { blocks: inner }) if body.is_empty() => match inner.as_slice() {
                     [crate::blocks::Block { kind: Kind::Paragraph { runs }, .. }]
@@ -343,14 +358,17 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
     }
     marks.sort();
     marks.dedup();
-    CardFace { title, body, quote, tags, marks }
+    CardFace { title, body, quote, tags, marks, image }
 }
 
-/// `runs` without their inline images, each of which adds an image mark; empty when only
-/// whitespace is left.
-fn without_images(runs: &[Run], marks: &mut Vec<CardMark>) -> Vec<Run> {
-    if runs.iter().any(|r| r.img.is_some()) {
+/// `runs` without their inline images, which add an image mark, the first of them becoming
+/// `image` if it has none yet; empty when only whitespace is left.
+fn without_images(runs: &[Run], marks: &mut Vec<CardMark>, image: &mut Option<Img>) -> Vec<Run> {
+    if let Some(img) = runs.iter().find_map(|r| r.img.as_ref()) {
         marks.push(CardMark::Image);
+        if image.is_none() {
+            *image = Some(img.clone());
+        }
     }
     let out: Vec<Run> = runs.iter().filter(|r| r.img.is_none()).cloned().collect();
     if out.iter().all(|r| r.t.trim().is_empty()) { Vec::new() } else { out }

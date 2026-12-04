@@ -955,7 +955,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     let i = card_data.node;
     let id = t.nodes[i].id;
     let card_surf = c.on_page(c.card);
-    let face = board::card_face(t, card_data);
+    let mut face = board::card_face(t, card_data);
 
     let st = card_title_style(b);
     let checked = board::task_state(t, i) == Some(Task::Done);
@@ -1086,6 +1086,41 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         } else {
             body_box
         });
+    }
+
+    // The first image as a 3:1 strip, cropped to fill, in place of the image mark. Its height
+    // never waits on the decode. An image that cannot load keeps the mark instead.
+    let strip = face.image.as_ref().and_then(|img| {
+        let pixels = match rc.cx.pic(img) {
+            super::super::preview::Pic::Ready(i) => Some(i.pixels().clone()),
+            super::super::preview::Pic::Loading => None,
+            super::super::preview::Pic::Missing(_) => return None,
+        };
+        let strip = el()
+            .key(format!("board-card-image:{id}"))
+            .w_full()
+            .h((inner_w / 3.0).round())
+            .radius(radius::INNER)
+            .fill(c.on_page(c.panel))
+            .border(1.0, c.hairline)
+            .border_layout()
+            .role("img")
+            .label(if img.alt.is_empty() { "Image".to_string() } else { img.alt.clone() });
+        Some(match &pixels {
+            // Inside the hairline, which the picture would otherwise cover.
+            Some(px) => strip.child(
+                el().w_full()
+                    .h_full()
+                    .pixels_fit(px, rune::SurfaceFit::Fill)
+                    .radius(radius::INNER - 1.0)
+                    .clip_rounded(radius::INNER - 1.0),
+            ),
+            None => strip,
+        })
+    });
+    if let Some(strip) = strip {
+        face.marks.retain(|&m| m != board::CardMark::Image);
+        head = col().w_full().gap(space::PX_8).child(head).child(strip);
     }
 
     let has_subs = !card_data.subtasks.is_empty();

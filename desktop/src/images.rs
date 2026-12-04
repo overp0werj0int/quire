@@ -13,6 +13,8 @@ use crate::md::{self, Img};
 
 /// The folder inside the notes folder that takes inserted images.
 pub const ATTACHMENTS: &str = "attachments";
+/// How many image files stay loaded before those no view still shows are let go.
+const KEEP_FILES: usize = 96;
 /// Larger files neither insert nor sync.
 pub const MAX_BYTES: u64 = quire_core::vault::MAX_IMAGE_BYTES;
 
@@ -41,9 +43,14 @@ pub struct Images {
     waker: Option<rune::Waker>,
     /// The image files in the open notes folder, for `![[name]]` embeds. Made on first use.
     index: std::cell::RefCell<Option<Vec<String>>>,
-    /// Handles of the files the preview shows, by path and file time. The cache frees an image
-    /// when its last handle drops, so these keep a loading image alive between frames.
-    files: std::cell::RefCell<HashMap<(PathBuf, u128), rune::Image>>,
+    /// Handles of the files the preview and the board cards show, by path and file time, with
+    /// the `tick` each was last asked for. The cache frees an image when its last handle drops,
+    /// so these keep a loading image alive between frames.
+    files: std::cell::RefCell<HashMap<(PathBuf, u128), (rune::Image, u64)>>,
+    /// Counts the views that asked for files: `poll` advances it after each one, which `asked`
+    /// marks.
+    tick: std::cell::Cell<u64>,
+    asked: std::cell::Cell<bool>,
     /// The size each of those files' headers gives, read when the file is first asked for, so a
     /// picture takes its room before its decode is done.
     heads: std::cell::RefCell<HashMap<rune::ImageId, [u32; 2]>>,
@@ -68,20 +75,27 @@ impl Images {
     pub fn file(&self, path: &Path) -> Option<rune::Image> {
         let cache = self.cache.as_ref()?;
         let t = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        let now = self.tick.get();
+        self.asked.set(true);
         let mut files = self.files.borrow_mut();
-        let mut heads = self.heads.borrow_mut();
-        if files.len() > 96 {
-            files.clear();
-            heads.clear();
+        if let Some((image, at)) = files.get_mut(&(path.to_path_buf(), t)) {
+            *at = now;
+            return Some(image.clone());
         }
-        let image = files.entry((path.to_path_buf(), t)).or_insert_with(|| {
-            let image = cache.file(path, 1200.0, crate::theme::scale());
-            if let Some(size) = header_size(path) {
-                heads.insert(image.id(), size);
-            }
-            image
-        });
-        Some(image.clone())
+        let mut heads = self.heads.borrow_mut();
+        if files.len() >= KEEP_FILES {
+            // Only what this view and the last one asked for stays. A board of many image cards
+            // asks for every one each view, and a handle dropped while it draws would make the
+            // next view decode that file again.
+            files.retain(|_, (_, at)| *at + 1 >= now);
+            heads.retain(|id, _| files.values().any(|(image, _)| image.id() == *id));
+        }
+        let image = cache.file(path, 1200.0, crate::theme::scale());
+        if let Some(size) = header_size(path) {
+            heads.insert(image.id(), size);
+        }
+        files.insert((path.to_path_buf(), t), (image.clone(), now));
+        Some(image)
     }
 
     /// An image's size in pixels: decoded, or while it decodes, what its file's header says.
@@ -107,7 +121,10 @@ impl Images {
 
     /// True when an image loaded since the last call, so the view runs again with its size.
     pub fn poll(&self) -> bool {
-        let local = self.files.borrow().values().filter(|i| i.is_ready()).count();
+        if self.asked.replace(false) {
+            self.tick.set(self.tick.get() + 1);
+        }
+        let local = self.files.borrow().values().filter(|(i, _)| i.is_ready()).count();
         let thumbs = self.thumbs.borrow().values().filter(|i| i.is_ready()).count();
         let remote = if self.remote_any.load(std::sync::atomic::Ordering::Relaxed) {
             self.remote.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().filter(|r| !matches!(r, Remote::Loading)).count()
