@@ -192,7 +192,18 @@ def fsm_icon_buttons_and_find_toggles(tmp, fast, bin_path):
     fb = parse_rect(r1.get("rect:fmt-bold"))
     fc = parse_rect(r1.get("rect:find-case"))
     rep = parse_rect(r1.get("rect:replace-one"))
-    check(ms is not None and approx(ms[2], 24.0) and approx(ms[3], 24.0), f"IconButtonSize::Sm mode-source expected 24x24, got {ms}")
+    check(ms is not None and ms[2] > 24.0 and approx(ms[3], 24.0), f"SegmentedSize::Sm mode-source with its name expected 24 pt high and wider than its icon, got {ms}")
+    # Too narrow for the view names beside the docked sidebar: the switch falls back to 24x24 icons.
+    rn, _ = run_probe(
+        "hover:500,400@0.2",
+        ["rect:mode-source", "text:mode-source"],
+        ["--note", note, "--size", "960x700", "--state", '{"mode": "source", "left_open": true}', "--at", "0.6"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    mn = parse_rect(rn.get("rect:mode-source"))
+    check(mn is not None and approx(mn[2], 24.0) and approx(mn[3], 24.0), f"narrow mode-source expected a 24x24 icon, got {mn}")
+    check(rn.get("text:mode-source") == "None", f"narrow mode-source expected no name, got {rn.get('text:mode-source')}")
     check(fb is not None and approx(fb[2], 28.0) and approx(fb[3], 28.0), f"IconButtonSize::Md fmt-bold expected 28x28, got {fb}")
     check(fc is not None and approx(fc[2], 24.0) and approx(fc[3], 24.0), f"IconButtonSize::Sm find-case expected 24x24, got {fc}")
     check(r1.get("role:find-case") == "switch", f"find-case AccentSwitch role expected switch, got {r1.get('role:find-case')}")

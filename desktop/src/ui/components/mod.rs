@@ -88,7 +88,7 @@ pub use picker_modal::{PICKER_FOOTER_H, PICKER_SCROLL_FADE, PICKER_TOP_FRAC, Pic
 pub use search_field::{SearchField, SearchFieldVariant};
 #[allow(unused_imports)]
 pub use segmented::{
-    Seg, SegAction, SegmentedSize, seg, seg_icon, segmented, segmented_sm, segmented_toolbar, settings_seg,
+    Seg, SegAction, SegmentedSize, seg, seg_icon, segmented, segmented_sm, segmented_toolbar, segmented_toolbar_width, settings_seg,
     settings_seg_literal,
 };
 #[allow(unused_imports)]

@@ -4,7 +4,7 @@
 use rune::{El, Tx, el, row};
 
 use super::V;
-use super::components::{IconButton, IconButtonSize, ToggleKind, seg_icon, segmented_toolbar};
+use super::components::{IconButton, IconButtonSize, ToggleKind, seg_icon, segmented_toolbar, segmented_toolbar_width};
 use super::icons::{
     CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, PLUS, ROWS,
     SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, icon_of,
@@ -149,6 +149,41 @@ fn bar(v: V) -> El {
     )
 }
 
+/// The views a note can switch between, in the bar's order: mode, key, icon and name.
+const MODES: [(Mode, &str, &rune::Icon, &str); 4] = [
+    (Mode::Source, "mode-source", &CODE, "Source"),
+    (Mode::Preview, "mode-preview", &EYE, "Preview"),
+    (Mode::Map, "mode-map", &MAP, "Map"),
+    (Mode::Board, "mode-board", &KANBAN, "Board"),
+];
+
+/// The room the view switch leaves beside it, at least, for the note's name in the bar or for
+/// zen mode's hint: a folder and a name of about 30 letters.
+const TEXT_ROOM: f32 = 240.0;
+
+/// The width of the title bar's buttons in the widest mode (Board on a tagged kanban note) with
+/// the view switch's icons alone: twelve buttons, two hairline dividers, their gaps and its padding.
+const BAR_ROOM: f32 = 12.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 6.0 + 8.0;
+
+/// How much wider the view switch is with its names.
+fn labels_w() -> f32 {
+    let names = MODES.map(|(.., name)| name);
+    segmented_toolbar_width(&names, true) - segmented_toolbar_width(&names, false)
+}
+
+/// Whether the view switch shows its names: only where, with them, the widest set of buttons
+/// still leaves `TEXT_ROOM` beside it, so the names do not come and go with the mode or the note.
+/// Otherwise it shows its icons alone, as in a narrow window or beside the docked sidebar.
+fn labels_fit(v: V) -> bool {
+    let room = if v.focus() {
+        v.vw - zen_text_pads(v) - PILL_ROOM - labels_w()
+    } else {
+        let lead = if v.left_visible() { crate::page::SIDEBAR_W + 20.0 } else { CORNER_W + 6.0 };
+        v.vw - v.trailing - lead - 8.0 - BAR_ROOM - labels_w()
+    };
+    room >= TEXT_ROOM
+}
+
 /// Builds Section 2 (the layout switcher) when the active target supports switching between two
 /// or more layouts (e.g. File layouts: Source, Preview, Map, and Board on kanban notes). Targets
 /// with a single layout (such as `FolderLayout::Attachments` today) return `None` cleanly.
@@ -160,29 +195,23 @@ fn layout_switcher(v: V, layout: Layout) -> Option<El> {
         Layout::File(active_mode) => {
             let locked = s.active_locked();
             let is_kanban = s.active_is_kanban();
+            let labels = labels_fit(v);
             let mut mode_segs = Vec::with_capacity(4);
-            for (m, key, glyph, name) in [
-                (Mode::Source, "mode-source", &CODE, "Source"),
-                (Mode::Preview, "mode-preview", &EYE, "Preview"),
-                (Mode::Map, "mode-map", &MAP, "Map"),
-                (Mode::Board, "mode-board", &KANBAN, "Board"),
-            ] {
+            for (m, key, glyph, name) in MODES {
                 if m == Mode::Board && !is_kanban {
                     continue;
                 }
                 let on = active_mode == m;
-                let help = if on {
-                    name.to_string()
-                } else {
-                    tip(crate::commands::show_name(m), crate::commands::mode_action(m))
-                };
                 let disabled_reason = (locked && !on).then_some("Unlock note to switch mode");
-                mode_segs.push(
-                    seg_icon(glyph, on, act(crate::commands::show(m)))
-                        .key(key)
-                        .help(help)
-                        .disabled_reason(disabled_reason),
-                );
+                let seg = seg_icon(glyph, on, act(crate::commands::show(m))).key(key).disabled_reason(disabled_reason);
+                // A segment that shows its name has no tooltip to say it again.
+                mode_segs.push(if labels {
+                    seg.label(name)
+                } else if on {
+                    seg.help(name)
+                } else {
+                    seg.help(tip(crate::commands::show_name(m), crate::commands::mode_action(m)))
+                });
             }
             (mode_segs.len() >= 2).then(|| segmented_toolbar(p, "modes", "Mode", mode_segs, s.mode_source))
         }
@@ -334,9 +363,15 @@ fn actions(v: V, mut r: El) -> El {
     r
 }
 
-/// The width of zen mode's pill in the widest mode (Board on a tagged kanban note): eleven buttons
-/// (`actions`), two hairline dividers, their gaps and its padding.
+/// The width of zen mode's pill in the widest mode (Board on a tagged kanban note) with the view
+/// switch's icons alone: eleven buttons (`actions`), two hairline dividers, their gaps and its padding.
 const PILL_ROOM: f32 = 11.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
+
+/// What zen mode's bar keeps clear around its hint, beside the pill: the window dots and the
+/// pill's margins, each with 16 pt to spare.
+fn zen_text_pads(v: V) -> f32 {
+    (14.0 + super::components::DOTS_W + 16.0) + (10.0 + 8.0 + v.trailing + 16.0)
+}
 
 /// Zen mode's bar: the word count and how to leave, centred in the band above the text, so
 /// nothing covers it; the window dots and a button to leave show under the pointer.
@@ -348,10 +383,11 @@ fn focus_bar(v: V) -> El {
     // The hint stays 16 pt clear of the pill and the dots, which show under the pointer. It is
     // centred on the window when that leaves the pill its room, else centred in the room left
     // of the pill. A window too narrow even for that shows only the word count (or hides the hint
-    // in Map/Board where word count is omitted). The room is the wider pill's, the preview's, in
-    // both modes, so the hint does not move when the mode does.
+    // in Map/Board where word count is omitted). The room is the widest pill's, Board's, with the
+    // view switch's names when they show, in every mode, so the hint does not move when the mode does.
     // The pill's right margin and the gap before the window's trailing room are 10 and 8.
-    let right = PILL_ROOM + 10.0 + 8.0 + v.trailing + 16.0;
+    let pill = PILL_ROOM + if labels_fit(v) { labels_w() } else { 0.0 };
+    let right = pill + 10.0 + 8.0 + v.trailing + 16.0;
     let left = 14.0 + super::components::DOTS_W + 16.0;
     let full = if show_words {
         format!("{count} · Esc to leave zen mode")

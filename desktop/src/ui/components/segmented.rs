@@ -6,7 +6,9 @@
 //! active pill (`p.bg` + `Elevation::Segment`) on a tinted track (`p.side`), while toolbar mode
 //! groups (`segmented_toolbar`) sit flush on the bar (no sunken track) with a raised active
 //! surface: the page colour, lifted by `p.hover` where that stands further off the bar (dark
-//! themes), a `1 pt` hairline at least `1.28:1` against the bar, and `Elevation::Segment`.
+//! themes), a `1 pt` hairline at least `1.28:1` against the bar, and `Elevation::Segment`. A
+//! toolbar segment shows its name beside its icon when the bar has the room (`segmented_toolbar_width`),
+//! and is then named by it (disabled too, its reason as the tooltip).
 //! Both variants share the clipped active-ink sweep that glides smoothly on pointer
 //! clicks (`motion::TAB_SLIDE_SPRING`) and snaps instantaneously on keyboard switches (`P-MOT-01`)
 //! or reduced motion.
@@ -78,6 +80,12 @@ impl Seg {
         self
     }
 
+    /// Shows `text` beside the segment's icon, and names the segment by it.
+    pub fn label(mut self, text: impl Into<String>) -> Self {
+        self.label = text.into();
+        self
+    }
+
     pub fn aria_label(mut self, aria: impl Into<String>) -> Self {
         self.aria_label = Some(aria.into());
         self
@@ -114,7 +122,8 @@ pub fn seg(label: impl Into<String>, on: bool, run: impl Fn(&mut App, &mut Tx) +
     }
 }
 
-/// Icon-only segment for compact toolbar switchers such as the titlebar mode selector.
+/// Icon segment for compact toolbar switchers such as the titlebar mode selector; add
+/// [`Seg::label`] to show its name beside the icon.
 pub fn seg_icon(glyph: &'static Icon, on: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> Seg {
     Seg {
         key: None,
@@ -160,13 +169,13 @@ fn measure_label_w(text: &str, style: TextStyle) -> f32 {
     }
 }
 
-fn seg_width(sg: &Seg, sz: SegmentedSize, pad_x: f32, style: TextStyle) -> f32 {
+fn seg_width(has_icon: bool, label: &str, sz: SegmentedSize, pad_x: f32, style: TextStyle) -> f32 {
     let h = sz.height();
-    if sg.icon.is_some() && sg.label.is_empty() {
+    if has_icon && label.is_empty() {
         return h;
     }
-    let mut inner = measure_label_w(&sg.label, style);
-    if sg.icon.is_some() {
+    let mut inner = measure_label_w(label, style);
+    if has_icon {
         inner += sz.icon_size() + space::GAP_TIGHT;
     }
     (inner + 2.0 * pad_x).ceil().max(h)
@@ -215,7 +224,7 @@ fn build_segmented(
         SegBehavior::ToolbarGroup => (0.0, space::GAP_TIGHT),
     };
 
-    let widths: Vec<f32> = segs.iter().map(|sg| seg_width(sg, sz, pad_x, style)).collect();
+    let widths: Vec<f32> = segs.iter().map(|sg| seg_width(sg.icon.is_some(), &sg.label, sz, pad_x, style)).collect();
     let mut xs = Vec::with_capacity(widths.len());
     let mut cursor = 0.0f32;
     for &w in &widths {
@@ -260,7 +269,9 @@ fn build_segmented(
         });
 
         if let Some(reason) = sg.disabled_reason {
-            let a11y = sg.aria_label.unwrap_or_else(|| reason.clone());
+            // A segment that shows its name is named by it; the reason describes it.
+            let shown = (!sg.label.is_empty()).then(|| sg.label.clone());
+            let a11y = sg.aria_label.or(shown).unwrap_or_else(|| reason.clone());
             let mut b = row()
                 .key(seg_key)
                 .size(w, h)
@@ -466,7 +477,8 @@ pub fn segmented_sm(p: &Pal, key: &str, aria_label: &str, segs: Vec<Seg>) -> El 
     )
 }
 
-/// Compact toolbar mode switcher (`SegmentedSize::Sm`, 24 pt icon buttons) participating in the
+/// Compact toolbar mode switcher (`SegmentedSize::Sm`, 24 pt icon buttons, each with its name
+/// beside the icon where [`Seg::label`] gives one; see [`segmented_toolbar_width`]) participating in the
 /// parent toolbar's `focus_group()` (`role="group"` + `role="switch"`), sitting flush on the bar
 /// (raised active surface with a hairline, no sunken track) while gliding the indicator + clipped
 /// active-ink sweep on pointer clicks (`TAB_SLIDE_SPRING`) and snapping instantaneously on keyboard mode switches (`source == InputSource::Keyboard`).
@@ -489,6 +501,14 @@ pub fn segmented_toolbar(
         SegBehavior::ToolbarGroup,
         source,
     )
+}
+
+/// The width `segmented_toolbar` takes for icon segments named `names`, with each name shown
+/// beside its icon or with the icons alone, so a bar can tell whether the names fit.
+pub fn segmented_toolbar_width(names: &[&str], labels: bool) -> f32 {
+    let sz = SegmentedSize::Sm;
+    let segs = names.iter().map(|name| seg_width(true, if labels { name } else { "" }, sz, sz.default_pad_x(), styles::small()));
+    segs.sum::<f32>() + names.len().saturating_sub(1) as f32 * space::GAP_TIGHT
 }
 
 /// Settings segmented control (28 pt tall, `SegmentedSize::Md`, 12 pt Inter Variable).
@@ -675,11 +695,23 @@ mod tests {
         assert_eq!(active.label.as_deref(), Some("Preview"));
         assert!(active.focusable, "active locked mode button stays focusable");
 
-        for key in ["mode-source", "mode-map"] {
+        // With the view names shown, a locked segment is named by its own name; with the icons
+        // alone (a narrow window beside the sidebar), by its reason.
+        for (key, name) in [("mode-source", "Source"), ("mode-map", "Map")] {
             let el = els.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("missing {key}"));
             assert!(!el.focusable, "locked {key} must not be focusable");
             assert_eq!(el.help.as_deref(), Some("Unlock note to switch mode"), "locked {key} exposes disabled_reason tooltip");
-            assert_eq!(el.label.as_deref(), Some("Unlock note to switch mode"), "locked {key} accessible label carries reason");
+            assert_eq!(el.label.as_deref(), Some(name), "labelled locked {key} is named by its label");
+        }
+        rt.set_viewport((900.0, 1000.0), 1.0);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        let els = rt.elements();
+        for key in ["mode-source", "mode-map"] {
+            let el = els.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("missing {key}"));
+            assert_eq!(el.help.as_deref(), Some("Unlock note to switch mode"), "locked {key} exposes disabled_reason tooltip");
+            assert_eq!(el.label.as_deref(), Some("Unlock note to switch mode"), "icon-only locked {key} accessible label carries reason");
         }
 
         // Clicking a disabled locked mode button does not switch modes.

@@ -238,7 +238,7 @@ fn tooltips_name_the_key_in_the_panel_family() {
     let mut rt = vault(&dir, &[("note.md", "# A\n")], crate::watch::EVERY);
     let line = crate::ui::styles::panel_line(crate::ui::styles::scale::SMALL);
     let mut per_char = Vec::new();
-    for button in ["toggle-right", "toggle-left", "mode-map"] {
+    for button in ["toggle-right", "toggle-left", "focus"] {
         rt.pointer_move(640.0, 500.0);
         for _ in 0..30 {
             rt.frame(DT);
@@ -600,6 +600,9 @@ fn tooltips_and_palette_names_agree() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tip-names-{}", std::process::id()));
     let mut rt = vault(&dir, &[("note.md", "# A\n\nSome text.\n")], crate::watch::EVERY);
+    // A window where the view switch beside the sidebar shows its icons alone, with tooltips;
+    // where it shows its names, its buttons have none.
+    rt.set_viewport((900.0, 1000.0), 1.0);
     // Each button, and the palette command it runs: by its key, or by name for the lock.
     let pairs = [("toggle-left", "app.toggle-sidebar"), ("toggle-right", "app.toggle-outline"), ("mode-source", "app.mode-source"), ("mode-preview", "app.mode-preview"), ("mode-map", "app.mode-map"), ("focus", "app.focus-mode"), ("fmt-image", "app.insert-image"), ("fmt-lock", "")];
     let name = |tip: &str| match tip.rsplit_once(" (") {
@@ -697,13 +700,17 @@ fn rd_34_35_preview_buttons() {
             assert!(!tip.is_empty() && !tip.contains(" (") && !tip.contains("  "), "{key}: {tip:?}");
         }
     };
-    check(tips(&rt), 9, "mode-preview");
+    // The view switch shows its names, so its buttons have no tooltips to say them again.
+    for key in ["mode-source", "mode-preview", "mode-map"] {
+        assert!(tips(&rt).iter().all(|(k, _)| k != key), "{key} shows its name and has no tooltip");
+    }
+    check(tips(&rt), 7, "mode-preview");
     rt.update(|s, tx| s.show_mode(crate::app::Mode::Source, tx));
     for _ in 0..3 {
         rt.frame(DT);
     }
     assert!(rt.find("copy-all").is_none(), "source mode keeps its own bar");
-    check(tips(&rt), 10, "mode-source");
+    check(tips(&rt), 8, "mode-source");
     // The sidebar and outline buttons both show as active switches while their panels are open.
     rt.update(|s, _| s.persist.right_open = true);
     rt.pointer_move(700.0, 600.0);
