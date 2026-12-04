@@ -331,6 +331,10 @@ pub(super) fn board(v: V) -> El {
         }
         cols_row
     };
+    let cols_row = match s.board.row_hold {
+        Some(h) => cols_row.min_w(h.w),
+        None => cols_row,
+    };
 
     // Single persistent sliding glass selection outline (`components::SelectionGlass`), mounted
     // once on `board-canvas` so it glides smoothly in both directions across open cards, open

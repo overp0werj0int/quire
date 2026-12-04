@@ -1091,6 +1091,7 @@ impl App {
             self.board_cancel_hold();
             return true;
         }
+        let row_released = self.board_release_row_hold(now, tx);
         let mut undo_changed = false;
         if let Some(u) = &self.board.inline_undo {
             let stale = !self.board_editable() || !u.origin.matches(self.active_text_key());
@@ -1106,10 +1107,10 @@ impl App {
             }
         }
         if self.mode != Mode::Board {
-            return undo_changed;
+            return undo_changed || row_released;
         }
         let mut do_reaim: Option<Held> = None;
-        let mut changed = undo_changed;
+        let mut changed = undo_changed || row_released;
         let mut keep_waking = false;
         let in_swimlanes = self.board_swimlanes();
 

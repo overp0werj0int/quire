@@ -1,0 +1,35 @@
+Once a fold on a board scrolled to its end has glided over, the board rests at the narrower end and the outline on the column next to the folded one.
+state: {"mode": "board", "right_open": false}
+events: key:End@0.3 key:[@1.0
+expect: rect:board-row: [92.0, 87.0, 1188.0, 607.0]
+expect: rect:board-selection: [992.0, 103.0, 264.0, 32.0]
+expect: selected: board-head:8235022834965748340
+--- before
+---
+kanban-plugin: board
+---
+
+# Wide Board
+
+## Start Here
+
+- [ ] Click card
+- [ ] Unfold subtasks
+  - [ ] Sub 1
+  - [x] Sub 2
+
+## Col 2
+
+- [ ] A
+
+## Col 3
+
+- [ ] B
+
+## Col 4
+
+- [ ] C
+
+## Col 5
+
+- [ ] D

@@ -1,0 +1,35 @@
+Folding the last column on a board scrolled to its end glides the columns over to the narrower end, and the outline stays where the folded column was, rather than the whole board jumping by a column in one frame.
+state: {"mode": "board", "right_open": false}
+events: key:End@0.3 key:[@1.0
+at: 1.014
+expect: rect:board-row: [-105.34, 87.0, 1480.0, 678.64]
+expect: rect:board-selection: [992.0, 103.0, 264.0, 32.0]
+--- before
+---
+kanban-plugin: board
+---
+
+# Wide Board
+
+## Start Here
+
+- [ ] Click card
+- [ ] Unfold subtasks
+  - [ ] Sub 1
+  - [x] Sub 2
+
+## Col 2
+
+- [ ] A
+
+## Col 3
+
+- [ ] B
+
+## Col 4
+
+- [ ] C
+
+## Col 5
+
+- [ ] D

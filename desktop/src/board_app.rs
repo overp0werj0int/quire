@@ -143,6 +143,21 @@ pub struct SelColAnchor {
     pub col_h: f32,
 }
 
+/// `board-row` kept at width `w` while folded columns leave it. Rune clamps a horizontal scroll
+/// offset to the laid-out content at once, so a board scrolled past the narrower row's end
+/// would jump by the folded width in one frame. Held, the offset glides to `end` on the
+/// columns' own spring instead, and the hold lets go once it gets there (or at `until`).
+#[derive(Clone, Copy)]
+pub struct RowHold {
+    pub w: f32,
+    /// Width of `board-row` once the folded columns have left it.
+    pub natural: f32,
+    /// Scroll offset of the narrower row's end.
+    pub end: f32,
+    /// Frame-clock time the hold lets go even if a hand stopped the glide short of `end`.
+    pub until: f64,
+}
+
 /// Board mode state held on `App`.
 pub struct BoardState {
     /// Last linear mode (`Source` or `Preview`), used when leaving Board if a note stops being Kanban (BRD-001).
@@ -188,6 +203,8 @@ pub struct BoardState {
     pub col_glide: HashMap<u64, (f32, f64)>,
     /// Active PageUp/PageDown horizontal scroll glide target on `board-scroll`.
     pub row_glide: Option<(f32, f64)>,
+    /// `board-row`'s width held while folded columns leave a board scrolled near its end.
+    pub row_hold: Option<RowHold>,
     /// Ephemeral "Hide done" filter per note path (never persisted to Markdown or state).
     pub hide_done: HashSet<String>,
     /// Ephemeral solo `#tag` filter per note path (e.g. clicking `#tag` on a card).
@@ -253,6 +270,7 @@ impl Default for BoardState {
             pending_reveal: None,
             col_glide: HashMap::new(),
             row_glide: None,
+            row_hold: None,
             hide_done: HashSet::new(),
             tag_filter: HashMap::new(),
             tag_order: RefCell::new(HashMap::new()),
@@ -357,6 +375,7 @@ impl App {
         }
         self.board_clear_multi();
         if now_folded {
+            self.board_hold_row_for_fold(1, tx);
             let t = self.map_tree();
             let model = board::build(&t);
             let folded = self.board_folded_cols();
@@ -1669,8 +1688,10 @@ impl App {
             return;
         }
         let mut last_changed = None;
+        let mut changed = 0;
         for &id in ids {
             if self.board_is_col_folded(id) != fold {
+                changed += 1;
                 let Some(rel) = self.active.clone() else { return };
                 let set = self.board.folded_cols.entry(rel).or_default();
                 if fold {
@@ -1691,6 +1712,7 @@ impl App {
         if let Some(id) = last_changed {
             self.board_clear_multi();
             if fold {
+                self.board_hold_row_for_fold(changed, tx);
                 let t = self.map_tree();
                 let model = board::build(&t);
                 let folded = self.board_folded_cols();
@@ -2284,6 +2306,47 @@ impl App {
     pub fn board_max_scroll_x(&self) -> f32 {
         let layout = self.board.layout.borrow();
         (layout.row_w - layout.view[2]).max(0.0)
+    }
+
+    /// Before `count` open columns fold into the dock: when the board is scrolled past the
+    /// narrower row's end, holds `board-row` at its width and glides `board-scroll` to that end
+    /// on the columns' spring, so the board slides over rather than jumping (`RowHold`).
+    /// Reduced motion lets the offset clamp at once, as nothing glides there.
+    fn board_hold_row_for_fold(&mut self, count: usize, tx: &mut Tx) {
+        if crate::motion::reduced() {
+            return;
+        }
+        let (w, vw) = {
+            let l = self.board.layout.borrow();
+            (l.row_w, if l.scroll_view[2] > 0.0 { l.scroll_view[2] } else { l.view[2] })
+        };
+        if w <= 0.0 || vw <= 0.0 {
+            return;
+        }
+        let b = self.settings().size as f32;
+        let pitch = crate::page::r(b * 20.0) + crate::page::r(b * 12.0 / 14.0);
+        let natural = self.board.row_hold.map_or(w, |h| h.natural) - count as f32 * pitch;
+        let end = (natural - vw).max(0.0);
+        if self.board.scroll_x.get() <= end + 0.5 {
+            return;
+        }
+        let now = self.now.get();
+        self.board.row_hold = Some(RowHold { w, natural, end, until: now + 1.0 });
+        self.board.row_glide = Some((end, now));
+        tx.animated();
+        tx.scroll_to_with("board-scroll", end, 0.0, rune::Spring::new(crate::motion::LAYOUT_GLIDE_SPRING_SECS, 0.0));
+    }
+
+    /// Lets go of `board.row_hold` once `board-scroll` reached the narrower row's end, the hold
+    /// ran out, or Board closed. Returns whether the view must rebuild.
+    pub(crate) fn board_release_row_hold(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(h) = self.board.row_hold else { return false };
+        if self.mode == Mode::Board && self.board.scroll_x.get() > h.end + 0.5 && now < h.until {
+            tx.wake_after(std::time::Duration::from_millis(33));
+            return false;
+        }
+        self.board.row_hold = None;
+        true
     }
 
     /// Horizontal drag pan on empty board space (BRD-007).
