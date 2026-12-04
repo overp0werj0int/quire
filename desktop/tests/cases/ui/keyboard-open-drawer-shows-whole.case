@@ -1,0 +1,11 @@
+In a narrow window Ctrl+Shift+B opens the sidebar drawer whole on the frame of the key: the sidebar inside it draws at full opacity (`P-MOT-01`).
+note: Note.md
+size: 640x500
+at: 1.0
+events: key:b+cmd+shift@1.0
+expect: opacity:drawer-scrim: 1.0
+expect: opacity:sidebar: 1.0
+--- before
+# Hello
+
+Body line.

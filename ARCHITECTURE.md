@@ -300,7 +300,9 @@ tree's, the sidebar sort picker (`MenuOf::NoteSort`), the editor's, the block me
 Overlay transitions pass that `InputSource` to `ui::tokens::motion` helpers (`modal_fade`,
 `overlay_fade`, `overlay_slide`, `overlay_slide_pair`) so keyboard-triggered opens and `Esc` /
 keyboard dismissals resolve to `Transition::none()` while pointer-triggered overlays keep smooth
-spring motion.
+spring motion. `App::open_layer` also makes a keyboard open's change instant (`Tx::instant`), so
+what the layer holds shows whole on the frame of the key too: under a plane with
+`Transition::none()`, the card and its rows would otherwise play Rune's default 0.3 s fade.
 
 - `App::open_layer` opens one and closes whatever was open. The one it replaces, there or
   earlier in the same change, leaves at once instead of fading under the new one

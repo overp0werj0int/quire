@@ -783,6 +783,12 @@ impl App {
             }
         }
         let opened_by = crate::motion::InputSource::from_tx(tx);
+        if opened_by.is_keyboard() {
+            // A layer opened by keys shows whole at once (`P-MOT-01`). `Transition::none()` on its
+            // plane is not enough: what the plane holds mounts in the same commit and would play
+            // Rune's default 0.3 s fade.
+            tx.instant();
+        }
         self.layers.push(Open { layer, opened_by, back, over: self.context(), size: self.window_size() });
         if self.drawer().is_some() {
             self.map_drawer_opened(tx);

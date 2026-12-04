@@ -1,0 +1,34 @@
+t on a board card opens the tag picker whole on the frame of the key: the card, not only its scrim, draws at full opacity (`P-MOT-01`).
+state: {"mode": "board", "right_open": false}
+at: 1.0
+events: key:Down@0.5 key:t@1.0
+expect: opacity:tag-picker-layer: 1.0
+expect: opacity:tag-picker-card: 1.0
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design

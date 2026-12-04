@@ -118,7 +118,9 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   `InputSource::{Pointer, Keyboard}` parameter rather than duplicating conditionals per screen.
   - Keyboard-triggered opens (`Ctrl+K`, `Ctrl+O`, `Shift+F10` / Menu key, quick-move `M`,
     `Ctrl+,`, `?`, `t`, `L`, narrow-window drawer shortcuts, palette `←`/`→` mode switches) and
-    `Esc` / keyboard dismissals resolve to `Transition::none()` for immediate crispness.
+    `Esc` / keyboard dismissals resolve to `Transition::none()` for immediate crispness. The whole
+    layer shows on the frame of the key, card and contents included, not only its scrim:
+    `App::open_layer` makes a keyboard open's change instant (`Tx::instant`).
   - Pointer-triggered popovers, menus, drawers, and modal dialogs keep `modal_spring()` /
     `slide_reversible` / `slide_pair` feedback (preserving all directional-continuity structural
     gates).

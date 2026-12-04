@@ -1,9 +1,10 @@
-Keyboard-triggered overlays open at full opacity on frame 1 (`Ctrl+K`) and `Esc` dismisses pointer-opened overlays immediately with no lingering fade (`P-MOT-01`).
+Keyboard-triggered overlays open at full opacity on frame 1, the palette's card as well as its scrim (`Ctrl+K`) and `Esc` dismisses pointer-opened overlays immediately with no lingering fade (`P-MOT-01`).
 note: Note.md
 at: 0.65
 events: tap:foot-settings@0.15 key:Escape@0.60 key:k+cmd@0.65
 expect: opacity:set-layer: None
 expect: opacity:pal-layer: 1.0
+expect: opacity:palette-frame: 1.0
 expect: focus: pal-input (no ring)
 --- before
 # Hello

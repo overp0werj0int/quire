@@ -1,0 +1,21 @@
+Shift+E on a map node opens the edit sheet whole on the frame of the key: the sheet, not only its scrim, draws at full opacity (`P-MOT-01`).
+note: Plan.md
+at: 1.2
+events: key:m+cmd@0.3 key:Right@0.8 key:E+shift@1.2
+expect: opacity:sheet-scrim: 1.0
+expect: opacity:sheet-pop: 1.0
+--- before
+---
+markmap:
+  layout: down
+---
+# Plan
+
+## Budget
+
+- Rent
+- Food
+
+## Dates
+
+Late May.

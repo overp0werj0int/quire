@@ -191,6 +191,7 @@ mod tests {
         rt.key(KeyEvent { key: Key::Command('k'), mods: cmd_mods() });
         rt.frame(DT);
         assert_eq!(opacity_of(&rt, "pal-layer"), Some((1.0, false)), "Ctrl+K palette must open at opacity 1.0 on frame 1");
+        assert_eq!(opacity_of(&rt, "palette-frame"), Some((1.0, false)), "Ctrl+K palette card must open at opacity 1.0 on frame 1, not only its scrim");
 
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
         rt.frame(DT);

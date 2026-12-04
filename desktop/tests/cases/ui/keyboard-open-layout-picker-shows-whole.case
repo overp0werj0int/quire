@@ -1,0 +1,20 @@
+L on the map opens the layout picker whole on the frame of the key: its tiles draw at full opacity (`P-MOT-01`).
+note: Plan.md
+at: 1.0
+events: key:m+cmd@0.3 key:L@1.0
+expect: opacity:layout-tiles: 1.0
+--- before
+---
+markmap:
+  layout: down
+---
+# Plan
+
+## Budget
+
+- Rent
+- Food
+
+## Dates
+
+Late May.
