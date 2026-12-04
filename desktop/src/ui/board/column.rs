@@ -212,10 +212,7 @@ fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) 
     let b = rc.cx.look.b;
     let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
     let bar_col = Roles::readable_on(ui_map::branch_color(c, next_branch), c.on_page(c.panel), 4.5);
-    let count_el = text("0")
-        .key("board-new-col-count")
-        .font(st.features(styles::INTER_FEATURES_TNUM))
-        .color(bar_col);
+    let count_el = head_count(rc, "0".into()).key("board-new-col-count");
     let bar = el().key("board-new-col-bar").size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let field = super::super::components::input_focus_ring(
         row()
@@ -254,9 +251,9 @@ fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) 
         .gap(space::PX_8)
         .center_y()
         .radius(radius::FIELD)
-        .child(count_el)
         .child(bar)
         .child(field)
+        .child(count_el)
 }
 
 /// Inline new-column draft appended to the right end of `board-row` (`P-BRD-03`).
@@ -329,16 +326,13 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         format!("{visible_n}/{hidden_n}")
     };
 
-    let count_el = text(count_text)
-        .key(format!("board-folded-count:{id}"))
-        .font(st.features(styles::INTER_FEATURES_TNUM))
-        .color(bar_col);
+    let count_el = head_count(rc, count_text).key(format!("board-folded-count:{id}"));
     let bar = el().key(format!("board-folded-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, col_data.heading);
     }
-    let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
+    let title = rich.el(st, c.strong, None).focusable(false).truncate().shrink().min_w(0.0);
 
     let can_add = rc.v.s.board_editable() && !rc.holding;
     let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
@@ -371,9 +365,9 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
         .gap(space::PX_8)
         .center_y()
         .radius(radius::FIELD)
-        .child(count_el)
         .child(bar)
         .child(title)
+        .child(count_el)
         .child(actions_wrap);
     if !rc.holding {
         head = head.hover_group().hover_motion(hover_anim, hover_anim);
@@ -718,9 +712,16 @@ pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, intera
 }
 
 
-/// Column header row (BRD-009, BRD-021): bold card count in the column bar's colour, 3 × 14 px
-/// branch colour bar, bold `B` title truncated with ellipsis, and hover-revealed right-corner `+`
-/// add button at full `Zone::Page` rest contrast.
+/// A column header's card count, set after its title (BRD-009): tabular, regular weight, in `dim`.
+pub(super) fn head_count(rc: &RenderCtx, count: String) -> El {
+    let look = &rc.cx.look;
+    let st = map_app::style(Tier::Body, look.b, look.family, look.mono);
+    text(count).font(st.features(styles::INTER_FEATURES_TNUM)).color(look.c.dim)
+}
+
+/// Column header row (BRD-009, BRD-021): 3 × 14 px branch colour bar, bold `B` title truncated
+/// with ellipsis, the quieter card count after it, and hover-revealed right-corner `+` add button
+/// at full `Zone::Page` rest contrast.
 pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, selected: bool, key_id: u64, visible_count: usize) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
@@ -734,16 +735,13 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     } else {
         format!("{visible_count}/{}", col_data.cards.len())
     };
-    let count_el = text(count_text)
-        .key(format!("board-count:{id}"))
-        .font(st.features(styles::INTER_FEATURES_TNUM))
-        .color(bar_col);
+    let count_el = head_count(rc, count_text).key(format!("board-count:{id}"));
     let bar = el().key(format!("board-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, col_data.heading);
     }
-    let title = rich.el(st, c.strong, None).focusable(false).truncate().grow(1.0).shrink().min_w(0.0);
+    let title = rich.el(st, c.strong, None).focusable(false).truncate().shrink().min_w(0.0);
     let hover_anim = rc.hover_anim();
     let can_add = rc.v.s.board_editable() && !rc.holding;
     let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
@@ -781,9 +779,9 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .role("button")
         .label(n.label.clone())
         .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(key_id, r, tx))
-        .child(count_el)
         .child(bar)
         .child(title)
+        .child(count_el)
         .child(add_wrap);
 
     if !rc.holding {

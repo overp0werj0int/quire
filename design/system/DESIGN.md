@@ -185,7 +185,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 - **Board folded columns**: folded columns share the exact container grammar of open columns —
   same `c.panel` tonal background with no resting outline or shadow, identical `col_w`,
   `radius::COLUMN`, `8 pt` vertical / `4 pt` horizontal padding, identical `32 pt` header
-  (count + `3 × 14` `branch_bar` + truncated title) with the same top-right 3-button `mini_bar`
+  (`3 × 14` `branch_bar` + truncated title + quieter count) with the same top-right 3-button `mini_bar`
   (`[Edit column]`, `[Fold/Unfold column]`, `[+ New task]`) revealed strictly on hovering the
   header row itself (never on keyboard selection or body/card hover), and plain centered summary
   text (`"N cards"`) paired with a quiet `72 × 2 pt` `segmented_progress_rail` directly over the

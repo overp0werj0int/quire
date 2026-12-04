@@ -239,13 +239,10 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
     let col_branch = n.branch;
     let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
     let bar_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.panel), 4.5);
-    let count_el = text(col_data.cards.len().to_string())
-        .key(format!("board-lifted-count:{id}"))
-        .font(st.features(styles::INTER_FEATURES_TNUM))
-        .color(bar_col);
+    let count_el = super::column::head_count(rc, col_data.cards.len().to_string()).key(format!("board-lifted-count:{id}"));
     let bar = el().size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let rich = ui_map::label(rc.cx, n, st, c.strong);
-    let title = rich.el(st, c.strong, None).truncate().grow(1.0).shrink().min_w(0.0);
+    let title = rich.el(st, c.strong, None).truncate().shrink().min_w(0.0);
     let header = row()
         .w_full()
         .h(32.0)
@@ -253,9 +250,9 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
         .gap(space::PX_8)
         .center_y()
         .radius(radius::CONTROL)
-        .child(count_el)
         .child(bar)
-        .child(title);
+        .child(title)
+        .child(count_el);
 
     let mut stack = col().w_full().gap(CARD_GAP).pt(space::PX_6);
     for card_data in &col_data.cards {
