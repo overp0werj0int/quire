@@ -12,6 +12,7 @@ use crate::page::{self, line, r};
 use crate::roles::{Roles, mix};
 use crate::ui::icons;
 use crate::ui::preview::code as pcode;
+use crate::ui::preview::mermaid;
 use crate::ui::preview::table::Grid;
 use crate::ui::preview::{Cx, LOADING, Pic, Tone};
 use crate::ui::styles;
@@ -26,6 +27,7 @@ const BOTTOM_FADE: f32 = 20.0;
 pub(super) fn lite(cx: &Cx, bl: &Block, w: f32, h: f32, tail: &str) -> El {
     let c = &cx.look.c;
     let kind_label = match &bl.kind {
+        Kind::Code { lang, .. } if mermaid::is_mermaid(lang) => "DIAGRAM",
         Kind::Code { .. } => "CODE",
         Kind::Diff { .. } => "DIFF",
         Kind::Table(_) => "TABLE",
@@ -69,7 +71,10 @@ pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, chip_compact: Opti
     let max = cx.look.width;
     let cap_h = crate::map_layout::card_max_h(cx.look.b);
     let (e, size) = match &bl.kind {
-        Kind::Code { lang, text } => code(cx, lang, text, bl.pid, at, i, tail, chip_compact),
+        Kind::Code { lang, text } => match mermaid::is_mermaid(lang).then(|| diagram(cx, text, at, i, tail, chip_compact)).flatten() {
+            Some(drawn) => drawn,
+            None => code(cx, lang, text, bl.pid, at, i, tail, chip_compact),
+        },
         Kind::Diff { lang, text, lines, added, removed } => diff(cx, lang, text, lines, (*added, *removed), bl.pid, at, i, tail, chip_compact),
         Kind::Table(t) => table(cx, t, tone, i, tail, chip_compact),
         Kind::Quote { blocks } => {
@@ -313,6 +318,42 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
     (out, [w, h])
 }
 
+/// MAP-049: a Mermaid block as the preview draws its diagram (`P-MD-06`), the whole drawing
+/// fitted inside the card bounds on its panel as a picture is (MAP-046), with Edit and Copy in
+/// the mini-bar under the pointer. Its size is the drawing's, known before anything is laid
+/// out, and rune-mermaid keeps the laid-out diagram, so building it again lays nothing out.
+/// None when the source is not a diagram Quire can draw: the card then shows it as code.
+fn diagram(cx: &Cx, src: &str, at: usize, i: usize, tail: &str, chip_compact: Option<f32>) -> Option<(El, [f32; 2])> {
+    let look = cx.look;
+    let c = &look.c;
+    let pad = r(look.b * 0.6);
+    let [room_w, room_h] = [look.width - 2.0 * pad - 2.0, crate::map_layout::card_max_h(look.b) - 2.0 * pad - 2.0];
+    // Laid out for a page twice the card's width, as a preview column would draw it: narrower,
+    // rune-mermaid turns a wide flowchart on its side, which then fits the card far smaller.
+    let style = mermaid::diagram_style(look, 2.0 * room_w);
+    let drawing = rune_mermaid::try_render_drawing(src, &style, rune_mermaid::Hover::Edges, c.accent).ok()?;
+    let [dw, dh] = drawing.size;
+    let k = 1f32.min(room_w / dw.max(1.0)).min(room_h / dh.max(1.0));
+    let [pw, ph] = [(dw * k).ceil(), (dh * k).ceil()];
+    let [w, h] = [pw + 2.0 * pad + 2.0, ph + 2.0 * pad + 2.0];
+    let pic = el()
+        .key(format!("map-diagram:{tail}"))
+        .pin(Some(pad + 1.0), Some(pad + 1.0), None, None)
+        .size(pw, ph)
+        .child(drawing.el.scale(k).origin(0.0, 0.0));
+    let k_bar = bar_scale(chip_compact, 2, w, h);
+    let out = el()
+        .size(w, h)
+        .radius(4.0)
+        .fill(c.panel)
+        .border(1.0, c.on_page(c.hairline))
+        .hover_group()
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
+        .child(pic)
+        .child(chips(cx, src, at, i, tail, None, k_bar).pin(None, Some(6.0), Some(6.0), None));
+    Some((out, [w, h]))
+}
+
 /// MAP-050: the reader's diff block capped to the golden-ratio card bounds with Copy and Edit in its header.
 #[allow(clippy::too_many_arguments)]
 fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (usize, usize), pid: Option<usize>, at: usize, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
@@ -483,11 +524,12 @@ fn image(cx: &Cx, img: &Img, i: usize, tail: &str, chip_compact: Option<f32>) ->
 }
 
 /// Image `img` fitted inside `max` without growing, its corners rounded under a hairline, or
-/// the placeholder at its own width up to `max`'s.
+/// the placeholder at its own width up to `max`'s. A local file still decoding already has
+/// its size from its header, so it takes its final room on the first frame.
 fn thumb(cx: &Cx, img: &Img, [max_w, max_h]: [f32; 2]) -> (El, [f32; 2]) {
     let c = &cx.look.c;
     let ready = match cx.pic(img) {
-        Pic::Ready(im) => im.size().filter(|[w, h]| *w > 0 && *h > 0).map(|[w, h]| (im, [w as f32, h as f32])).ok_or_else(|| LOADING.to_string()),
+        Pic::Ready(im) => cx.v.s.images.size(&im).map(|[w, h]| (im, [w as f32, h as f32])).ok_or_else(|| LOADING.to_string()),
         Pic::Loading => Err(LOADING.to_string()),
         Pic::Missing(msg) => Err(msg),
     };

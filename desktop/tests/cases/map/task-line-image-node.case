@@ -1,0 +1,17 @@
+An image written on the line under a task's text is a thumbnail node under that task, at its final size on the first frame, and the task reads its text alone.
+note: Tasks.md
+state: {"mode": "map", "left_open": false, "right_open": false}
+size: 1280x800
+file: attachments/wide.png fixtures/wide.png
+events: hover:10,10@0.0
+at: 0.0
+expect: label:map-node:3: 'Pricing page rewrite, level 2, expanded, not checked'
+expect: rect:map-pic:4: [963.48, 311.38, 272.55, 170.72]
+expect: role:map-pic:4: img
+expect: label:map-pic:4: 'Wireframe'
+--- before
+# Tasks
+
+- [ ] Pricing page rewrite
+  ![Wireframe](attachments/wide.png)
+- [ ] Fix ![icon](attachments/wide.png) colours

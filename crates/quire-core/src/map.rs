@@ -344,8 +344,10 @@ impl Builder<'_> {
         let marker = rest.get(..mlen).unwrap_or("-").to_string();
         let gap = rest.get(mlen..).map_or(1, |r| r.chars().take_while(|c| *c == ' ').count().clamp(1, 4));
         let content_col = indent + mlen + gap;
-        let (label, own_end, rest_from, body) = match it.blocks.first() {
-            Some(first) => match text_of(first) {
+        let pictures = it.blocks.first().and_then(|first| trailing_images(first, self.lines));
+        let (label, own_end, rest_from, body) = match (it.blocks.first(), &pictures) {
+            (Some(_), Some((runs, pics))) => (blocks::plain(runs).trim().to_string(), pics.lines.start, 1, Body::Runs(runs.clone())),
+            (Some(first), None) => match text_of(first) {
                 Some(t) => (t, first.lines.end, 1, Body::Runs(runs_of(first).unwrap_or_default().to_vec())),
                 None if matches!(first.kind, Kind::List(_)) => (String::new(), it.line + 1, 0, Body::Plain),
                 None => {
@@ -353,10 +355,13 @@ impl Builder<'_> {
                     (l, first.lines.end, 1, body)
                 }
             },
-            None => (String::new(), it.line + 1, 0, Body::Plain),
+            (None, _) => (String::new(), it.line + 1, 0, Body::Plain),
         };
         let own = it.line..own_end.max(it.line + 1);
         let n = self.push(NodeKind::Item { marker, ordered, task: it.task, indent, content_col, list }, label, own, Some(parent), body);
+        if let Some((_, pics)) = &pictures {
+            self.content(pics, n);
+        }
         for bl in &it.blocks[rest_from..] {
             self.content(bl, n);
         }
@@ -378,6 +383,43 @@ fn runs_of(bl: &Block) -> Option<&[Run]> {
         Kind::Paragraph { runs } | Kind::Heading { runs, .. } => Some(runs),
         _ => None,
     }
+}
+
+/// An item's first paragraph whose last lines hold only images, as a picture written on the
+/// line under a task's text: the text above them, and the images as the block a paragraph of
+/// only images is (an image, or a gallery), on their own lines. So the map draws them as it
+/// draws that block under the item, with no blank line before it (MAP-046). None when no such
+/// lines end the paragraph or no text comes before them.
+fn trailing_images(first: &Block, lines: &[&str]) -> Option<(Vec<Run>, Block)> {
+    let Kind::Paragraph { runs } = &first.kind else { return None };
+    let brk = |r: &Run| r.soft || r.br;
+    let blank = |r: &Run| r.img.is_none() && r.link.is_none() && !r.note && r.t.trim().is_empty();
+    // Each break in the runs ends a source line, so the lines after the n-th break are known.
+    if runs.iter().filter(|r| brk(r)).count() + 1 != first.lines.len() {
+        return None;
+    }
+    let (n, cut) = runs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| brk(r))
+        .map(|(k, _)| k)
+        .enumerate()
+        .find(|&(_, k)| runs[k + 1..].iter().all(|r| r.img.is_some() || brk(r) || blank(r)))?;
+    let imgs: Vec<_> = runs[cut + 1..].iter().filter_map(|r| r.img.clone()).collect();
+    let mut head = runs[..cut].to_vec();
+    while head.last().is_some_and(|r| brk(r) || blank(r)) {
+        head.pop();
+    }
+    let at = first.lines.start + n + 1;
+    let own = lines.get(at..first.lines.end)?;
+    if imgs.is_empty() || head.iter().all(|r| r.img.is_some() || blank(r)) || !own.iter().all(|l| l.trim_start().starts_with("![")) {
+        return None;
+    }
+    let kind = match <[_; 1]>::try_from(imgs) {
+        Ok([img]) => Kind::Image { img, title: String::new() },
+        Err(imgs) => Kind::Gallery { items: imgs.into_iter().map(|img| blocks::GalleryItem { img, title: String::new(), w: 0.0, h: 0.0 }).collect() },
+    };
+    Some((head, Block { kind, lines: at..first.lines.end, key: (0, 0), pid: None }))
 }
 
 /// A leaf's kind, its label (a summary for a card) and what it draws.

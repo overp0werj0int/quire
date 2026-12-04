@@ -29,7 +29,7 @@ pub(crate) fn is_mermaid(lang: &str) -> bool {
 }
 
 /// Builds a Quire-themed `rune_mermaid::DiagramStyle` from the active page `Look` at `max_width`.
-pub(super) fn diagram_style(look: &Look, max_width: f32) -> rune_mermaid::DiagramStyle {
+pub(in crate::ui) fn diagram_style(look: &Look, max_width: f32) -> rune_mermaid::DiagramStyle {
     let c = &look.c;
     let font_sz = r(look.b * 0.9).clamp(11.0, 15.0);
     let mut s = rune_mermaid::DiagramStyle::neutral(look.dark);

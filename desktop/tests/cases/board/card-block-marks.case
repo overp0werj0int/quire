@@ -5,8 +5,8 @@ events: hover:900,700@0.3
 expect: label:board-mark:4043232228282157877:table: 'Table'
 expect: label:board-mark:11272628452109983574:code: 'Code'
 expect: label:board-mark:14543180022936656895:diagram: 'Diagram'
-expect: label:board-mark:12419502558961981877:image: 'Image'
-expect: text:board-card-title:12419502558961981877: 'Pricing page rewrite'
+expect: label:board-mark:7580964894283854313:image: 'Image'
+expect: text:board-card-title:7580964894283854313: 'Pricing page rewrite'
 expect: rect:board-card:4043232228282157877: [24.0, 131.0, 264.0, 64.0]
 expect: text:board-card-body:12834939518437925731: '“I didn’t know I could just point it at a folder.” (interview 3)'
 expect: label:board-mark:12834939518437925731:quote: None

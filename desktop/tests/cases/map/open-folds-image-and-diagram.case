@@ -1,0 +1,98 @@
+A map that opens folded to fit folds a task's image written under its text and a task's diagram, behind their +1 pills.
+note: Board.md
+size: 1440x900
+file: attachments/wireframe.png fixtures/wide.png
+events: key:m+cmd@0.3 key:s+cmd@1.2
+expect: label:map-node:26: '#design Pricing page rewrite, level 3, collapsed, 1 hidden, not checked'
+expect: label:map-node:68: '#research Beta survey results, level 3, collapsed, 1 hidden, not checked'
+expect: rect:map-pic:27: None
+expect: rect:map-diagram:69: None
+--- before
+---
+kanban-plugin: board
+status: In progress
+owner: Mara Ilves
+date: 2026-12-01
+tags: [launch, q1]
+---
+
+# Lumen 2.0 launch
+
+Everything between **feature freeze** and the public release. Scope lives in [[Roadmap]]; decisions go to [[Launch notes]]. Ship date is 14 January[^1].
+
+## Backlog
+
+- [ ] #design Redesign the empty states for first-run users
+- [ ] #eng Offline queue for attachment uploads
+  Retries with backoff. See [[Sync protocol]].
+- [ ] #marketing Press kit with screenshots in both themes and a short founder note that explains why we rebuilt the editor from scratch instead of patching the old one, plus the numbers behind that call
+- [ ] #design #eng #research #a11y #mobile Audit keyboard focus order across every dialog
+- [ ] Decide whether the free plan keeps version history
+- [ ] #research Interview five people who churned in October
+- [ ] #eng Import from Evernote and Apple Notes
+
+## Next up
+
+- [ ] #design Pricing page rewrite
+  ![Pricing wireframe](attachments/wireframe.png)
+- [ ] #eng Migrate settings to the new schema
+  - [ ] Write the migration
+  - [x] Back up the old file first
+  - [ ] Test downgrade
+- [ ] #marketing Launch email sequence
+  | Mail | Day | Goal |
+  | --- | --- | --- |
+  | Teaser | -7 | Waitlist |
+  | Launch | 0 | Upgrade |
+  | Follow-up | +5 | Activation |
+- [ ] #a11y Contrast pass on all 14 themes
+
+## In progress
+
+- [ ] #eng Realtime sync engine
+  The merge is three-way with a stored base.
+
+  ```rust
+  let merged = merge3(&base, &local, &remote)?;
+  ```
+  - [x] Wire format
+  - [x] Conflict copies
+  - [x] Resume after sleep
+  - [ ] Large files
+    - [ ] Chunked upload
+  - [ ] Bandwidth cap
+  - [ ] Telemetry
+  - [ ] Soak test
+- [ ] #design Onboarding in three screens
+  > "I didn't know I could just point it at a folder." (interview 3)
+- [ ] #marketing Landing page copy, second draft[^2]
+- [ ] #eng Fix scroll jump when a code block re-highlights
+  [Bug report](https://example.com/issues/412) has a recording.
+
+## In review
+
+- [ ] #eng Activation funnel dashboard
+  ![Activation chart](attachments/chart.png)
+- [ ] #design New app icon
+  ![Icon study](attachments/icon-study.png)
+- [ ] #research Beta survey results
+  ```mermaid
+  graph LR
+    Invite --> Install --> FirstNote --> Daily
+    Install --> Gone
+  ```
+- [x] #a11y Screen reader labels for the toolbar
+
+## Blocked
+
+## Done
+
+- [x] #eng Feature freeze
+- [x] #design Type scale and spacing tokens
+- [x] #marketing Waitlist form
+- [x] #research Competitor teardown
+- [x] #eng Crash reporting, opt-in
+- [x] Book the launch week
+
+[^1]: Moved from 7 January so the press embargo lines up.
+[^2]: Draft one tested badly on the word "workspace".

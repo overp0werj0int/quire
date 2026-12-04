@@ -1,0 +1,16 @@
+Renaming a task whose image sits on the line under its text rewrites the text alone and keeps the image line.
+note: Tasks.md
+state: {"mode": "map", "left_open": false, "right_open": false}
+size: 1280x800
+file: attachments/wide.png fixtures/wide.png
+events: tap:map-node:3@0.5 key:F2@0.9 key:a+cmd@1.2 type:Pricing_page_v2@1.4 key:Enter@2.4 key:s+cmd@2.8
+--- before
+# Tasks
+
+- [ ] Pricing page rewrite
+  ![Wireframe](attachments/wide.png)
+--- after
+# Tasks
+
+- [ ] Pricing page v2
+  ![Wireframe](attachments/wide.png)

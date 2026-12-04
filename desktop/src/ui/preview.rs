@@ -761,8 +761,9 @@ pub(super) struct Cx<'a> {
     /// Links carry a quiet underline at rest, not only under the pointer: on map nodes and board
     /// cards, where a theme's link ink can sit close to the text's.
     link_line: bool,
-    /// A Mermaid fence draws as its diagram (`P-MD-06`). Off only on the map's nodes and the
-    /// board's cards (`Cx::map`), which show its source.
+    /// A Mermaid fence draws as its diagram (`P-MD-06`). Off only in `Cx::map`: the board's
+    /// cards show a mark for it, and inside a map card (a quote, an alert) it stays source. A
+    /// Mermaid node on the map draws its own diagram (`map::card`, MAP-049).
     diagrams: bool,
     /// `#tag`s draw as `TagBadge` chips in this tone, as on the board (`Cx::map`, MAP-053), else
     /// as inline-code chips (BLK-101).

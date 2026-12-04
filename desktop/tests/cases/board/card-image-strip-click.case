@@ -2,8 +2,8 @@ Clicking a card's image strip does what clicking the card does: it selects the c
 note: Board.md
 state: {"mode": "board", "left_open": false, "right_open": false}
 file: attachments/tall.png ../map/fixtures/tall.png
-events: tap:board-card-image:10215789409688854185@0.3
-expect: selected: board-card:10215789409688854185
+events: tap:board-card-image:12416961222549434277@0.3
+expect: selected: board-card:12416961222549434277
 expect: rect:card-sheet: [310.0, 136.5, 660.0, 527.0]
 --- before
 ---
