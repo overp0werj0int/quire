@@ -1,0 +1,6 @@
+The welcome screen's first action calls what it makes a folder in both its lines, as the rest of the app does.
+scene: welcome
+events: hover:100,100@0.3
+expect: text:create: 'Create a new folder Start an empty folder of notes anywhere on your disk. →'
+--- before
+# Note

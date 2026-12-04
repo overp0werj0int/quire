@@ -97,7 +97,11 @@ pub fn sidebar(v: V) -> El {
     }
     // While the field holds text other than spaces, the results take the room of both lists
     // (SB-57). The lists' folds, split, scroll and open folders wait as they were.
+    // With no match, the empty state sits at the foot, over the field that holds the query (SB-69).
     let middle = match s.results() {
+        Some(r) if r.first().is_none() => {
+            col().w_full().grow(1.0).min_h(0.0).justify_end().pb(12.0).child(results::results(v, &r))
+        }
         Some(r) => scroll("results-scroll", results::results(v, &r)),
         None => sections::lists(v),
     };

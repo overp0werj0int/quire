@@ -679,7 +679,7 @@ fn attachments_inspector(v: V) -> El {
 
 /// The word count and reading time, left-aligned under the outline's list at the same inset as
 /// the footer when it shows (WR-189). The writer's count (WR-188): front matter, code fences
-/// and link targets left out.
+/// and link targets left out. On the board, its tasks and how many are open instead.
 fn counts(v: V) -> El {
     let p = v.p;
     let s = v.s;
@@ -691,20 +691,24 @@ fn counts(v: V) -> El {
         .flatten()
         .map(|e| (e.anchor.min(e.focus).min(doc.len()), e.anchor.max(e.focus).min(doc.len())))
         .filter(|&(a, b)| a < b);
-    let count = s.word_count();
-    let wc = count.words;
-    let words = match sel_range {
-        None => format!("{} {}", group(wc), if wc == 1 { "word" } else { "words" }),
-        Some((a, b)) => format!("{} of {} words", group(crate::writer::count_words_range(doc, a, b)), group(wc)),
+    let r = row().key("counts").w_full().px(PANEL_X).center_y();
+    let mut r = if s.mode == Mode::Board {
+        let (t, model) = s.board_model();
+        let (done, total) = model.stats(&t);
+        r.child(label(format!("{} {}", group(total), if total == 1 { "task" } else { "tasks" }), style, c.faint).key("task-count"))
+            .child(label("·", style, c.faint).mx(6.0))
+            .child(label(format!("{} open", group(total - done)), style, c.faint).key("open-count"))
+    } else {
+        let count = s.word_count();
+        let wc = count.words;
+        let words = match sel_range {
+            None => format!("{} {}", group(wc), if wc == 1 { "word" } else { "words" }),
+            Some((a, b)) => format!("{} of {} words", group(crate::writer::count_words_range(doc, a, b)), group(wc)),
+        };
+        r.child(label(words, style, c.faint).key("word-count").help(format!("{} characters", group(count.chars))))
+            .child(label("·", style, c.faint).mx(6.0))
+            .child(label(format!("{} min read", count.minutes), style, c.faint).key("read-time"))
     };
-    let mut r = row()
-        .key("counts")
-        .w_full()
-        .px(PANEL_X)
-        .center_y()
-        .child(label(words, style, c.faint).key("word-count").help(format!("{} characters", group(count.chars))))
-        .child(label("·", style, c.faint).mx(6.0))
-        .child(label(format!("{} min read", count.minutes), style, c.faint).key("read-time"));
     if s.mode == Mode::Source {
         r = r.py(10.0);
     } else {

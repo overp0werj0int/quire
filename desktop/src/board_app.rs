@@ -3184,7 +3184,12 @@ impl App {
         }
         let Some(&i) = roots.first() else { return };
         let slot = Self::capture_board_delete_slot(&t, &model, i);
-        let label = t.nodes[i].label.trim().to_string();
+        // The card's title as the card draws it, without its edge `#tag`s.
+        let label = match model.card(i) {
+            Some(card) => board::card_face(&t, card).title.iter().map(|r| r.t.as_str()).collect::<String>(),
+            None => t.nodes[i].label.clone(),
+        };
+        let label = label.trim();
         let inline_msg = if label.is_empty() {
             "Deleted card".to_string()
         } else {

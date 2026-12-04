@@ -1,0 +1,21 @@
+On a board the outline's foot counts the tasks and how many are open, not words and reading time.
+state: {"mode": "board", "right_open": true}
+events: hover:700,500@0.2
+expect: text:task-count: '4 tasks'
+expect: text:open-count: '2 open'
+expect: text:word-count: None
+--- before
+---
+kanban-plugin: board
+---
+# Sprint
+
+## Todo
+
+- [ ] First task
+- [ ] Second task
+
+## Done
+
+- [x] Shipped
+- [x] Released

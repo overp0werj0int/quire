@@ -27,6 +27,15 @@ const BAR_H: f32 = 28.0;
 /// Minimum card content width so the header title and mini-bar stay well separated.
 const MIN_W: f32 = 360.0;
 
+/// The image's file name, the last part of its path or URL, or "Image" for a `data:` URL.
+fn file_name(src: &str) -> &str {
+    let path = src.split(['?', '#']).next().unwrap_or(src).trim_end_matches('/');
+    match path.rsplit('/').next() {
+        Some(name) if !name.is_empty() && !src.starts_with("data:") => name,
+        _ => "Image",
+    }
+}
+
 pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
     let look = map_look(v);
     let cx = Cx::map(v, &look, None);
@@ -56,6 +65,7 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
     let b = look.b;
     let esc_lbl = keymap::label_of("Esc");
 
+    let title = file_name(&img.src);
     let has_edit = !lb.lines.is_empty();
     let total_btns = if multi { 4 } else { 2 } + usize::from(has_edit);
     let mut header = row()
@@ -68,7 +78,14 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .pr(PAD + MiniCard::actions_reserve(total_btns))
         .gap(space::PX_8)
         .center_y()
-        .child(text("Image").font(sans(styles::scale::CONTROL, styles::weight::SEMIBOLD)).color(c.text));
+        .child(
+            text(title)
+                .key("lightbox-title")
+                .font(sans(styles::scale::CONTROL, styles::weight::SEMIBOLD))
+                .color(c.text)
+                .truncate()
+                .min_w(0.0),
+        );
     if multi {
         header = header.child(
             text(format!("{} / {}", lb.index + 1, lb.images.len()))
@@ -109,7 +126,7 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .child(caption)
         .child(hints);
 
-    let mut card = MiniCard::new(v.p, "lightbox", "lightbox-chrome", "Image")
+    let mut card = MiniCard::new(v.p, "lightbox", "lightbox-chrome", title)
         .card_key("lightbox-card")
         .actions_keys("lightbox-actions", "lightbox-actions-zone")
         .width(w + 2.0 * PAD)

@@ -1,0 +1,12 @@
+The image lightbox is titled by the image's file name, with its alt text as the caption.
+note: Pics.md
+file: attachments/wide.png fixtures/wide.png
+events: key:m+cmd@0.3 tap:map-card:3@0.8 key:e@1.2
+expect: text:lightbox-title: 'wide.png'
+expect: text:lightbox-caption: 'A wide checkerboard'
+--- before
+# Pics
+
+![A wide checkerboard](attachments/wide.png)
+
+Text.

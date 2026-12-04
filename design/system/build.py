@@ -243,7 +243,7 @@ def components():
          ("Height", "24 (CONTROL_BAR), radius CONTROL, Highlight::chrome, role checkbox"), ("Disabled", "38% opacity while card is in edit mode")]))
     c.append(comp("action.card", "Action card", "ui/components/action_card.rs action_card",
         '<span class="q-dialog" style="width:240px;padding:12px 14px;gap:2px;box-shadow:none;flex-direction:row;align-items:center">'
-        '<span style="flex:1"><b style="display:block;font-size:13px">Create a new folder</b><small style="font-size:11.5px;color:var(--q-mute)">Start an empty notebook.</small></span>'
+        '<span style="flex:1"><b style="display:block;font-size:13px">Create a new folder</b><small style="font-size:11.5px;color:var(--q-mute)">Start an empty folder of notes.</small></span>'
         '<span style="color:var(--q-mute)">→</span></span>',
         [("Purpose", "Clickable bordered push-button card (role button, distinct from radio choice_card)"),
          ("Highlight", "Highlight::chrome with flush ink outline on focus"), ("Used in", "Welcome screen primary entry cards")]))

@@ -1,0 +1,32 @@
+Deleting a card names it in the inline Undo row by its title as the card draws it, without the #tags at its ends.
+state: {"mode": "board", "right_open": false}
+events: key:Delete@0.3
+at: 1.0
+expect: text:board-undo-row: 'Deleted “Redesign the empty states” Undo'
+--- before
+---
+kanban-plugin: board
+---
+# Sprint
+
+## Todo
+
+- [ ] #design Redesign the empty states #ux
+- [ ] Second task
+
+## Done
+
+- [x] Shipped
+--- after
+---
+kanban-plugin: board
+---
+# Sprint
+
+## Todo
+
+- [ ] Second task
+
+## Done
+
+- [x] Shipped

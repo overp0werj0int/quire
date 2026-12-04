@@ -144,7 +144,7 @@ is 264 pt wide; Quire keeps 248, so names cut 16 pt sooner.
 - **SB-66** [adapted: 0013] [verify: script] Enter in the field opens the filled row. Down in the field moves the keyboard to the first row. Up and Down move between rows. Up from the first row moves the keyboard back to the field (spec: S3; kept: KEY-98's Down and Up).
 - **SB-67** [adapted: 0013] [verify: state] Search never creates a note. There is no "create note" row (spec: S3).
 - **SB-68** [adapted: 0013] [verify: script] The "×" clears the field and leaves the keyboard in it (spec: S3; kept).
-- **SB-69** [adapted: 0013] [verify: state] With no match, the list shows a centered empty-search state ("No matches" or "No tags yet") with a "Clear search" button (`empty-clear-search`), and Enter in the field does nothing.
+- **SB-69** [adapted: 0013] [verify: state] With no match, the list shows a centered empty-search state ("No matches" or "No tags yet"), set at the foot of the list right above the search field that holds the query rather than at the top of the sidebar, with a "Clear search" button (`empty-clear-search`), and Enter in the field does nothing.
 - **SB-70** [adapted: 0013] [verify: script] [proposed] The results stay after a row is chosen, so several can be opened in turn. The lists come back only when the field is cleared. The other choice was to clear the field on a choice.
 - **SB-71** [adapted: 0013] [verify: script] The results follow the notes: a note saved, renamed, moved, deleted or synced in changes them on the next frame, with no new keystroke (kept: today's search reads the notes each frame).
 - **SB-72** [adapted: 0013] [verify: script] [proposed] A row that has the keyboard and leaves the results hands the keyboard to the field. The other choice was the note.

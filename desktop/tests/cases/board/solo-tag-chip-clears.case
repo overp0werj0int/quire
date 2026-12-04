@@ -1,0 +1,22 @@
+The × on the soloed tag's chip in the board header shows every card again and the chip goes.
+state: {"mode": "board", "right_open": false}
+events: tap:board-card-tag:10173445015552079248:0@0.2 tap:board-solo-clear@0.8
+expect: text:board-solo-tag: None
+expect: text:board-count:10736194977767075865: '2'
+expect: focus: note-keys (no ring)
+--- before
+---
+kanban-plugin: board
+---
+
+# Release Sprint
+
+## Todo
+
+- [ ] Tiny card #ui
+- [ ] Draft release notes #docs
+
+## Done
+
+- [x] Ship tonal containers #ui
+- [x] Add M quick move picker #ux

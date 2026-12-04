@@ -1,15 +1,16 @@
 use super::*;
 
-/// Quiet board progress summary (tabular `done of total` + `96 × 2 pt` segmented hairline rail,
-/// `P-BRD-06`) in the right side of the board header. Board view controls (`Hide done`,
-/// `Swimlanes`, `Tags`) live in the top bar's mode-specific section (`ui::titlebar`).
+/// Quiet board progress summary (tabular `done of total done` + `96 × 2 pt` segmented hairline
+/// rail, `P-BRD-06`) in the right side of the board header, led by the soloed tag as a chip whose
+/// `×` shows every card again (BRD-009). Board view controls (`Hide done`, `Swimlanes`, `Tags`)
+/// live in the top bar's mode-specific section (`ui::titlebar`).
 pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     let (done, total) = model.stats(rc.t);
     if total == 0 {
         return None;
     }
     let c = &rc.cx.look.c;
-    Some(progress_summary(
+    let summary = progress_summary(
         rc.v.p,
         "board-progress",
         done,
@@ -17,7 +18,15 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
         c.faint,
         ProgressRailSize::Md,
         format!("{done} of {total} tasks done"),
-    ))
+    );
+    let Some(solo) = rc.v.s.board_filters().tag_filter.map(str::to_string) else { return Some(summary) };
+    let chip = TagBadge::new(rc.v.p, solo.clone())
+        .hash()
+        .key("board-solo-tag")
+        .removable("board-solo-clear", format!("Show all tags, not only #{solo}"), move |s: &mut App, tx| {
+            s.board_toggle_tag_filter(&solo, tx)
+        });
+    Some(row().gap(space::PX_12).center_y().child(chip).child(summary))
 }
 
 /// The board's Tags menu (`MenuOf::BoardTags`, BRD-009), a 1-column menu layer hanging under

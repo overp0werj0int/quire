@@ -210,7 +210,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 - **Board top-bar controls, Tags dropdown & horizontal swimlanes**: Board's mode-specific top-bar
   toggles (`IconButtonSize::Sm`, `24 × 24`, `14 pt` glyphs) are `Hide done` (`icons::CIRCLE_DASHED`,
   Linear-style open-tasks icon), `Swimlanes` (`icons::ROWS`), and `Tags` (`icons::TAG`), leaving
-  the board header clean with only the H1 title and right-aligned task progress counter. Clicking
+  the board header clean with only the H1 title and right-aligned task progress counter (led, while a tag is soloed, by that tag as a removable `TagBadge` whose `×` shows every card). Clicking
   `Tags` opens a 1-column `popup_frame` menu layer (`board-tags-menu`, `size::MENU_ROW` rows with
   the `Highlight::menu` selection, first row focused on open, drag-to-reorder by a row's grip with an animated sliding dashed `drop_zone` `board-tag-slot`,
   `Alt+Up`/`Alt+Down` on the focused row, no arrow buttons, and a `key_hint` footer `board-tags-foot` naming
@@ -230,7 +230,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   navigation skips folded swimlanes and Board Find automatically unfolds any folded lane holding a
   match.
 - **Progress rails & subtask progress**: Board's header summary (`board-progress`) pairs tabular
-  `done of total` with a `96 × 2 pt` `segmented_progress_rail` (`ProgressRailSize::Md`, `2 pt` gaps,
+  `done of total done` with a `96 × 2 pt` `segmented_progress_rail` (`ProgressRailSize::Md`, `2 pt` gaps,
   one discrete segment per item up to 24 collapsing smoothly to a continuous `2 pt` hairline above
   24; done = `p.ink`, pending = `c.faint`, no accent fill). `subtask_progress` shows up to 5
   individual `progress_dot` circles and upgrades past 5 to tabular `done of total` + a compact

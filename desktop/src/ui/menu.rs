@@ -760,7 +760,7 @@ fn attachment_tile_menu(v: V, rel: &str) -> Vec<Entry> {
     push_sep(&mut entries);
     entries.push(entry(Item {
         key: Some("menu-att-copy"),
-        keys: Some(keymap::label_of("Ctrl+C")),
+        keys: Some(keymap::cmd_label('c')),
         ..item(&icons::COPY, "Copy link", Box::new(move |s, tx| {
             s.attachments.selected = Some(rel_copy.clone());
             s.attachments_copy_link(tx);

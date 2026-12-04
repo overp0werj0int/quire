@@ -409,7 +409,9 @@ pub fn segmented_progress_rail(
     track
 }
 
-/// Paired tabular `done of total` count and [`segmented_progress_rail`] (`P-BRD-06`).
+/// Paired tabular count and [`segmented_progress_rail`] (`P-BRD-06`): `done of total done` at
+/// `Md` (the board header, which names what it counts), `done of total` at `Sm` (a card's
+/// subtasks, beside their own handle).
 pub fn progress_summary(
     p: &Pal,
     key: impl Into<String>,
@@ -421,16 +423,16 @@ pub fn progress_summary(
 ) -> El {
     let key_str = key.into();
     let done = done.min(total);
-    let gap = match size {
-        ProgressRailSize::Sm => space::PX_6,
-        ProgressRailSize::Md => space::PX_8,
+    let (gap, count) = match size {
+        ProgressRailSize::Sm => (space::PX_6, format!("{done} of {total}")),
+        ProgressRailSize::Md => (space::PX_8, format!("{done} of {total} done")),
     };
     row()
         .key(key_str.clone())
         .center_y()
         .gap(gap)
         .label(aria_label.into())
-        .child(text(format!("{done} of {total}")).font(styles::tabular(styles::small())).color(text_color))
+        .child(text(count).font(styles::tabular(styles::small())).color(text_color))
         .child(segmented_progress_rail(p, format!("{key_str}-rail"), done, total, size))
 }
 
@@ -598,8 +600,8 @@ mod tests {
         let summary = els_31.iter().find(|e| e.key.as_deref() == Some("board-progress")).expect("summary");
         let summary_path = summary.path.clone();
         assert!(
-            els_31.iter().any(|e| e.path.starts_with(&summary_path) && e.text.as_deref() == Some("12 of 31")),
-            "renders tabular '12 of 31' label"
+            els_31.iter().any(|e| e.path.starts_with(&summary_path) && e.text.as_deref() == Some("12 of 31 done")),
+            "renders tabular '12 of 31 done' label"
         );
         let rail = els_31.iter().find(|e| e.key.as_deref() == Some("board-progress-rail")).expect("rail");
         assert_eq!((rail.rect[2], rail.rect[3]), (96.0, 2.0));

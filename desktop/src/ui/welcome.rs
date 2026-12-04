@@ -44,7 +44,7 @@ pub fn welcome(v: V) -> El {
         None => col()
             .key("actions")
             .gap(8.0)
-            .child(action_card(p, "create", None, "Create a new folder", "Start an empty notebook anywhere on your disk.", |s, tx| {
+            .child(action_card(p, "create", None, "Create a new folder", "Start an empty folder of notes anywhere on your disk.", |s, tx| {
                 let mut e = rune::TextEdit::new("");
                 e.focused = true;
                 s.creating = Some(e);

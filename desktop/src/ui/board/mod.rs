@@ -22,7 +22,7 @@ pub(super) use tags::tags_menu;
 
 use super::components::{
     BarAction, Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame,
-    progress_summary, subtask_progress, tag_badge,
+    TagBadge, progress_summary, subtask_progress, tag_badge,
 };
 use super::icons;
 use super::map as ui_map;
