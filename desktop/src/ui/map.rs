@@ -379,7 +379,13 @@ pub(super) fn canvas(v: V) -> El {
                 v.p,
                 "map-multi-bar",
                 summary,
-                Vec::new(),
+                vec![super::components::BarAction::new(
+                    "map-multi-move",
+                    &super::icons::ARROW_RIGHT,
+                    "Move",
+                    s.keymap.label("map.move-to-heading"),
+                    |s, tx| s.map_move_menu(tx),
+                )],
                 vec![super::components::BarAction::quiet("map-multi-del", &super::icons::TRASH, "Delete nodes", |s, tx| {
                     s.map_delete(tx)
                 })],

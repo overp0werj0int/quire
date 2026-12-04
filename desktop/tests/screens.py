@@ -87,6 +87,7 @@ shot(g, "board-new-card-tag", "Tag completion in the new task composer", "key:c@
 shot(g, "board-autocomplete", "Link completion in the card editor", "key:e@0.3 key:End+cmd@0.8 type:_[[Ro@1.1", "ac-pop", at=2.2)
 shot(g, "board-add-column", "Adding a column", "tap:board-add-column@0.3 type:QA@0.8", "board-new-col", at=1.8)
 shot(g, "board-card-menu", "Card context menu", "rtap:board-card:{card:Pricing~page}@0.3", "menu-board-open")
+shot(g, "board-card-menu-move", "Card menu with its Move to submenu", "rtap:board-card:{card:Pricing~page}@0.3 tap:menu-board-move@0.7", "menu-board-move-sub")
 shot(g, "board-move-picker", "Move a card to a column", "key:M+shift@0.3", "board-move-menu")
 shot(g, "board-tag-picker", "Tag picker", "key:t@0.3", "tag-picker")
 shot(g, "board-find", "Find on the board", "key:f+cmd@0.3 type:the@0.6", "find-bar", at=1.6)
@@ -298,7 +299,7 @@ shot(g, "hidpi-preview", "Preview at 2x", mode="preview", expect="doc-col", scal
 
 # ---- Dark: the busiest screens again in the default dark theme ----
 g = "12-dark"
-for source in ("board-outline", "board-card-hover", "board-card-sheet","board-card-menu", "map", "source", "attachments", "palette-results", "settings-appearance",
+for source in ("board-outline", "board-card-hover", "board-card-sheet", "board-card-menu", "board-card-menu-move", "board-tags-menu", "map", "source", "attachments", "palette-results", "settings-appearance",
                "map-fit", "preview-rich", "board-help", "board-empty", "welcome"):
     base = next(s for s in SHOTS if s["id"] == source)
     SHOTS.append(dict(base, group=g, id="dark-" + source, title="Dark: " + base["title"], settings=dict(base["settings"], **theme("ink"))))

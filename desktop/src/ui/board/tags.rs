@@ -23,8 +23,9 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
 /// The board's Tags menu (`MenuOf::BoardTags`, BRD-009), a 1-column menu layer hanging under
 /// the top bar's `board-tags-btn` with its right edge on `at`, the button's bottom-right corner:
 /// it shows or hides each tag (controlling displayed cards and swimlanes) and sets the swimlane
-/// order (by drag or the up/down buttons). As a menu it takes the keyboard when it opens, with
-/// the first tag row focused; Up and Down move through its rows and Space or Enter toggles one.
+/// order (by dragging a row's grip, or Alt+Up and Alt+Down on the focused row). As a menu it
+/// takes the keyboard when it opens, with the first tag row focused; Up and Down move through
+/// its rows, Space or Enter toggles one, and a footer names those keys.
 pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
     let p = v.p;
     let s = v.s;
@@ -89,7 +90,6 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .inert()
     };
 
-    let n_tags = ordered_tags.len();
     let mut slot_placed = false;
     let mut rest_k = 0usize;
     let mut held_overlay: Option<El> = None;
@@ -147,8 +147,7 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
 
         let tg_toggle = tag.clone();
         let tg_layout = tag.clone();
-        let tg_up = tag.clone();
-        let tg_dn = tag.clone();
+        let tg_keys = tag.clone();
 
         let toggle_area = row()
             .key(format!("board-tag-toggle:{tag}"))
@@ -163,19 +162,6 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .child(tag_badge(p, tag.clone()))
             .child(el().grow(1.0))
             .child(text(card_n.to_string()).font(styles::small().features(styles::INTER_FEATURES_TNUM)).color(c.faint));
-
-        let up_btn = super::super::components::IconButton::new(p, format!("board-tag-up:{tag}"), &icons::CHEVRON_UP, "Move tag up")
-            .size(super::super::components::IconButtonSize::Sm)
-            .zone(crate::ui::tokens::Zone::Page)
-            .inner_radius()
-            .disabled(idx == 0)
-            .on_press(move |s: &mut App, _| s.board_move_tag_order(&tg_up, -1));
-        let dn_btn = super::super::components::IconButton::new(p, format!("board-tag-down:{tag}"), &icons::CHEVRON_DOWN, "Move tag down")
-            .size(super::super::components::IconButtonSize::Sm)
-            .zone(crate::ui::tokens::Zone::Page)
-            .inner_radius()
-            .disabled(idx + 1 >= n_tags)
-            .on_press(move |s: &mut App, _| s.board_move_tag_order(&tg_dn, 1));
 
         let drag_area = row()
             .grow(1.0)
@@ -200,11 +186,10 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .center_y()
             .radius(radius::CONTROL)
             .on_layout_tx(move |s: &mut App, r, tx| s.board_tag_row_laid_out(&tg_layout, r, tx))
-            .child(drag_area)
-            .child(row().center_y().gap(space::GAP_MICRO).child(up_btn).child(dn_btn));
+            .child(drag_area);
 
         // The host is the menu item: it takes the keyboard (the first one as the menu opens),
-        // and Space or Enter toggles it.
+        // Space or Enter toggles it, and Alt+Up or Alt+Down moves it one place.
         let mut host = el()
             .key(format!("board-tag-host:{tag}"))
             .w_full()
@@ -215,6 +200,18 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .label(format!("Toggle {tag} tag"))
             .on_press(move |s: &mut App| s.board_toggle_tag_visible(&tg_toggle))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx))
+            .on_key(move |s: &mut App, ev: &rune::KeyEvent, _| {
+                let dir = match ev.key {
+                    rune::Key::Up => -1,
+                    rune::Key::Down => 1,
+                    _ => return false,
+                };
+                if ev.mods != (rune::Mods { alt: true, ..rune::Mods::default() }) {
+                    return false;
+                }
+                s.board_move_tag_order(&tg_keys, dir);
+                true
+            })
             .child(row_el);
         if idx == 0 {
             host = host.autofocus();
@@ -290,9 +287,29 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
 
     let list_scroll = col()
         .w_full()
-        .max_h((max_h - 40.0).max(80.0))
+        .max_h((max_h - 68.0).max(80.0))
         .scroll(ScrollSpec { stick_bottom: false })
         .child(list);
+
+    // The keys the rows take: Space toggles, Alt+Up and Alt+Down move the focused tag.
+    let mut foot = row()
+        .key("board-tags-foot")
+        .w_full()
+        .px(space::PX_8)
+        .pt(space::PX_6)
+        .pb(space::PX_4)
+        .gap(space::PX_12)
+        .center_y()
+        .child(super::super::components::key_hint(p, "Space", "toggle", p.mute));
+    if ordered_tags.len() > 1 {
+        foot = foot.child(
+            row()
+                .gap(space::PX_4)
+                .center_y()
+                .child(super::super::components::kbd(p, "Alt+Up"))
+                .child(super::super::components::key_hint(p, "Alt+Down", "reorder", p.mute)),
+        );
+    }
 
     popup_frame(
         col()
@@ -305,7 +322,8 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .focus_group()
             .child(head_row)
             .child(el().w_full().h(1.0).mb(space::PX_4).fill(c.hairline))
-            .child(list_scroll),
+            .child(list_scroll)
+            .child(foot),
         p,
     )
     .absolute(left, top)

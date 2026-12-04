@@ -1,0 +1,59 @@
+From the keyboard, Shift+F10 opens the card menu, Down reaches Move to, Right opens its column submenu with the first column focused, and the column's number key moves the card there on disk.
+state: {"mode": "board", "right_open": false}
+events: key:F10+shift@1.0 key:Down@1.4 key:Down@1.5 key:Down@1.6 key:Right@1.8 key:2@2.2 key:s+cmd@2.6
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [ ] Write board spec
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+Intro note before columns.
+
+## Todo
+
+- [x] Ship map mode
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+  - [x] Lean with speed
+
+### Backlog
+
+- [ ] Deferred item
+
+## Doing
+
+- [ ] Build kanban board
+
+## Done
+
+- [ ] Review design
+- [ ] Write board spec

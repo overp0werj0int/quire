@@ -885,8 +885,8 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     }
 }
 
-/// A board card's menu (BRD-028, decision 0016): View & Edit (single-card on `id`), Tags, Copy,
-/// Move to <Column>, and Delete (batch-aware when `id` is in `multi_sel`).
+/// A board card's menu (BRD-028, decision 0016): View & Edit (single-card on `id`), Tags, a
+/// `Move to ›` submenu of columns, Copy, and Delete (batch-aware when `id` is in `multi_sel`).
 fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     let (t, model) = v.s.board_model();
     let Some(i) = t.find(id) else { return Vec::new() };
@@ -945,6 +945,13 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         }));
     }
     push_sep(&mut entries);
+    let moves = board_move_entries(v, id, &targets, "menu-board-move");
+    if !moves.is_empty() {
+        entries.push(entry(Item {
+            keys: key_of("board.move-to-column"),
+            ..submenu_item("menu-board-move", &icons::ARROW_RIGHT, "Move to", "menu-board-move-sub", 184.0, moves)
+        }));
+    }
     entries.push(entry(Item {
         key: Some("menu-board-copy"),
         keys: key_of("board.copy"),
@@ -956,36 +963,6 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             s.board_copy(tx);
         }))
     }));
-
-    let mut moves = Vec::new();
-    for (ci, col) in model.columns.iter().enumerate() {
-        let any_movable = targets.iter().any(|&ti| {
-            !(model.find_card_column(ti) == Some(ci)
-                && model.find_card_slot(ti).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)))
-        });
-        if !any_movable {
-            continue;
-        }
-        let target_slot = crate::board::Slot { parent: crate::board::SlotParent::Column(ci), index: col.cards.len() };
-        let allowed = targets
-            .iter()
-            .any(|&ti| crate::board::nearest_allowed(&model, &t, ti, target_slot).is_some());
-        let target_key = col.key_id(&t);
-        let col_name = t.nodes[col.heading].label.clone();
-        moves.push(Item {
-            dyn_key: Some(format!("menu-board-move-{target_key}")),
-            enabled: allowed,
-            ..item(
-                &icons::ARROW_RIGHT,
-                format!("Move to {col_name}"),
-                Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
-            )
-        });
-    }
-    if !moves.is_empty() {
-        push_sep(&mut entries);
-        entries.extend(moves.into_iter().map(entry));
-    }
 
     push_sep(&mut entries);
     entries.push(entry(Item {
@@ -1008,54 +985,59 @@ fn picker_head(title: &str, p: &crate::theme::Pal) -> (Option<El>, f32) {
     super::components::picker_head(title, p)
 }
 
+/// The columns the cards `targets` can move to, for the `M` picker and the card menu's `Move to ›`:
+/// each with its column's colour bar and a `1`..`9` key. A column every target already sits in
+/// is left out; one no target may enter shows disabled.
+fn board_move_entries(v: V, id: crate::map::NodeId, targets: &[usize], key_prefix: &str) -> Vec<Entry> {
+    let c = crate::roles::Roles::new(v.p);
+    let (t, model) = v.s.board_model();
+    let mut entries = Vec::new();
+    for (ci, col_data) in model.columns.iter().enumerate() {
+        let any_movable = targets.iter().any(|&ti| {
+            !(model.find_card_column(ti) == Some(ci)
+                && model.find_card_slot(ti).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)))
+        });
+        if !any_movable {
+            continue;
+        }
+        let target_slot = crate::board::Slot {
+            parent: crate::board::SlotParent::Column(ci),
+            index: col_data.cards.len(),
+        };
+        let allowed = targets
+            .iter()
+            .any(|&ti| crate::board::nearest_allowed(&model, &t, ti, target_slot).is_some());
+        let target_key = col_data.key_id(&t);
+        let col_name = t.nodes[col_data.heading].label.clone();
+        let branch = t.nodes[col_data.heading].branch;
+        let bar_col = crate::roles::Roles::readable_on(super::map::branch_color(&c, branch), c.bg, 3.1);
+        let slot_num = entries.len() + 1;
+        entries.push(entry(Item {
+            dyn_key: Some(format!("{key_prefix}-{target_key}")),
+            dot: Some(bar_col),
+            keys: (slot_num <= 9).then(|| slot_num.to_string()),
+            enabled: allowed,
+            ..item(
+                &icons::ARROW_RIGHT,
+                col_name,
+                Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
+            )
+        }));
+    }
+    entries
+}
+
 /// Quick-move column picker popup (`M` in Board mode): lists destination columns with each
 /// column's branch-colour bar and `1`..`9` single-key shortcuts.
 fn board_move(v: V, key: &str, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
-    let c = crate::roles::Roles::new(p);
     let (t, model) = v.s.board_model();
     let targets: Vec<usize> = if !v.s.board.multi_sel.is_empty() && v.s.board.multi_sel.contains(&id) {
         v.s.board_selected_cards(&t, &model)
     } else {
         t.find(id).filter(|&i| model.card(i).is_some()).into_iter().collect()
     };
-    let mut entries = Vec::new();
-    if !targets.is_empty() {
-        let mut slot_num = 1usize;
-        for (ci, col_data) in model.columns.iter().enumerate() {
-            let any_movable = targets.iter().any(|&ti| {
-                !(model.find_card_column(ti) == Some(ci)
-                    && model.find_card_slot(ti).is_some_and(|(p, _)| p == crate::board::SlotParent::Column(ci)))
-            });
-            if !any_movable {
-                continue;
-            }
-            let target_slot = crate::board::Slot {
-                parent: crate::board::SlotParent::Column(ci),
-                index: col_data.cards.len(),
-            };
-            let allowed = targets
-                .iter()
-                .any(|&ti| crate::board::nearest_allowed(&model, &t, ti, target_slot).is_some());
-            let target_key = col_data.key_id(&t);
-            let col_name = t.nodes[col_data.heading].label.clone();
-            let branch = t.nodes[col_data.heading].branch;
-            let bar_col = crate::roles::Roles::readable_on(super::map::branch_color(&c, branch), c.bg, 3.1);
-            let shortcut = (slot_num <= 9).then(|| slot_num.to_string());
-            slot_num += 1;
-            entries.push(entry(Item {
-                dyn_key: Some(format!("board-move-col-{target_key}")),
-                dot: Some(bar_col),
-                keys: shortcut,
-                enabled: allowed,
-                ..item(
-                    &icons::ARROW_RIGHT,
-                    col_name,
-                    Box::new(move |s, tx| s.board_move_card_to_column(id, target_key, tx)),
-                )
-            }));
-        }
-    }
+    let entries = board_move_entries(v, id, &targets, "board-move-col");
     let title = if targets.len() > 1 {
         format!("Move {} cards to column", targets.len())
     } else {

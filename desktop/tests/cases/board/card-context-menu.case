@@ -1,6 +1,6 @@
-Right-clicking a card opens the card menu with Edit, Copy, Move to <Column>, and Delete, and Move to moves the card on disk.
+Right-clicking a card opens the card menu; its Move to row opens a submenu of the other columns, and clicking one moves the card there on disk.
 state: {"mode": "board", "right_open": false}
-events: rtap:board-card:9399331354417882438@0.2 tap:menu-board-move-3797247949787526136@0.6 key:s+cmd@1.1
+events: rtap:board-card:9399331354417882438@0.2 tap:menu-board-move@0.6 tap:menu-board-move-3797247949787526136@1.0 key:s+cmd@1.5
 --- before
 ---
 kanban-plugin: board
