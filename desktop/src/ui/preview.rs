@@ -531,7 +531,7 @@ pub fn preview(v: V) -> El {
                     }
                 }
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true };
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -672,7 +672,7 @@ pub fn preview(v: V) -> El {
 pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true };
     let tone = Tone { color: look.c.dim, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
@@ -683,7 +683,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 #[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true };
     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -692,7 +692,7 @@ pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
 /// Card Mini Window, keeping Preview's `render_blocks` untouched.
 pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_ui_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -733,6 +733,9 @@ pub(super) struct Cx<'a> {
     /// Links carry a quiet underline at rest, not only under the pointer: on map nodes and board
     /// cards, where a theme's link ink can sit close to the text's.
     link_line: bool,
+    /// A Mermaid fence draws as its diagram (`P-MD-06`). Off only on the map's nodes and the
+    /// board's cards (`Cx::map`), which show its source.
+    diagrams: bool,
 }
 
 impl Hl {
@@ -745,12 +748,12 @@ impl Hl {
 impl<'a> Cx<'a> {
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false }
     }
 
     /// Standalone reader renderer for modal previews (such as the expanded table `MiniCard`).
     pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false }
+        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true }
     }
 }
 

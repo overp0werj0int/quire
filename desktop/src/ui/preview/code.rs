@@ -123,7 +123,7 @@ fn action_bar(cx: &Cx, bar_key: &str, copy_key: &str, code: String, at: usize, e
 }
 
 pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize) -> El {
-    if cx.page_chrome && super::mermaid::is_mermaid(lang) {
+    if cx.diagrams && super::mermaid::is_mermaid(lang) {
         return super::mermaid::block(cx, src, pid, at);
     }
     code_raw(cx, lang, src, pid, at, Vec::new())

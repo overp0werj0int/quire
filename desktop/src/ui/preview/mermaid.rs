@@ -2,6 +2,7 @@
 //! - Renders ```` ```mermaid ```` fences with Rune shapes and text derived from Quire's active `Roles`.
 //! - Hover/focus top-right `mini_bar` toggles `Source` / `Diagram`, copies source, opens Edit Sheet,
 //!   and expands into a zoomable `MiniCard` modal (`Layer::Mermaid`).
+//! - Off the page (Card Mini Window, Edit Sheet context) the diagram draws on its panel without the bar.
 //! - Invalid or unsupported Mermaid syntax falls back cleanly to the normal code block without crashing.
 
 use rune::{El, ScrollFade, ScrollSpec, col, el, row, text};
@@ -63,6 +64,11 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
         // Invalid or unsupported Mermaid syntax: render cleanly as a standard code block.
         return super::code::code_raw(cx, "mermaid", src, pid, at, Vec::new());
     };
+    if !cx.page_chrome {
+        // Off the page (the Card Mini Window, the Edit Sheet's context) the diagram stands alone:
+        // its Expand would replace the open layer, so it has no bar, like the table there.
+        return panel(cx, drawing, inner_w, r(b * 1.1), at);
+    }
 
     let p = cx.v.p;
     let show_source = cx.v.s.mermaid_shows_source(at);
@@ -135,6 +141,21 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
         .child(expand_btn)
         .group_opacity(if is_copied { 1.0 } else { 0.0 }, 1.0);
 
+    let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
+    let hover = crate::ui::tokens::motion::hover_reveal();
+    let card = panel(cx, drawing, inner_w, pad_top, at)
+        .hover_group()
+        .hover_motion(hover, hover)
+        .child(badge(cx, "mermaid").group_opacity(if is_copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None))
+        .child(bar.pin(None, Some(top), Some(pad_r - 6.0), None));
+    el().w_full().child(card)
+}
+
+/// The drawn diagram on its panel, `pad_top` below the panel's top edge: centred, or scrolling
+/// sideways with a fade at the end when wider than `inner_w`.
+fn panel(cx: &Cx, drawing: rune_mermaid::Drawing, inner_w: f32, pad_top: f32, at: usize) -> El {
+    let c = &cx.look.c;
+    let b = cx.look.b;
     let diagram_el = el().key(format!("mermaid-drawing:{at}")).child(drawing.el);
     let body = if drawing.size[0] > inner_w + 1.0 {
         let fade = ScrollFade::strength(r(b * 2.4)).full_at(1.0).linear().end_only();
@@ -146,14 +167,8 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
     } else {
         row().w_full().justify_center().child(diagram_el)
     };
-
-    let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let hover = crate::ui::tokens::motion::hover_reveal();
-    let card = el()
-        .key(format!("mermaid-card:{at}"))
+    el().key(format!("mermaid-card:{at}"))
         .w_full()
-        .hover_group()
-        .hover_motion(hover, hover)
         .radius(4.0)
         .fill(c.panel)
         .border(1.0, c.on_page(c.hairline))
@@ -161,12 +176,9 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
             el().w_full()
                 .pt(pad_top)
                 .pb(r(b * 1.1))
-                .px(pad_x)
+                .px(r(b * 1.1))
                 .child(body),
         )
-        .child(badge(cx, "mermaid").group_opacity(if is_copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None))
-        .child(bar.pin(None, Some(top), Some(pad_r - 6.0), None));
-    el().w_full().child(card)
 }
 
 /// Zoomable Mermaid diagram modal inside the shared `MiniCard` (`Layer::Mermaid`, `P-MD-06`).
