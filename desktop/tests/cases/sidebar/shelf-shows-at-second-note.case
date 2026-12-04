@@ -1,0 +1,14 @@
+The Open shelf shows once a second note opens, and Shift+Tab from the search field goes through the tree row to the active tab (SB-80, SB-125).
+state: {"mode": "source", "left_open": true, "right_open": false}
+events: tap:file:Other.md@0.3 tap:search@0.9 key:Tab+shift@1.2 key:Tab+shift@1.4
+expect: focus: tab:Other.md (ring shown)
+expect: text:label-shelf: 'Open 2 open'
+expect: text:label-vault: 'NOTES 2'
+--- before
+# Note
+
+Some text.
+--- file Other.md
+# Other
+
+More text.

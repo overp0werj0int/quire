@@ -588,6 +588,8 @@ mod tests {
     fn narrow_drawer_active_tab_chevron_expands_outline_and_entry_closes_drawer() {
         let (_env, dir, vault) = isolate("drawer-chev");
         std::fs::write(vault.join("Alpha.md"), "# First\n\nBody.\n\n# Second\n\nMore.\n").unwrap();
+        // A second open note, so the Open shelf shows (SB-125).
+        std::fs::write(vault.join("Beta.md"), "# Beta\n").unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 720.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -595,6 +597,7 @@ mod tests {
             s.persist.sidebar.shelf_h = None;
             s.persist.sidebar.folded = None;
             s.open_vault(vault.clone(), tx);
+            s.open_file("Beta.md", None, tx);
             s.open_file("Alpha.md", None, tx);
             s.mode = crate::app::Mode::Source;
             s.open_layer(crate::layer::Layer::Drawer(crate::app::Drawer::Sidebar), tx);
@@ -634,6 +637,8 @@ mod tests {
             long_note.push_str(&format!("# Section {i}\n\nParagraph {i}.\n\n"));
         }
         std::fs::write(vault.join("Nested/Long.md"), &long_note).unwrap();
+        // A second open note, so the Open shelf shows (SB-125).
+        std::fs::write(vault.join("Short.md"), "# Short\n").unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 520.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -642,6 +647,7 @@ mod tests {
             s.persist.sidebar.shelf_h = None;
             s.persist.sidebar.folded = None;
             s.open_vault(vault.clone(), tx);
+            s.open_file("Short.md", None, tx);
             s.open_file("Nested/Long.md", None, tx);
             s.expanded.remove("Nested");
             s.persist.sidebar.folded = Some(crate::sidebar::Section::Shelf);

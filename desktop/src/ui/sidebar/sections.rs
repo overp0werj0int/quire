@@ -48,6 +48,12 @@ fn vault_min() -> f32 {
     VAULT_TOP + LABEL_H + panel::RING_ROOM + 2.0 * ROW_H + GAP
 }
 
+/// The folded vault's one row: its label between `VAULT_TOP` above and below, under a 1 pt line
+/// (SB-42).
+fn vault_folded_h() -> f32 {
+    2.0 * VAULT_TOP + LABEL_H + 1.0
+}
+
 /// Height reserved by the `PINNED · N` section between Open and Notes (0 when nothing is pinned).
 fn pinned_height(count: usize) -> f32 {
     if count == 0 {
@@ -83,9 +89,9 @@ fn pinned_el(v: V) -> Option<El> {
     Some(col().key("pinned-section").w_full().pb(space::PX_6).child(head).child(body))
 }
 
-/// The elevated Open card over the optional `PINNED · N` section and the vault. With no note open
-/// the vault takes the remaining room and its label does not fold (SB-125). In Note mode the card
-/// takes the room alone (SB-119).
+/// The elevated Open card over the optional `PINNED · N` section and the vault. Until two notes
+/// are open the shelf is gone, and the vault takes the remaining room with a label that does not
+/// fold (SB-125). In Note mode the card takes the room alone (SB-119).
 pub(super) fn lists(v: V) -> El {
     let s = v.s;
     let n = shelf::count(v);
@@ -95,13 +101,19 @@ pub(super) fn lists(v: V) -> El {
     }
     let pinned = pinned_el(v);
     let pinned_h = pinned_height(s.pinned_notes().len());
-    if n == 0 {
+    if !s.shelf_shows() {
         return out.children(pinned).child(vault_el(v, false, false));
     }
-    match s.persist.sidebar.folded {
-        Some(Section::Vault) => out
-            .child(shelf_el(v, n, None, true, 0.0).grow(1.0).mb(space::PX_8))
-            .child(vault_el(v, true, true)),
+    match s.side_folded() {
+        // The shelf stays as tall as its tabs, up to the room the folded vault leaves, and the
+        // folded vault keeps its place above the search bar (SB-42).
+        Some(Section::Vault) => {
+            let room = (room(v) - space::PX_8 - vault_folded_h()).max(0.0);
+            let h = shelf_h(shelf::fit_capped(v, n)).min(room);
+            out.child(shelf_el(v, n, Some(h), true, 0.0))
+                .child(el().grow(1.0))
+                .child(vault_el(v, true, true))
+        }
         Some(Section::Shelf) => out
             .child(shelf_el(v, n, None, true, pinned_h).mb(space::PX_8))
             .children(pinned)
@@ -144,7 +156,7 @@ pub(super) fn zen_shelf_card(v: V, max_h: f32) -> El {
 /// side with a `12 pt` radius, `1 pt` rim border, and `Elevation::Card` shadow.
 fn shelf_el(v: V, n: usize, h: Option<f32>, folds: bool, pinned_h: f32) -> El {
     let p = v.p;
-    let folded = folds && v.s.persist.sidebar.folded == Some(Section::Shelf);
+    let folded = folds && v.s.side_folded() == Some(Section::Shelf);
     let head = card_header(v, n, folds.then_some(folded));
     if folded {
         let avail = (room(v) - pinned_h).max(0.0);
@@ -258,11 +270,10 @@ fn sort_button(v: V) -> El {
 /// alone on one row above the footer when it is folded (SB-42).
 fn vault_el(v: V, folds: bool, folded: bool) -> El {
     let s = v.s;
-    let name = s.vault.as_ref().map_or(String::new(), |v| v.name.clone());
-    let n = s.files().len();
-    let count = if folded { format!("{n} {}", if n == 1 { "note" } else { "notes" }) } else { n.to_string() };
+    // The header's switcher names the folder, so the label names what the tree lists (SB-48).
+    let count = s.files().len().to_string();
     // A right-click, the Menu key or Shift+F10 on the label opens the vault's menu (SB-110).
-    let mut head = vault_label(v, &name, count, folds.then_some(folded)).on_secondary_press(|s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Folder, (at.x, at.y), tx));
+    let mut head = vault_label(v, count, folds.then_some(folded)).on_secondary_press(|s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Folder, (at.x, at.y), tx));
     // A note dragged onto the label, or the tree's empty space, goes to the root, which the
     // label stands for: it wears the drop target's mark, as a folder's row does (SB-116).
     if s.dragging.as_ref().is_some_and(|d| d.active && d.target.as_deref() == Some("")) {
@@ -284,24 +295,24 @@ fn vault_el(v: V, folds: bool, folded: bool) -> El {
     out.grow(1.0).min_h(0.0).child(super::scroll("side-scroll", tree::tree(v)))
 }
 
-/// The vault section's label: a chevron, the name in small capitals and a count (SB-05). `folded`
+/// The vault section's label: a chevron, "Notes" in small capitals and a count (SB-05). `folded`
 /// is None when the label does not fold: no chevron and no Tab stop.
-fn vault_label(v: V, name: &str, count: String, folded: Option<bool>) -> El {
+fn vault_label(v: V, count: String, folded: Option<bool>) -> El {
     let p = v.p;
     let c = Roles::panel(p);
     let key = "label-vault";
     let Some(folded) = folded else {
-        return label_row(p, key, None, name, count, false);
+        return label_row(p, key, None, "Notes", count, false);
     };
     let turn = if folded { -std::f32::consts::FRAC_PI_2 } else { 0.0 };
     let chevron = icon(&CHEVRON_DOWN, 10.0).color(c.faint).rotate(turn).rotate_motion(rune::Spring::new(0.12, 0.0));
     let mut hdr = super::super::components::Highlight::chrome(p, super::super::tokens::Zone::Panel)
         .key(key)
         .apply(
-            super::super::focus::stop(label_row(p, key, Some(chevron), name, count, false))
+            super::super::focus::stop(label_row(p, key, Some(chevron), "Notes", count, false))
                 .role("button")
                 .expanded(!folded)
-                .label(name.to_string())
+                .label("Notes")
                 .keeps_text_selection()
                 .control(|s: &mut App, _| {
                     s.persist.sidebar.toggle(Section::Vault);

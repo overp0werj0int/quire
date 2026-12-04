@@ -367,8 +367,8 @@ impl App {
     }
 
     /// Where F6 puts the keyboard in the sidebar (SB-97): the filled result while search
-    /// shows, else the active tab, else the tree's current row, else the tree, else the search
-    /// field. A folded section shows none of its rows.
+    /// shows, else the active tab while the shelf shows (SB-125), else the tree's current row,
+    /// else the tree, else the search field. A folded section shows none of its rows.
     pub(crate) fn sidebar_stop(&self) -> String {
         use crate::sidebar::Section;
         if self.note_mode() {
@@ -383,8 +383,8 @@ impl App {
                 .or_else(|| r.first().map(|row| row.key()))
                 .unwrap_or_else(|| "search".into());
         }
-        let folded = self.persist.sidebar.folded;
-        if let Some(t) = self.shelved().filter(|_| folded != Some(Section::Shelf)) {
+        let folded = self.side_folded();
+        if let Some(t) = self.shelved().filter(|_| self.shelf_shows() && folded != Some(Section::Shelf)) {
             return t.key();
         }
         self.tree_stop().unwrap_or_else(|| "search".into())
@@ -393,7 +393,7 @@ impl App {
     /// The tree's stop: its current row, the open note's, while the note's folders are open,
     /// else the tree itself. None while the vault is folded or holds nothing.
     pub(crate) fn tree_stop(&self) -> Option<String> {
-        if self.persist.sidebar.folded == Some(crate::sidebar::Section::Vault) {
+        if self.side_folded() == Some(crate::sidebar::Section::Vault) {
             return None;
         }
         let shows = |path: &str| {

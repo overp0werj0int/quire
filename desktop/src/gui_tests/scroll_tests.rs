@@ -171,8 +171,8 @@ fn new_notes_follow_the_open_note() {
 }
 
 /// SB-05, SB-14, SB-48, SB-125: the elevated Open card has a sentence-case "Open" header with
-/// an inline count ("1 open") and fold chevron; the vault label below is uppercase with its note
-/// count and chevron. With no note open the Open card and its handle disappear.
+/// an inline count ("2 open") and fold chevron; the vault label below is "NOTES" with its note
+/// count and chevron. With one note open the Open card and its handle disappear.
 #[test]
 fn section_labels_share_one_style() {
     use crate::bench::DT;
@@ -180,31 +180,34 @@ fn section_labels_share_one_style() {
     let dir = std::env::temp_dir().join(format!("quire-labels-{}", std::process::id()));
     let mut rt = vault(&dir, &[("note.md", "# A\n"), ("b.md", "# B\n")], crate::watch::EVERY);
     rt.set_viewport((1280.0, 800.0), 1.0);
-    rt.update(|s, tx| s.open_file("note.md", None, tx));
+    rt.update(|s, tx| {
+        s.open_file("b.md", None, tx);
+        s.open_file("note.md", None, tx);
+    });
     for _ in 0..20 {
         rt.frame(DT);
     }
     let els = rt.elements();
     let under = |key: &str| -> Vec<rune::ElementInfo> { els.iter().filter(|e| !e.exiting && e.path.split('/').any(|seg| seg == key)).cloned().collect() };
-    // Open card header: sentence-case "Open" + inline "1 open" + chevron.
+    // Open card header: sentence-case "Open" + inline "2 open" + chevron.
     let shelf_parts = under("label-shelf");
     let shelf_texts: Vec<&rune::ElementInfo> = shelf_parts.iter().filter(|e| e.text.is_some()).collect();
     assert_eq!(shelf_texts.len(), 2, "label-shelf: title and inline count: {:?}", shelf_texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
     assert_eq!(shelf_texts[0].text.as_deref(), Some("Open"));
-    assert_eq!(shelf_texts[1].text.as_deref(), Some("1 open"));
+    assert_eq!(shelf_texts[1].text.as_deref(), Some("2 open"));
     assert!(shelf_parts.iter().any(|e| e.role == "icon"), "label-shelf has a chevron");
-    // Vault section header: uppercase vault name + count + chevron.
+    // Vault section header: "NOTES" + count + chevron; the header's switcher names the folder.
     let vault_parts = under("label-vault");
     let vault_texts: Vec<&rune::ElementInfo> = vault_parts.iter().filter(|e| e.text.is_some()).collect();
     assert_eq!(vault_texts.len(), 2, "label-vault: a name and a count: {:?}", vault_texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
-    assert_eq!(vault_texts[0].text.clone().map(|x| x.to_uppercase()), vault_texts[0].text.clone(), "label-vault: the name is in capitals");
+    assert_eq!(vault_texts[0].text.as_deref(), Some("NOTES"), "label-vault: what the tree lists, in capitals");
     assert_eq!(vault_texts[1].text.as_deref(), Some("2"), "label-vault's count");
     assert!(vault_parts.iter().any(|e| e.role == "icon"), "label-vault has a chevron");
     rt.update(|s, _| s.close_tab("note.md"));
     for _ in 0..20 {
         rt.frame(DT);
     }
-    assert!(!rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("label-shelf")), "no Open card header over an empty shelf");
+    assert!(!rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("label-shelf")), "no Open card header over a shelf of one");
     assert!(rt.find("handle").is_none(), "nor a handle");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -663,7 +666,7 @@ fn rd_34_35_preview_buttons() {
     use crate::bench::DT;
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-buttons-{}", std::process::id()));
-    let mut rt = vault(&dir, &[("note.md", "# A\n\nText.\n")], crate::watch::EVERY);
+    let mut rt = vault(&dir, &[("note.md", "# A\n\nText.\n"), ("b.md", "# B\n")], crate::watch::EVERY);
     for key in ["find", "copy-all", "wide", "toggle-right", "help"] {
         assert!(rt.find(key).is_some(), "{key} in preview");
     }
@@ -723,7 +726,15 @@ fn rd_34_35_preview_buttons() {
     let button = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toggle-right") && !e.exiting).expect("the outline button");
     assert!(button.role == "switch" && button.fill.a > 0.0, "the outline button shows as on in source mode");
     // A collapsible section label's chevron starts on the text edge of the rows it labels,
-    // with the label name 16 pt past it (10 pt chevron + 6 pt gap).
+    // with the label name 16 pt past it (10 pt chevron + 6 pt gap). It folds once the Open
+    // shelf shows, with a second note open (SB-125).
+    rt.update(|s, tx| {
+        s.open_file("b.md", None, tx);
+        s.open_file("note.md", None, tx);
+    });
+    for _ in 0..90 {
+        rt.frame(DT);
+    }
     let els = rt.elements();
     let chevron = els.iter().find(|e| e.text.is_none() && e.path.contains("/label-vault/") && (e.rect[2] - 10.0).abs() < 0.1).expect("the vault's chevron");
     let label = els.iter().find(|e| e.text.is_some() && e.path.contains("/label-vault/")).expect("the vault's name");

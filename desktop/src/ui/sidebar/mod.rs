@@ -739,6 +739,14 @@ mod tests {
         let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let (mut rt, dir) = open_vault("side-03", Mode::Preview, true);
         let notes = dir.join("notes");
+        // A second open note, so the Open shelf shows above PINNED (SB-125).
+        rt.update(|s, tx| {
+            s.open_file("Gamma.md", None, tx);
+            s.open_file("Home.md", None, tx);
+        });
+        for _ in 0..40 {
+            rt.frame(DT);
+        }
 
         let rect_of = |rt: &Runtime<App>, k: &str| {
             rt.elements()

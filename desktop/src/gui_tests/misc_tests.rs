@@ -655,6 +655,17 @@ mod edit_menu_tests {
             }
         };
         let marked = |rt: &Runtime<crate::app::App>| rt.elements().into_iter().find(|e| e.focused).map(|e| (e.key.unwrap_or_default(), e.focus_visible));
+        // A second open note shows the Open shelf, and the vault's label folds and takes focus (SB-125).
+        std::fs::write(dir.join("notes/b.md"), "# B\n").unwrap();
+        let root = dir.join("notes");
+        rt.update(move |s, tx| {
+            s.open_vault(root, tx);
+            s.open_file("b.md", None, tx);
+            s.open_file("note.md", None, tx);
+        });
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
         rt.update(|_, tx| tx.focus("label-vault", true));
         rt.frame(DT);
         rt.key(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } });

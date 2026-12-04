@@ -3046,7 +3046,7 @@ impl App {
             && !self.focus
             && self.sidebar_open()
             && self.query.text.trim().is_empty()
-            && self.persist.sidebar.folded != Some(crate::sidebar::Section::Vault)
+            && self.side_folded() != Some(crate::sidebar::Section::Vault)
     }
 
     /// Scrolls `side-scroll` to show `tree_reveal` once the vault tree is visible.
@@ -3230,6 +3230,18 @@ impl App {
             .collect()
     }
 
+    /// Whether the sidebar shows the Open shelf: once two notes are open, as the tree already
+    /// marks a lone one (SB-125); in Note mode always, as the shelf is that sidebar (SB-119).
+    pub fn shelf_shows(&self) -> bool {
+        self.note_mode() || self.shelf().len() > 1
+    }
+
+    /// The folded section as the sidebar draws it. Only a shown shelf and the vault under it
+    /// fold, so with the shelf hidden nothing is folded and the stored fold waits (SB-125).
+    pub fn side_folded(&self) -> Option<crate::sidebar::Section> {
+        self.persist.sidebar.folded.filter(|_| self.shelf_shows())
+    }
+
     /// The shelf's active tab.
     pub fn shelved(&self) -> Option<Shelved> {
         if self.note_mode() {
@@ -3316,12 +3328,12 @@ impl App {
     }
 
     /// Delete or Backspace on a focused tab: closes it, and the keyboard goes to the tab that
-    /// takes its place by SB-20's rule, or to the note with no tab left (SB-86).
+    /// takes its place by SB-20's rule, or to the note when the shelf goes with it (SB-86, SB-125).
     pub fn close_focused_tab(&mut self, t: &Shelved, tx: &mut Tx) {
         let Some(i) = self.shelf().iter().position(|x| x == t) else { return };
         self.close_shelved(t);
         let shelf = self.shelf();
-        match crate::sidebar::next_active(i, shelf.len()) {
+        match crate::sidebar::next_active(i, shelf.len()).filter(|_| self.shelf_shows()) {
             Some(n) => tx.focus(shelf[n].key(), true),
             None => self.keys_to_note(tx),
         }

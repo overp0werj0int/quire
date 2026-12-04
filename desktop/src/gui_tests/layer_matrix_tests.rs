@@ -915,6 +915,9 @@ fn the_sidebar_lists_work_from_the_keyboard() {
     // with the reader in preview.
     for mode in [Mode::Source, Mode::Preview] {
         let mut rt = garden(mode);
+        // A second open note, so the Open shelf shows (SB-125).
+        rt.update(|s, tx| s.open_file("Box/b.md", None, tx));
+        settle(&mut rt);
         press_key(&mut rt, "file:c.md", false);
         press_key(&mut rt, "dir:Box", false);
         press_key(&mut rt, "tab:note.md", false);
@@ -1127,7 +1130,7 @@ fn esc_dismisses_the_notice_first() {
         on
     };
     for mode in [Mode::Source, Mode::Preview] {
-        let mut rt = garden(&dir, mode);
+        let mut rt = garden_shelf(&dir, mode);
         if mode == Mode::Source {
             rt.update(|s, tx| s.focus_editor(tx));
             settle(&mut rt);
@@ -1193,7 +1196,7 @@ fn esc_dismisses_the_notice_first() {
         ("a section label", |rt| rt.update(|_, tx| tx.focus("label-shelf", true))),
     ];
     for (place, go) in places {
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.update(|s, tx| s.focus_editor(tx));
         settle(&mut rt);
         go(&mut rt);
@@ -1210,7 +1213,7 @@ fn esc_dismisses_the_notice_first() {
         assert_eq!(focused(&rt).as_deref(), Some("editor"), "{place}: the next Esc gives the note the keys");
     }
     // A click on Dismiss leaves the keyboard in the note.
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.update(|s, tx| s.focus_editor(tx));
     settle(&mut rt);
     notice(&mut rt);
@@ -1371,7 +1374,7 @@ fn esc_with_a_modifier_is_esc_everywhere() {
     for (place, mode, setup) in places {
         let mut want = None;
         for m in [Mods::default(), shift, ctrl(false), alt] {
-            let mut rt = garden(&dir, mode);
+            let mut rt = garden_shelf(&dir, mode);
             setup(&mut rt);
             let before = state(&mut rt);
             assert!(before.1.as_deref().is_some_and(|k| k != "editor" && k != "note-keys"), "{place}: the setup puts the keyboard there: {before:?}");
@@ -1418,7 +1421,7 @@ fn in_a_drawer_esc_takes_the_message_first() {
     let first = [Mods::default(), Mods { shift: true, ..Mods::default() }, Mods { cmd: true, ..Mods::default() }, Mods { alt: true, ..Mods::default() }];
     for ((place, drawer, at), esc) in places.into_iter().flat_map(|p| first.map(|m| (p, m))) {
         let place = format!("{place}, Esc with {esc:?}");
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.set_viewport((640.0, 800.0), 1.0);
         settle(&mut rt);
         rt.update(|s, tx| s.open_layer(crate::layer::Layer::Drawer(drawer), tx));
@@ -1440,7 +1443,7 @@ fn in_a_drawer_esc_takes_the_message_first() {
         assert_eq!(state(&mut rt), (false, vec![]), "{place}: the next Esc closes the drawer");
     }
     // The palette is no drawer: it takes Esc before the message.
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.update(|s, tx| s.open_palette(crate::app::PalMode::Files, tx));
     settle(&mut rt);
     rt.update(|s, _| s.notice = Some("A folder named Docs is already there.".into()));
@@ -1540,7 +1543,7 @@ fn a_label_folds_on_enter() {
         f.unwrap()
     };
     let expanded = |rt: &Runtime<App>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).and_then(|e| e.expanded);
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     assert_eq!((expanded(&rt, "label-shelf"), expanded(&rt, "label-vault")), (Some(true), Some(true)), "both sections show");
     rt.update(|_, tx| tx.focus("label-vault", true));
     settle(&mut rt);
@@ -1581,7 +1584,7 @@ fn the_handle_moves_the_split() {
     use crate::sidebar::Section;
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-handle-{}", std::process::id()));
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     // The sample folder's tabs leave the shelf first.
     for _ in 0..60 {
         rt.frame(DT);
@@ -1783,10 +1786,7 @@ fn delete_closes_the_focused_tab() {
     settle(&mut rt);
     key(&mut rt, Key::Backspace, Mods::default());
     assert_eq!(tabs_and_active(&mut rt), (vec!["note.md".into()], Some("note.md".into())), "the active tab closed: the one above shows");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:note.md"));
-    key(&mut rt, Key::Delete, Mods::default());
-    assert_eq!(tabs_and_active(&mut rt), (vec![], None), "the last tab closed");
-    assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "the note has the keyboard: {:?}", focused(&rt));
+    assert_eq!(focused(&rt).as_deref(), Some(crate::focus::NOTE), "one tab left: the shelf goes, and the note has the keyboard (SB-125)");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1815,7 +1815,7 @@ fn a_closed_tab_hands_over_to_the_one_above() {
     rt.button_up(t[0] + 40.0, t[1] + 10.0, rune::PointerButton::Middle);
     settle(&mut rt);
     assert_eq!(tabs_and_active(&mut rt), (vec!["Box/b.md".into()], Some("Box/b.md".into())), "the first closed by a middle click: the one below shows");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|b.md"), "a keyboard outside the note stays where it was");
+    assert_eq!(focused(&rt).as_deref(), Some(crate::focus::NOTE), "one tab left: the shelf goes, and the keyboard on it goes to the note (SB-99, SB-125)");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2799,7 +2799,7 @@ fn palette_fold_modal_speed_and_shortcut_chips() {
 fn the_active_note_is_bold_not_filled() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tree-active-{}", std::process::id()));
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     rt.pointer_move(700.0, 400.0);
     for _ in 0..30 {
         rt.frame(DT);
@@ -2851,7 +2851,7 @@ fn drag_row(rt: &mut Runtime<App>, row: &str, to: (f32, f32), release: bool) {
 fn a_note_dropped_on_the_label_goes_to_the_root() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tree-root-drop-{}", std::process::id()));
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     for _ in 0..40 {
         rt.frame(DT);
     }
@@ -2898,7 +2898,7 @@ fn the_vault_menu_opens_from_its_label() {
     use crate::sidebar::Section;
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-vault-menu-{}", std::process::id()));
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     let (x, y) = rt.find("label-vault").expect("the vault's label");
     rt.pointer_move(x, y);
     rt.secondary_down(x, y);
@@ -3997,6 +3997,19 @@ fn a_focused_rows_ring_stays_inside_its_list() {
 
 /// A window on a small folder, in preview with the outline docked: the note and a folder
 /// `Box` with two notes, and a tag in each.
+/// `garden` with `Box/b.md` open beside `note.md`, which stays active, so the Open shelf shows
+/// (SB-125).
+fn garden_shelf(dir: &std::path::Path, mode: Mode) -> Runtime<App> {
+    let mut rt = garden(dir, mode);
+    rt.update(|s, tx| {
+        s.open_file("Box/b.md", None, tx);
+        s.open_file("note.md", None, tx);
+        tx.blur();
+    });
+    settle(&mut rt);
+    rt
+}
+
 fn garden(dir: &std::path::Path, mode: Mode) -> Runtime<App> {
     let (mut rt, _) = crate::bench::open(dir, &format!("{NOTE}\n## Second\n\n{}### Third\n\nEnd. #kept\n", "More text to scroll by.\n\n".repeat(80)), mode);
     let root = dir.join("notes");
@@ -4078,7 +4091,7 @@ fn every_stop_follows_the_focus_rule() {
 
     // Every focusable element in the panes is a stop of the table, in its pane.
     for mode in [Mode::Preview, Mode::Source] {
-        let rt = garden(&dir, mode);
+        let rt = garden_shelf(&dir, mode);
         for e in rt.elements().into_iter().filter(|e| e.focusable) {
             let k = e.key.clone().unwrap_or_default();
             let want = if e.path.contains("sidebar/") {
@@ -4100,7 +4113,7 @@ fn every_stop_follows_the_focus_rule() {
     // (sidebar header controls, Open tabs, Vault tree, search, sidebar footer, topbar crumb,
     // topbar actions, Preview sections, Outline Contents & Linked from), and arrows step inside
     // each composite group.
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     // The sidebar header is one stop (SB-80): Tab reaches the toggle, arrows the rest.
     let wants = ["toggle-left", "tab:", "file:", "search", "foot-tags", "copy-path", "copy-all", "preview-sec:", "ol-", "bl-"];
     let mut reached = Vec::new();
@@ -4168,7 +4181,7 @@ fn every_stop_follows_the_focus_rule() {
     }
     // In the writer Tab indents, so F6 leaves the editor for the sidebar, and Tab goes on
     // from there to the toolbar.
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     for _ in 0..2 {
         key(&mut rt, Key::Function(6), Mods::default());
     }
@@ -4192,7 +4205,7 @@ fn every_stop_follows_the_focus_rule() {
     // note (CHORD), in both modes. Quit and Insert an image are left out: they reach the
     // platform, not the app's state.
     for (mode, stops) in [(Mode::Preview, ["file:Box|a.md", "label-vault", "ol-0"]), (Mode::Source, ["file:Box|a.md", "label-vault", "fmt-bold"])] {
-        let mut rt = garden(&dir, mode);
+        let mut rt = garden_shelf(&dir, mode);
         let mut now = None;
         rt.update_if(|s, _| {
             now = Some(crate::keys::page_stack(s));
@@ -4213,7 +4226,7 @@ fn every_stop_follows_the_focus_rule() {
         for (i, (id, c)) in chords.into_iter().enumerate() {
             let ev = chord_event(&c);
             let on = |stop: Option<&'static str>| {
-                let mut rt = garden(&dir, mode);
+                let mut rt = garden_shelf(&dir, mode);
                 if mode == Mode::Source {
                     rt.update(|s, tx| {
                         s.cur_edit().set_selection(0, 0);
@@ -4244,7 +4257,7 @@ fn every_stop_follows_the_focus_rule() {
     for (mode, width) in [(Mode::Source, 1280.0), (Mode::Source, 640.0), (Mode::Preview, 1280.0)] {
         for (c, shift) in edits {
             let on = |stop: bool| {
-                let mut rt = garden(&dir, mode);
+                let mut rt = garden_shelf(&dir, mode);
                 rt.set_viewport((width, 800.0), 1.0);
                 settle(&mut rt);
                 if mode == Mode::Source {
@@ -4294,7 +4307,7 @@ fn every_stop_follows_the_focus_rule() {
         });
         got
     };
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.update(|s, tx| s.open_search(tx));
     settle(&mut rt);
     text_key(&mut rt, "box");
@@ -4310,7 +4323,7 @@ fn every_stop_follows_the_focus_rule() {
     // the row is gone, so the note has the keyboard (DEL). In the writer the note deleted is
     // the open one, and the next one shows its text at once, though it never had an
     // editor; in preview the note shown stays and its keys work.
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.update(|s, _| s.tabs.push("Box/b.md".into()));
     rt.update(|_, tx| tx.focus("file:note.md", true));
     settle(&mut rt);
@@ -4329,7 +4342,7 @@ fn every_stop_follows_the_focus_rule() {
     if after.layers != 0 || !after.text.contains("QQ") {
         fails.push(format!("the open note deleted from its row: typing went to {:?} (layers {}, text {:?})", focused(&rt), after.layers, after.text));
     }
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     rt.update(|_, tx| tx.focus("file:Box|a.md", true));
     settle(&mut rt);
     key(&mut rt, Key::Function(10), Mods { shift: true, ..Mods::default() });
@@ -4344,7 +4357,7 @@ fn every_stop_follows_the_focus_rule() {
         fails.push(format!("a note deleted from its row in preview: then Down does nothing (focus {:?}, layers {}, page {y0} to {})", focused(&rt), after.layers, after.page_y));
     }
     // In the drawer too: a tree row focused in it, Ctrl+F closes the drawer and opens find.
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     rt.set_viewport((640.0, 480.0), 1.0);
     settle(&mut rt);
     rt.update(|s, tx| s.toggle_left(tx));
@@ -4380,7 +4393,7 @@ fn every_stop_follows_the_focus_rule() {
         ("bl-0", &outline),
     ];
     for (k, aways) in stops {
-        let mut rt = garden(&dir, Mode::Preview);
+        let mut rt = garden_shelf(&dir, Mode::Preview);
         let k2 = k.to_string();
         rt.update(move |_, tx| tx.focus(k2, true));
         settle(&mut rt);
@@ -4400,7 +4413,7 @@ fn every_stop_follows_the_focus_rule() {
             fails.push(format!("{k}: a reader key acted behind it (page {y0} to {}, layers {})", after.page_y, after.layers));
         }
         // A layer that closes gives the stop back with its ring.
-        let mut rt = garden(&dir, Mode::Preview);
+        let mut rt = garden_shelf(&dir, Mode::Preview);
         let k2 = k.to_string();
         rt.update(move |_, tx| tx.focus(k2, true));
         settle(&mut rt);
@@ -4413,7 +4426,7 @@ fn every_stop_follows_the_focus_rule() {
         // However the stop goes away, the reader has its keys back.
         for (how, away) in aways.iter() {
             for (label, press) in [("Space", Key::Text(" ".into())), ("Down", Key::Down)] {
-                let mut rt = garden(&dir, Mode::Preview);
+                let mut rt = garden_shelf(&dir, Mode::Preview);
                 let k2 = k.to_string();
                 rt.update(move |_, tx| tx.focus(k2, true));
                 settle(&mut rt);
@@ -4431,7 +4444,7 @@ fn every_stop_follows_the_focus_rule() {
     }
 
     // F6 moves between the panes, round; Shift+F6 goes back. The note's links are skipped.
-    let mut rt = garden(&dir, Mode::Preview);
+    let mut rt = garden_shelf(&dir, Mode::Preview);
     let f6 = |rt: &mut Runtime<App>, back: bool| key(rt, Key::Function(6), Mods { shift: back, ..Mods::default() });
     let mut path = Vec::new();
     for _ in 0..4 {
@@ -4446,7 +4459,7 @@ fn every_stop_follows_the_focus_rule() {
     if focused(&rt).is_none_or(|k| stop(&k) != Some(Pane::Sidebar)) {
         fails.push(format!("Shift+F6 twice from the outline goes to {:?}", focused(&rt)));
     }
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.update(|s, tx| s.focus_editor(tx));
     settle(&mut rt);
     f6(&mut rt, false);
@@ -4467,7 +4480,7 @@ fn every_stop_follows_the_focus_rule() {
     let shift_f6 = |rt: &mut Runtime<App>| key(rt, Key::Function(6), Mods { shift: true, ..Mods::default() });
     let ways: [(&str, &str, fn(&mut Runtime<App>)); 3] = [("fmt-bold", "Tab", tab), ("ol-0", "Shift+Tab", shift_tab), ("ol-0", "Shift+F6", shift_f6)];
     for (from, how, press) in ways {
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.update(|s, tx| {
             s.cur_edit().set_selection(0, 0);
             s.focus_editor(tx);
@@ -4493,7 +4506,7 @@ fn every_stop_follows_the_focus_rule() {
     };
     let back: [(&str, fn(&mut Runtime<App>)); 2] = [("Esc", esc), ("the sidebar hidden and shown", hide_show)];
     for (how, away) in back {
-        let mut rt = garden(&dir, Mode::Preview);
+        let mut rt = garden_shelf(&dir, Mode::Preview);
         // Box/a.md has its links at the top, where the reader has them laid out.
         rt.update(|s, tx| s.open_file("Box/a.md", None, tx));
         settle(&mut rt);
@@ -4532,7 +4545,7 @@ fn every_stop_follows_the_focus_rule() {
     // match's start with nothing selected, as find leaves it: the next key types there. In
     // preview the reader's find marks the match, and the reader has the keyboard.
     for mode in [Mode::Source, Mode::Preview] {
-        let mut rt = garden(&dir, mode);
+        let mut rt = garden_shelf(&dir, mode);
         rt.update(|s, _| s.query = rune::TextEdit::new("kept"));
         settle(&mut rt);
         rt.update(|_, tx| tx.focus("res-text:Box|a.md", true));
@@ -4562,7 +4575,7 @@ fn every_stop_follows_the_focus_rule() {
     // the keyboard, whether that note was open or not.
     for mode in [Mode::Preview, Mode::Source] {
         for row in ["file:note.md", "file:Box|a.md"] {
-            let mut rt = garden(&dir, mode);
+            let mut rt = garden_shelf(&dir, mode);
             rt.set_viewport((640.0, 480.0), 1.0);
             settle(&mut rt);
             rt.update(|s, tx| s.toggle_left(tx));
@@ -4599,7 +4612,7 @@ fn every_stop_follows_the_focus_rule() {
     // into it, never into the note.
     for size in [(640.0, 480.0), (1280.0, 800.0)] {
         for (item, downs) in [("Rename", 1), ("New note here", 0)] {
-            let mut rt = garden(&dir, Mode::Source);
+            let mut rt = garden_shelf(&dir, Mode::Source);
             rt.set_viewport(size, 1.0);
             settle(&mut rt);
             if size.0 < 700.0 {
@@ -4665,7 +4678,7 @@ fn every_stop_follows_the_focus_rule() {
         }),
     ];
     for (how, away) in ways {
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.update(|s, tx| s.focus_editor(tx));
         settle(&mut rt);
         away(&mut rt);
@@ -4697,7 +4710,7 @@ fn every_stop_follows_the_focus_rule() {
         }),
     ];
     for (name, field, size, open) in fields {
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.set_viewport(size, 1.0);
         settle(&mut rt);
         rt.update(|s, tx| s.focus_editor(tx));
@@ -4727,7 +4740,7 @@ fn every_stop_follows_the_focus_rule() {
 
     // A note that is not the open one, deleted by keys from its row in the drawer: the
     // drawer closes and the note has the keys, as for the open note.
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.set_viewport((640.0, 480.0), 1.0);
     settle(&mut rt);
     rt.update(|s, tx| s.toggle_left(tx));
@@ -4749,7 +4762,7 @@ fn every_stop_follows_the_focus_rule() {
 
     // A drawer opened by its key shows the ring on the stop that has the keyboard.
     for (name, k, shift) in [("the sidebar's drawer", 'b', true), ("the outline's drawer", 'o', false)] {
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.set_viewport((640.0, 480.0), 1.0);
         settle(&mut rt);
         rt.update(|s, tx| s.focus_editor(tx));
@@ -4766,7 +4779,7 @@ fn every_stop_follows_the_focus_rule() {
     // opened has it again (SESC).
     for mode in [Mode::Source, Mode::Preview] {
         for query in ["more", ""] {
-            let mut rt = garden(&dir, mode);
+            let mut rt = garden_shelf(&dir, mode);
             rt.set_viewport((640.0, 480.0), 1.0);
             settle(&mut rt);
             rt.update(|s, tx| s.keys_to_note(tx));
@@ -4799,7 +4812,7 @@ fn every_stop_follows_the_focus_rule() {
 
     // The drawer's "+" opens the note's name behind the drawer: the drawer closes and the
     // typed name goes into the field, not into the new note.
-    let mut rt = garden(&dir, Mode::Source);
+    let mut rt = garden_shelf(&dir, Mode::Source);
     rt.set_viewport((640.0, 480.0), 1.0);
     settle(&mut rt);
     rt.update(|s, tx| s.toggle_left(tx));
@@ -4824,7 +4837,7 @@ fn every_stop_follows_the_focus_rule() {
     // keyboard with its ring: the new folder's after Enter; after Esc the folder whose
     // New folder here opened the field, else the tree's current row.
     for (how, parent, last, want) in [("Enter", "", Key::Enter, Some("dir:Zed")), ("Esc", "", Key::Escape, None), ("Enter here", "Box", Key::Enter, Some("dir:Box|Zed")), ("Esc here", "Box", Key::Escape, Some("dir:Box"))] {
-        let mut rt = garden(&dir, Mode::Source);
+        let mut rt = garden_shelf(&dir, Mode::Source);
         rt.set_viewport((640.0, 480.0), 1.0);
         settle(&mut rt);
         rt.update(|s, tx| s.toggle_left(tx));

@@ -800,7 +800,7 @@ impl App {
             if *d == Drawer::Sidebar
                 && !self.note_mode()
                 && self.query.text.trim().is_empty()
-                && self.persist.sidebar.folded != Some(crate::sidebar::Section::Vault)
+                && self.side_folded() != Some(crate::sidebar::Section::Vault)
                 && let Some(a) = self.active.as_deref()
                 && self.files().contains_key(a)
                 && self.ancestors_expanded(a)
