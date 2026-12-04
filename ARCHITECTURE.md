@@ -356,7 +356,9 @@ what the layer holds shows whole on the frame of the key too: under a plane with
   dismisses immediately via `App::dismiss_zen_edge` (`layer_swap`, `P-MOT-01`) while suppressing
   re-open until the pointer leaves the band, and pointer open/close animates via
   `tokens::motion::zen_edge_slide` (`Travel::Right` on the left edge, `Travel::Left` on the
-  right edge, `drawer_spring()`).
+  right edge, `drawer_spring()`). The dwell and the grace end on a timer, and Rune applies a
+  commit no input caused at once, so `App::poll_zen_hover` asks for `Tx::animated` when one of
+  them opens or closes a panel.
 - Selection-anchored floating mini-bars (`sel-minibar`, `P-ZEN-03`) appear in Preview
   (`ui::preview::selection_mini_bar`: `Copy Markdown`, `Copy quote`, `Highlight ==`, `New task`)
   and Zen Source (`ui::editor::selection_mini_bar`: `Bold`, `Italic`, `Code`, `Link` via

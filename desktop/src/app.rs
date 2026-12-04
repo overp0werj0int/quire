@@ -624,7 +624,9 @@ impl ZenHover {
         soonest
     }
 
-    /// Advances dwell and leave-grace timers on each frame poll. Returns `(changed, wake_in)`.
+    /// Advances dwell and leave-grace timers on each frame poll. Returns `(changed, timed,
+    /// wake_in)`, where `timed` says the dwell or the leave grace ran out and opened or closed a
+    /// panel: a pointer's doing, which slides.
     pub fn poll(
         &mut self,
         now: f64,
@@ -632,14 +634,15 @@ impl ZenHover {
         blocked: bool,
         panel_focused: bool,
         can_open: impl Fn(ZenEdge) -> bool,
-    ) -> (bool, Option<f64>) {
+    ) -> (bool, bool, Option<f64>) {
         if !active_zen {
-            return (self.reset(), None);
+            return (self.reset(), false, None);
         }
         if blocked || self.actions_active() {
-            return (self.clear_active(), None);
+            return (self.clear_active(), false, None);
         }
         let mut changed = false;
+        let mut timed = false;
         if let Some(open_edge) = self.open {
             if !can_open(open_edge) {
                 self.open = None;
@@ -654,6 +657,7 @@ impl ZenHover {
                     self.leave_since = None;
                     self.in_panel = None;
                     changed = true;
+                    timed = true;
                 }
             } else {
                 self.leave_since = Some(now);
@@ -669,10 +673,11 @@ impl ZenHover {
                 if self.open != Some(edge) {
                     self.open = Some(edge);
                     changed = true;
+                    timed = true;
                 }
             }
         }
-        (changed, self.next_wake(now))
+        (changed, timed, self.next_wake(now))
     }
 }
 
@@ -4165,10 +4170,14 @@ impl App {
         let blocked = self.layer().is_some();
         let panel_focused = tx.focus_within("zen-tabs-wrap");
         let has_left = !self.shelf().is_empty();
-        let (changed, wake) = self.zen_hover.poll(t, active_zen, blocked, panel_focused, |edge| match edge {
+        let (changed, timed, wake) = self.zen_hover.poll(t, active_zen, blocked, panel_focused, |edge| match edge {
             ZenEdge::Left => has_left,
             ZenEdge::Right => false,
         });
+        // Rune applies a commit no input caused at once, so the panel's slide needs asking for.
+        if timed {
+            tx.animated();
+        }
         if let Some(secs) = wake {
             tx.wake_after(Duration::from_secs_f64(secs));
         }
@@ -5050,17 +5059,17 @@ mod zen_hover_tests {
         assert_eq!(z.open, None);
 
         // Quick pass leaving before 120 ms cancels dwell.
-        let (changed, _) = z.poll(1.08, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.08, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
         z.on_band_hover(ZenEdge::Left, false, 1.09, false, true);
-        let (changed, _) = z.poll(1.25, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.25, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
 
         // Full 120 ms dwell opens.
         z.on_band_hover(ZenEdge::Left, true, 2.0, false, true);
-        let (changed, wake) = z.poll(2.119, true, false, false, |_| true);
+        let (changed, _, wake) = z.poll(2.119, true, false, false, |_| true);
         assert!(!changed && z.open.is_none() && wake.is_some());
-        let (changed, _) = z.poll(2.12, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.12, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Left));
     }
 
@@ -5075,22 +5084,22 @@ mod zen_hover_tests {
 
         // Entering the hot band during the 600 ms window does not arm dwell.
         assert!(z.on_band_hover(ZenEdge::Left, true, 1.1, false, true).is_none());
-        let (changed, _) = z.poll(1.4, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.4, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
         // Cursor parked inside band does not ghost-pop after typing lock expires.
-        let (changed, _) = z.poll(2.0, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.0, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
 
         // Intentional pointer movement inside band after 600 ms arms 120 ms dwell.
         assert!(z.on_pointer_move((4.0, 150.0), false, 2.0, 1280.0, 800.0, false, |_| true).is_some());
         // Typing mid-dwell cancels the pending open immediately.
         z.on_keystroke(2.05);
-        let (changed, _) = z.poll(2.20, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.20, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
 
         // After 600 ms from 2.05 (at 2.65), moving inside band opens after 120 ms.
         assert!(z.on_pointer_move((5.0, 150.0), false, 2.66, 1280.0, 800.0, false, |_| true).is_some());
-        let (changed, _) = z.poll(2.78, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.78, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Left));
     }
 
@@ -5099,20 +5108,20 @@ mod zen_hover_tests {
         let mut z = ZenHover::default();
         z.on_press();
         assert!(z.on_band_hover(ZenEdge::Left, true, 1.0, false, true).is_none());
-        let (changed, _) = z.poll(1.3, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.3, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
 
         // Releasing button and moving arms dwell; pressing mid-dwell cancels it.
         assert!(z.on_pointer_move((4.0, 150.0), false, 1.5, 1280.0, 800.0, false, |_| true).is_some());
         z.on_press();
-        let (changed, _) = z.poll(1.7, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.7, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
 
         // Modal/menu layer (`blocked = true`) blocks open and closes open panel.
         z.on_pointer_move((4.0, 150.0), false, 2.0, 1280.0, 800.0, false, |_| true);
-        let (changed, _) = z.poll(2.12, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.12, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Left));
-        let (changed, _) = z.poll(2.15, true, true, false, |_| true);
+        let (changed, _, _) = z.poll(2.15, true, true, false, |_| true);
         assert!(changed && z.open.is_none());
     }
 
@@ -5120,26 +5129,26 @@ mod zen_hover_tests {
     fn leave_grace_holds_160ms_and_reentry_cancels_close() {
         let mut z = ZenHover::default();
         z.on_band_hover(ZenEdge::Left, true, 1.0, false, true);
-        let (changed, _) = z.poll(1.12, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.12, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Left));
 
         // Move onto panel then leave band: stays open.
         z.on_panel_hover(ZenEdge::Left, true, 1.15);
         assert!(z.on_band_hover(ZenEdge::Left, false, 1.16, false, true).is_none());
-        let (changed, _) = z.poll(1.50, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.50, true, false, false, |_| true);
         assert!(!changed && z.open == Some(ZenEdge::Left));
 
         // Leave panel: stays open for 159 ms, re-entering cancels close.
         assert!(z.on_panel_hover(ZenEdge::Left, false, 2.0).is_some());
-        let (changed, _) = z.poll(2.159, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.159, true, false, false, |_| true);
         assert!(!changed && z.open == Some(ZenEdge::Left));
         z.on_panel_hover(ZenEdge::Left, true, 2.159);
-        let (changed, _) = z.poll(2.50, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.50, true, false, false, |_| true);
         assert!(!changed && z.open == Some(ZenEdge::Left));
 
         // Leave panel again and wait full 160 ms: closes.
         assert!(z.on_panel_hover(ZenEdge::Left, false, 3.0).is_some());
-        let (changed, _) = z.poll(3.16, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(3.16, true, false, false, |_| true);
         assert!(changed && z.open.is_none());
     }
 
@@ -5148,7 +5157,7 @@ mod zen_hover_tests {
         let mut z = ZenHover::default();
         z.on_pointer_move((4.0, 150.0), false, 1.0, 1280.0, 800.0, false, |_| true);
         z.on_band_hover(ZenEdge::Left, true, 1.0, false, true);
-        let (changed, _) = z.poll(1.12, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(1.12, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Left));
 
         // Hovering zen-actions immediately closes Left and blocks re-open while active.
@@ -5163,7 +5172,7 @@ mod zen_hover_tests {
         assert_eq!(z.open, Some(ZenEdge::Left));
         z.on_band_hover(ZenEdge::Left, false, 2.20, false, true);
         z.on_band_hover(ZenEdge::Right, true, 2.22, false, true);
-        let (changed, _) = z.poll(2.34, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.34, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Right));
 
         // Esc dismisses Right and suppresses immediate re-open while pointer stays in Right band.
@@ -5172,14 +5181,14 @@ mod zen_hover_tests {
         assert_eq!(z.open, None);
         assert_eq!(z.suppressed, Some(ZenEdge::Right));
         assert!(z.on_band_hover(ZenEdge::Right, true, 2.36, false, true).is_none());
-        let (changed, _) = z.poll(2.60, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.60, true, false, false, |_| true);
         assert!(!changed && z.open.is_none());
 
         // Leaving Right band clears suppression so re-entry works normally.
         z.on_band_hover(ZenEdge::Right, false, 2.70, false, true);
         assert_eq!(z.suppressed, None);
         assert!(z.on_band_hover(ZenEdge::Right, true, 2.80, false, true).is_some());
-        let (changed, _) = z.poll(2.92, true, false, false, |_| true);
+        let (changed, _, _) = z.poll(2.92, true, false, false, |_| true);
         assert!(changed && z.open == Some(ZenEdge::Right));
     }
 
