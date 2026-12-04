@@ -1,6 +1,6 @@
-Clicking an unfolded subtask card opens that subtask's mini window in Preview showing its own content.
+Clicking a subtask row in an unfolded checklist opens that subtask's mini window in Preview showing its own content.
 state: {"mode": "board", "right_open": false}
-events: tap:board-fold:8887052920360726499@0.2 tap:board-card:11120047008437799788@0.6
+events: tap:board-fold:8887052920360726499@0.2 tap:board-subtask:11120047008437799788@0.6
 expect: focus: card-sheet-focus (no ring)
 expect: rect:card-sheet-preview: [{any}]
 --- before

@@ -1,0 +1,24 @@
+Dragging on a subtask row's checkbox lifts nothing and opens no drop slot, and the note stays as it was.
+state: {"mode": "board", "right_open": false}
+at: 0.85
+events: tap:board-fold:8887052920360726499@0.2 drag:board-subtask-check:11120047008437799788>0,40,0.4@0.6
+expect: rect:board-slot: None
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

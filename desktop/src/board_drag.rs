@@ -2,7 +2,7 @@
 //! BRD-014 to BRD-023).
 //!
 //! One state machine (`Hold`) owns the lifecycle of pressing, lifting, carrying with tilt, and
-//! settling a card (top-level or sub-card) or a column. The tilt rule is a pure function so tests
+//! settling a card (or a subtask row) or a column. The tilt rule is a pure function so tests
 //! and probes read the exact angle in radians.
 
 use std::time::Duration;
@@ -285,7 +285,7 @@ impl App {
         }
     }
 
-    /// Drag handler on a board card or sub-card (BRD-014 to BRD-020, BRD-022, BRD-023).
+    /// Drag handler on a board card or subtask row (BRD-014 to BRD-020, BRD-022, BRD-023).
     pub fn board_card_drag(&mut self, id: NodeId, d: &Drag, tx: &mut Tx) {
         let pt = self.board_point(d);
         let now = self.now.get();

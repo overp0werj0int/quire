@@ -55,7 +55,7 @@ WHAT is any of (default `focus,doc-y`):
     contrast:KEY      the text inside an element against the fills behind it (WCAG 4.5:1) and
                       the marks drawn there, such as underlines and icons (3:1): how many it
                       measured, or what falls short
-    selected          the map's selected node, by key
+    selected          the map's selected node, by key (a board card, subtask row or column header)
     nodes             the map nodes built now, by key, in the order drawn: what culling kept
     keys              every keyed element with its rectangle: the way to find a KEY
     notes             the first 60 characters of each note on disk after the replay
@@ -469,7 +469,7 @@ def answer(what, els, home):
         e = next((e for e in els if e.get("key") == what[8:]), None)
         return "%s: %s" % (what, e.get("opacity") if e else None)
     if what == "selected":
-        e = next((e for e in els if e.get("itemSelected") and e.get("key", "").startswith(("map-node:", "board-card:", "board-head:"))), None)
+        e = next((e for e in els if e.get("itemSelected") and e.get("key", "").startswith(("map-node:", "board-card:", "board-subtask:", "board-head:"))), None)
         return "selected: %s" % (e.get("key") if e else None)
     if what == "nodes":
         return "nodes: %s" % " ".join(e["key"][9:] for e in els if e.get("key", "").startswith("map-node:"))

@@ -1,0 +1,43 @@
+Clicking a subtask row's checkbox ticks that subtask on disk and updates the card's dots, without opening its mini window.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 tap:board-subtask-check:9364280197762251119@0.6 key:s+cmd@1.2
+expect: label:board-dots:8887052920360726499: '2 of 3 subtasks done'
+expect: rect:card-sheet: None
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [x] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

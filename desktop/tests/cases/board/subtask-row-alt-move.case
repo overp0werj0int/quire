@@ -1,0 +1,42 @@
+Alt+Down moves the selected subtask row one place down its checklist on disk and keeps it selected.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 key:Down@0.5 key:Down+alt@0.8 key:s+cmd@1.2
+expect: selected: board-subtask:11120047008437799788
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [x] Lean with speed
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

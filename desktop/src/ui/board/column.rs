@@ -55,7 +55,7 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
             return false;
         }
         // If this delete was a subtask whose parent still has visible expanded subtasks,
-        // `card_tree_el` renders it inside the parent's `sub_stack` instead of top level.
+        // the parent's checklist renders it among its rows instead of top level.
         if let Some((pid, _)) = u.parent_sub
             && rc.expanded.contains(&pid)
             && col_data
@@ -81,7 +81,7 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         }
         let cid = t.nodes[card.node].id;
         if rc.held_card == Some(cid) {
-            cards_stack = cards_stack.child(held_card_host(cid, !card.subtasks.is_empty()));
+            cards_stack = cards_stack.child(held_card_host(cid));
             continue;
         }
         if rc.v.s.board.hold.stacked_card(cid) {
@@ -92,7 +92,7 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
             slot_placed = true;
         }
         if card.matches_filters(t, rc.filters) {
-            cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch, 0));
+            cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch));
             rendered_cards += 1;
         }
         rest_k += 1;
@@ -456,16 +456,25 @@ pub(super) fn folded_column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col
     tile
 }
 
-/// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted (preserving the
-/// `board-card-group:{cid}` parent wrapper for cards with subtasks so Rune keeps drag capture).
-pub(super) fn held_card_host(cid: NodeId, has_subs: bool) -> El {
-    let host = el()
-        .key(format!("board-card-host:{cid}"))
+/// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted: an empty
+/// element on the lifted card's own keyed path.
+pub(super) fn held_card_host(cid: NodeId) -> El {
+    el().key(format!("board-card-host:{cid}"))
         .pin(Some(0.0), Some(0.0), None, None)
         .size(0.0, 0.0)
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx));
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
+}
+
+/// [`held_card_host`] for a lifted subtask row, inside its `board-subtask-group:{sid}` wrapper when
+/// the row has subtasks of its own, as the row sits when it is not held.
+fn held_row_host(sid: NodeId, has_subs: bool) -> El {
+    let host = el()
+        .key(format!("board-subtask-host:{sid}"))
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(0.0, 0.0)
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(sid, d, tx));
     if has_subs {
-        el().key(format!("board-card-group:{cid}"))
+        el().key(format!("board-subtask-group:{sid}"))
             .pin(Some(0.0), Some(0.0), None, None)
             .size(0.0, 0.0)
             .child(host)
@@ -474,39 +483,37 @@ pub(super) fn held_card_host(cid: NodeId, has_subs: bool) -> El {
     }
 }
 
-/// Renders a task card and, when it has subtasks, a persistent disclosure container underneath it
-/// so toggling fold/unfold never remounts (flickers) the parent card and sub-cards smoothly slide
-/// out from under the parent card's bottom edge.
-pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, depth: usize) -> El {
-    let t = rc.t;
-    let id = t.nodes[card.node].id;
+/// Renders a top-level task card; when it has subtasks, its checklist sits inside the card under
+/// the footer (BRD-004), in a container that is always there so unfolding never remounts the card.
+pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize) -> El {
+    let id = rc.t.nodes[card.node].id;
     let selected = rc.sel == Some(id);
     let settling = rc.settling_card == Some(id);
-    let has_subs = !card.subtasks.is_empty();
-    let is_expanded = has_subs && rc.expanded.contains(&id);
-    let card_ui = card_el(rc, card, CardView { col_id, col_branch, selected, settling, is_expanded, depth });
+    let is_expanded = !card.subtasks.is_empty() && rc.expanded.contains(&id);
+    let checklist = (!card.subtasks.is_empty()).then(|| subtask_list_el(rc, card, col_id, col_branch, 0, settling));
+    card_el(rc, card, CardView { col_id, col_branch, selected, settling, is_expanded }, checklist)
+}
 
-    if !has_subs {
-        return card_ui;
-    }
-
+/// The clipped container for `card`'s subtask checklist: one row per subtask while `card` is
+/// unfolded, sliding open under the footer and closed again (`depth` 0 is a card's own list).
+fn subtask_list_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, depth: usize, settling: bool) -> El {
+    let t = rc.t;
+    let id = t.nodes[card.node].id;
     let sub_t = rc.sub_transition();
-    let sub_wrap = (is_expanded && !settling).then(|| {
-        let c = &rc.cx.look.c;
-        let rail_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.panel), 3.1);
+    let open = rc.expanded.contains(&id) && !settling;
+    let list = open.then(|| {
         let sub_slot = rc.slot.filter(|sl| sl.parent == SlotParent::Card(card.node)).map(|sl| sl.index);
-        let mut sub_stack = col()
-            .key(format!("board-subs-stack:{id}"))
-            .w_full()
-            .gap(CARD_GAP)
-            .motion(rc.glide_spring())
-            .child_exit(Transition::none());
-
         let sub_undo = rc
             .v
             .s
             .board_inline_undo()
             .filter(|u| u.parent_sub.is_some_and(|(pid, _)| pid == id));
+        let mut rows = checklist_frame(rc, depth)
+            .key(format!("board-subs:{id}"))
+            .motion(rc.glide_spring())
+            .child_exit(Transition::none())
+            .transition(sub_t)
+            .on_layout_tx(move |s: &mut App, r, tx| s.board_sub_list_laid_out(id, r, tx));
         let mut slot_placed = false;
         let mut sub_undo_placed = false;
         let mut rest_k = 0usize;
@@ -516,66 +523,198 @@ pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch:
                 && let Some((_, target_sub_idx)) = u.parent_sub
                 && sub_idx == target_sub_idx.min(card.subtasks.len())
             {
-                sub_stack = sub_stack.child(board_undo_row_el(rc, u, false));
+                rows = rows.child(board_undo_row_el(rc, u, false));
                 sub_undo_placed = true;
             }
             let sid = t.nodes[sub.node].id;
             if rc.held_card == Some(sid) {
-                sub_stack = sub_stack.child(held_card_host(sid, !sub.subtasks.is_empty()));
+                rows = rows.child(held_row_host(sid, !sub.subtasks.is_empty()));
                 continue;
             }
             if sub_slot == Some(rest_k) {
-                sub_stack = sub_stack.child(slot_space_el(rc, false));
+                rows = rows.child(slot_space_el(rc, false));
                 slot_placed = true;
             }
-            sub_stack = sub_stack.child(card_tree_el(rc, sub, col_id, col_branch, depth + 1));
+            rows = rows.child(subtask_row_el(rc, sub, col_id, col_branch, depth + 1));
             rest_k += 1;
         }
         if let Some(u) = sub_undo
             && !sub_undo_placed
         {
-            sub_stack = sub_stack.child(board_undo_row_el(rc, u, false));
+            rows = rows.child(board_undo_row_el(rc, u, false));
         }
         if sub_slot.is_some() && !slot_placed {
-            sub_stack = sub_stack.child(slot_space_el(rc, false));
+            rows = rows.child(slot_space_el(rc, false));
         }
-
-        let rail_x = if depth == 0 { space::PX_4 + space::PX_4 } else { space::PX_4 };
-        let rail = el()
-            .pin(Some(rail_x), Some(space::PX_6), None, Some(space::PX_4))
-            .w(space::PX_2)
-            .radius(1.0)
-            .fill(rail_col.alpha(0.45))
-            .inert();
-
-        let pl = if depth == 0 { space::PX_12 + space::PX_4 } else { space::PX_12 };
-        let pr = if depth == 0 { space::PX_4 } else { 0.0 };
-        el().key(format!("board-subs:{id}"))
-            .w_full()
-            .pl(pl)
-            .pr(pr)
-            .pt(space::PX_6)
-            .transition(sub_t)
-            .on_layout_tx(move |s: &mut App, r, tx| s.board_sub_list_laid_out(id, r, tx))
-            .child(rail)
-            .child(sub_stack)
+        rows
     });
-
-    let clip_box = el()
+    let clip = el()
         .key(format!("board-subs-clip:{id}"))
-        .w_full()
         .clip_soft(0.0)
         .motion(rc.glide_spring())
         .child_exit(sub_t)
-        .children(sub_wrap);
+        .children(list);
+    // A card's own list reaches into the card's side padding so a row's hover and selection
+    // frame the checkbox and the text with room to spare, while both line up with the title.
+    if depth == 0 { clip.mx(-ROW_PX) } else { clip.w_full() }
+}
 
+/// The column a checklist's rows stack in: a card's own list (`depth` 0) opens with a hairline
+/// under the footer; a row's list sits in by [`ROW_INDENT`].
+fn checklist_frame(rc: &RenderCtx, depth: usize) -> El {
+    let rows = col().w_full();
+    if depth == 0 {
+        let c = &rc.cx.look.c;
+        rows.pt(space::PX_6).child(el().h(1.0).mx(ROW_PX).mb(space::PX_4).fill(c.hairline).inert())
+    } else {
+        rows.pl(ROW_INDENT)
+    }
+}
+
+/// `card`'s unfolded checklist as the lifted copy of the card draws it: the same rows, inert.
+pub(super) fn held_checklist(rc: &RenderCtx, card: &Card, col_branch: usize, depth: usize) -> Option<El> {
+    if card.subtasks.is_empty() || !rc.expanded.contains(&rc.t.nodes[card.node].id) {
+        return None;
+    }
+    let mut rows = checklist_frame(rc, depth);
+    for sub in &card.subtasks {
+        rows = rows
+            .child(subtask_face(rc, sub, col_branch, false).w_full().h(ROW_H).px(ROW_PX))
+            .children(held_checklist(rc, sub, col_branch, depth + 1));
+    }
+    Some(if depth == 0 { el().mx(-ROW_PX).child(rows) } else { rows })
+}
+
+/// One subtask as a checklist row (BRD-004, BRD-011): a checkbox that toggles it, its first line
+/// cut to one line, and a folding handle when it has subtasks of its own, which unfold indented
+/// under it. The row takes the board selection and every card action, keyed by `NodeId`.
+fn subtask_row_el(rc: &RenderCtx, sub: &Card, col_id: u64, col_branch: usize, depth: usize) -> El {
+    let c = &rc.cx.look.c;
+    let t = rc.t;
+    let id = t.nodes[sub.node].id;
+    let selected = rc.sel == Some(id);
+    let settling = rc.settling_card == Some(id);
+    let has_subs = !sub.subtasks.is_empty();
+    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding && !settling;
+    let key = if settling { format!("board-subtask-seat:{id}") } else { format!("board-subtask:{id}") };
+    let mut row_el = subtask_face(rc, sub, col_branch, true)
+        .key(key)
+        .w_full()
+        .h(ROW_H)
+        .px(ROW_PX)
+        .radius(radius::CONTROL)
+        .role("listitem")
+        .label(t.nodes[sub.node].label.clone())
+        .focus_selected((selected || multi_selected) && !settling)
+        .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx));
+    if multi_selected {
+        let (bw, ba) = if !selected { (1.5, 0.75) } else { (1.0, 0.45) };
+        row_el = row_el.child(super::super::components::selection_overlay(
+            rc.v.p,
+            format!("board-multi-sel:{id}"),
+            radius::CONTROL,
+            bw,
+            ba,
+        ));
+    }
+    if settling {
+        row_el = row_el.opacity(0.0);
+    } else if !rc.holding {
+        let hover_anim = rc.hover_anim();
+        row_el = row_el.hover_group().hover_motion(hover_anim, hover_anim);
+        if selected {
+            let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
+            let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
+            row_el = Highlight::lift(row_el.scale(grow), rc.v.p, true);
+        } else {
+            row_el = row_el.hover(c.hover);
+        }
+    }
+    let host = el()
+        .key(format!("board-subtask-host:{id}"))
+        .w_full()
+        .cursor(rune::Cursor::Pointer)
+        .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
+        .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, false, true, tx))
+        .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
+        .child(row_el.paint_order(if selected { 10 } else { 5 }));
+    if !has_subs {
+        return host;
+    }
     col()
-        .key(format!("board-card-group:{id}"))
+        .key(format!("board-subtask-group:{id}"))
         .w_full()
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
-        .child(card_ui.paint_order(if selected { 10 } else { 5 }))
-        .child(clip_box)
+        .child(host)
+        .child(subtask_list_el(rc, sub, col_id, col_branch, depth, settling))
+}
+
+/// A subtask row's content: the checkbox, the first line in the card's text style (`dim` when
+/// done, never struck through) with Find marks, and the folding handle when it has subtasks.
+/// `interactive` is false for the lifted copy that follows the pointer.
+pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, interactive: bool) -> El {
+    let c = &rc.cx.look.c;
+    let t = rc.t;
+    let i = sub.node;
+    let id = t.nodes[i].id;
+    let checked = board::task_state(t, i) == Some(Task::Done);
+    let editable = interactive && rc.v.s.board_editable() && !rc.holding;
+    let sm = super::super::components::CheckboxSize::Sm;
+    // The checkbox control's 24 pt target reaches past the 14 pt box on both sides; the margin
+    // keeps the box itself where the row's text lines up (and stays off the Tab order: the board
+    // columns are one Tab stop).
+    let reach = -(size::CONTROL_BAR - sm.box_px()) * 0.5;
+    let check = if editable {
+        let tip = if checked { "Mark not done" } else { "Mark done" };
+        super::super::components::checkbox_control(
+            rc.v.p,
+            format!("board-subtask-check:{id}"),
+            t.nodes[i].label.clone(),
+            checked,
+            sm,
+            1.0,
+            crate::ui::tokens::Zone::Page,
+            move |s: &mut App, tx| s.board_toggle_task(id, tx),
+        )
+        .focusable(false)
+        .help(tip)
+        .mx(reach)
+    } else {
+        super::super::components::checkbox_box_sized(rc.v.p, checked, sm, 1.0)
+    };
+    let face = board::card_face(t, sub);
+    let st = card_text_style(rc.cx.look.b, rc.cx.look.family);
+    let ink = if checked { c.dim } else { c.text };
+    let mut rich = rc.cx.rich(&face.title, super::super::preview::Tone::top(ink, st.size, 1.45));
+    if let Some(f) = rc.find {
+        rich.marks = find_marks(c, &rich.text, f, i);
+    }
+    let label = rich
+        .el(st, ink, None)
+        .key(format!("board-subtask-title:{id}"))
+        .focusable(false)
+        .truncate()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
+    let mut face_row = row().gap(space::PX_8).center_y().child(check).child(label);
+    if !sub.subtasks.is_empty() {
+        let open = rc.expanded.contains(&id);
+        let tip = if open { "Fold subtasks" } else { "Unfold subtasks" };
+        let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.card), 3.1);
+        let handle = super::super::components::IconButton::disclosure(rc.v.p, format!("board-fold:{id}"), open, tip)
+            .zone(crate::ui::tokens::Zone::Page)
+            .tint(dot_col, dot_col)
+            .cursor_pointer(interactive);
+        face_row = face_row.child(if interactive {
+            handle.on_press(move |s: &mut App, tx| s.board_toggle_fold(id, tx)).focusable(false).no_focus_ring()
+        } else {
+            handle.disabled(true).el()
+        });
+    }
+    face_row
 }
 
 
@@ -687,21 +826,24 @@ struct CardView {
     selected: bool,
     settling: bool,
     is_expanded: bool,
-    depth: usize,
 }
 
-/// One task card on the board (top-level or nested sub-card). Keyed by `NodeId`.
-fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
-    let CardView { col_id, col_branch, selected, settling, is_expanded, depth } = view;
+/// One top-level task card on the board, with its subtask `checklist` under the footer. Keyed by
+/// `NodeId`.
+fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<El>) -> El {
+    let CardView { col_id, col_branch, selected, settling, is_expanded } = view;
     let c = &rc.cx.look.c;
     let n = &rc.t.nodes[card_data.node];
     let id = n.id;
     let key = if settling { format!("board-card-seat:{id}") } else { card_key(id) };
     let hover_anim = rc.hover_anim();
     let checked = board::task_state(rc.t, card_data.node) == Some(Task::Done);
-    let top_level = depth == 0;
 
-    let body = card_body(rc, card_data, col_branch, is_expanded, true, depth);
+    let face = card_body(rc, card_data, col_branch, is_expanded, true);
+    let body = match checklist {
+        Some(list) => col().w_full().child(face).child(list),
+        None => face,
+    };
     let glass_selected = selected && !rc.holding && !settling;
     let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding && !settling;
     let mut card = el()
@@ -792,19 +934,15 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
     } else {
         format!("board-card-host:{id}")
     };
-    let mut host = el()
-        .key(host_key)
+    el().key(host_key)
         .w_full()
+        .px(space::PX_4)
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
         .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, false, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
-        .child(card);
-    if top_level {
-        host = host.px(space::PX_4);
-    }
-    host
+        .child(card)
 }
 
 /// Renders a task card's inner content (BRD-010): the title (the task's first source line) at
@@ -812,7 +950,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
 /// when Find matches text in an overflowing title), led by a tick when the task is done; the body
 /// in `dim`, capped to 2 lines; then one footer row of tags on the left and, on the right, the
 /// folding handle, the subtask progress and one mark per kind of block under the task.
-pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool, depth: usize) -> El {
+pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
     let t = rc.t;
@@ -825,7 +963,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     let checked = board::task_state(t, i) == Some(Task::Done);
     let ink = if checked { c.dim } else { c.text };
     let tick_w = if checked { TICK + space::PX_6 } else { 0.0 };
-    let inner_w = (rc.card_inner_w - depth as f32 * space::PX_12).max(60.0);
+    let inner_w = rc.card_inner_w;
     let title_w = (inner_w - tick_w).max(40.0);
 
     let mut rich = rc.cx.rich(&face.title, super::super::preview::Tone::top(ink, st.size, 1.45));
@@ -1112,6 +1250,13 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
 
 /// The done tick before a done card's title.
 const TICK: f32 = 10.0;
+/// A subtask row's height: 24 pt, one bar control tall (BRD-004).
+pub(super) const ROW_H: f32 = size::CONTROL_BAR;
+/// A subtask row's side padding, which a card's checklist takes from the card's own padding.
+pub(super) const ROW_PX: f32 = space::PX_6;
+/// How far nested subtasks sit in: the checkbox and the gap after it, so they line up under the
+/// parent row's text.
+const ROW_INDENT: f32 = super::super::components::CheckboxSize::Sm.box_px() + space::PX_8;
 /// A block mark's icon in a card's footer.
 const MARK: f32 = 11.0;
 

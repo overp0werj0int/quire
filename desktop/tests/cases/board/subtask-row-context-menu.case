@@ -1,0 +1,40 @@
+A right-click on a subtask row opens the card menu for that subtask, and its Delete deletes the subtask on disk.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 rtap:board-subtask:9364280197762251119@0.6 tap:menu-board-delete@1.0 key:s+cmd@1.4
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

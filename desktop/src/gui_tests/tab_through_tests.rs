@@ -1348,13 +1348,13 @@ Paragraph leaf with details.
     rt.key(bracket_close());
     settle(&mut rt);
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs-stack:{parent_id}").as_str())),
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs:{parent_id}").as_str())),
         "] unfolds subtasks on Kanban card"
     );
     rt.key(bracket_open());
     settle(&mut rt);
     assert!(
-        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs-stack:{parent_id}").as_str())),
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-subs:{parent_id}").as_str())),
         "[ folds subtasks on Kanban card"
     );
 

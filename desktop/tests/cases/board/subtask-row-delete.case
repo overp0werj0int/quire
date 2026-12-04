@@ -1,0 +1,40 @@
+Delete on a selected subtask row deletes that subtask on disk and leaves the Undo row in its place in the checklist.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 key:Down@0.5 key:Delete@0.8 key:s+cmd@1.1
+expect: rect:board-undo-row: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

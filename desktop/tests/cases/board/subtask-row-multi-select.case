@@ -1,0 +1,42 @@
+Shift+Down from a subtask row selects the next row as well: x ticks both, and x again clears both on disk.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 key:Down@0.5 key:Down+shift@0.8 key:x@1.1 key:x@1.4 key:s+cmd@1.8
+expect: rect:board-multi-bar: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [ ] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

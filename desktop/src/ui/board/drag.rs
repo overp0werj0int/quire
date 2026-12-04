@@ -1,12 +1,13 @@
 use super::*;
-use super::column::card_body;
+use super::column::{ROW_H, ROW_PX, card_body, held_checklist, subtask_face};
 
-/// Transparent in-flow spacer opening room in the target column/subtask list and reporting its
-/// laid-out rect so the visible `board-slot` overlay slides smoothly into place.
+/// Transparent in-flow spacer opening room in the target column or checklist (one row tall) and
+/// reporting its laid-out rect so the visible `board-slot` overlay slides smoothly into place.
 pub(super) fn slot_space_el(rc: &RenderCtx, top_level: bool) -> El {
+    let h = if top_level { rc.slot_h.max(size::CONTROL_BAR) } else { ROW_H };
     let inner = el()
         .w_full()
-        .h(rc.slot_h.max(size::CONTROL_BAR))
+        .h(h)
         .on_layout_tx(|s: &mut App, r, tx| s.board_card_slot_laid_out(r, tx))
         .inert();
     if top_level {
@@ -74,6 +75,21 @@ fn pin_held(rc: &RenderCtx, mut item: El, pos: [f32; 2], rad: f32, refused: Opti
     item.pin(Some(pos[0]), Some(pos[1]), None, None).paint_order(40).inert()
 }
 
+/// The lifted copy of a card or a subtask row, padded and rounded as it sits on the board. A
+/// row is lifted as a row: what was pressed is only one row tall, so `size` tells which it was,
+/// even once a drop has made the subtask a card (or the card a subtask) while it settles.
+fn held_face(rc: &RenderCtx, card_data: &Card, col_branch: usize, size: [f32; 2]) -> El {
+    if size[1] <= ROW_H + 1.0 {
+        subtask_face(rc, card_data, col_branch, false).px(ROW_PX).radius(radius::CONTROL)
+    } else {
+        let body = card_body(rc, card_data, col_branch, rc.expanded.contains(&rc.t.nodes[card_data.node].id), false);
+        el().py(CARD_PY)
+            .px(CARD_PX)
+            .radius(radius::FIELD)
+            .child(col().w_full().child(body).children(held_checklist(rc, card_data, col_branch, 0)))
+    }
+}
+
 /// Overlay for the lifted/settling card or column (BRD-014, BRD-015, BRD-017, BRD-019, BRD-021, BRD-022).
 pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) -> Option<El> {
     let c = &rc.cx.look.c;
@@ -88,13 +104,9 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
             let pos = [at[0] - grab[0], at[1] - grab[1]];
             let ox = (grab[0] / sz[0].max(1.0)).clamp(0.0, 1.0);
             let oy = (grab[1] / sz[1].max(1.0)).clamp(0.0, 1.0);
-            let body = card_body(rc, card_data, col_branch, false, false, 0);
-            let mut card = el()
+            let mut card = held_face(rc, card_data, col_branch, sz)
                 .key(card_key(id))
                 .size(sz[0], sz[1])
-                .py(CARD_PY)
-                .px(CARD_PX)
-                .radius(radius::FIELD)
                 .fill(c.on_page(c.card))
                 .border(1.5, c.accent)
                 .border_layout()
@@ -104,8 +116,7 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
                 .rotate_motion(if rc.reduced { Spring::NONE } else { motion::tilt_spring() })
                 .role("listitem")
                 .label(t.nodes[i].label.clone())
-                .focus_selected(true)
-                .child(body);
+                .focus_selected(true);
             if stack_n > 1 {
                 card = card.child(super::super::components::drag_stack_badge(
                     v.p,
@@ -155,14 +166,10 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
             let scale = if rc.reduced || !from_drag { 1.0 } else { 1.0 + (LIFT_SCALE - 1.0) * (1.0 - k) };
             let ox = (grab[0] / sz[0].max(1.0)).clamp(0.0, 1.0);
             let oy = (grab[1] / sz[1].max(1.0)).clamp(0.0, 1.0);
-            let body = card_body(rc, card_data, col_branch, false, false, 0);
-            let mut card = el()
+            let mut card = held_face(rc, card_data, col_branch, sz)
                 .key(card_key(id))
                 .pin(Some(pos[0]), Some(pos[1]), None, None)
                 .size(sz[0], sz[1])
-                .py(CARD_PY)
-                .px(CARD_PX)
-                .radius(radius::FIELD)
                 .fill(c.on_page(c.card))
                 .border(1.0, c.hairline)
                 .border_layout()
@@ -174,8 +181,7 @@ pub(super) fn hold_overlay(rc: &RenderCtx, model: &board::Board, hold: &Hold) ->
                 .label(t.nodes[i].label.clone())
                 .focus_selected(rc.sel == Some(id))
                 .paint_order(40)
-                .inert()
-                .child(body);
+                .inert();
             card = if from_drag {
                 Elevation::Dialog.apply(card, v.p, 1.0 - k)
             } else {
@@ -256,7 +262,7 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
         if !card_data.matches_filters(t, rc.filters) {
             continue;
         }
-        let body = card_body(rc, card_data, col_branch, false, false, 0);
+        let body = card_body(rc, card_data, col_branch, false, false);
         let card = el()
             .w_full()
             .py(CARD_PY)

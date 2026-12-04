@@ -239,13 +239,15 @@ following `NodeId` via `map::follow`). Cards with subtasks show a folding handle
 and colored `ui::components::progress_dot` dots (solid when done, outlined when incomplete,
 upgrading past 5 subtasks to tabular `done of total` + a compact `72 × 2 pt`
 `ui::components::segmented_progress_rail` on the card and in the Card Mini-Editor footer) and
-unfold recursively as indented sub-cards obeying the same rules. `board::card_face` gives what a
+unfold as a checklist inside the card: one `24 pt` row per subtask (`ui::board::column`'s
+`subtask_row_el`), with a checkbox, nested subtasks indented under their row; a row is its
+subtask's card for selection, keys, drag and the menu, keyed by the same `NodeId`. `board::card_face` gives what a
 card draws: a title (the task's first source line), a body, the footer tags and one
 `board::CardMark` per kind of block under the task. Clicking a card or double-clicking a column header (open or folded) opens the Card/Column
 Mini Window inside `Layer::Sheet` (`Sheet::card: Some(CardView)`), rendering content under the task
 or column node via `ui::preview::render_blocks_ui` (`blocks::item_content_blocks`, Inter Variable) with a hover/focus-revealed header
 `Edit` button that swaps into the shared Edit Sheet editor and returns to Preview mode on save.
-Board mode rewrites no Markdown on its own: every card, sub-card, or column move maps a board `Slot`
+Board mode rewrites no Markdown on its own: every card, subtask row, or column move maps a board `Slot`
 (`SlotParent::{Column, Card}`) to a `map::Add`, checks `map::zone` (`board::slot_add`,
 `board::nearest_allowed`, `board::column_add`), and applies `map::move_to` through
 `App::board_apply` (which calls `App::map_apply_splice` and reconciles Board state while keeping
@@ -257,7 +259,7 @@ and `App::board_apply` in one undo step and selects the new column, while `Esc` 
 cancels untouched. Selection is the tab's
 `MapView::selected`, so switching between Map and Board keeps the node; `doc-main` keeps one stable
 `focus::NOTE` anchor across selection moves and drags (while links inside board cards stay clickable
-and followable via `Ctrl+Enter` without taking keyboard focus), and the selected card, sub-card, or
+and followable via `Ctrl+Enter` without taking keyboard focus), and the selected card, subtask row, or
 column header renders through the unified `Highlight::spatial` overlay
 (`ui::components::highlight`), tracking vertical column scroll live via `Live` offset/opacity
 with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `swimlanes`, `drag`, `column`) lays

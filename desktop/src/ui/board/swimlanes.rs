@@ -295,11 +295,11 @@ pub(super) fn swimlanes_board_row(
                     }
                     let cid = t.nodes[card.node].id;
                     if rc.held_card == Some(cid) {
-                        cell = cell.child(held_card_host(cid, !card.subtasks.is_empty()));
+                        cell = cell.child(held_card_host(cid));
                         continue;
                     }
                     if card.matches_filters(t, rc.filters) {
-                        cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch, 0));
+                        cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch));
                     }
                     lane_idx += 1;
                 }

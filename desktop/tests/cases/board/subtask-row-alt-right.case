@@ -1,0 +1,41 @@
+Alt+Right moves the selected subtask row out of its card to the end of the next column on disk.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 key:Down@0.5 key:Down@0.7 key:Right+alt@1.0 key:s+cmd@1.5
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+- [x] Lean with speed

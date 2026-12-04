@@ -1214,7 +1214,7 @@ fn fuzz_board() {
                         }
                     }
                     23..=44 => {
-                        // Single card/sub-card move via `board::slot_add` / `nearest_allowed` -> `map::move_to`.
+                        // Single card or subtask move via `board::slot_add` / `nearest_allowed` -> `map::move_to`.
                         if !all_cards.is_empty() && !brd.columns.is_empty() {
                             let held = *rng.pick(&all_cards);
                             let parent = if rng.bool() || all_cards.len() < 2 {

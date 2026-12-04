@@ -1,0 +1,41 @@
+Enter on a selected subtask row opens that subtask in the mini window's editor, and saving writes the edit to disk.
+state: {"mode": "board", "right_open": false}
+events: tap:board-fold:8887052920360726499@0.2 key:Down@0.5 key:Down@0.7 key:Down@0.9 key:Enter@1.2 key:End+cmd@1.5 type:_now@1.7 key:Enter+cmd@2.1 key:s+cmd@2.4
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide now
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

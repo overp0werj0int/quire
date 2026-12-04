@@ -1,0 +1,24 @@
+Find matching a subtask folded two levels down unfolds its card and its row, selects the row and marks the match.
+state: {"mode": "board", "right_open": false}
+events: key:f+cmd@0.2 type:angle@0.5 key:Enter@1.0
+expect: selected: board-subtask:18369741588239436127
+expect: rect:board-subs:11120047008437799788: [{any}]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+  - [ ] Tilt on lift
+    - [ ] Measure angle
+  - [x] Lean with speed
+  - [ ] Slot glide
+- [ ] Write board spec
+
+## Done
+
+- [ ] Review design

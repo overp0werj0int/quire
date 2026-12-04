@@ -83,7 +83,7 @@ pub struct BoardLayout {
     pub col_views: HashMap<u64, [f32; 4]>,
     /// Column card-stack content height by column heading `NodeId`, for clamping vertical scroll.
     pub col_content_h: HashMap<u64, f32>,
-    /// Card rects by `NodeId` (both top-level cards and expanded sub-cards).
+    /// Card rects by `NodeId` (top-level cards and the rows of unfolded checklists).
     pub cards: HashMap<NodeId, [f32; 4]>,
     /// Scroll-invariant `[row_local_x, col_content_y, w, h]` of each card for change detection.
     pub card_rel: HashMap<NodeId, [f32; 4]>,
@@ -1576,7 +1576,7 @@ impl App {
         }
     }
 
-    /// Toggles the folding handle on task card `id` (revealing or hiding its subtasks as sub-cards).
+    /// Toggles the folding handle on task card `id` (revealing or hiding its subtasks as checklist rows).
     pub fn board_toggle_fold(&mut self, id: NodeId, tx: &mut Tx) {
         if !self.board_editable() {
             return;
@@ -2616,7 +2616,8 @@ impl App {
                 tx.scroll_to(key, 0.0, next_y);
             }
         } else if v_fallback {
-            tx.scroll_into_view(card_key(n.id));
+            let row = matches!(model.find_card_slot(i), Some((board::SlotParent::Card(_), _)));
+            tx.scroll_into_view(if row { format!("board-subtask:{}", n.id) } else { card_key(n.id) });
         }
     }
 
@@ -2632,7 +2633,7 @@ impl App {
 
     /// `Up`/`k` (`dir = -1`) and `Down`/`j` (`dir = 1`) in Board mode (BRD-025), walking visible
     /// `Up` (`dir = -1`) and `Down` (`dir = 1`) in Board mode (BRD-025): navigates strictly within
-    /// open columns (header, top-level cards, unfolded sub-cards) and never crosses into or out of
+    /// open columns (header, top-level cards, unfolded subtask rows) and never crosses into or out of
     /// the bottom folded-column dock (Tab enters/leaves `board-folded`).
     pub fn board_move_sel_v(&mut self, dir: isize, tx: &mut Tx) {
         self.board_move_sel_v_open(dir, tx);
@@ -2864,7 +2865,7 @@ impl App {
         }
     }
 
-    /// `Alt+Up` (`dir = -1`) and `Alt+Down` (`dir = 1`): moves the selected card(s) (or sub-card)
+    /// `Alt+Up` (`dir = -1`) and `Alt+Down` (`dir = 1`): moves the selected card(s) (or subtask row)
     /// one place within their parent list (BRD-026, decision 0016).
     pub fn board_move_card_v(&mut self, dir: isize, tx: &mut Tx) {
         if !self.board_editable() {

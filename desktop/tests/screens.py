@@ -70,7 +70,7 @@ shot(g, "board-preamble", "Board header preamble unfolded", "tap:board-title-fol
 shot(g, "board-column-selected", "A column header selected", "key:Up@0.3", "board-selection")
 shot(g, "board-card-hover", "Card hover buttons", "hover:board-card:{card:Pricing~page}@0.3", "board-card-actions:{card:Pricing~page}")
 shot(g, "board-column-hover", "Column header hover buttons", "hover:board-head:{col:Next~up}@0.3", "board-col-actions:{col:Next~up}")
-shot(g, "board-subtasks", "Subtasks unfolded in a card", "tap:board-fold:{card:Realtime~sync}@0.3", "board-subs:{card:Realtime~sync}", at=1.6)
+shot(g, "board-subtasks", "Subtasks unfolded as a checklist in a card", "tap:board-fold:{card:Realtime~sync}@0.3", "board-subs:{card:Realtime~sync}", at=1.6)
 shot(g, "board-column-folded", "A column folded into the bottom dock", "key:End@0.3 key:[@0.6", "board-folded-dock", at=1.8)
 shot(g, "board-hide-done", "Done tasks hidden", "tap:board-filter-done@0.3 hover:900,860@0.9", "board-filter-done", at=1.6)
 shot(g, "board-swimlanes", "Swimlanes by tag", "tap:board-swimlanes@0.3 hover:1420,880@1.0", "board-lanes-scroll", at=1.8)
