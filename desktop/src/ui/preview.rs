@@ -183,8 +183,9 @@ impl Rich {
             }
             match &run.link {
                 Some(Link::Tag(tag)) => {
-                    self.chip(&run.t, code, tone.size, look, Some(c.accent));
-                    self.links.push((a..self.text.len(), format!("tag:{tag}"), c.accent));
+                    let ink = Roles::readable_on(c.accent, c.code_bg, 4.8);
+                    self.chip(&run.t, code, tone.size, look, Some(ink));
+                    self.links.push((a..self.text.len(), format!("tag:{tag}"), ink));
                     continue;
                 }
                 Some(Link::Wiki(target)) => {

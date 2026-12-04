@@ -55,7 +55,8 @@ pub fn drag_stack_badge(p: &Pal, key: impl Into<String>, count: usize) -> El {
 /// Semantic tone of a canonical [`TagBadge`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TagTone {
-    /// Accent soft wash (`p.soft`) with `p.acc` ink (default tags, mode badges, capability chips).
+    /// Accent wash (`p.soft` in light themes, the page 14% toward the accent in dark ones) with
+    /// `p.acc` ink lifted to 4.8:1 on it (default tags, mode badges, capability chips).
     Accent,
     /// Neutral subtle wash (`c.hover`) with readable panel ink (e.g. "Untagged", neutral metadata).
     Neutral,
@@ -140,20 +141,23 @@ impl<'a> TagBadge<'a> {
         self
     }
 
+    /// Fill and ink. A tinted chip is the page 14% toward its colour in dark themes (a stronger
+    /// wash made the tags the loudest thing on a board) and 12% in light ones, the accent's light
+    /// wash being `p.soft`. The ink is the colour lifted to 4.8:1 on that fill, so it still reads
+    /// 4.5:1 once drawn in 8-bit colour.
     fn colors(&self) -> (Color, Color) {
         let p = self.p;
-        match self.tone {
-            TagTone::Accent => (p.soft, p.acc),
+        let wash = |col: Color| crate::roles::mix(p.bg, col, if p.dark { 0.14 } else { 0.12 });
+        let (fill, col) = match self.tone {
             TagTone::Neutral => {
                 let c = Roles::panel(p);
-                (c.hover, c.dim)
+                return (c.hover, c.dim);
             }
-            TagTone::Tinted(col) => {
-                let fill = crate::roles::mix(p.bg, col, if p.dark { 0.20 } else { 0.12 });
-                let ink = Roles::readable_on(col, fill, 4.5);
-                (fill, ink)
-            }
-        }
+            TagTone::Accent if !p.dark => (p.soft, p.acc),
+            TagTone::Accent => (wash(p.acc), p.acc),
+            TagTone::Tinted(col) => (wash(col), col),
+        };
+        (fill, Roles::readable_on(col, fill, 4.8))
     }
 
     fn display_text(&self) -> String {
@@ -296,7 +300,7 @@ pub fn tag_badge_measure_w(label_text: &str) -> f32 {
     rune::text::measure(label_text, &[], style, None).0.ceil() + 2.0 * space::PX_6
 }
 
-/// Canonical accent-tinted tag badge (`radius::INNER`, `p.soft` fill, `p.acc` 11 pt medium ink).
+/// Canonical accent-tinted tag badge (`radius::INNER`, [`TagTone::Accent`], 11 pt medium ink).
 pub fn tag_badge(p: &Pal, label_: impl Into<String>) -> El {
     TagBadge::new(p, label_).el()
 }
@@ -573,6 +577,24 @@ mod tests {
         let fill = els_31.iter().find(|e| e.key.as_deref() == Some("board-progress-rail-fill")).expect("continuous fill");
         assert_eq!((fill.rect[2], fill.rect[3]), ((96.0_f32 * 12.0 / 31.0).round(), 2.0));
         assert_eq!(fill.fill, p.ink);
+    }
+
+    /// Tag ink reads at 4.5:1 on its chip in every theme once drawn in 8-bit colour (4.8:1 before),
+    /// and a dark chip stays a quiet wash.
+    #[test]
+    fn tag_ink_reads_on_its_chip_in_every_theme() {
+        for t in crate::theme::THEMES {
+            let p = theme_pal(t.id, t.dark);
+            let n = Roles::new(p);
+            for tone in [TagTone::Accent, TagTone::Tinted(n.green), TagTone::Tinted(n.red)] {
+                let (fill, ink) = TagBadge::new(p, "x").tone(tone).colors();
+                let r = crate::theme::contrast(ink, fill);
+                assert!(r >= 4.79, "{} {tone:?}: {r:.2}:1", t.id);
+                if p.dark {
+                    assert!(crate::theme::contrast(fill, p.bg) < 1.5, "{} {tone:?}: the chip is louder than a wash", t.id);
+                }
+            }
+        }
     }
 
     #[test]
