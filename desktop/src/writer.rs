@@ -42,7 +42,7 @@ impl Ink {
             faint: c.faint,
             ghost: c.editor_ghost,
             mark: c.mark,
-            link: c.link,
+            link: c.readable_link(),
             code: c.code_text,
             code_bg: c.code_bg,
             wash: c.accent.alpha(0.22),
@@ -164,6 +164,16 @@ mod tests {
                 faded.spans
             );
             st = next_flat;
+        }
+    }
+
+    /// Source writes a link in the page's lifted link ink, so it reads at 4.5:1 in every theme.
+    #[test]
+    fn source_link_ink_reads_on_the_page_in_every_theme() {
+        for t in crate::theme::THEMES {
+            let c = Roles::new(crate::theme::theme_pal(t.id, t.dark));
+            let r = crate::theme::contrast(Ink::new(&c).link, c.bg);
+            assert!(r >= 4.5, "{}: {r:.2}:1", t.id);
         }
     }
 }

@@ -321,7 +321,7 @@ omarky's factors (decision 0005). They follow theme changes.
 - **WR-201** [adapted: 0005] [verify: unit] editor-ghost, the paragraph focus fade, is the foreground mixed 72 percent toward the background (`components/Editor.qml:253`)
 - **WR-202** [adapted: 0005] [verify: unit] ghost is the foreground mixed 80 percent toward the background (`services/Theme.qml:48`)
 - **WR-203** [adapted: 0005] [verify: unit] accent is the palette's accent, including a colour from Quire's accent picker. The caret and the progress bar use it (`services/Theme.qml:30`)
-- **WR-204** [adapted: 0005] [verify: unit] link is the accent, unless the accent is within RGB distance 24 of the foreground, then the theme's blue (`services/Theme.qml:40`, `lib/palette.js:11`, `lib/palette.js:25-27`)
+- **WR-204** [adapted: 0005] [verify: unit] link is the accent, unless the accent is within RGB distance 24 of the foreground, then the theme's blue. Quire draws it lifted to `6.8:1` on the page (`Roles::readable_link`), the ink Preview and the map use, so a link in Source reads `>= 4.5:1` in every theme (`services/Theme.qml:40`, `lib/palette.js:11`, `lib/palette.js:25-27`)
 - **WR-205** [adapted: 0005] [verify: unit] mark (list markers, quote marks, task boxes, footnotes, front-matter keys, tags) is the accent mixed 15 percent toward the background (`components/Editor.qml:256`)
 - **WR-206** [adapted: 0005] [verify: unit] code is the text colour mixed 12 percent toward the accent (`components/Editor.qml:257`)
 - **WR-207** [adapted: 0005] [verify: unit] codeBg is the foreground flattened onto the background at 0.07 on light themes or 0.085 on dark ones (`components/Editor.qml:258`, `services/Theme.qml:75-77`)

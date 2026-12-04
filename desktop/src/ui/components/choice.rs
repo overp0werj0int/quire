@@ -8,6 +8,7 @@ use rune::{Color, Cursor, El, Tx, col, icon, row};
 
 use super::{Control, Selectable};
 use crate::app::App;
+use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::focus;
 use crate::ui::icons::CHECK;
@@ -117,7 +118,7 @@ pub fn checkbox_box_sized(p: &Pal, checked: bool, sz: CheckboxSize, scale: f32) 
         .size(side, side)
         .center()
         .radius(rad)
-        .border(bw, if checked { p.button } else { p.mark })
+        .border(bw, if checked { p.button } else { checkbox_outline(p) })
         .border_layout();
     if checked {
         bx = bx.fill(p.button).child(icon(&CHECK, check_sz).color(p.on_acc));
@@ -133,6 +134,12 @@ pub fn checkbox_box_sized(p: &Pal, checked: bool, sz: CheckboxSize, scale: f32) 
         );
     }
     bx
+}
+
+/// An open box is drawn by its outline alone, so the outline is the control: `p.mark` lifted to
+/// 3.2:1 on the page and the sidebar, as icons are (`Zone::icon_rest`).
+fn checkbox_outline(p: &Pal) -> Color {
+    Roles::readable_on(Roles::readable_on(p.mark, p.bg, 3.2), p.side, 3.2)
 }
 
 /// Standalone interactive checkbox control (`>= 24 × 24` pointer target, `role("checkbox")`,
@@ -164,4 +171,23 @@ pub fn checkbox_control(
         .label(aria_label.into())
         .child(checkbox_box_sized(p, checked, sz, k));
     hit.selection(p, zone).control(run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{THEMES, contrast, theme_pal};
+
+    /// An open checkbox's outline reads at 3:1 on the page and the sidebar in every theme.
+    #[test]
+    fn open_checkbox_outline_reads_at_three_to_one_in_every_theme() {
+        for t in THEMES {
+            let p = theme_pal(t.id, t.dark);
+            let edge = checkbox_outline(p);
+            for (surface, fill) in [("page", p.bg), ("sidebar", p.side)] {
+                let r = contrast(edge, fill);
+                assert!(r >= 3.19, "{} on the {surface}: {r:.2}:1", t.id);
+            }
+        }
+    }
 }

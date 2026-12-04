@@ -140,6 +140,12 @@ impl Rich {
         // Inline code is at the body's code size wherever it sits: a table cell, a footnote or a
         // heading (PAGE-75).
         let code = r(look.b * 0.86);
+        // The resting link underline: the link ink 40% of the way from the page, lifted to 3:1 on
+        // the page, on a card and under the selection's glass.
+        let rest_line = || cx.link_line.then(|| {
+            let line = crate::roles::mix(c.bg, c.readable_link(), 0.4);
+            [c.bg, c.on_page(c.card), c.on_page(c.selected)].into_iter().fold(line, |l, surf| Roles::readable_on(l, surf, 3.1))
+        });
         for run in runs {
             let a = self.text.len();
             if run.br {
@@ -192,20 +198,20 @@ impl Rich {
                     let (name, _) = crate::md::wiki_parts(target);
                     let ok = name.is_empty() || cx.v.s.names.resolve(&name).is_some();
                     let color = if ok { c.readable_link() } else { c.readable_dim() };
-                    let underline = (!ok).then_some(c.faint);
+                    let underline = if ok { rest_line() } else { Some(c.faint) };
                     self.push(&run.t, Span { color: Some(color), underline, ..base });
                     self.links.push((a..self.text.len(), format!("wiki:{}", target.trim()), color));
                 }
                 Some(Link::Url(u)) if run.img.is_none() => {
                     let color = c.readable_link();
-                    self.push(&run.t, Span { color: Some(color), ..base });
+                    self.push(&run.t, Span { color: Some(color), underline: rest_line(), ..base });
                     self.links.push((a..self.text.len(), format!("url:{u}"), color));
                 }
                 Some(Link::Anchor(an)) => {
                     // A footnote reference is a superscript (PAGE-78): omarky's <sup> is 10 px at
                     // 14 px.
                     let color = c.readable_link();
-                    let sup = if run.note { Span { size: Some(r(cx.look.b * 0.7)), sup: true, ..base } } else { base };
+                    let sup = if run.note { Span { size: Some(r(cx.look.b * 0.7)), sup: true, ..base } } else { Span { underline: rest_line(), ..base } };
                     self.push(&run.t, Span { color: Some(color), ..sup });
                     if cx.doc.is_none() || (run.note && cx.anchor_line(an).is_some()) {
                         self.links.push((a..self.text.len(), format!("anchor:{an}"), color));
@@ -525,7 +531,7 @@ pub fn preview(v: V) -> El {
                     }
                 }
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false };
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -666,7 +672,7 @@ pub fn preview(v: V) -> El {
 pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false };
     let tone = Tone { color: look.c.dim, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
@@ -677,7 +683,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 #[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false };
     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -686,7 +692,7 @@ pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
 /// Card Mini Window, keeping Preview's `render_blocks` untouched.
 pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_ui_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -724,6 +730,9 @@ pub(super) struct Cx<'a> {
     /// True only on the main Preview page (enables inline Preview block chrome such as table
     /// sticky scroll caps and hover/focus Copy/Expand mini-bars; false in modals/context/map).
     pub(super) page_chrome: bool,
+    /// Links carry a quiet underline at rest, not only under the pointer: on map nodes and board
+    /// cards, where a theme's link ink can sit close to the text's.
+    link_line: bool,
 }
 
 impl Hl {
@@ -736,12 +745,12 @@ impl Hl {
 impl<'a> Cx<'a> {
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false, page_chrome: false }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true }
     }
 
     /// Standalone reader renderer for modal previews (such as the expanded table `MiniCard`).
     pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false }
+        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false }
     }
 }
 
