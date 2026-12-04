@@ -1,0 +1,22 @@
+A card shows the task's first source line as its title and the lines under it as a body in second ink, cut to two lines.
+note: Board.md
+state: {"mode": "board", "left_open": false, "right_open": false, "settings": {"theme": "light", "light_theme": "paper"}}
+events: hover:900,700@0.3
+expect: text:board-card-title:4452687552857043944: 'Realtime sync engine'
+expect: text:board-card-body:4452687552857043944: 'The merge is three-way with a stored base.'
+expect: color:board-card-title:4452687552857043944: #2a2723ff
+expect: color:board-card-body:4452687552857043944: #615e59ff
+expect: rect:board-card-body-clip:4452687552857043944: None
+expect: text:board-card-title:8928221473037787597: 'Offline queue for attachment uploads'
+expect: rect:board-card-body-clip:8928221473037787597: [37.0, 272.0, 238.0, 36.0]
+--- before
+---
+kanban-plugin: board
+---
+
+## Doing
+
+- [ ] #eng Realtime sync engine
+  The merge is three-way with a stored base.
+- [ ] #eng Offline queue for attachment uploads
+  Retries with backoff and a jittered delay, capped at five minutes, and a banner that says how many uploads still wait for the network.

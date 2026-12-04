@@ -451,6 +451,19 @@ pub fn subtask_progress(p: &Pal, dots: &[bool], color: Color, faint: Color, key:
     }
 }
 
+/// The width [`subtask_progress`] takes for `dots`, so a row can leave it room before it lays out.
+pub fn subtask_progress_measure_w(dots: &[bool]) -> f32 {
+    let total_n = dots.len();
+    if total_n <= MAX_SUBTASK_DOTS {
+        return total_n as f32 * space::PX_6 + total_n.saturating_sub(1) as f32 * space::GAP_TIGHT;
+    }
+    let done_n = dots.iter().filter(|&&d| d).count();
+    let label = format!("{done_n} of {total_n}");
+    rune::text::measure(&label, &[], styles::tabular(styles::small()), None).0.ceil()
+        + space::PX_6
+        + ProgressRailSize::Sm.width()
+}
+
 /// Shared sync-conflict and lock status icons appended to sidebar tab and tree rows.
 ///
 /// `lock_state`: `None` = unlocked/normal note, `Some(false)` = locked, `Some(true)` = unlocked in

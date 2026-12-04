@@ -807,41 +807,37 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView) -> El {
     host
 }
 
-/// Renders a task card's inner content: inline-run label in the note's chosen font at
-/// `round(B × 0.94)` (dimmed with strikethrough when done; capped to 3 lines with a soft bottom
-/// fade, switching to a temporary in-card scroll viewport when Find matches text in an overflowing
-/// card), plus the folding handle, colored subtask progress dots (or `done/total` past 5), and
-/// subtle details mark.
+/// Renders a task card's inner content (BRD-010): the title (the task's first source line) at
+/// medium weight, capped to 3 lines with a soft bottom fade (a temporary in-card scroll viewport
+/// when Find matches text in an overflowing title), led by a tick when the task is done; the body
+/// in `dim`, capped to 2 lines; then one footer row of tags on the left and, on the right, the
+/// folding handle, the subtask progress and one mark per kind of block under the task.
 pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool, depth: usize) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
     let t = rc.t;
     let i = card_data.node;
-    let n = &t.nodes[i];
-    let id = n.id;
+    let id = t.nodes[i].id;
     let card_surf = c.on_page(c.card);
+    let face = board::card_face(t, card_data);
 
-    let st = card_text_style(b, rc.cx.look.family);
+    let st = card_title_style(b);
     let checked = board::task_state(t, i) == Some(Task::Done);
     let ink = if checked { c.dim } else { c.text };
-    let (mut rich, footer_tags) = match &n.body {
-        crate::map::Body::Runs(runs) => {
-            let (display_runs, tags) = board::split_card_edge_tags(runs);
-            let r = rc.cx.rich(&display_runs, super::super::preview::Tone::top(ink, st.size, 1.45));
-            (r, tags)
-        }
-        _ => (ui_map::label(rc.cx, n, st, ink), Vec::new()),
-    };
+    let tick_w = if checked { TICK + space::PX_6 } else { 0.0 };
+    let inner_w = (rc.card_inner_w - depth as f32 * space::PX_12).max(60.0);
+    let title_w = (inner_w - tick_w).max(40.0);
+
+    let mut rich = rc.cx.rich(&face.title, super::super::preview::Tone::top(ink, st.size, 1.45));
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, i);
     }
-    let text_len = rich.text.len();
-    let inner_w = (rc.card_inner_w - depth as f32 * space::PX_12).max(60.0);
+    let title_hits = rc.find.map_or(0, |f| f.matcher.find_ranges(&rich.text).len());
     let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
     let full_h = if rich.text.is_empty() {
         st.line_height
     } else {
-        rune::text::measure_with(&rich.text, &rich.spans, st, Some(inner_w), anywhere).1.max(st.line_height)
+        rune::text::measure_with(&rich.text, &rich.spans, st, Some(title_w), anywhere).1.max(st.line_height)
     };
     let max_label_h = (st.line_height * CARD_MAX_LINES).ceil();
     let overflows = full_h > max_label_h + 1.0;
@@ -867,7 +863,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         let pre_h = if end == 0 {
             st.line_height
         } else {
-            rune::text::measure_with(&rich.text[..end], &pre_spans, st, Some(inner_w), anywhere).1.max(st.line_height)
+            rune::text::measure_with(&rich.text[..end], &pre_spans, st, Some(title_w), anywhere).1.max(st.line_height)
         };
         let target_y = (pre_h - st.line_height * 2.0).clamp(0.0, (full_h - max_label_h).max(0.0));
         Some((cur.k, f.q.to_string(), target_y))
@@ -875,10 +871,13 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         None
     };
 
-    let mut label_el = rich.el(st, ink, None).focusable(false).wrap_anywhere().w_full().min_w(0.0);
-    if checked && text_len > 0 {
-        label_el = label_el.strike(0, text_len, Some(c.dim));
-    }
+    let label_el = rich
+        .el(st, ink, None)
+        .key(format!("board-card-title:{id}"))
+        .focusable(false)
+        .wrap_anywhere()
+        .w_full()
+        .min_w(0.0);
 
     let label_box = if !overflows {
         label_el
@@ -902,18 +901,120 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .child(label_el)
     };
 
-    let has_subs = !card_data.subtasks.is_empty();
-    let has_meta = has_subs || card_data.has_body;
-    let has_tags = !footer_tags.is_empty();
-    if !has_meta && !has_tags {
-        return label_box;
+    // A done card is dimmed and led by a tick, never struck through (BRD-011).
+    let title_box = if checked {
+        let tick = row()
+            .key(format!("board-card-done:{id}"))
+            .h(st.line_height)
+            .center_y()
+            .label("Done")
+            .child(icon(&icons::CHECK, TICK).color(c.dim));
+        row().w_full().gap(space::PX_6).child(tick).child(label_box.grow(1.0).min_w(0.0))
+    } else {
+        label_box
+    };
+
+    let mut head = col().w_full().gap(space::PX_2).child(title_box);
+    if !face.body.is_empty() {
+        let bst = card_text_style(b, rc.cx.look.family);
+        let mut body = rc.cx.rich(&face.body, super::super::preview::Tone::top(c.dim, bst.size, 1.45));
+        if let Some(f) = rc.find {
+            body.marks = find_marks_from(c, &body.text, f, i, title_hits);
+        }
+        let rule_w = if face.quote { space::PX_2 + space::PX_8 } else { 0.0 };
+        let body_h = rune::text::measure_with(&body.text, &body.spans, bst, Some(inner_w - rule_w), anywhere)
+            .1
+            .max(bst.line_height);
+        let max_body_h = (bst.line_height * CARD_BODY_LINES).ceil();
+        // A Find match in the body shows the whole body, so the match is never under the fade.
+        let clamp = body_h > max_body_h + 1.0 && body.marks.is_empty();
+        let body_el = body
+            .el(bst, c.dim, None)
+            .key(format!("board-card-body:{id}"))
+            .focusable(false)
+            .wrap_anywhere()
+            .w_full()
+            .min_w(0.0);
+        let body_box = if clamp {
+            el().key(format!("board-card-body-clip:{id}"))
+                .w_full()
+                .h(max_body_h)
+                .clip_fade_linear(0.0, 0.0, 0.0, 12.0)
+                .child(body_el)
+        } else {
+            body_el
+        };
+        head = head.child(if face.quote {
+            let rule = el().w(space::PX_2).h(if clamp { max_body_h } else { body_h }).radius(1.0).fill(c.hairline);
+            row().key(format!("board-card-quote:{id}")).w_full().gap(space::PX_8).child(rule).child(body_box.grow(1.0).min_w(0.0))
+        } else {
+            body_box
+        });
     }
 
-    // 3-part Kanban card layout: (1) Text, (2) single-line tags with `+N` overflow pill (never
-    // blurred/faded), (3) subtasks dots + attachment/details icon last (never blurred/faded).
-    let mut stack = col().w_full().gap(space::PX_6).child(label_box);
+    let has_subs = !card_data.subtasks.is_empty();
+    let has_tags = !face.tags.is_empty();
+    if !has_subs && !has_tags && face.marks.is_empty() {
+        return head;
+    }
 
+    // The footer's right side: folding handle, subtask progress, block marks.
+    let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
+    let mut meta_row = row().key(format!("board-meta:{id}")).gap(space::PX_6).center_y();
+    let mut meta_parts: Vec<f32> = Vec::new();
+    if has_subs {
+        let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
+        let mut handle_b = super::super::components::IconButton::disclosure(rc.v.p, format!("board-fold:{id}"), is_expanded, fold_tip)
+            .zone(crate::ui::tokens::Zone::Page)
+            .tint(dot_col, dot_col)
+            .cursor_pointer(interactive);
+        let handle = if interactive {
+            handle_b
+                .on_press(move |s: &mut App, tx| s.board_toggle_fold(id, tx))
+                .focusable(false)
+                .no_focus_ring()
+        } else {
+            handle_b = handle_b.disabled(true);
+            handle_b.el()
+        };
+        let dots_states = card_data.subtask_dots(t);
+        meta_parts.push(super::super::components::IconButtonSize::Sm.target());
+        meta_parts.push(super::super::components::subtask_progress_measure_w(&dots_states));
+        meta_row = meta_row
+            .child(handle)
+            .child(subtask_progress(rc.v.p, &dots_states, dot_col, c.faint, format!("board-dots:{id}")));
+    }
+    for &mark in &face.marks {
+        let ic = match mark {
+            board::CardMark::Table => &icons::TABLE,
+            board::CardMark::Code => &icons::CODE,
+            board::CardMark::Diagram => &icons::DIAGRAM,
+            board::CardMark::Image => &icons::IMAGE,
+            board::CardMark::Quote => &icons::QUOTE,
+            board::CardMark::Details => &icons::FILE_TEXT,
+        };
+        // The details mark keeps the key it had before marks took the block's shape.
+        let key = if mark == board::CardMark::Details {
+            format!("board-body-mark:{id}")
+        } else {
+            format!("board-mark:{id}:{}", mark.key())
+        };
+        meta_parts.push(MARK);
+        meta_row = meta_row.child(
+            el().key(key)
+                .label(mark.name())
+                .help(format!("{} · click card to preview", mark.name()))
+                .child(icon(ic, MARK).color(c.dim)),
+        );
+    }
+    let meta_w = meta_parts.iter().sum::<f32>() + meta_parts.len().saturating_sub(1) as f32 * space::PX_6;
+
+    // One footer row: tags on the left with a `+N` pill for those that do not fit beside the
+    // right side, which keeps its place.
+    let mut foot = row().key(format!("board-card-foot:{id}")).w_full().gap(space::PX_8).center_y();
     if has_tags {
+        let footer_tags = &face.tags;
+        let tags_w = if meta_parts.is_empty() { inner_w } else { inner_w - meta_w - space::PX_8 };
         let gap = space::PX_4;
         let tag_widths: Vec<f32> = footer_tags
             .iter()
@@ -924,7 +1025,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             })
             .collect();
         let total_w: f32 = tag_widths.iter().sum::<f32>() + (tag_widths.len().saturating_sub(1) as f32) * gap;
-        let visible_count = if total_w <= inner_w || footer_tags.len() <= 1 {
+        let visible_count = if total_w <= tags_w || footer_tags.len() <= 1 {
             footer_tags.len()
         } else {
             let mut used = 0.0f32;
@@ -938,7 +1039,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
                 } else {
                     next_used
                 };
-                if need <= inner_w {
+                if need <= tags_w {
                     used = next_used;
                     fit = ti + 1;
                 } else {
@@ -952,7 +1053,8 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
 
         let mut tags_row = row()
             .key(format!("board-card-tags:{id}"))
-            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
             .gap(gap)
             .center_y();
         for (ti, tg) in footer_tags[..visible_count].iter().enumerate() {
@@ -997,57 +1099,21 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             }
             tags_row = tags_row.child(more);
         }
-        stack = stack.child(tags_row);
+        foot = foot.child(tags_row);
+    } else {
+        foot = foot.child(el().grow(1.0));
+    }
+    if !meta_parts.is_empty() {
+        foot = foot.child(meta_row);
     }
 
-    if has_meta {
-        let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
-        let mut meta_row = row().key(format!("board-meta:{id}")).w_full().gap(space::PX_6).center_y();
-
-        if has_subs {
-            let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
-            let mut handle_b = super::super::components::IconButton::disclosure(
-                rc.v.p,
-                format!("board-fold:{id}"),
-                is_expanded,
-                fold_tip,
-            )
-            .zone(crate::ui::tokens::Zone::Page)
-            .tint(dot_col, dot_col)
-            .cursor_pointer(interactive);
-            let handle = if interactive {
-                handle_b
-                    .on_press(move |s: &mut App, tx| s.board_toggle_fold(id, tx))
-                    .ml(-space::PX_6)
-                    .focusable(false)
-                    .no_focus_ring()
-            } else {
-                handle_b = handle_b.disabled(true);
-                handle_b.el().ml(-space::PX_6)
-            };
-            meta_row = meta_row.child(handle);
-
-            let dots_states = card_data.subtask_dots(t);
-            let dots_wrap = subtask_progress(rc.v.p, &dots_states, dot_col, c.faint, format!("board-dots:{id}"))
-                .grow(1.0)
-                .min_w(0.0);
-            meta_row = meta_row.child(dots_wrap);
-        } else {
-            meta_row = meta_row.child(el().grow(1.0));
-        }
-
-        if card_data.has_body {
-            meta_row = meta_row.child(
-                el().key(format!("board-body-mark:{id}"))
-                    .help("Has details · click card to preview")
-                    .child(icon(&icons::FILE_TEXT, 11.0).color(c.dim)),
-            );
-        }
-        stack = stack.child(meta_row);
-    }
-
-    stack
+    col().w_full().gap(space::PX_6).child(head).child(foot)
 }
+
+/// The done tick before a done card's title.
+const TICK: f32 = 10.0;
+/// A block mark's icon in a card's footer.
+const MARK: f32 = 11.0;
 
 #[cfg(test)]
 mod tests {

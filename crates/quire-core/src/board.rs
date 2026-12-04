@@ -68,8 +68,6 @@ pub struct Card {
     pub node: usize,
     /// Direct child task items, recursively modeled with the exact same rules.
     pub subtasks: Vec<Card>,
-    /// True when this task node has any non-task child blocks (prose, code, images, bullets, etc.).
-    pub has_body: bool,
 }
 
 /// Where a card drop slot lives: in a column's top-level card list or in an expanded card's
@@ -216,6 +214,146 @@ pub fn split_card_edge_tags(runs: &[Run]) -> (Vec<Run>, Vec<String>) {
         }
     }
     (mid, footer_tags)
+}
+
+/// A kind of block under a task that its card marks in the footer (BRD-005), in footer order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CardMark {
+    Table,
+    Code,
+    Diagram,
+    Image,
+    Quote,
+    /// Anything else: more prose, a plain list, an alert, HTML, a details block.
+    Details,
+}
+
+impl CardMark {
+    /// Element-key suffix: `board-mark:{id}:{key}`.
+    pub fn key(self) -> &'static str {
+        match self {
+            CardMark::Table => "table",
+            CardMark::Code => "code",
+            CardMark::Diagram => "diagram",
+            CardMark::Image => "image",
+            CardMark::Quote => "quote",
+            CardMark::Details => "details",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CardMark::Table => "Table",
+            CardMark::Code => "Code",
+            CardMark::Diagram => "Diagram",
+            CardMark::Image => "Image",
+            CardMark::Quote => "Quote",
+            CardMark::Details => "Details",
+        }
+    }
+}
+
+/// A quote under a task no longer than this, in characters, shows as the card's body.
+pub const QUOTE_BODY_MAX: usize = 120;
+
+/// What a card draws (BRD-010): the task's first source line as its title, its other lines (or
+/// else its first paragraph, or a short quote) as the body, the edge `#tag`s for the footer, and
+/// one mark per kind of block under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardFace {
+    pub title: Vec<Run>,
+    pub body: Vec<Run>,
+    /// The body is a quote under the task.
+    pub quote: bool,
+    pub tags: Vec<String>,
+    pub marks: Vec<CardMark>,
+}
+
+pub fn card_face(t: &Tree, card: &Card) -> CardFace {
+    let n = &t.nodes[card.node];
+    let runs = match &n.body {
+        map::Body::Runs(runs) => runs.clone(),
+        _ => vec![Run { t: n.label.clone(), ..Run::default() }],
+    };
+    let (first, rest) = match runs.iter().position(|r| r.soft || r.br) {
+        Some(k) => (&runs[..k], &runs[k + 1..]),
+        None => (&runs[..], &[][..]),
+    };
+    let mut marks = Vec::new();
+    let (mut title, mut tags) = split_card_edge_tags(first);
+    if title.iter().any(|r| r.img.is_none() && !r.t.trim().is_empty()) {
+        title = without_images(&title, &mut marks);
+    }
+    let (body, body_tags) = split_card_edge_tags(rest);
+    let only_tags = body.iter().all(|r| matches!(r.link, Some(Link::Tag(_))) || (r.t.trim().is_empty() && r.img.is_none()));
+    let mut body = if body_tags.is_empty() && only_tags {
+        tags.extend(body.iter().filter_map(|r| match &r.link {
+            Some(Link::Tag(tg)) => Some(tg.clone()),
+            _ => None,
+        }));
+        Vec::new()
+    } else {
+        tags.extend(body_tags);
+        without_images(&body, &mut marks)
+    };
+    let mut seen = HashSet::new();
+    tags.retain(|tg| seen.insert(tg.to_ascii_lowercase()));
+
+    let mut quote = false;
+    for &c in &n.children {
+        let child = &t.nodes[c];
+        let block = match &child.body {
+            map::Body::Card(bl) => Some(&bl.kind),
+            _ => None,
+        };
+        let mark = match child.kind {
+            NodeKind::Footnotes => continue,
+            _ if is_task(t, c) => continue,
+            NodeKind::Block(map::BlockKind::Paragraph) => match &child.body {
+                map::Body::Runs(runs) if body.is_empty() => {
+                    body = without_images(runs, &mut marks);
+                    continue;
+                }
+                _ => CardMark::Details,
+            },
+            NodeKind::Block(map::BlockKind::Code) => match block {
+                Some(Kind::Code { lang, .. }) if lang.eq_ignore_ascii_case("mermaid") => CardMark::Diagram,
+                _ => CardMark::Code,
+            },
+            NodeKind::Block(map::BlockKind::Diff) => CardMark::Code,
+            NodeKind::Block(map::BlockKind::Table) => CardMark::Table,
+            NodeKind::Block(map::BlockKind::Image | map::BlockKind::Gallery) => CardMark::Image,
+            NodeKind::Block(map::BlockKind::Quote) => match block {
+                Some(Kind::Quote { blocks: inner }) if body.is_empty() => match inner.as_slice() {
+                    [crate::blocks::Block { kind: Kind::Paragraph { runs }, .. }]
+                        if runs.iter().all(|r| r.img.is_none())
+                            && crate::blocks::plain(runs).trim().chars().count() <= QUOTE_BODY_MAX =>
+                    {
+                        body = runs.clone();
+                        quote = true;
+                        continue;
+                    }
+                    _ => CardMark::Quote,
+                },
+                _ => CardMark::Quote,
+            },
+            _ => CardMark::Details,
+        };
+        marks.push(mark);
+    }
+    marks.sort();
+    marks.dedup();
+    CardFace { title, body, quote, tags, marks }
+}
+
+/// `runs` without their inline images, each of which adds an image mark; empty when only
+/// whitespace is left.
+fn without_images(runs: &[Run], marks: &mut Vec<CardMark>) -> Vec<Run> {
+    if runs.iter().any(|r| r.img.is_some()) {
+        marks.push(CardMark::Image);
+    }
+    let out: Vec<Run> = runs.iter().filter(|r| r.img.is_none()).cloned().collect();
+    if out.iter().all(|r| r.t.trim().is_empty()) { Vec::new() } else { out }
 }
 
 /// Applies an exact set of added and removed tags to a single Markdown task line, preserving
@@ -461,16 +599,8 @@ pub struct Slot {
 
 impl Card {
     fn build(t: &Tree, node: usize) -> Card {
-        let mut subtasks = Vec::new();
-        let mut has_body = false;
-        for &c in &t.nodes[node].children {
-            if is_task(t, c) {
-                subtasks.push(Card::build(t, c));
-            } else if !matches!(t.nodes[c].kind, NodeKind::Footnotes) {
-                has_body = true;
-            }
-        }
-        Card { node, subtasks, has_body }
+        let subtasks = t.nodes[node].children.iter().filter(|&&c| is_task(t, c)).map(|&c| Card::build(t, c)).collect();
+        Card { node, subtasks }
     }
 
     /// Completion state (`true` = done, `false` = todo) of each direct subtask, in note order.
@@ -1173,14 +1303,15 @@ mod tests {
         assert_eq!(b.columns[1].cards.len(), 0);
 
         let parent = &b.columns[0].cards[0];
-        assert!(parent.has_body, "non-task paragraph under parent sets has_body");
+        assert_eq!(card_face(&t, parent).body.first().map(|r| r.t.as_str()), Some("Notes under parent"), "the paragraph under the task is its body");
         assert_eq!(parent.subtasks.len(), 2);
         assert_eq!(parent.subtask_dots(&t), vec![true, false]);
 
         let nested = &parent.subtasks[1];
         assert_eq!(nested.subtasks.len(), 1);
         assert_eq!(nested.subtask_dots(&t), vec![true]);
-        assert!(!nested.has_body);
+        let face = card_face(&t, nested);
+        assert!(face.body.is_empty() && face.marks.is_empty(), "a task with only subtasks has no body and no marks");
 
         // Visible cards respect expanded set.
         let empty = HashSet::new();

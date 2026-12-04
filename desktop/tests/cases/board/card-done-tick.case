@@ -1,0 +1,22 @@
+A done card is dimmed and led by a tick, with no strikethrough; an open card has no tick.
+note: Board.md
+state: {"mode": "board", "left_open": false, "right_open": false, "settings": {"theme": "light", "light_theme": "paper"}}
+events: hover:900,700@0.3
+expect: label:board-card-done:16114554488769795999: 'Done'
+expect: text:board-card-title:16114554488769795999: 'Screen reader labels for the toolbar'
+expect: color:board-card-title:16114554488769795999: #615e59ff
+expect: contrast:board-card:16114554488769795999: 2 texts at 4.5:1 or more, 1 marks at 3:1 or more
+expect: label:board-card-done:2899736898487424981: None
+expect: color:board-card-title:2899736898487424981: #2a2723ff
+--- before
+---
+kanban-plugin: board
+---
+
+## Doing
+
+- [ ] #a11y Contrast pass on all 14 themes
+
+## Done
+
+- [x] #a11y Screen reader labels for the toolbar

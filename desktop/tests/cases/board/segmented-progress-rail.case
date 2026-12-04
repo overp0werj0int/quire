@@ -1,6 +1,6 @@
 Board header renders tabular "done of total" + 96 x 2 pt segmented hairline rail (2 px gaps), folded column dock summaries carry a quiet 72 x 2 pt rail with zero height growth, and cards with >5 subtasks show the compact segmented rail in the Card Mini-Editor footer.
 state: {"mode": "board", "right_open": false}
-events: tap:board-fold-col:3797247949787526136@0.2 tap:board-card:11913474227877327771@0.5
+events: tap:board-fold-col:3797247949787526136@0.2 tap:board-card-title:11913474227877327771@0.5
 expect: text:board-progress: '2 of 4'
 expect: label:board-progress: '2 of 4 tasks done'
 expect: rect:board-progress-rail: [1168.0, 69.0, 96.0, 2.0]

@@ -37,7 +37,7 @@ pub use action_card::action_card;
 pub use badge::{
     MAX_RAIL_SEGMENTS, MAX_SUBTASK_DOTS, PROGRESS_RAIL_GAP, PROGRESS_RAIL_H, ProgressRailSize, TagBadge, TagTone,
     count_pill, count_pill_on, drag_stack_badge, error_line, note_status_icons, progress_dot, progress_summary,
-    segmented_progress_rail, status_dot, subtask_progress, tag_badge, tag_badge_measure_w,
+    segmented_progress_rail, status_dot, subtask_progress, subtask_progress_measure_w, tag_badge, tag_badge_measure_w,
 };
 #[allow(unused_imports)]
 pub use button::{Button, ButtonSize, ButtonVariant};

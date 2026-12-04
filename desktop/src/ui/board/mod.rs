@@ -63,6 +63,15 @@ pub(super) fn card_text_style(b: f32, _prose: rune::Family) -> rune::TextStyle {
     styles::ui(sz, styles::weight::REGULAR, page::line(sz, 1.35))
 }
 
+/// A card's title: the label style at medium weight (`510`), so titles stand out from bodies.
+pub(super) fn card_title_style(b: f32) -> rune::TextStyle {
+    let sz = page::r(b * 0.94);
+    styles::ui(sz, styles::weight::MEDIUM, page::line(sz, 1.35))
+}
+
+/// Lines a card's body shows before it fades out.
+pub(super) const CARD_BODY_LINES: f32 = 2.0;
+
 /// Board's UI look at `width` (Inter Variable), with `dim` and `faint` lifted to readable contrast
 /// as Map does.
 fn board_look(v: V, width: f32) -> Look {
@@ -87,6 +96,11 @@ pub(super) struct BoardFind<'a> {
 }
 
 pub(super) fn find_marks(c: &Roles, text: &str, f: BoardFind, node: usize) -> Vec<TextHighlight> {
+    find_marks_from(c, text, f, node, 0)
+}
+
+/// `find_marks` for a later piece of a node's text whose first match is the node's `k0`th.
+pub(super) fn find_marks_from(c: &Roles, text: &str, f: BoardFind, node: usize, k0: usize) -> Vec<TextHighlight> {
     let cur_k = f.cur.filter(|h| h.node == node && h.pid.is_none()).map(|h| h.k);
     f.matcher
         .find_ranges(text)
@@ -94,7 +108,7 @@ pub(super) fn find_marks(c: &Roles, text: &str, f: BoardFind, node: usize) -> Ve
         .enumerate()
         .filter(|(_, r)| !r.is_empty())
         .map(|(k, r)| {
-            if Some(k) == cur_k {
+            if Some(k0 + k) == cur_k {
                 TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR)
             } else {
                 TextHighlight::new(r, c.find)

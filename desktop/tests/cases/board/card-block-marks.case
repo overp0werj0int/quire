@@ -1,0 +1,40 @@
+A card marks each kind of block under its task with its own icon on the footer row, and shows a short quote as its body.
+note: Board.md
+state: {"mode": "board", "left_open": false, "right_open": false, "settings": {"theme": "light", "light_theme": "paper"}}
+events: hover:900,700@0.3
+expect: label:board-mark:4043232228282157877:table: 'Table'
+expect: label:board-mark:11272628452109983574:code: 'Code'
+expect: label:board-mark:14543180022936656895:diagram: 'Diagram'
+expect: label:board-mark:12419502558961981877:image: 'Image'
+expect: text:board-card-title:12419502558961981877: 'Pricing page rewrite'
+expect: rect:board-card:4043232228282157877: [24.0, 131.0, 264.0, 64.0]
+expect: text:board-card-body:12834939518437925731: '“I didn’t know I could just point it at a folder.” (interview 3)'
+expect: label:board-mark:12834939518437925731:quote: None
+expect: label:board-mark:1503100502499958608:quote: 'Quote'
+expect: text:board-card-body:1503100502499958608: None
+--- before
+---
+kanban-plugin: board
+---
+
+## Doing
+
+- [ ] #marketing Launch email sequence
+  | Mail | Day |
+  | --- | --- |
+  | Teaser | -7 |
+- [ ] #eng Sync protocol notes
+  ```rust
+  let merged = merge3(&base, &local, &remote)?;
+  ```
+- [ ] #research Beta survey results
+  ```mermaid
+  graph LR
+    Invite --> Install
+  ```
+- [ ] #design Pricing page rewrite
+  ![Pricing wireframe](attachments/wireframe.png)
+- [ ] #design Onboarding in three screens
+  > "I didn't know I could just point it at a folder." (interview 3)
+- [ ] #research Interview notes
+  > A long quote runs past what a card body shows: every person we spoke to kept their notes in a folder of plain files and wanted the app to open that folder as it is.

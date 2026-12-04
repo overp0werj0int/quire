@@ -1569,7 +1569,7 @@ Paragraph leaf with details.
 }
 
 #[test]
-fn board_card_three_part_layout_tags_overflow_and_bottom_dots_with_attachment() {
+fn board_card_title_body_and_one_footer_row_with_tags_dots_and_marks() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-board-tag-footer-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1587,6 +1587,9 @@ fn board_card_three_part_layout_tags_overflow_and_bottom_dots_with_attachment() 
             "\n",
             "  Details paragraph attached to this card.\n",
             "\n",
+            "  ```rust\n",
+            "  let x = 1;\n",
+            "  ```\n",
             "  - [ ] Child subtask\n",
             "- [ ] Plain #mid task\n",
             "- [ ] Overflowing tags card #alpha #bravo #charlie #delta #echo #foxtrot #golf\n",
@@ -1624,26 +1627,41 @@ fn board_card_three_part_layout_tags_overflow_and_bottom_dots_with_attachment() 
     let meta = els
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-meta:{compound_id}").as_str()))
-        .expect("compound card has dots meta row");
+        .expect("compound card has a progress and marks side");
     let tags_row = els
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-tags:{compound_id}").as_str()))
         .expect("compound card has tag row");
-    let body_mark = els
+    let code_mark = els
         .iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-body-mark:{compound_id}").as_str()))
-        .expect("compound card has attachment/details mark");
-    // 3-part layout: (1) Text, (2) Tags row, (3) Subtasks dots + attachment icon LAST.
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-mark:{compound_id}:code").as_str()))
+        .expect("compound card marks its code block");
+    let body = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-body:{compound_id}").as_str()))
+        .expect("compound card shows its first paragraph as the body");
+    let title = els
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(format!("board-card-title:{compound_id}").as_str()))
+        .expect("compound card has a title");
+    assert!(body.rect[1] >= title.rect[1] + title.rect[3] - 1.0, "body ({:?}) sits under the title ({:?})", body.rect, title.rect);
     assert!(
-        meta.rect[1] >= tags_row.rect[1] + tags_row.rect[3] - 1.0,
-        "subtask dots + attachment row ({:?}) must sit LAST below the tags row ({:?})",
+        !els.iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("board-body-mark:{compound_id}").as_str())),
+        "a paragraph shown as the body is not marked again"
+    );
+    // One footer row: tags on the left, subtask progress and block marks on the right.
+    let mid = |r: [f32; 4]| r[1] + r[3] / 2.0;
+    assert!(
+        (mid(meta.rect) - mid(tags_row.rect)).abs() <= 2.0 && meta.rect[0] >= tags_row.rect[0] + tags_row.rect[2] - 1.0,
+        "subtask progress and marks ({:?}) sit right of the tags ({:?}) on one row",
         meta.rect,
         tags_row.rect
     );
+    assert!(tags_row.rect[1] >= body.rect[1] + body.rect[3] - 1.0, "footer row ({:?}) sits under the body ({:?})", tags_row.rect, body.rect);
     assert!(
-        body_mark.rect[1] >= meta.rect[1] - 1.0 && body_mark.rect[1] + body_mark.rect[3] <= meta.rect[1] + meta.rect[3] + 1.0,
-        "attachment/details icon ({:?}) sits inside the bottom dots row ({:?})",
-        body_mark.rect,
+        code_mark.rect[0] >= meta.rect[0] - 1.0 && code_mark.rect[0] + code_mark.rect[2] <= meta.rect[0] + meta.rect[2] + 1.0,
+        "the code mark ({:?}) sits in the footer's right side ({:?})",
+        code_mark.rect,
         meta.rect
     );
     let tag0 = els
