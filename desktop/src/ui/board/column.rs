@@ -1558,11 +1558,11 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
 
-        // 1. Header shows `2 of 4` + 96 x 2 pt segmented rail with 4 discrete segments (2 done, 2 pending).
+        // 1. Header shows `2 of 4 done` + 96 x 2 pt segmented rail with 4 discrete segments (2 done, 2 pending).
         let els = rt.elements();
         let prog = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress")).expect("board-progress");
         let prog_path = prog.path.clone();
-        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&prog_path) && e.text.as_deref() == Some("2 of 4")));
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&prog_path) && e.text.as_deref() == Some("2 of 4 done")));
         let rail = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress-rail")).expect("rail");
         assert_eq!((rail.rect[2], rail.rect[3]), (96.0, 2.0));
         assert_eq!(
@@ -1649,7 +1649,7 @@ mod tests {
         let els = rt.elements();
         let prog = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress")).expect("large progress");
         let prog_path = prog.path.clone();
-        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&prog_path) && e.text.as_deref() == Some("12 of 31")));
+        assert!(els.iter().any(|e| !e.exiting && e.path.starts_with(&prog_path) && e.text.as_deref() == Some("12 of 31 done")));
         assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("board-progress-rail-seg:"))));
         let fill = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("board-progress-rail-fill")).expect("continuous fill");
         assert_eq!((fill.rect[2], fill.rect[3]), (37.0, 2.0));
