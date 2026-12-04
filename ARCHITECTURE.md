@@ -247,7 +247,11 @@ strip from the preview's image cache, `Images::file`), the footer tags and one
 `board::CardMark` per kind of block under the task. Clicking a card or double-clicking a column header (open or folded) opens the Card/Column
 Mini Window inside `Layer::Sheet` (`Sheet::card: Some(CardView)`), rendering content under the task
 or column node via `ui::preview::render_blocks_ui` (`blocks::item_content_blocks`, Inter Variable) with a hover/focus-revealed header
-`Edit` button that swaps into the shared Edit Sheet editor and returns to Preview mode on save.
+`Edit` button that swaps into the shared Edit Sheet editor and returns to Preview mode on save. Its
+header holds the task's live properties (`BRD-027`): a column pill opening `MenuOf::BoardMove` (on
+the map, `MenuOf::MapMove`), the status toggle, and tag chips with a button into the Tag Picker.
+Every change goes through `App::map_apply_splice`, whose `App::sheet_follow` keeps an open card
+window in Preview on its node and the note's new text, so the window shows the change.
 Board mode rewrites no Markdown on its own: every card, subtask row, or column move maps a board `Slot`
 (`SlotParent::{Column, Card}`) to a `map::Add`, checks `map::zone` (`board::slot_add`,
 `board::nearest_allowed`, `board::column_add`), and applies `map::move_to` through
@@ -319,9 +323,10 @@ what the layer holds shows whole on the frame of the key too: under a plane with
 
 - `App::open_layer` opens one and closes whatever was open. The one it replaces, there or
   earlier in the same change, leaves at once instead of fading under the new one
-  (`App::layer_swap`), and a drag in the tree ends. A menu is the one exception: it
+  (`App::layer_swap`), and a drag in the tree ends. A menu is one exception: it
   opens over the layer it was opened in, such as a row's menu over the sidebar drawer or the
-  editor's menu over the edit sheet, and it replaces only another menu. Find is not a layer,
+  editor's menu over the edit sheet, and it replaces only another menu. The Tag Picker is the
+  other: it opens over a card's mini window, which stays under it. Find is not a layer,
   but `open_layer` closes it too, keeping its query. Focus then goes back to the note, not to
   find's field: the editor with the caret at the match, or nothing in preview.
 - `App::close_layer`, `App::close_layers` and `App::dismiss` close layers. `dismiss` runs on

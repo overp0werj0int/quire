@@ -253,6 +253,10 @@ through `ui/components/mini_card.rs` (`MiniCard`):
   last: `[✓ Save] [× Cancel/Discard]`, `[✎ Edit] [× Close]`, `[⚙ Customize] [× Close]`,
   `[←] [→] [↗] [✎] [×]`).
 - Settings uses a fixed height (`min(vh - 48, 720)`) so switching sections never resizes the dialog.
+- The Kanban card preview's header is a row of live properties, not chrome (`BRD-027`): the column
+  as a `Button::pill` (branch bar, name, chevron) opening Move to, the `status_toggle`, `TagBadge`
+  chips and a ghost `Tag` button opening the Tag Picker. It wraps under the mini-bar's reserve, and
+  its controls are disabled in Edit mode.
 
 ## Tooltips
 

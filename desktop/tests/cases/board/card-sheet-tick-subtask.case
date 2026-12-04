@@ -1,0 +1,51 @@
+Ticking a subtask in a card's mini window writes it done to the note, and the window stays open on the card with the subtask shown ticked.
+note: Board.md
+state: {"mode": "board", "right_open": false}
+events: tap:board-card:13948586181027067875@0.2 tap:marker@0.8
+expect: rect:card-sheet: [{any}]
+expect: label:card-sheet-task: 'Open, toggle task'
+expect: label:card-sheet-dots: '2 of 2 subtasks done'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [ ] Wire format
+  - [x] Conflict copies
+
+## Doing
+
+- [ ] Other card
+
+## Done
+
+- [x] Shipped thing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [x] Wire format
+  - [x] Conflict copies
+
+## Doing
+
+- [ ] Other card
+
+## Done
+
+- [x] Shipped thing

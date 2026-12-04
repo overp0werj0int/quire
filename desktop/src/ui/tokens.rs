@@ -789,13 +789,21 @@ mod tests {
 
     /// Guardrail: modal mini-cards (`sheet.rs`, `map/lightbox.rs`) use the shared `MiniCard`
     /// component with icon-only `mini_button`s (no text `Button::` or standalone `IconButton::close`).
+    /// The one text `Button`s are the card window's header properties (BRD-027), not actions.
     #[test]
     fn mini_cards_use_shared_mini_card_component() {
         let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let properties = ["\"card-sheet-column\"", "\"card-sheet-tags\""];
         for rel in ["sheet.rs", "map/lightbox.rs"] {
             let src = std::fs::read_to_string(ui_dir.join(rel)).unwrap();
             assert!(src.contains("MiniCard::new("), "{rel} must build mini-cards via components::MiniCard");
-            assert!(!src.contains("Button::"), "{rel} must use icon-only mini_buttons, not text Button::");
+            for (n, line) in src.lines().enumerate().filter(|(_, l)| l.contains("Button::")) {
+                assert!(
+                    properties.iter().any(|k| line.contains(k)),
+                    "{rel}:{}: must use icon-only mini_buttons, not text Button::",
+                    n + 1
+                );
+            }
             assert!(!src.contains("IconButton::close("), "{rel} must put close × in MiniCard::close, not standalone IconButton::close");
         }
     }

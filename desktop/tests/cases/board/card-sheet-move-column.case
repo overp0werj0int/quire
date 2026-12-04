@@ -1,0 +1,50 @@
+The column pill in a card's mini window opens Move to under it; picking a column moves the card there in the note, and the window stays open on the card, its pill naming the new column.
+note: Board.md
+state: {"mode": "board", "right_open": false}
+events: tap:board-card:13948586181027067875@0.2 tap:card-sheet-column@0.8 tap:board-move-col-10856064137881781609@1.3
+expect: rect:card-sheet: [{any}]
+expect: text:card-sheet-column: 'Doing'
+expect: text:card-sheet-title: 'Realtime sync engine'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [ ] Wire format
+  - [x] Conflict copies
+
+## Doing
+
+- [ ] Other card
+
+## Done
+
+- [x] Shipped thing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+## Doing
+
+- [ ] Other card
+- [ ] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [ ] Wire format
+  - [x] Conflict copies
+
+## Done
+
+- [x] Shipped thing

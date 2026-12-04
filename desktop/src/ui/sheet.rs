@@ -7,12 +7,12 @@
 //!   showing the rendered content under the task node (`ui::preview::render_blocks`), or directly in
 //!   Edit mode via `e`/`F2`, sharing the exact same `MiniCard` chrome, editor, and save pipeline.
 
-use rune::{El, Key, KeyEvent, ScrollFade, ScrollSpec, TextHighlight, Tx, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollFade, ScrollSpec, TextHighlight, Tx, col, el, icon, row, text, text_input};
 
 use super::V;
 use super::components::{
-    Control, MAX_SUBTASK_DOTS, MiniCard, ProgressRailSize, branch_bar, dots, error_line, key_hint, mini_button,
-    progress_summary, status_toggle, subtask_progress,
+    Button, Control, MAX_SUBTASK_DOTS, MiniCard, ProgressRailSize, TagBadge, branch_bar, dots, error_line, key_hint,
+    mini_button, progress_summary, status_toggle, subtask_progress,
 };
 use super::icons;
 use super::layer::Card;
@@ -24,6 +24,7 @@ use crate::app::App;
 use crate::blocks::Task;
 use crate::board;
 use crate::keymap::Ctx;
+use crate::layer::MenuOf;
 use crate::map_app::{self, Tier};
 use crate::page::r;
 use crate::roles::Roles;
@@ -299,7 +300,39 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             };
             Some((head, tail))
         });
-    let title_el = if let Some((head_runs, _)) = inline_img_split.as_ref().filter(|(h, _)| !h.is_empty()) {
+    // A board card reads as it does on the board (BRD-010): its first source line is the title,
+    // the lines after it a body in the text style, and the `#tag`s at either end leave the text
+    // for the header's tag chips.
+    let face = (!is_map && is_task && !is_new)
+        .then(|| match inline_img_split.as_ref() {
+            Some((head, _)) => Some(head.clone()),
+            None => node_idx.and_then(|i| match &tree.nodes[i].body {
+                crate::map::Body::Runs(runs) => Some(runs.clone()),
+                _ => None,
+            }),
+        })
+        .flatten()
+        .map(|runs| {
+            let (first, rest) = match runs.iter().position(|r| r.soft || r.br) {
+                Some(k) => (&runs[..k], &runs[k + 1..]),
+                None => (&runs[..], &[][..]),
+            };
+            let (title, mut tags) = board::split_card_edge_tags(first);
+            let (body, more) = board::split_card_edge_tags(rest);
+            tags.extend(more);
+            let mut seen = std::collections::HashSet::new();
+            tags.retain(|tg| seen.insert(tg.to_ascii_lowercase()));
+            (title, body, tags)
+        });
+    let title_el = if let Some((title, ..)) = face.as_ref().filter(|(t, ..)| !t.is_empty()) {
+        cx.rich(title, super::preview::Tone::top(title_ink, title_st.size, 1.45))
+            .el(title_st, title_ink, None)
+            .key("card-sheet-title")
+            .wrap_anywhere()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+    } else if let Some((head_runs, _)) = inline_img_split.as_ref().filter(|(h, _)| !h.is_empty()) {
         cx.rich(head_runs, super::preview::Tone::top(title_ink, title_st.size, 1.45))
             .el(title_st, title_ink, None)
             .wrap_anywhere()
@@ -364,32 +397,68 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         edit_actions(v, sh, dirty, armed)
     };
 
-    // Uniform spacing across column title, subtask dots, and status pill,
-    // reserving right room for the top-right 2-icon mini-bar.
+    // A task's properties are live (BRD-027): its column (on the map, where it sits) is a pill
+    // that opens Move to, its state the status toggle, and on the board its tags are chips with a
+    // way into the Tag Picker. Each changes the note and the window shows the result. The row
+    // keeps clear of the top-right 2-icon mini-bar.
+    let movable = is_task && !is_new;
     let mut meta = row()
         .key("card-sheet-meta")
         .w_full()
-        .h(size::CONTROL_BAR)
+        .min_h(size::CONTROL_BAR)
+        .flex_wrap()
         .gap(space::PX_10)
         .pr(MiniCard::actions_reserve(2))
         .center_y();
     if let Some((col_name, branch_col)) = col_info {
         let dot_col = Roles::readable_on(branch_col, c.bg, 3.1);
-        meta = meta.child(
+        let place = if movable {
+            let open = s.menu().is_some_and(|m| matches!(m.of, MenuOf::BoardMove(id) | MenuOf::MapMove(id) if id == card.node));
+            let what = if is_map { "Move to heading" } else { "Move to column" };
+            Button::pill(v.p, "card-sheet-column", col_name.clone())
+                .sm()
+                .fill_bg(v.p.bg)
+                .leading(branch_bar(dot_col, 12.0))
+                .trailing(icon(&icons::CHEVRON_DOWN, 10.0).color(c.readable_dim()))
+                .expanded(open)
+                .aria_label(format!("{col_name}, {}", what.to_lowercase()))
+                .help(what)
+                .disabled(card.editing)
+                .truncate()
+                .on_press(|s: &mut App, tx| s.sheet_move_menu(tx))
+                .shrink()
+                .min_w(0.0)
+                .drawn_rect_into(&sh.pill)
+        } else {
             row()
                 .gap(space::PX_6)
                 .center_y()
                 .shrink()
                 .min_w(0.0)
                 .child(branch_bar(dot_col, 12.0))
-                .child(text(col_name).font(styles::small()).color(c.readable_dim()).truncate()),
-        );
+                .child(text(col_name).font(styles::small()).color(c.readable_dim()).truncate())
+        };
+        meta = meta.child(place);
         if !subtask_dots.is_empty() && subtask_dots.len() <= MAX_SUBTASK_DOTS {
             meta = meta.child(subtask_progress(v.p, &subtask_dots, dot_col, c.readable_dim(), "card-sheet-dots"));
         }
     }
     if show_status_pill {
         meta = meta.child(status_pill);
+    }
+    if let Some((_, _, tags)) = face.as_ref() {
+        for (k, tg) in tags.iter().enumerate() {
+            meta = meta.child(TagBadge::new(v.p, tg.clone()).hash().key(format!("card-sheet-tag:{k}")).el());
+        }
+        meta = meta.child(
+            Button::ghost(v.p, "card-sheet-tags", "Tag")
+                .sm()
+                .leading(icon(&icons::PLUS, 10.0).color(c.readable_dim()))
+                .aria_label("Edit tags")
+                .help("Edit tags")
+                .disabled(card.editing)
+                .on_press(|s: &mut App, tx| s.sheet_tag_picker(tx)),
+        );
     }
 
     // Hidden keyboard focus anchor in Preview mode: `no_focus_ring` prevents the corner square
@@ -446,6 +515,15 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .flatten();
     let show_header_title = !card.editing && !is_block_node && map_leaf_para.is_none();
 
+    let body_ink = if done { c.readable_dim() } else { c.text };
+    let body_st = map_app::style(Tier::Body, look.b, look.family, look.mono);
+    let body_el = face.as_ref().filter(|(_, b, _)| !b.is_empty()).map(|(_, body, _)| {
+        cx.rich(body, super::preview::Tone::top(body_ink, body_st.size, 1.45))
+            .el(body_st, body_ink, None)
+            .key("card-sheet-body")
+            .wrap_anywhere()
+            .w_full()
+    });
     let header = col()
         .key("card-sheet-header")
         .w_full()
@@ -454,7 +532,8 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .pb(space::PX_8)
         .gap(space::PX_12)
         .child(meta)
-        .children(show_header_title.then_some(title_el));
+        .children(show_header_title.then_some(title_el))
+        .children(show_header_title.then_some(body_el).flatten());
 
     // Body: switches smoothly with `ui::swap()` between Preview (`ui::preview::render_blocks`)
     // and Edit (`sheet_editor`), using `edit_sheet`'s open, divider-free breathing room.
@@ -548,6 +627,13 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             .child(key_hint(v.p, "e", "edits", c.faint));
         if show_status_pill {
             r = r.child(key_hint(v.p, "x", "toggles task", c.faint));
+        }
+        if face.is_some() {
+            r = r.child(key_hint(v.p, s.keymap.label("board.tags"), "tags", c.faint));
+        }
+        if movable {
+            let id = if is_map { "map.move-to-heading" } else { "board.move-to-column" };
+            r = r.child(key_hint(v.p, s.keymap.label(id), "moves", c.faint));
         }
         r.child(key_hint(v.p, s.keymap.label("sheet.cancel"), "closes", c.faint))
     } else {

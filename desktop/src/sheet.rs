@@ -137,6 +137,8 @@ pub struct Sheet {
     pub card: Option<CardView>,
     /// Live scroll state of `sheet-scroll` / `card-sheet-preview` for smooth keyboard paging.
     pub scroll: Rc<std::cell::Cell<crate::reader::HelpScroll>>,
+    /// Where the card mini window's column pill is drawn, which its Move to picker hangs under.
+    pub pill: rune::Live<[f32; 4]>,
 }
 
 impl App {
@@ -212,6 +214,7 @@ impl App {
                 armed: None,
                 card: Some(CardView { node, editing, return_to_preview: false, new_in_column: None }),
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
+                pill: rune::Live::new([0.0; 4]),
             })),
             tx,
         );
@@ -263,6 +266,7 @@ impl App {
                     new_in_column: Some(col_heading),
                 }),
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
+                pill: rune::Live::new([0.0; 4]),
             })),
             tx,
         );
@@ -307,6 +311,65 @@ impl App {
         tx.focus(EDITOR, false);
     }
 
+    /// After change `s` turned map `old` into `t`: a card mini window in Preview follows its node,
+    /// and takes the note's new text, so it shows the card as it now is and Edit opens on it.
+    pub(crate) fn sheet_follow(&mut self, old: &crate::map::Tree, t: &crate::map::Tree, s: &crate::map::Splice) {
+        let Some(id) = self.sheet().and_then(|sh| sh.card).filter(|c| !c.editing).map(|c| c.node) else { return };
+        let Some(id) = crate::map::follow(old, t, s, id) else { return };
+        let text = self.active_text().to_string();
+        let doc = self.doc();
+        let Some(sh) = self.sheet_mut() else { return };
+        if let Some(c) = sh.card.as_mut() {
+            c.node = id;
+        }
+        if let Some(i) = t.find(id) {
+            sh.pick.lines = t.nodes[i].span.clone();
+            sh.orig = text[line_bytes(&text, &sh.pick.lines)].to_string();
+            sh.edit = TextEdit::new(sh.orig.clone());
+        }
+        sh.base = text;
+        sh.doc = doc;
+    }
+
+    /// The task card or task node a card mini window in Preview shows: what its column pill,
+    /// tags and their keys act on (BRD-027).
+    fn sheet_task(&self) -> Option<crate::map::NodeId> {
+        let card = self.sheet()?.card.filter(|c| !c.editing && c.new_in_column.is_none())?;
+        let t = self.map_tree();
+        crate::board::is_task(&t, t.find(card.node)?).then_some(card.node)
+    }
+
+    /// The column pill, or `board.move-to-column` in the card mini window: the Move to picker
+    /// for its card, under the pill and over the window, which stays open (BRD-027). On the map
+    /// it is the heading picker for a task node.
+    pub fn sheet_move_menu(&mut self, tx: &mut Tx) {
+        let Some(id) = self.sheet_task() else { return };
+        let r = self.sheet().map_or([0.0; 4], |sh| sh.pill.get());
+        let at = (r[0], r[1] + r[3] + crate::ui::tokens::space::PX_4);
+        match self.mode {
+            Mode::Board => self.board_open_move_menu(id, at, tx),
+            Mode::Map => self.map_open_move_menu(id, at, tx),
+            _ => {}
+        }
+    }
+
+    /// The `Tag` button, or `board.tags` in the card mini window: the Tag Picker for its card,
+    /// over the window, which shows the tags it sets once it closes (BRD-027).
+    pub fn sheet_tag_picker(&mut self, tx: &mut Tx) {
+        if self.mode != Mode::Board {
+            return;
+        }
+        if let Some(id) = self.sheet_task() {
+            let by_keys = tx.by_keys();
+            self.board_open_tag_picker_for(vec![id], tx);
+            // Opened by keys, the field shows the keyboard is there, so the window's control
+            // that opened it shows its ring again when the keyboard comes back.
+            if by_keys {
+                tx.focus("tag-picker-input", true);
+            }
+        }
+    }
+
     fn show_sheet(&mut self, pick: Pick, scope: Scope, tx: &mut Tx) {
         let Some(rel) = self.active.clone() else { return };
         let doc = self.doc();
@@ -329,6 +392,7 @@ impl App {
                 armed: None,
                 card: None,
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
+                pill: rune::Live::new([0.0; 4]),
             })),
             tx,
         );

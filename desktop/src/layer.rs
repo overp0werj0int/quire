@@ -2,8 +2,8 @@
 //! while it is open (ARCHITECTURE.md, "Layers"). One model for all of them:
 //!
 //! - At most one layer is open. A menu can open over the layer it was opened in (a field's
-//!   menu over the edit sheet, a row's menu over the sidebar's drawer); anything else replaces
-//!   whatever was open.
+//!   menu over the edit sheet, a row's menu over the sidebar's drawer), and the Tag Picker over
+//!   a card's mini window; anything else replaces whatever was open.
 //! - Each layer remembers where focus was when it opened, and gives it back as it closes, by
 //!   whatever way it closes.
 //! - Each remembers what the page showed when it opened. A light layer (a menu or a drawer)
@@ -745,7 +745,8 @@ impl App {
     /// Opens `layer` over the page, closing whatever was open. It takes over where focus goes
     /// back to from the layer it replaces, so a palette that gives way to Settings still hands
     /// the keyboard back to the note. A menu opens over the layer it was opened in, replacing
-    /// only a menu, and a field's menu gives focus back to its field. Find closes too, keeping
+    /// only a menu, and a field's menu gives focus back to its field; the Tag Picker opens over a
+    /// card's mini window and gives focus back inside it. Find closes too, keeping
     /// its query, and the layer gives the keyboard back to the note, not to find's field.
     pub fn open_layer(&mut self, layer: Layer, tx: &mut Tx) {
         let found = self.hide_find(tx);
@@ -755,6 +756,8 @@ impl App {
         }
         let replaced = match &layer {
             Layer::Menu(_) => self.layers.pop_if(|o| matches!(o.layer, Layer::Menu(_))).into_iter().collect(),
+            // The Tag Picker opens over a card's mini window, which then shows the tags it set.
+            Layer::TagPicker(_) if self.layer_is(Kind::Sheet) => Vec::new(),
             _ => std::mem::take(&mut self.layers),
         };
         if replaced.iter().any(|o| matches!(o.layer, Layer::Lock(_))) {

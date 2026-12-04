@@ -1,0 +1,31 @@
+In a card's mini window Tab goes from the column pill to the status, the Tag button and the subtasks, and Shift+Tab back; Shift+M opens Move to and Esc gives the keyboard back to the pill with its ring, the window still open; t opens the Tag Picker over the window and its Esc does the same.
+note: Board.md
+state: {"mode": "board", "right_open": false}
+events: tap:board-card:13948586181027067875@0.2 key:Tab@0.6 key:Tab@0.8 key:Tab@1.0 key:Tab@1.2 key:Tab+shift@1.4 key:Tab+shift@1.6 key:Tab+shift@1.8
+events: key:M+shift@2.0 key:Escape@2.4 key:t@2.8 key:Escape@3.2
+expect: rect:card-sheet: [{any}]
+expect: rect:board-move-menu: None
+expect: rect:tag-picker-layer: None
+expect: focus: card-sheet-column (ring shown)
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [ ] Wire format
+  - [x] Conflict copies
+
+## Doing
+
+- [ ] Other card
+
+## Done
+
+- [x] Shipped thing

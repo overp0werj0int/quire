@@ -2286,16 +2286,6 @@ impl App {
             self.toast("Select a card to move to another column", tx);
             return;
         }
-        let has_dest = model.columns.iter().enumerate().any(|(ci, _)| {
-            cards.iter().any(|&c| {
-                !(model.find_card_column(c) == Some(ci)
-                    && model.find_card_slot(c).is_some_and(|(p, _)| p == SlotParent::Column(ci)))
-            })
-        });
-        if !has_dest {
-            self.toast("No other column to move to", tx);
-            return;
-        }
         let anchor = self
             .board_selected_index(&t)
             .filter(|cur| cards.contains(cur))
@@ -2308,7 +2298,32 @@ impl App {
             .cards
             .get(&id)
             .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0));
-        self.open_menu(crate::layer::MenuOf::BoardMove(id), pos, tx);
+        self.board_open_move_menu(id, pos, tx);
+    }
+
+    /// Opens the Move to column picker (`MenuOf::BoardMove`) for card `id`, or every selected
+    /// card when it is one of them, at `at`; a toast instead when no other column takes them.
+    pub(crate) fn board_open_move_menu(&mut self, id: NodeId, at: (f32, f32), tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let cards = if self.board.multi_sel.contains(&id) {
+            self.board_selected_cards(&t, &model)
+        } else {
+            t.find(id).filter(|&i| model.card(i).is_some()).into_iter().collect()
+        };
+        let has_dest = model.columns.iter().enumerate().any(|(ci, _)| {
+            cards.iter().any(|&c| {
+                !(model.find_card_column(c) == Some(ci)
+                    && model.find_card_slot(c).is_some_and(|(p, _)| p == SlotParent::Column(ci)))
+            })
+        });
+        if !has_dest {
+            self.toast("No other column to move to", tx);
+            return;
+        }
+        self.open_menu(crate::layer::MenuOf::BoardMove(id), at, tx);
     }
 
     /// Resolves the single item target for Preview (`Space`) or Edit (`Enter`/`e`/`F2`), refusing
@@ -2371,20 +2386,6 @@ impl App {
         let Some(i) = t.find(id) else { return };
         if let Some(s) = map::toggle_task(self.active_text(), &t, i) {
             self.board_apply(&t, &s, tx);
-            let new_t = self.map_tree();
-            let new_text = self.active_text().to_string();
-            if let Some(new_id) = map::follow(&t, &new_t, &s, id)
-                && let Some(sh) = self.sheet_mut()
-                && let Some(card) = sh.card.as_mut()
-                && card.node == id
-                && !card.editing
-            {
-                card.node = new_id;
-                if let Some(ni) = new_t.find(new_id) {
-                    sh.pick.lines = new_t.nodes[ni].span.clone();
-                }
-                sh.base = new_text;
-            }
         }
     }
 
@@ -2443,26 +2444,9 @@ impl App {
         self.board_apply(&old_tree, &splice, tx);
         self.flush_notes();
         let new_tree = self.map_tree();
-        let new_text = self.active_text().to_string();
         let next_id = map::follow(&old_tree, &new_tree, &splice, target_node_id).unwrap_or(target_node_id);
         if let Some(ni) = new_tree.find(next_id) {
             self.board_select(new_tree.nodes[ni].id);
-            if preview_node.is_some() {
-                let next_lines = new_tree.nodes[ni].span.clone();
-                let next_orig = new_text[crate::sheet::line_bytes(&new_text, &next_lines)].to_string();
-                let doc = self.doc();
-                if let Some(sh) = self.sheet_mut()
-                    && let Some(card) = sh.card.as_mut()
-                    && !card.editing
-                {
-                    card.node = new_tree.nodes[ni].id;
-                    sh.pick.lines = next_lines;
-                    sh.doc = doc;
-                    sh.base = new_text;
-                    sh.orig = next_orig.clone();
-                    sh.edit = rune::TextEdit::new(next_orig);
-                }
-            }
         }
         true
     }

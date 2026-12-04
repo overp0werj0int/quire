@@ -267,6 +267,16 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.close_layer(tx);
             return true;
         }
+        // The card's own keys on the board or the map open its pickers over the window (BRD-027).
+        let ctx = if s.mode == crate::app::Mode::Map { Ctx::Map } else { Ctx::Board };
+        for a in s.keymap.lookup(ctx, ev) {
+            match a.id {
+                "board.tags" => s.sheet_tag_picker(tx),
+                "board.move-to-column" | "map.move-to-heading" => s.sheet_move_menu(tx),
+                _ => continue,
+            }
+            return true;
+        }
         let plain = ev.mods == rune::Mods::default();
         let shift_only = ev.mods == rune::Mods { shift: true, ..Default::default() };
         if plain {

@@ -2038,6 +2038,27 @@ impl App {
             self.toast("Select a node to move under a heading", tx);
             return;
         }
+        let anchor = group.iter().copied().find(|&g| g == self.map_selected()).unwrap_or(group[0]);
+        let Some(p) = self.map_laid().at[anchor] else { return };
+        let ([px, py], z) = self.map_camera();
+        let [ox, oy] = self.map.origin.get();
+        let [mx, my] = p.menu_at();
+        let under = (ox + px + mx * z, oy + py + my * z);
+        self.map_open_move_menu(t.nodes[anchor].id, under, tx);
+    }
+
+    /// Opens the Move to heading picker (`MenuOf::MapMove`) for node `id`, or every selected node
+    /// when it is one of them, at `at`; a toast instead when no other heading takes them.
+    pub(crate) fn map_open_move_menu(&mut self, id: NodeId, at: (f32, f32), tx: &mut Tx) {
+        if !self.map_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let group = if self.map_view().is_some_and(|v| v.multi_sel.contains(&id)) {
+            self.map_selected_group(&t)
+        } else {
+            t.find(id).into_iter().collect()
+        };
         let has_dest = (0..t.nodes.len()).any(|h| {
             matches!(t.nodes[h].kind, NodeKind::Heading { .. })
                 && !group.iter().any(|&g| h >= g && h < t.nodes[g].end)
@@ -2048,13 +2069,7 @@ impl App {
             self.toast("No other heading to move under", tx);
             return;
         }
-        let anchor = group.iter().copied().find(|&g| g == self.map_selected()).unwrap_or(group[0]);
-        let Some(p) = self.map_laid().at[anchor] else { return };
-        let ([px, py], z) = self.map_camera();
-        let [ox, oy] = self.map.origin.get();
-        let [mx, my] = p.menu_at();
-        let under = (ox + px + mx * z, oy + py + my * z);
-        self.open_menu(crate::layer::MenuOf::MapMove(t.nodes[anchor].id), under, tx);
+        self.open_menu(crate::layer::MenuOf::MapMove(id), at, tx);
     }
 
     /// Moves Map node `id` (or the entire multi-selected group when `id` is part of it) to become
@@ -2114,6 +2129,7 @@ impl App {
         if let Some(v) = self.map_view_mut() {
             v.follow(old, &t, s);
         }
+        self.sheet_follow(old, &t, s);
         t
     }
 
@@ -2258,26 +2274,6 @@ impl App {
         let Some(i) = t.find(id) else { return };
         if let Some(s) = map::toggle_task(self.active_text(), &t, i) {
             self.map_apply_inner(&t, &s, Reveal::IfClipped, tx);
-            let new_t = self.map_tree();
-            let new_text = self.active_text().to_string();
-            let doc = self.doc();
-            if let Some(new_id) = map::follow(&t, &new_t, &s, id)
-                && let Some(sh) = self.sheet_mut()
-                && let Some(card) = sh.card.as_mut()
-                && card.node == id
-                && !card.editing
-            {
-                card.node = new_id;
-                if let Some(ni) = new_t.find(new_id) {
-                    let lines = new_t.nodes[ni].span.clone();
-                    let orig = new_text[crate::sheet::line_bytes(&new_text, &lines)].to_string();
-                    sh.pick.lines = lines;
-                    sh.base = new_text;
-                    sh.orig = orig.clone();
-                    sh.edit = TextEdit::new(orig);
-                }
-                sh.doc = doc;
-            }
         }
     }
 

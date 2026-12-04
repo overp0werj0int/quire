@@ -1,0 +1,51 @@
+The status toggle in a card's mini window ticks the card done in the note, and the window stays open showing it Done.
+note: Board.md
+state: {"mode": "board", "right_open": false}
+events: tap:board-card:13948586181027067875@0.2 tap:card-sheet-task@0.8
+expect: rect:card-sheet: [{any}]
+expect: label:card-sheet-task: 'Done, toggle task'
+expect: text:card-sheet-column: 'Todo'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [ ] Wire format
+  - [x] Conflict copies
+
+## Doing
+
+- [ ] Other card
+
+## Done
+
+- [x] Shipped thing
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [x] Realtime sync engine #eng
+  The merge is three-way.
+
+  - [ ] Wire format
+  - [x] Conflict copies
+
+## Doing
+
+- [ ] Other card
+
+## Done
+
+- [x] Shipped thing

@@ -1,0 +1,26 @@
+A task node's mini window on the map has the same live properties as a card's: its heading pill opens Move to heading and moves it in the note, and its status toggle ticks it done, with the window open throughout.
+note: Plan.md
+state: {"mode": "map", "right_open": false}
+events: tap:map-node:5@0.6 type:_@1.0 tap:card-sheet-column@1.5 tap:map-move-head-18096923558149823303@2.0 tap:card-sheet-task@2.5
+expect: rect:card-sheet: [{any}]
+expect: text:card-sheet-column: 'Later'
+expect: label:card-sheet-task: 'Done, toggle task'
+--- before
+# Plan
+
+## Todo
+
+- [ ] Write the brief #ops
+
+## Later
+
+- [ ] Ship it
+--- after
+# Plan
+
+## Todo
+
+## Later
+
+- [ ] Ship it
+- [x] Write the brief #ops
