@@ -80,6 +80,8 @@ pub struct Settings {
     /// Dim non-focused chrome and hints to 0% opacity after 800 ms of active typing in zen mode
     /// or paragraph focus (`P-ZEN-04`).
     pub quiet_while_typing: bool,
+    /// Render a soft inner accent edge glow on selection outlines; off keeps outlines crisp.
+    pub outline_blur: bool,
     /// The caret line stays at the middle of the view (WR-85).
     pub typewriter_scroll: bool,
     /// The formatting toolbar above the note, in source mode.
@@ -114,6 +116,7 @@ impl Default for Settings {
             continue_lists: true,
             paragraph_focus: false,
             quiet_while_typing: true,
+            outline_blur: false,
             typewriter_scroll: false,
             toolbar: true,
             update_links: true,
@@ -522,6 +525,20 @@ mod tests {
         let json = serde_json::to_string(&custom).unwrap();
         let back: super::Settings = serde_json::from_str(&json).unwrap();
         assert!(!back.quiet_while_typing);
+    }
+
+    /// `outline_blur` defaults to `false` on legacy configs and persists cleanly.
+    #[test]
+    fn outline_blur_defaults_false_and_roundtrips() {
+        let old: super::Settings = serde_json::from_str(r#"{"font":"plex"}"#).unwrap();
+        assert!(!old.outline_blur, "missing outline_blur defaults to false");
+        assert!(!super::Settings::default().outline_blur);
+
+        let mut custom = old;
+        custom.outline_blur = true;
+        let json = serde_json::to_string(&custom).unwrap();
+        let back: super::Settings = serde_json::from_str(&json).unwrap();
+        assert!(back.outline_blur);
     }
 
     /// P-ENG-05: `trash_expiry_days` defaults to `0` (Off) on legacy configs and persists cleanly.

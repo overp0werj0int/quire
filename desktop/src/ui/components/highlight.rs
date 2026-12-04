@@ -13,6 +13,8 @@
 //!   default so Map, Board, and Attachments share the exact same crisp accent selection with zero
 //!   zoom popping or drop shadows.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rune::{Color, El, Shadow, el};
 
 use crate::roles::Roles;
@@ -43,6 +45,18 @@ pub const SPATIAL_CARD_WASH_LIGHT: f32 = 0.04;
 pub const SELECTION_GLOW_BLUR: f32 = 10.0;
 pub const SELECTION_GLOW_DARK: f32 = 0.22;
 pub const SELECTION_GLOW_LIGHT: f32 = 0.12;
+
+static OUTLINE_BLUR: AtomicBool = AtomicBool::new(false);
+
+/// Records this frame's outline blur setting from `Settings::outline_blur`.
+pub fn set_outline_blur(on: bool) {
+    OUTLINE_BLUR.store(on, Ordering::Relaxed);
+}
+
+/// Whether selection outlines render the soft inner accent edge glow.
+pub fn outline_blur() -> bool {
+    OUTLINE_BLUR.load(Ordering::Relaxed)
+}
 
 /// Active default glass configuration (`None`: unified crisp Fey/Linear accent selection with zero
 /// content zoom or glass drop shadow).
@@ -202,7 +216,7 @@ impl SelectionStyle {
             stroke_w: SELECTION_STROKE_W,
             offset: -SELECTION_STROKE_W,
             wash: Some(stroke.alpha(wash_a)),
-            glow: Some(crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
+            glow: outline_blur().then(|| crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
             lit: 1.0,
             radius: None,
             line: LineType::Solid,
@@ -254,7 +268,7 @@ impl SelectionStyle {
             stroke_w: SELECTION_STROKE_W,
             offset: 0.0,
             wash: Some(stroke.alpha(wash_a)),
-            glow: Some(crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
+            glow: outline_blur().then(|| crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
             lit: 1.0,
             radius: None,
             line: LineType::Solid,
@@ -1104,35 +1118,40 @@ mod tests {
 
     #[test]
     fn selection_style_meets_wcag_graphic_contrast_across_every_theme() {
+        let _env = crate::gui_tests::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let om = omarchy_pal("background = \"#282828\"\nforeground = \"#d4be98\"\naccent = \"#7daea3\"").unwrap();
         let mut palettes: Vec<(&str, Pal)> = THEMES.iter().map(|t| (t.id, *theme_pal(t.id, t.dark))).collect();
         palettes.push(("omarchy", om));
 
-        for (id, p) in palettes {
-            for zone in [Zone::Chrome, Zone::Panel, Zone::Page] {
-                let st = SelectionStyle::standard(&p, zone);
-                let cr = contrast(st.stroke, zone.bg(&p));
-                assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id} {zone:?}: selection stroke contrast {cr:.2}:1 (< {OUTLINE_MIN_CONTRAST})");
-                assert_eq!(st.stroke_w, SELECTION_STROKE_W);
-                assert_eq!(st.offset, -SELECTION_STROKE_W);
-                assert!(st.wash.is_some());
-                assert!(st.glow.is_some());
+        for blur in [false, true] {
+            set_outline_blur(blur);
+            for (id, p) in &palettes {
+                for zone in [Zone::Chrome, Zone::Panel, Zone::Page] {
+                    let st = SelectionStyle::standard(p, zone);
+                    let cr = contrast(st.stroke, zone.bg(p));
+                    assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id} {zone:?}: selection stroke contrast {cr:.2}:1 (< {OUTLINE_MIN_CONTRAST})");
+                    assert_eq!(st.stroke_w, SELECTION_STROKE_W);
+                    assert_eq!(st.offset, -SELECTION_STROKE_W);
+                    assert!(st.wash.is_some());
+                    assert_eq!(st.glow.is_some(), blur, "{id} {zone:?}: standard glow with outline_blur={blur}");
 
-                let out = SelectionStyle::outset(&p, zone);
-                assert_eq!(out.offset, SELECTION_OUTSET_GAP);
-                assert!(out.wash.is_none());
+                    let out = SelectionStyle::outset(p, zone);
+                    assert_eq!(out.offset, SELECTION_OUTSET_GAP);
+                    assert!(out.wash.is_none());
 
-                let inp = SelectionStyle::input(&p, zone);
-                assert_eq!(inp.offset, -SELECTION_STROKE_W);
-                assert!(inp.wash.is_none());
+                    let inp = SelectionStyle::input(p, zone);
+                    assert_eq!(inp.offset, -SELECTION_STROKE_W);
+                    assert!(inp.wash.is_none());
+                }
+                let c = Roles::new(p);
+                let sp = SelectionStyle::spatial(p, &c, GlassBackdrop::RimOnly);
+                let cr = contrast(sp.stroke, c.bg);
+                assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id}: spatial selection stroke contrast {cr:.2}:1");
+                assert!(sp.wash.is_some());
+                assert_eq!(sp.glow.is_some(), blur, "{id}: spatial glow with outline_blur={blur}");
             }
-            let c = Roles::new(&p);
-            let sp = SelectionStyle::spatial(&p, &c, GlassBackdrop::RimOnly);
-            let cr = contrast(sp.stroke, c.bg);
-            assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id}: spatial selection stroke contrast {cr:.2}:1");
-            assert!(sp.wash.is_some());
-            assert!(sp.glow.is_some());
         }
+        set_outline_blur(false);
     }
 
     #[test]

@@ -227,6 +227,16 @@ fn appearance(v: V) -> El {
                 }
             }),
         ))
+        .child(row_(
+            v,
+            "outline-blur",
+            "Outline blur",
+            Some("Add a soft inner glow to selection outlines. Off keeps outlines crisp."),
+            switch(v, "outline-blur-switch", set.outline_blur, "Outline blur", |s, _| {
+                let on = s.settings().outline_blur;
+                s.settings_mut().outline_blur = !on;
+            }),
+        ))
 }
 
 /// Inline searchable system font picker for Preview or Source mode (`P-MD-08`).
@@ -1071,5 +1081,46 @@ mod tests {
         assert!(has_key(&rt, "prev-sys-font-toggle"));
         click_key(&mut rt, "prev-sys-font-toggle");
         assert_eq!(rt.state.sys_font_picker, Some(FontSlot::Preview));
+    }
+
+    #[test]
+    fn settings_appearance_toggles_outline_blur() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-set-outline-blur-{}", std::process::id()));
+        let (mut rt, _) = crate::bench::open(&dir, "# Note\n", crate::app::Mode::Source);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_settings(tx);
+            s.set_settings_sec(Sec::Appearance);
+        });
+        rt.frame(crate::bench::DT);
+        rt.update(|_, tx| tx.scroll_to_instant("set-scroll", 0.0, 9999.0));
+        rt.frame(crate::bench::DT);
+
+        let click_key = |rt: &mut rune::Runtime<App>, k: &str| {
+            let rect = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(k) && !e.exiting)
+                .map(|e| e.rect)
+                .unwrap_or_else(|| panic!("missing element key {k}"));
+            let (x, y) = (rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(crate::bench::DT);
+        };
+
+        assert!(!rt.state.settings().outline_blur);
+        assert!(!crate::ui::components::highlight::outline_blur());
+
+        click_key(&mut rt, "outline-blur-switch");
+        assert!(rt.state.settings().outline_blur);
+        assert!(crate::ui::components::highlight::outline_blur());
+
+        click_key(&mut rt, "outline-blur-switch");
+        assert!(!rt.state.settings().outline_blur);
+        assert!(!crate::ui::components::highlight::outline_blur());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

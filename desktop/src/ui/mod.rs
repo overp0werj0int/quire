@@ -193,6 +193,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let reduced = cx.system_reduced_motion() || crate::motion::forced();
     cx.reduced_motion(reduced);
     crate::motion::set(reduced);
+    components::highlight::set_outline_blur(s.settings().outline_blur);
     let p = s.palette(cx.system_dark());
     let dark = p.dark;
     s.sys_dark.set(cx.system_dark());
@@ -348,6 +349,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 /// the first `Ctrl+P` and first `Ctrl+Shift+K` hit warm `TextSystem` caches instead of spiking.
 pub(crate) fn prepare_cold(s: &App, cx: &mut Cx<App>) -> El {
     theme::set_scale(cx.env().scale);
+    components::highlight::set_outline_blur(s.settings().outline_blur);
     let p = s.palette(cx.system_dark());
     let dark = p.dark;
     let [vw, vh] = cx.layout_size("root").unwrap_or([s.view_w.get().max(1280.0), s.view_h.get().max(800.0)]);
