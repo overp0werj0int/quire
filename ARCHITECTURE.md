@@ -285,9 +285,9 @@ and `Linked from` backlinks below), highlighting the active column and jumping s
 clicked column (`App::board_jump`).
 
 `main.rs` connects these parts. It builds a `rune::AppSpec` from `app::init`, `ui::view`,
-`keys::on_key`, `App::poll` and `App::set_waker`. It calls `App::flush_all` when the window
-closes. If the first argument is a subcommand, such as `quire mcp`, `cli::run_subcommand`
-runs it and no window opens.
+`keys::on_key`, `App::poll` and `App::set_waker`, and adds `keys::on_key_capture` for the pane
+keys. It calls `App::flush_all` when the window closes. If the first argument is a
+subcommand, such as `quire mcp`, `cli::run_subcommand` runs it and no window opens.
 
 ### Layers
 
@@ -455,7 +455,10 @@ or the outline. A test checks that every focusable element in the panes is in it
 - F6 and Shift+F6 (`App::step_pane`) move between the panes that show, left to right: the
   sidebar's stop (`App::sidebar_stop`: the filled result while search shows, else the
   active tab, else the tree's current row, else the search field), the note, the outline's
-  current heading. Tab moves across composite stops in visual tree order: Sidebar header
+  current heading. `keys::on_key_capture` takes the pane keys before anything that has focus,
+  unless a layer is open: Rune cycles its own landmarks on F6 first, and the board's canvas and
+  a conflict banner are labelled regions that would keep focus inside. Tab moves across
+  composite stops in visual tree order: Sidebar header
   (`toggle-left` → `vault-switcher` → `new-note`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
   Search (`search`), Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`), Topbar right zone
   (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll) or Kanban stops

@@ -30,6 +30,15 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     page_key(s, ev, tx, stop)
 }
 
+/// The pane keys (`app.next-pane`, `app.previous-pane`) before anything that has focus
+/// (`App::on_key_capture`). Rune cycles its own landmarks on F6 ahead of `on_key` while
+/// something has focus, and the board's canvas and a conflict banner are labelled regions,
+/// so focus that lands inside one would stay there. A layer keeps every key its own.
+pub fn on_key_capture(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let pane_key = s.keymap.lookup(Ctx::Global, ev).iter().any(|a| matches!(a.id, "app.next-pane" | "app.previous-pane"));
+    pane_key && s.screen == Screen::Vault && s.layer().is_none() && on_key(s, ev, tx)
+}
+
 /// A key for the page, with the stop that holds the keyboard, if one does.
 fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool {
     let vault = s.screen == Screen::Vault;

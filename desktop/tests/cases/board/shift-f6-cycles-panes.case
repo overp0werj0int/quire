@@ -1,0 +1,18 @@
+Shift+F6 three times on a board goes sidebar, outline, note: the board's labelled canvas does not keep it (KEY-97).
+state: {"mode": "board", "right_open": true}
+events: key:F6+shift@0.5 key:F6+shift@1.0 key:F6+shift@1.5
+expect: focus: note-keys (no ring)
+--- before
+---
+kanban-plugin: board
+---
+
+# Plan
+
+## Todo
+
+- [ ] First task
+
+## Done
+
+- [ ] Second task

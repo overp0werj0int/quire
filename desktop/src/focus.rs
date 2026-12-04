@@ -21,7 +21,8 @@
 //!   keys the editor's box in the writer and the reader's keyboard anchor elsewhere. Find,
 //!   the search field's Esc and a closed tab call `App::keys_to_note` themselves.
 //! - F6 and Shift+F6 move between the panes that show: the sidebar's stop (`sidebar_stop`), the note,
-//!   the outline's current heading. Tab moves inside a pane and on to the next. Into the
+//!   the outline's current heading, ahead of Rune's own landmark cycle (`keys::on_key_capture`).
+//!   Tab moves inside a pane and on to the next. Into the
 //!   writer, Tab and F6 alike leave the caret where it was, in view (`tab_into_note`).
 //!
 //! Rune would hand focus that loses its element to the next control in the old tree. In the

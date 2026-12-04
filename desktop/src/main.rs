@@ -170,6 +170,7 @@ fn main() {
         .titlebar(rune::Titlebar::new(ui::titlebar::BAR_H))
         .on_close(|s: &mut App, _tx| s.flush_all())
         .on_touchpad_hold(App::touchpad_hold)
+        .on_key_capture(keys::on_key_capture)
         .run();
 }
 
