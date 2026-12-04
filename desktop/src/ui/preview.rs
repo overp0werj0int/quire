@@ -447,7 +447,7 @@ pub fn preview(v: V) -> El {
             s.names_gen,
             s.images.epoch.get(),
             s.reader.copied.map(|(l, _)| l),
-            (folds.sig, s.note_mode()),
+            (folds.sig, s.note_mode(), crate::motion::reduced()),
         )
             .hash(&mut h);
         h.finish()
@@ -528,7 +528,7 @@ pub fn preview(v: V) -> El {
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
-                    let fade = || rune::Curve::linear(0.12);
+                    let hover = crate::ui::tokens::motion::hover_reveal();
                     // The hover_group encloses the reading column plus the left margin (`#`, `+N`)
                     // and right margin (`block-actions`), so moving the pointer from text onto a
                     // margin control never leaves the hover area.
@@ -641,7 +641,7 @@ pub fn preview(v: V) -> El {
                         .ml(col_geom.gutter - gutter_l)
                         .w(gutter_l + col_geom.width + gutter_r)
                         .hover_group()
-                        .hover_motion(fade(), fade())
+                        .hover_motion(hover, hover)
                         .child(block_el)
                         .children(cx.heading_anchor(bl, fold, gutter_l))
                         .children(fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l)))
@@ -963,12 +963,12 @@ impl Cx<'_> {
         let hash_style = TextStyle::new(size, 400.0).family(look.mono).lh(lh);
         let w = rune::text::advance("#", hash_style).ceil();
         let gap = r(look.b * 0.6);
-        let fade = || rune::Curve::linear(0.12);
+        let hover = crate::ui::tokens::motion::hover_reveal();
         let mut hash = el()
             .key("anchor")
             .pr(gap)
             .hover_group()
-            .hover_motion(fade(), fade())
+            .hover_motion(hover, hover)
             .group_opacity(0.0, 1.0)
             .cursor(rune::Cursor::Pointer)
             .role("button")

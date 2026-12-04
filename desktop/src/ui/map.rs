@@ -15,6 +15,7 @@ use super::preview::{Cx, Hl, Look, Rich, Tone, look_ui_at};
 pub(super) use layouts::layouts;
 pub(super) use lightbox::lightbox;
 use super::components::Control;
+use super::tokens::motion;
 use super::{V, styles};
 use crate::app::App;
 use crate::blocks::Run;
@@ -407,7 +408,7 @@ pub(super) fn canvas(v: V) -> El {
                             .px(map_app::BADGE_PAD)
                             .center_y()
                             .radius(4.0)
-                            .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+                            .hover_motion(motion::hover_fade(), motion::hover_fade())
                             .role("button")
                             .label(badge.clone())
                             .cursor(rune::Cursor::Pointer)
@@ -935,12 +936,12 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     if !n.children.is_empty() {
         e = e.expanded(!folded);
         if !folded && !editing && !lite {
-            e = e.hover_group_shared(format!("map-row:{tail}")).hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
+            e = e.hover_group_shared(format!("map-row:{tail}")).hover_motion(motion::hover_fade(), motion::hover_fade());
         } else if show_hover || show_task_actions {
-            e = e.hover_group().hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
+            e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
         }
     } else if show_hover || show_task_actions {
-        e = e.hover_group().hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1));
+        e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
     }
     e = e
         .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
@@ -1046,7 +1047,7 @@ fn task_box(
             .inert();
         hit_el = hit_el
             .hover_group()
-            .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+            .hover_motion(motion::hover_fade(), motion::hover_fade())
             .child(halo);
     }
     hit_el.child(bx_el)
@@ -1152,7 +1153,7 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
                 let halo_wrap = el()
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .hover_group()
-                    .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+                    .hover_motion(motion::hover_fade(), motion::hover_fade())
                     .child(
                         el().size(2.0 * halo_r, 2.0 * halo_r)
                             .radius(halo_r)
@@ -1175,7 +1176,7 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
             });
             hit_el = hit_el
                 .hover_group_shared(format!("map-row:{tail}"))
-                .hover_motion(rune::Curve::linear(0.1), rune::Curve::linear(0.1))
+                .hover_motion(motion::hover_fade(), motion::hover_fade())
                 .child(visuals);
         }
         target = Some(hit_el);
@@ -1419,7 +1420,7 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
     if v.focus() {
         // In zen mode, bottom controls reveal on hover (and keyboard focus), matching the top
         // zen floating pill in `titlebar::focus_bar`.
-        let zen_s = super::tokens::motion::zen_spring();
+        let hover = motion::hover(motion::zen_spring());
         return Some(
             rune::row()
                 .key("map-zoom-hud-zone")
@@ -1429,7 +1430,7 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
                 .pr(12.0)
                 .pb(12.0)
                 .hover_group()
-                .hover_motion(zen_s, zen_s)
+                .hover_motion(hover, hover)
                 .child(hud.group_opacity(if s.map.zoom_edit.is_some() { 1.0 } else { 0.0 }, 1.0)),
         );
     }

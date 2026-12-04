@@ -1,0 +1,13 @@
+With reduced motion a block's edit button shows whole on the frame the pointer reaches the block, with no fade (P-MOT-01).
+state: {"mode": "preview", "left_open": false, "right_open": false}
+env: QUIRE_REDUCED_MOTION=1
+events: hover:600,145@0.5
+at: 0.534
+expect: opacity:block-actions:2: 1.0
+expect: opacity:block-actions:4: 0.0
+--- before
+# Note
+
+First paragraph of the note.
+
+Second paragraph.

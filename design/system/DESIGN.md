@@ -107,10 +107,13 @@ board columns, swimlanes, and 3+ line cards use native alpha fades (`El::scroll_
 
 ## Motion
 
-Named constants in `tokens::motion`: hover fades in 0.1 s, dialogs fade with spring 0.08,
+Named constants in `tokens::motion`: hover fades in 0.1 s, controls a hover reveals (block
+actions, code and table bars, map cards) fade in over 0.12, dialogs fade with spring 0.08,
 board drag tilt uses spring 0.12, in-place swaps and drawers use spring 0.16, tabs slide and
 board layouts glide over 0.18, zen bar reveals over 0.25.
-Under reduced motion everything jumps. A toast stays 1.6 s, Undo stays 6 s (with an inline no-hole draining `UndoRow` hairline under `Undo` for 4 s, `motion::INLINE_UNDO_SECS`), and armed destructive
+Under reduced motion everything jumps. Rune shortens only long curves then, so every
+`hover_motion` takes its curves from `motion::hover` (or `hover_fade` / `hover_reveal`), which
+gives `Anim::INSTANT` under reduced motion; `hover_motion_respects_reduced_motion` enforces it. A toast stays 1.6 s, Undo stays 6 s (with an inline no-hole draining `UndoRow` hairline under `Undo` for 4 s, `motion::INLINE_UNDO_SECS`), and armed destructive
 buttons lapse after 2 s in both the edit sheet and Trash.
 
 - **Keyboard-instant overlays (`P-MOT-01`)**: overlay motion helpers in `tokens::motion`

@@ -7,6 +7,7 @@ use crate::blocks::{DiffKind, DiffLine};
 use crate::page::{line, r};
 use crate::reader::CODE_COLLAPSE_LINES;
 use crate::ui::icons;
+use crate::ui::tokens::motion;
 
 /// Tabs to spaces at stops of 4 characters (BLK-49).
 pub(in crate::ui) fn expand_tabs(s: &str) -> String {
@@ -321,7 +322,7 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
     let mut card = el()
         .w_full()
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .radius(4.0)
         .fill(c.panel)
         .child(content);
@@ -408,7 +409,7 @@ pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
     let bar = action_bar(cx, "diff-actions", &copy_key, expand_tabs(src), at, Vec::new()).pin(None, Some(bar_top), Some(pad_r - 6.0), None);
     el().w_full()
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(dv.el())
         .child(bar)
 }

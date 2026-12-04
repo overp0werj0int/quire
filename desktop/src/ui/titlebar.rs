@@ -415,14 +415,14 @@ fn focus_bar(v: V) -> El {
             ),
         )
         .child(el().w(v.trailing));
-    let zen = super::tokens::motion::zen_spring();
+    let hover = super::tokens::motion::hover(super::tokens::motion::zen_spring());
     el().key("titlebar")
         .h(BAR_H)
         .w_full()
         .window_drag()
         .preserve_focus_on_press(true)
         .hover_group()
-        .hover_motion(zen, zen)
+        .hover_motion(hover, hover)
         .on_hover_change(|s: &mut App, inside, tx| s.zen_actions_hover(inside, tx))
         .on_focus_within_change(|s: &mut App, focused, tx| s.zen_actions_focus(focused, tx))
         .child(hint)

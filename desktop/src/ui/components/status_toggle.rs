@@ -44,7 +44,7 @@ pub fn status_toggle(
     if disabled {
         pill.disabled(true).opacity(state::DISABLED_CONTENT)
     } else {
-        let hover_anim = if crate::motion::reduced() { rune::Anim::INSTANT } else { motion::hover_fade() };
+        let hover_anim = motion::hover_fade();
         Highlight::chrome(p, Zone::Page).key(key).apply(
             focus::stop(pill)
                 .cursor(Cursor::Pointer)

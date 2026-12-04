@@ -335,7 +335,7 @@ pub(super) fn table(cx: &Cx, t: &Table, tone: Tone, at: usize) -> El {
     let bar_top = ((framed.head_h - MINI_BAR_H) / 2.0).max(2.0);
     let min_wrap_w = 148.0f32.min(cx.look.width);
     let wrap_w = framed.width.max(min_wrap_w).min(cx.look.width);
-    let fade = || rune::Curve::linear(0.12);
+    let hover = crate::ui::tokens::motion::hover_reveal();
     let bar = action_bar(cx, at)
         .pin(None, Some(bar_top), Some(space::PX_4), None)
         .paint_order(4);
@@ -344,7 +344,7 @@ pub(super) fn table(cx: &Cx, t: &Table, tone: Tone, at: usize) -> El {
         .key(format!("table-wrap:{at}"))
         .w(wrap_w)
         .hover_group()
-        .hover_motion(fade(), fade())
+        .hover_motion(hover, hover)
         .child(framed.el)
         .child(bar);
     row().w_full().child(wrap)

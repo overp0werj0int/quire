@@ -140,7 +140,7 @@ pub(super) struct RenderCtx<'a> {
 
 impl RenderCtx<'_> {
     fn hover_anim(&self) -> Anim {
-        if self.reduced { Anim::INSTANT } else { motion::hover_fade() }
+        motion::hover_fade()
     }
 
     fn glide_spring(&self) -> Spring {

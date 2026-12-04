@@ -160,6 +160,8 @@ pub mod motion {
 
     /// Hover colour fade duration in seconds (100 ms).
     pub const HOVER_FADE: f32 = 0.1;
+    /// Hover-revealed block and map-card controls fade-in duration in seconds (120 ms).
+    pub const HOVER_REVEAL: f32 = 0.12;
     /// Modal dialog and scrim fade spring.
     pub const MODAL_SPRING: f32 = 0.08;
     /// Held board card/column tilt spring (120 ms, BRD-015).
@@ -193,8 +195,22 @@ pub mod motion {
     /// Draining hairline duration for inline no-hole `UndoRow` list deletions (4 s, `P-MOT-05`).
     pub const INLINE_UNDO_SECS: f64 = crate::motion::INLINE_UNDO_SECS;
 
+    /// The hover colour fade, gated by [`hover`].
     pub fn hover_fade() -> Anim {
-        Curve::linear(HOVER_FADE).into()
+        hover(Curve::linear(HOVER_FADE))
+    }
+
+    /// The fade of controls a hover reveals (block actions, code and table bars, map cards),
+    /// gated by [`hover`].
+    pub fn hover_reveal() -> Anim {
+        hover(Curve::linear(HOVER_REVEAL))
+    }
+
+    /// Curve for a hover group's `hover_motion` (`P-MOT-01`): `anim`, or `Anim::INSTANT` under
+    /// reduced motion, so hover controls appear and leave at once. Rune shortens only long
+    /// curves under reduced motion, so a short hover fade must be gated here.
+    pub fn hover(anim: impl Into<Anim>) -> Anim {
+        if crate::motion::reduced() { Anim::INSTANT } else { anim.into() }
     }
 
     pub fn modal_spring() -> Spring {
@@ -843,6 +859,34 @@ mod tests {
         );
     }
 
+    /// P-MOT-01: Rune shortens only long curves under reduced motion, so a hover group's
+    /// `hover_motion` must take its curves from `motion::hover` (or `hover_fade` / `hover_reveal`,
+    /// or a local named `hover*`) for its controls to jump rather than fade.
+    #[test]
+    fn hover_motion_respects_reduced_motion() {
+        let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut files = Vec::new();
+        walk_rs(&ui_dir, &mut files);
+        let mut hits = Vec::new();
+        for path in files {
+            let rel = path.strip_prefix(&ui_dir).unwrap().to_string_lossy().replace('\\', "/");
+            if rel == "tokens.rs" {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                for (at, m) in code.match_indices(".hover_motion(") {
+                    let args = &code[at + m.len()..];
+                    if !args.contains("hover") && !args.contains("INSTANT") {
+                        hits.push(format!("{rel}:{}: {}", i + 1, code.trim()));
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "hover_motion curves must go through ui::tokens::motion::hover:\n{}", hits.join("\n"));
+    }
+
     /// Proves every `motion::Travel` direction produces the exact start/end offset vectors
     /// matching physical movement along that vector (e.g. `Travel::Down` enters from above `y < 0`
     /// and `Travel::Up` enters from below `y > 0`).
@@ -937,6 +981,12 @@ mod tests {
         assert_eq!(motion::segment_indicator_anim(motion::InputSource::Pointer), Anim::INSTANT);
         assert_eq!(motion::quiet_chrome_anim(false), Anim::INSTANT);
         assert_eq!(motion::bloom_transition(motion::InputSource::Pointer, false, false), Transition::none());
+        assert_eq!(motion::hover_fade(), Anim::INSTANT);
+        assert_eq!(motion::hover_reveal(), Anim::INSTANT);
+        assert_eq!(motion::hover(motion::zen_spring()), Anim::INSTANT);
+        crate::motion::set(false);
+        assert_eq!(motion::hover_reveal(), Anim::from(Curve::linear(motion::HOVER_REVEAL)));
+        assert_eq!(motion::hover(motion::zen_spring()), Anim::from(motion::zen_spring()));
         crate::motion::set(was_reduced);
     }
 

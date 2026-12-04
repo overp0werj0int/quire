@@ -15,6 +15,7 @@ use crate::ui::preview::code as pcode;
 use crate::ui::preview::table::Grid;
 use crate::ui::preview::{Cx, LOADING, Pic, Tone};
 use crate::ui::styles;
+use crate::ui::tokens::motion;
 use crate::ui::components::{MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at, mini_toggle_at};
 
 /// The fade over a card's clipped bottom edge (matching map text nodes & Kanban cards).
@@ -109,7 +110,7 @@ fn capped(cx: &Cx, inner: El, [w, h]: [f32; 2], cap: f32, i: usize, tail: &str, 
     let out = el()
         .size(w, shown)
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(body)
         .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, shown])
@@ -128,7 +129,7 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: u
         let out = el()
             .size(w, h)
             .hover_group()
-            .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+            .hover_motion(motion::hover_reveal(), motion::hover_reveal())
             .child(cx.alert(kind, blocks, tone).pin(Some(0.0), Some(0.0), None, None).w(w))
             .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
         return (out, [w, h]);
@@ -150,7 +151,7 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: u
         .fill(fill)
         .border(1.0, border)
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(title.pin(Some(pad), Some(pad), None, None).w(inner_w))
         .child(body)
         .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
@@ -302,7 +303,7 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
         .radius(4.0)
         .fill(c.panel)
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(clip);
     if !lang.is_empty() {
         out = out.child(pcode::badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
@@ -393,7 +394,7 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
     let out = el()
         .size(w, h)
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(inner)
         .child(chips(cx, src, at, i, tail, None, k).pin(None, Some(chip_top), Some(pad_r - 6.0), None));
     (out, [w, h])
@@ -442,7 +443,7 @@ fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Opt
         .clip_rounded(4.0)
         .border(1.0, c.hairline)
         .hover_group()
-        .hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12))
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(grid)
         .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, total_h])
@@ -471,7 +472,7 @@ fn image(cx: &Cx, img: &Img, i: usize, tail: &str, chip_compact: Option<f32>) ->
     let pic = pic.key(format!("map-pic:{tail}")).child(expand_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     let mut w = pw;
     let mut h = ph;
-    let mut out = rune::col().items_center().hover_group().hover_motion(rune::Curve::linear(0.12), rune::Curve::linear(0.12)).child(pic);
+    let mut out = rune::col().items_center().hover_group().hover_motion(motion::hover_reveal(), motion::hover_reveal()).child(pic);
     if !img.alt.is_empty() {
         w = w.max(rune::text::measure(&img.alt, &[], cap_style, None).0.ceil().min(max_w));
         let cap_h = rune::text::measure(&img.alt, &[], cap_style, Some(w)).1.min(2.0 * cap_style.line_height);

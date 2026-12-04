@@ -148,12 +148,12 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
     };
 
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let fade = || rune::Curve::linear(0.12);
+    let hover = crate::ui::tokens::motion::hover_reveal();
     let card = el()
         .key(format!("mermaid-card:{at}"))
         .w_full()
         .hover_group()
-        .hover_motion(fade(), fade())
+        .hover_motion(hover, hover)
         .radius(4.0)
         .fill(c.panel)
         .border(1.0, c.on_page(c.hairline))

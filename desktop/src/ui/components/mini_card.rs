@@ -134,9 +134,9 @@ impl<'a> MiniCard<'a> {
     /// Both `header` and `footer` are automatically wired into the shared hover group so hovering
     /// anywhere in either band reveals the top-right `mini_bar`; `body` stays outside the group.
     pub fn build(self, header: El, body: El, footer: El) -> El {
-        let zen_s = motion::zen_spring();
-        let header = header.hover_group_shared(self.hover_group.clone()).hover_motion(zen_s, zen_s);
-        let footer = footer.hover_group_shared(self.hover_group.clone()).hover_motion(zen_s, zen_s);
+        let hover = motion::hover(motion::zen_spring());
+        let header = header.hover_group_shared(self.hover_group.clone()).hover_motion(hover, hover);
+        let footer = footer.hover_group_shared(self.hover_group.clone()).hover_motion(hover, hover);
 
         let mut bar = mini_bar(self.p, &self.actions_key);
         for btn in self.leading {
@@ -151,7 +151,7 @@ impl<'a> MiniCard<'a> {
             .key(self.actions_zone_key)
             .pin(None, Some(self.bar_top), Some(self.bar_right), None)
             .hover_group_shared(self.hover_group)
-            .hover_motion(zen_s, zen_s)
+            .hover_motion(hover, hover)
             .child(bar);
 
         let mut inner = col().key(self.card_key);
