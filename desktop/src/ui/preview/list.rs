@@ -95,7 +95,7 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
                             .control(move |s: &mut App, _| s.toggle_task(line_no, !done)),
                     );
                 }
-                hit.child(b).pin(Some(mx + mw - bx - pad_x), Some(r(xc - bx / 2.0 - t * 0.04) - pad_y), None, None)
+                hit.child(b).pin(Some(mx + mw - bx - pad_x), Some(r((lh - bx) / 2.0) - pad_y), None, None)
             }
         };
         // A done item's text is dim (BLK-31).

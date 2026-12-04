@@ -14,6 +14,9 @@ use crate::ui::focus;
 use crate::ui::icons::CHECK;
 use crate::ui::tokens::{Zone, radius, size, space};
 
+/// Uniform border stroke width for every checkbox box (1 pt hairline = 1 px at 1x, 2 px at 2x DPI).
+pub const CHECKBOX_STROKE_W: f32 = 1.0;
+
 /// Checkbox size preset — locked to 2 sizes maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckboxSize {
@@ -100,10 +103,10 @@ pub fn choice_pill(
     }
 }
 
-/// Standard `16 × 16` checkbox visual box (`CheckboxSize::Md`, `radius::INNER`, accent fill +
-/// `CHECK` glyph when checked).
+/// Compact `14 × 14` checkbox visual box (`CheckboxSize::Sm`, `radius::INNER`,
+/// `CHECKBOX_STROKE_W` border, accent fill + `CHECK` glyph when checked).
 pub fn checkbox_box(p: &Pal, checked: bool) -> El {
-    checkbox_box_sized(p, checked, CheckboxSize::Md, 1.0)
+    checkbox_box_sized(p, checked, CheckboxSize::Sm, 1.0)
 }
 
 /// Sized & optionally zoom-scaled checkbox visual box (`CheckboxSize::Sm` 14 pt or `Md` 16 pt).
@@ -112,7 +115,7 @@ pub fn checkbox_box_sized(p: &Pal, checked: bool, sz: CheckboxSize, scale: f32) 
     let side = sz.box_px() * k;
     let check_sz = sz.check_px() * k;
     let rad = (radius::INNER * k).max(2.0);
-    let bw = (1.5 * k).max(1.0);
+    let bw = CHECKBOX_STROKE_W;
     let mut bx = row()
         .key("box")
         .size(side, side)
@@ -187,6 +190,50 @@ mod tests {
             for (surface, fill) in [("page", p.bg), ("sidebar", p.side)] {
                 let r = contrast(edge, fill);
                 assert!(r >= 3.19, "{} on the {surface}: {r:.2}:1", t.id);
+            }
+        }
+    }
+
+    #[test]
+    fn checkbox_stroke_width_is_uniform_and_variants_build_cleanly() {
+        assert_eq!(CHECKBOX_STROKE_W, 1.0);
+
+        let mut rt = rune::Runtime::new(
+            (),
+            |_, _| {
+                let p = theme_pal("paper", false);
+                col()
+                    .items_start()
+                    .child(checkbox_box(p, false).key("def"))
+                    .child(checkbox_box_sized(p, true, CheckboxSize::Sm, 1.0).key("sm"))
+                    .child(checkbox_box_sized(p, false, CheckboxSize::Md, 1.0).key("md"))
+                    .child(checkbox_box_sized(p, false, CheckboxSize::Sm, 13.0 / 14.0).key("scaled"))
+            },
+            (200.0, 200.0),
+            rune::Env { system_dark: false, scale: 1.0 },
+        );
+        rt.frame(1.0 / 60.0);
+        let els = rt.elements();
+        for (key, want) in [("def", 14.0), ("sm", 14.0), ("md", 16.0), ("scaled", 13.0)] {
+            let info = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("missing {key}"));
+            assert!((info.rect[2] - want).abs() < 0.01 && (info.rect[3] - want).abs() < 0.01, "{key}: expected {want}x{want}, got {:?}", info.rect);
+        }
+
+        for t in THEMES {
+            let p = theme_pal(t.id, t.dark);
+            let edge = checkbox_outline(p);
+            for (surface, fill) in [("page", p.bg), ("sidebar", p.side)] {
+                let r = contrast(edge, fill);
+                assert!(r >= 3.19, "{} on the {surface}: {r:.2}:1", t.id);
+            }
+            for checked in [false, true] {
+                let _ = checkbox_box(p, checked);
+                let _ = checkbox_box_sized(p, checked, CheckboxSize::Sm, 1.0);
+                let _ = checkbox_box_sized(p, checked, CheckboxSize::Sm, 13.0 / 14.0);
+                let _ = checkbox_box_sized(p, checked, CheckboxSize::Md, 1.0);
+                let _ = checkbox_box_sized(p, checked, CheckboxSize::Md, 1.5);
+                let _ = checkbox_control(p, "chk-sm", "Compact", checked, CheckboxSize::Sm, 1.0, Zone::Chrome, |_, _| {});
+                let _ = checkbox_control(p, "chk-md", "Standard", checked, CheckboxSize::Md, 1.0, Zone::Page, |_, _| {});
             }
         }
     }

@@ -42,7 +42,9 @@ pub use badge::{
 #[allow(unused_imports)]
 pub use button::{Button, ButtonSize, ButtonVariant};
 #[allow(unused_imports)]
-pub use choice::{CheckboxSize, checkbox_box, checkbox_box_sized, checkbox_control, choice_card, choice_pill};
+pub use choice::{
+    CHECKBOX_STROKE_W, CheckboxSize, checkbox_box, checkbox_box_sized, checkbox_control, choice_card, choice_pill,
+};
 #[allow(unused_imports)]
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
 #[allow(unused_imports)]
