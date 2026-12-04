@@ -1348,9 +1348,9 @@ impl App {
                         }
                     }
                 }
-                return false;
+                return changed;
             }
-            Hold::Pressed { .. } => return false,
+            Hold::Pressed { .. } => return changed,
         }
 
         if let Some(what) = do_reaim {

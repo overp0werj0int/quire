@@ -1,0 +1,35 @@
+After Delete on a card, the inline Undo row's line keeps draining with no input: 2 s in it is half its 30.8 pt track (`P-MOT-05`).
+state: {"mode": "board", "right_open": false}
+events: key:Delete@0.3 key:s+cmd@0.7
+at: 2.3
+expect: rect:board-undo-btn-drain-track: [492.2, 169.5, 30.8, 1.5]
+expect: rect:board-undo-btn-drain: [492.2, 169.5, 15.41, 1.5]
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Write board spec
+- [ ] Plan drag physics
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+
+## Done
+
+- [ ] Review design

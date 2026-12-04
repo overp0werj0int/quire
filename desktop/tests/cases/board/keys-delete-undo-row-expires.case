@@ -1,0 +1,34 @@
+After Delete on a card, the inline draining-Undo row leaves on its own once its 4 s run out, with no input after the Delete (`P-MOT-05`).
+state: {"mode": "board", "right_open": false}
+events: key:Delete@0.3 key:s+cmd@0.7
+at: 5.0
+expect: rect:board-undo-row: None
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Write board spec
+- [ ] Plan drag physics
+
+## Done
+
+- [ ] Review design
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Plan drag physics
+
+## Done
+
+- [ ] Review design
