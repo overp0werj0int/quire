@@ -6,9 +6,10 @@ file: attachments/wide.png fixtures/wide.png
 events: hover:10,10@0.0
 at: 0.0
 expect: label:map-node:3: 'Pricing page rewrite, level 2, expanded, not checked'
-expect: rect:map-pic:4: [963.48, 311.38, 272.55, 170.72]
+expect: rect:map-pic:4: [917.66, 316.75, 318.95, 199.34]
 expect: role:map-pic:4: img
 expect: label:map-pic:4: 'Wireframe'
+expect: rect:map-caption:4: None
 --- before
 # Tasks
 

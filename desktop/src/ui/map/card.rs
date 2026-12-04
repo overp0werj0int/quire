@@ -491,36 +491,21 @@ fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Opt
 }
 
 /// MAP-046: the picture at its natural size, never larger, fitted inside the golden-ratio card
-/// bounds (`card_max_w × card_max_h`), with its alt text under it in at most two lines; the
-/// placeholder while it loads or when it is missing. MAP-047: the Expand button in a floating
-/// mini-bar at top-right under the pointer.
+/// bounds (`card_max_w × card_max_h`) without an alt/name caption underneath (the image name and
+/// caption remain in the lightbox, MAP-047); the placeholder while it loads or when it is
+/// missing. MAP-047: the Expand button in a floating mini-bar at top-right under the pointer.
 fn image(cx: &Cx, img: &Img, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
-    let look = cx.look;
-    let c = &look.c;
-    let b = look.b;
-    let max_w = look.width;
-    let max_h = crate::map_layout::card_max_h(b);
-    let cap_style = look.prose(r(b * 0.84), 1.5).italic();
-    let cap_gap = r(b * 0.6);
-    let est_cap_h = if img.alt.is_empty() {
-        0.0
-    } else {
-        cap_gap + rune::text::measure(&img.alt, &[], cap_style, Some(max_w)).1.min(2.0 * cap_style.line_height)
-    };
-    let pic_max_h = (max_h - est_cap_h).max(r(b * 3.4));
-    let (pic, [pw, ph]) = thumb(cx, img, [max_w, pic_max_h]);
+    let max_w = cx.look.width;
+    let max_h = crate::map_layout::card_max_h(cx.look.b);
+    let (pic, [pw, ph]) = thumb(cx, img, [max_w, max_h]);
     let k = bar_scale(chip_compact, 1, pw, ph);
     let pic = pic.key(format!("map-pic:{tail}")).child(expand_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
-    let mut w = pw;
-    let mut h = ph;
-    let mut out = rune::col().items_center().hover_group().hover_motion(motion::hover_reveal(), motion::hover_reveal()).child(pic);
-    if !img.alt.is_empty() {
-        w = w.max(rune::text::measure(&img.alt, &[], cap_style, None).0.ceil().min(max_w));
-        let cap_h = rune::text::measure(&img.alt, &[], cap_style, Some(w)).1.min(2.0 * cap_style.line_height);
-        h += cap_gap + cap_h;
-        out = out.child(text(img.alt.clone()).key(format!("map-caption:{tail}")).font(cap_style).color(c.dim).wrap().max_lines(2).align(rune::Align::Center).w(w).h(cap_h).mt(cap_gap));
-    }
-    (out.size(w, h), [w, h])
+    let out = el()
+        .size(pw, ph)
+        .hover_group()
+        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
+        .child(pic);
+    (out, [pw, ph])
 }
 
 /// Image `img` fitted inside `max` without growing, its corners rounded under a hairline, or
