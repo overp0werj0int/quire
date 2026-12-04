@@ -92,7 +92,7 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
             slot_placed = true;
         }
         if card.matches_filters(t, rc.filters) {
-            cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch));
+            cards_stack = cards_stack.child(card_tree_el(rc, card, key_id, col_branch, None));
             rendered_cards += 1;
         }
         rest_k += 1;
@@ -529,13 +529,14 @@ fn held_row_host(sid: NodeId, has_subs: bool) -> El {
 
 /// Renders a top-level task card; when it has subtasks, its checklist sits inside the card under
 /// the footer (BRD-004), in a container that is always there so unfolding never remounts the card.
-pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize) -> El {
+/// `lane` is the tag of the swimlane the card sits in, which its footer leaves out (`BRD-009`).
+pub(super) fn card_tree_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, lane: Option<&str>) -> El {
     let id = rc.t.nodes[card.node].id;
     let selected = rc.sel == Some(id);
     let settling = rc.settling_card == Some(id);
     let is_expanded = !card.subtasks.is_empty() && rc.expanded.contains(&id);
     let checklist = (!card.subtasks.is_empty()).then(|| subtask_list_el(rc, card, col_id, col_branch, 0, settling));
-    card_el(rc, card, CardView { col_id, col_branch, selected, settling, is_expanded }, checklist)
+    card_el(rc, card, CardView { col_id, col_branch, selected, settling, is_expanded, lane }, checklist)
 }
 
 /// The clipped container for `card`'s subtask checklist: one row per subtask while `card` is
@@ -868,18 +869,19 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .child(head_row)
 }
 
-struct CardView {
+struct CardView<'a> {
     col_id: u64,
     col_branch: usize,
     selected: bool,
     settling: bool,
     is_expanded: bool,
+    lane: Option<&'a str>,
 }
 
 /// One top-level task card on the board, with its subtask `checklist` under the footer. Keyed by
 /// `NodeId`.
 fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<El>) -> El {
-    let CardView { col_id, col_branch, selected, settling, is_expanded } = view;
+    let CardView { col_id, col_branch, selected, settling, is_expanded, lane } = view;
     let c = &rc.cx.look.c;
     let n = &rc.t.nodes[card_data.node];
     let id = n.id;
@@ -887,7 +889,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
     let hover_anim = rc.hover_anim();
     let checked = board::task_state(rc.t, card_data.node) == Some(Task::Done);
 
-    let face = card_body(rc, card_data, col_branch, is_expanded, true);
+    let face = card_body(rc, card_data, col_branch, is_expanded, true, lane);
     let body = match checklist {
         Some(list) => col().w_full().child(face).child(list),
         None => face,
@@ -998,7 +1000,9 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
 /// when Find matches text in an overflowing title), led by a tick when the task is done; the body
 /// in `dim`, capped to 2 lines; then one footer row of tags on the left and, on the right, the
 /// folding handle, the subtask progress and one mark per kind of block under the task.
-pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool) -> El {
+/// The card's face: title, body and footer. Its footer leaves out `lane`, the tag of the swimlane
+/// it sits in, since the lane's header already names it.
+pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool, lane: Option<&str>) -> El {
     let c = &rc.cx.look.c;
     let b = rc.cx.look.b;
     let t = rc.t;
@@ -1006,6 +1010,9 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
     let id = t.nodes[i].id;
     let card_surf = c.on_page(c.card);
     let mut face = board::card_face(t, card_data);
+    if let Some(lane) = lane {
+        face.tags.retain(|tg| !tg.eq_ignore_ascii_case(lane));
+    }
 
     let st = card_title_style(b);
     let checked = board::task_state(t, i) == Some(Task::Done);

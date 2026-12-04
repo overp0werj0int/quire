@@ -82,7 +82,7 @@ fn held_face(rc: &RenderCtx, card_data: &Card, col_branch: usize, size: [f32; 2]
     if size[1] <= ROW_H + 1.0 {
         subtask_face(rc, card_data, col_branch, false).px(ROW_PX).radius(radius::CONTROL)
     } else {
-        let body = card_body(rc, card_data, col_branch, rc.expanded.contains(&rc.t.nodes[card_data.node].id), false);
+        let body = card_body(rc, card_data, col_branch, rc.expanded.contains(&rc.t.nodes[card_data.node].id), false, None);
         el().py(CARD_PY)
             .px(CARD_PX)
             .radius(radius::FIELD)
@@ -259,7 +259,7 @@ fn lifted_column_el(rc: &RenderCtx, col_data: &Column, sz: [f32; 2], accent_bord
         if !card_data.matches_filters(t, rc.filters) {
             continue;
         }
-        let body = card_body(rc, card_data, col_branch, false, false);
+        let body = card_body(rc, card_data, col_branch, false, false, None);
         let card = el()
             .w_full()
             .py(CARD_PY)

@@ -1,0 +1,34 @@
+Under Swimlanes an empty cell draws nothing at rest; dragging a card over it shows the lane's drop zone in that cell, and dropping the card there moves it into that column and gives it that lane's #tag on disk (BRD-009).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-swimlanes@0.2 drag:board-card:2124323401153587256>0,130,0.4@0.6 key:s+cmd@1.4
+expect: rect:board-lane-drop:10856064137881781609:tag:docs: None
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Alpha #ui #polish
+- [ ] Beta #docs
+
+## Doing
+
+- [ ] Gamma #ui
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Alpha #ui #polish
+- [ ] Beta #docs
+
+## Doing
+
+- [ ] Gamma #docs

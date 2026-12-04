@@ -43,6 +43,9 @@ pub struct Composer {
     pub rel: String,
     /// The column heading's `NodeId`.
     pub col: NodeId,
+    /// The swimlane cell it was opened in, by the lane's tag (`Some(None)` is the Untagged lane),
+    /// or `None` for the column as a whole.
+    pub lane: Option<Option<String>>,
     pub edit: rune::TextEdit,
 }
 
@@ -1910,6 +1913,16 @@ impl App {
     /// (`BRD-032`). A folded column unfolds first. A composer open elsewhere moves here with its
     /// text.
     pub fn board_new_card(&mut self, col_heading: NodeId, tx: &mut Tx) {
+        self.board_open_composer(col_heading, None, tx);
+    }
+
+    /// Opens the composer in the swimlane cell of column `col_heading` and lane `lane` (the
+    /// lane's tag, `None` for Untagged), so the cards it adds land in that lane (`BRD-032`).
+    pub fn board_new_card_in_lane(&mut self, col_heading: NodeId, lane: Option<String>, tx: &mut Tx) {
+        self.board_open_composer(col_heading, Some(lane), tx);
+    }
+
+    fn board_open_composer(&mut self, col_heading: NodeId, lane: Option<Option<String>>, tx: &mut Tx) {
         if !self.board_editable() {
             return;
         }
@@ -1929,7 +1942,7 @@ impl App {
             _ => rune::TextEdit::new(""),
         };
         edit.focused = true;
-        self.board.composer = Some(Composer { rel, col: col_heading, edit });
+        self.board.composer = Some(Composer { rel, col: col_heading, lane, edit });
         self.ac_reset();
         tx.focus(COMPOSER_FIELD, false);
         tx.scroll_into_view(COMPOSER);
@@ -1941,6 +1954,13 @@ impl App {
             Some(cm) => &mut cm.edit,
             None => &mut self.board.composer_spare,
         }
+    }
+
+    /// The swimlane cell the composer is open in, as `(column, lane tag)`, when it is open in one
+    /// on the active note.
+    pub fn board_composer_cell(&self) -> Option<(NodeId, Option<&str>)> {
+        let cm = self.board.composer.as_ref().filter(|cm| Some(cm.rel.as_str()) == self.active.as_deref())?;
+        cm.lane.as_ref().map(|lane| (cm.col, lane.as_deref()))
     }
 
     /// The composer's column on the active note, when one is open there.
@@ -2014,6 +2034,7 @@ impl App {
             return;
         };
         let title = self.board.composer.as_ref().map(|cm| cm.edit.text.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let lane_tag = self.board_composer_cell().and_then(|(_, lane)| lane.map(str::to_owned));
         self.ac_reset();
         if title.is_empty() {
             self.board_close_composer(tx);
@@ -2027,7 +2048,7 @@ impl App {
         let Some(splice) = old_tree
             .find(col)
             .filter(|&ci| board::is_heading(&old_tree, ci))
-            .and_then(|ci| board::new_task_splice(&old_text, &old_tree, ci, &format!("- [ ] {title}")))
+            .and_then(|ci| board::new_task_splice(&old_text, &old_tree, ci, &format!("- [ ] {}", with_lane_tag(&title, lane_tag.as_deref()))))
         else {
             self.board_close_composer(tx);
             return;
@@ -4224,6 +4245,17 @@ pub fn sanitize_tag_input(raw: &str) -> String {
         .chars()
         .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
         .collect()
+}
+
+/// `title` with ` #lane` added at its end, unless it already holds that tag, so a card added in
+/// a swimlane cell lands in that lane.
+fn with_lane_tag(title: &str, lane: Option<&str>) -> String {
+    match lane {
+        Some(lane) if !title.split_whitespace().any(|w| w.strip_prefix('#').is_some_and(|w| sanitize_tag_input(w).eq_ignore_ascii_case(lane))) => {
+            format!("{title} #{lane}")
+        }
+        _ => title.to_owned(),
+    }
 }
 
 /// Which section a row in the Tag Picker belongs to.

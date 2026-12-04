@@ -93,8 +93,10 @@ pub(super) fn swimlanes_board_row(
             .fill(panel_surf)
             .child(bounds_marker)
             .child(el().w_full().px(space::PX_8).child(header));
-        // Swimlanes split a column's cards across lanes, so its composer sits under its header.
+        // Swimlanes split a column's cards across lanes, so its composer sits under its header,
+        // unless it was opened in one lane's cell.
         if rc.v.s.board_composer_col() == Some(hid)
+            && rc.v.s.board_composer_cell().is_none()
             && !rc.holding
             && let Some(cm) = &rc.v.s.board.composer
         {
@@ -274,7 +276,6 @@ pub(super) fn swimlanes_board_row(
                     .px(space::PX_4)
                     .gap(CARD_GAP)
                     .radius(radius::COLUMN)
-                    .fill(panel_surf)
                     .motion(rc.glide_spring())
                     .child_exit(Transition::none())
                     .on_layout_tx({
@@ -289,6 +290,7 @@ pub(super) fn swimlanes_board_row(
                 });
                 let mut lane_undo_placed = false;
                 let mut lane_idx = 0usize;
+                let mut drawn = false;
                 for card in &col_data.cards {
                     if !lane.matches_card(t, card) {
                         continue;
@@ -299,14 +301,17 @@ pub(super) fn swimlanes_board_row(
                     {
                         cell = cell.child(board_undo_row_el(rc, u, false));
                         lane_undo_placed = true;
+                        drawn = true;
                     }
                     let cid = t.nodes[card.node].id;
                     if rc.held_card == Some(cid) {
                         cell = cell.child(held_card_host(cid));
+                        drawn = true;
                         continue;
                     }
                     if card.matches_filters(t, rc.filters) {
-                        cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch));
+                        cell = cell.child(card_tree_el(rc, card, LANES_SCROLL_ID, col_branch, lane.tag.as_deref()));
+                        drawn = true;
                     }
                     lane_idx += 1;
                 }
@@ -314,6 +319,37 @@ pub(super) fn swimlanes_board_row(
                     && !lane_undo_placed
                 {
                     cell = cell.child(board_undo_row_el(rc, u, false));
+                    drawn = true;
+                }
+                if rc.v.s.board_composer_cell() == Some((hid, lane.tag.as_deref()))
+                    && !rc.holding
+                    && let Some(cm) = &rc.v.s.board.composer
+                {
+                    cell = cell.child(el().w_full().px(space::PX_4).child(composer_el(rc, &cm.edit)));
+                    drawn = true;
+                }
+
+                // An empty cell draws nothing at rest (BRD-009): hovering it offers New task in
+                // this lane, and a card held over it shows the drop zone below.
+                if drawn {
+                    cell = cell.fill(panel_surf);
+                } else if !rc.holding && rc.v.s.board_editable() {
+                    let lt = lane.tag.clone();
+                    let add = super::super::components::Button::outline(
+                        rc.v.p,
+                        format!("board-lane-add:{hid}:{lane_key}"),
+                        "New task",
+                    )
+                    .sm()
+                    .leading(icon(&icons::PLUS, 12.0).color(c.dim))
+                    .aria_label(format!("New task in {lane_title}"))
+                    .on_press(move |s: &mut App, tx| s.board_new_card_in_lane(hid, lt.clone(), tx))
+                    .focusable(false)
+                    .group_opacity(0.0, 1.0);
+                    cell = cell
+                        .hover_group()
+                        .hover_motion(hover_anim, hover_anim)
+                        .child(row().w_full().h(52.0).center().child(add));
                 }
 
                 if is_drop {

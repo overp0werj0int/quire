@@ -1,0 +1,38 @@
+An empty swimlane cell shows nothing until hovered, then a New task button; it opens the composer in that cell, and Enter adds the card at the end of that column with the lane's #tag so it lands in that lane, keeping the composer there for the next card (BRD-009, BRD-032).
+state: {"mode": "board", "left_open": false, "right_open": false}
+events: tap:board-swimlanes@0.2 hover:440,340@0.5 tap:board-lane-add:10856064137881781609:tag:docs@0.8
+events: type:Write_FAQ@1.1 key:Enter@1.8 key:Escape@2.2 key:s+cmd@2.5
+expect: focus: note-keys (no ring)
+expect: rect:board-composer: None
+expect: text:board-lane-count:tag:docs: '2'
+--- before
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Alpha #ui #polish
+- [ ] Beta #docs
+
+## Doing
+
+- [ ] Gamma #ui
+--- after
+---
+kanban-plugin: board
+---
+
+# Sprint
+
+## Todo
+
+- [ ] Alpha #ui #polish
+- [ ] Beta #docs
+
+## Doing
+
+- [ ] Gamma #ui
+- [ ] Write FAQ #docs

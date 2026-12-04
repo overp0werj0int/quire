@@ -221,7 +221,9 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   `#tag` chip `components::TagBadge`, `·`, and tabular Inter Variable count) at the left edge
   of a full-width horizontal hairline and stick to the left viewport edge (`sticky_left`) during
   horizontal scrolling, splitting every open column into equal-height borderless tonal `c.panel`
-  cells. Clicking a swimlane's chevron or label (or pressing `Left`/`Right`/`Enter` on focused
+  cells. An empty cell draws nothing at rest: hovering it reveals an outline `Button` `New task`
+  that opens the composer in that cell, and a held card over it shows the `drop_zone`. A card in a
+  lane leaves the lane's own `#tag` out of its footer. Clicking a swimlane's chevron or label (or pressing `Left`/`Right`/`Enter` on focused
   `board-lane-fold:*`) folds and unfolds that swimlane smoothly with `Travel::Down`; keyboard
   navigation skips folded swimlanes and Board Find automatically unfolds any folded lane holding a
   match.
