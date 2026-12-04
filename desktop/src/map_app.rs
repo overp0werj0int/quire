@@ -39,6 +39,9 @@ pub const NO_HOVER_ZOOM: f32 = 0.25;
 pub const PLAIN_LABEL_ZOOM: f32 = 0.20;
 /// Below this zoom card hover chips switch from labelled pills to compact square icon buttons.
 pub const COMPACT_CHIP_ZOOM: f32 = 0.65;
+/// The least zoom a map is fitted at when it opens or its layout changes; below it the map
+/// shows at 1.0 instead (MAP-065, MAP-089).
+const FIT_FLOOR: f32 = 0.7;
 
 /// World-point side of compact icon-only card chips at zoom `z`, or `None` for normal full
 /// labelled chips (`z >= COMPACT_CHIP_ZOOM`). Quantized in 0.04 zoom steps so pan/fine zoom
@@ -1774,23 +1777,25 @@ impl App {
         let t = self.map_tree();
         let sel = self.map_selected();
         let alone = t.nodes.len() == 1;
-        let leaf = t.nodes[sel].children.is_empty();
         let mut fit = self.fit_camera();
-        if fit.1 < 0.7 && !alone {
+        if fit.1 < FIT_FLOOR && !alone {
             fit = self.fold_to_fit(&t, sel).unwrap_or(fit);
         }
-        let cam = if fit.1 >= 0.7 && !alone {
-            fit
-        } else if alone || leaf {
-            self.centred_on(sel, 1.0)
-        } else {
-            // The node near the edge its branches grow away from, so they fill the view (MAP-065).
-            self.map_laid().opening_pan(sel, self.map_free(), 1.0).map_or_else(|| self.map_camera(), |pan| (pan, 1.0))
-        };
+        let cam = if fit.1 >= FIT_FLOOR && !alone { fit } else { self.opening_camera(sel) };
         self.set_camera(cam.0, cam.1);
         if let Some(v) = self.map_view_mut() {
             v.placed = true;
         }
+    }
+
+    /// The camera at 1.0 for a map that does not fit at `FIT_FLOOR`: node `sel` near the edge its
+    /// branches grow away from, so they fill the view, or centred when it is a leaf or a lone
+    /// root (MAP-065, MAP-071).
+    fn opening_camera(&self, sel: usize) -> ([f32; 2], f32) {
+        if self.map_tree().nodes[sel].children.is_empty() {
+            return self.centred_on(sel, 1.0);
+        }
+        self.map_laid().opening_pan(sel, self.map_free(), 1.0).map_or_else(|| self.map_camera(), |pan| (pan, 1.0))
     }
 
     /// The fitted camera once the map's blocks and subtask lists fold (`Tree::detail_folds`),
@@ -1816,7 +1821,7 @@ impl App {
         };
         set(self, true);
         let fit = self.fit_camera();
-        if fit.1 >= 0.7 {
+        if fit.1 >= FIT_FLOOR {
             return Some(fit);
         }
         set(self, false);
@@ -2014,8 +2019,9 @@ impl App {
 
     /// The layout picker's pick (MAP-089): the note says `layout`, as one undo step. The
     /// selection stays, the nodes glide to their new places and the camera glides: a map that was
-    /// all in view stays so, else the selected node is centred at the zoom it had. Picking the
-    /// layout the note has writes nothing.
+    /// all in view stays so when that needs no zoom under `FIT_FLOOR` (or under the zoom it had),
+    /// and else shows at 1.0 as a first camera places it; a map that was not all in view keeps
+    /// its zoom with the selected node centred. Picking the layout the note has writes nothing.
     pub fn map_set_layout(&mut self, layout: map::Layout, tx: &mut Tx) {
         self.map_commit(tx);
         self.close_layers(tx);
@@ -2031,7 +2037,12 @@ impl App {
         let whole = self.map_all_in_view();
         self.map_apply_inner(&old, &s, Reveal::Keep, tx);
         let z = self.map_camera().1;
-        let cam = if whole { self.fitted(z) } else { self.centred_on(self.map_selected(), z) };
+        let sel = self.map_selected();
+        let cam = match whole.then(|| self.fitted(z)) {
+            Some(fit) if fit.1 >= FIT_FLOOR.min(z) => fit,
+            Some(_) => self.opening_camera(sel),
+            None => self.centred_on(sel, z),
+        };
         self.map_glide(cam, tx);
     }
 

@@ -1,0 +1,74 @@
+A map that was all in view but would fit Down only under 70% shows at 100% after the pick, the root near the top half way across, as Down opens, not a strip.
+note: Plan.md
+events: key:m+cmd@0.3 key:L@0.8 key:4@1.4 key:s+cmd@2.2
+expect: scale:map-node:5: 1.0
+expect: rect:map-node:5: [735.5, 94.14, 57.0, 30.0]
+expect: selected: map-node:5
+--- before
+# Plan
+
+## Design
+
+- Design step 1
+- Design step 2
+- Design step 3
+- Design step 4
+- Design step 5
+- Design step 6
+- Design step 7
+- Design step 8
+- Design step 9
+- Design step 10
+- Design step 11
+- Design step 12
+
+## Build
+
+- Build step 1
+- Build step 2
+- Build step 3
+- Build step 4
+- Build step 5
+- Build step 6
+- Build step 7
+- Build step 8
+- Build step 9
+- Build step 10
+- Build step 11
+- Build step 12
+--- after
+---
+markmap:
+  layout: down
+---
+# Plan
+
+## Design
+
+- Design step 1
+- Design step 2
+- Design step 3
+- Design step 4
+- Design step 5
+- Design step 6
+- Design step 7
+- Design step 8
+- Design step 9
+- Design step 10
+- Design step 11
+- Design step 12
+
+## Build
+
+- Build step 1
+- Build step 2
+- Build step 3
+- Build step 4
+- Build step 5
+- Build step 6
+- Build step 7
+- Build step 8
+- Build step 9
+- Build step 10
+- Build step 11
+- Build step 12
