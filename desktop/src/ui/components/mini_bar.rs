@@ -25,10 +25,10 @@ pub fn mini_bar_w(n: usize) -> f32 {
 }
 
 /// Shared floating toolbar backing (mini-bars, formatting toolbar, toasts, notices and canvas
-/// HUD): 94% opaque page background, 1 pt border, and `Elevation::Toolbar` scaled by `k`.
-/// Intentionally omits `backdrop_blur` to keep partial-damage redraws and Vulkan stability.
+/// HUD): the opaque page background, so nothing under a bar reads through its buttons, a 1 pt
+/// border, and `Elevation::Toolbar` scaled by `k`.
 pub fn toolbar_surface(e: El, p: &Pal, k: f32) -> El {
-    Elevation::Toolbar.apply(e.fill(p.bg.alpha(0.94)).border(k, p.line), p, k)
+    Elevation::Toolbar.apply(e.fill(p.bg).border(k, p.line), p, k)
 }
 
 /// Shared floating mini-toolbar container (preview blocks, map cards, edit sheet, HUD), scaled by `k`.

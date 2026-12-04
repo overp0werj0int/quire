@@ -13,10 +13,10 @@
 
 use rune::{Color, El, Icon, Key, KeyEvent, Mods, TextStyle, Tx, el, icon, row};
 
+use super::icon_button::raised_on_bar;
 use super::{Control, Selectable, label};
 use crate::app::App;
-use crate::roles::Roles;
-use crate::theme::{Pal, contrast};
+use crate::theme::Pal;
 use crate::ui::V;
 use crate::ui::focus;
 use crate::ui::styles::{self, fixed_advance, literal};
@@ -403,30 +403,21 @@ fn build_segmented(
                 p,
                 1.0,
             ),
-            SegBehavior::ToolbarGroup => {
-                // A raised surface on the bar (`track`), opaque so the rest-ink glyph never bleeds
-                // under the active-ink sweep. The ink tint lifts the page on dark themes but sinks
-                // it back to the bar on light ones, so take whichever of the two stands further
-                // off the bar, and darken the `p.line` hairline (1.0:1 on light bars) to the
-                // panel hairline's 1.28:1.
-                let lifted = p.bg.mix(p.hover.alpha(1.0), p.hover.a);
-                let active_fill = if contrast(lifted, track) >= contrast(p.bg, track) { lifted } else { p.bg };
-                let edge = Roles::readable_on(p.line, track, 1.28);
-                Elevation::Segment.apply(
-                    el().key(format!("{key}-indicator"))
-                        .pin(Some(track_pad + active_x), Some(track_pad), None, None)
-                        .size(active_w, h)
-                        .radius(radius::CONTROL)
-                        .fill(active_fill)
-                        .border(1.0, edge)
-                        .paint_order(1)
-                        .frame_motion(pill_anim)
-                        .inert()
-                        .child(sweep_clip),
-                    p,
-                    1.0,
-                )
-            }
+            // The bar's raised surface (`track`), as on its toggles, opaque so the rest-ink glyph
+            // never bleeds under the active-ink sweep.
+            SegBehavior::ToolbarGroup => raised_on_bar(
+                el().key(format!("{key}-indicator"))
+                    .pin(Some(track_pad + active_x), Some(track_pad), None, None)
+                    .size(active_w, h)
+                    .radius(radius::CONTROL)
+                    .paint_order(1)
+                    .frame_motion(pill_anim)
+                    .inert()
+                    .child(sweep_clip),
+                p,
+                track,
+                1.0,
+            ),
         };
         r = r.child(indicator);
     }

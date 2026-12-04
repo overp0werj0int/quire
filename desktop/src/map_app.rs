@@ -2475,10 +2475,25 @@ impl App {
 
 /// The inline field's key: a text field, so the note's caret keys stay out of it.
 pub const FIELD: &str = "map-inline-edit";
-/// The add toolbar over a new node's glass (MAP-087): its height, and the gap under it.
-/// Height of the add toolbar over a new node's glass, matching `MINI_BAR_H` / `map-zoom-hud`.
+/// The add toolbar by a new node's glass (MAP-087): its height, matching `MINI_BAR_H` and
+/// `map-zoom-hud`, its width (5 buttons of `MINI_BTN` (24), a separator of 5 (1 + 2×2), 5 gaps
+/// of 1 and `MINI_BAR_PX` (2) of padding at each end), and the gap between it and the glass.
 pub const KIND_BAR_H: f32 = 28.0;
+pub const KIND_BAR_W: f32 = 134.0;
 pub const KIND_BAR_GAP: f32 = 6.0;
+
+/// The add toolbar's box `[x, y, w, h]` by new node `i`'s glass `[x, y, w, h]`, both in map
+/// points, `k` map points to a point on screen (MAP-087). It sits `KIND_BAR_GAP` above the glass,
+/// or as far under it when another node lies in that band, so the row above stays in view.
+pub fn kind_bar_box(l: &Laid, i: usize, [x, y, _, h]: [f32; 4], k: f32) -> [f32; 4] {
+    let (bw, bh, gap) = (KIND_BAR_W * k, KIND_BAR_H * k, KIND_BAR_GAP * k);
+    let top = y - gap - bh;
+    let taken = l.shown.iter().filter(|&&j| j != i).filter_map(|&j| l.at[j]).any(|p| {
+        let [x0, y0, x1, y1] = p.rect();
+        x0 < x + bw && x < x1 && y0 < top + bh && top < y1
+    });
+    if taken { [x, y + h + gap, bw, bh] } else { [x, top, bw, bh] }
+}
 
 /// What a new node is placed by: Tab, Enter, Shift+Enter (MAP-021, MAP-023).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2897,9 +2912,15 @@ impl App {
             }
         };
         let dx = least(px + p.x * z, px + (p.x + w) * z, x0, x1);
-        // A new node's add toolbar sits over its glass, and shows with it (MAP-087).
-        let bar = if matches!(e.what, Editing::New(_)) { map_layout::GLASS_PAD[1] + (KIND_BAR_GAP + KIND_BAR_H) / z } else { 0.0 };
-        let (lo_y, hi_y) = (py + (p.y - bar) * z, py + (p.y + h) * z);
+        // A new node's add toolbar sits above or under its glass, and shows with it (MAP-087).
+        let (top, bot) = if matches!(e.what, Editing::New(_)) {
+            let [gx, gy] = map_layout::GLASS_PAD;
+            let [_, by, _, bh] = kind_bar_box(&l, i, [p.x - gx, p.y - gy, w + 2.0 * gx, h + 2.0 * gy], 1.0 / z);
+            (p.y.min(by), (p.y + h).max(by + bh))
+        } else {
+            (p.y, p.y + h)
+        };
+        let (lo_y, hi_y) = (py + top * z, py + bot * z);
         let dy = if hi_y - lo_y > (y1 - y0) - 2.0 * MARGIN {
             let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
             let mut end = e.edit.focus.min(e.edit.text.len());

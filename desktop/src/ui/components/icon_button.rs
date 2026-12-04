@@ -10,10 +10,21 @@ use rune::{Color, Cursor, El, Icon, Spring, Tx, icon, row, text};
 use super::{Control, Selectable, label};
 use crate::app::App;
 use crate::roles::Roles;
-use crate::theme::Pal;
+use crate::theme::{Pal, contrast};
 use crate::ui::focus;
 use crate::ui::styles::{self, nav};
-use crate::ui::tokens::{FocusRing, Zone, motion, radius, size, space, state};
+use crate::ui::tokens::{Elevation, FocusRing, Zone, motion, radius, size, space, state};
+
+/// The raised surface of an active toggle sitting flush on the title bar, whose colour is `bar`
+/// (`segmented_toolbar`'s active segment and the bar's `ToggleKind::Switch` buttons): the page
+/// colour, lifted by `p.hover` where that stands further off the bar (dark themes; on light ones
+/// the ink tint sinks the page back to the bar), a `1 pt` hairline at least `1.28:1` against the
+/// bar, and `Elevation::Segment`, all scaled by `k`.
+pub(super) fn raised_on_bar(e: El, p: &Pal, bar: Color, k: f32) -> El {
+    let lifted = p.bg.mix(p.hover.alpha(1.0), p.hover.a);
+    let fill = if contrast(lifted, bar) >= contrast(p.bg, bar) { lifted } else { p.bg };
+    Elevation::Segment.apply(e.fill(fill).border(k, Roles::readable_on(p.line, bar, 1.28)), p, k)
+}
 
 /// Coupled target size, glyph size and corner radius — locked to 2 sizes maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +60,8 @@ impl IconButtonSize {
 pub enum ToggleKind {
     /// Plain push button (`role="button"`).
     Button,
-    /// Chrome/panel toggle (`role="switch"`): hover fill + hairline + ink when active.
+    /// Chrome/panel toggle (`role="switch"`), ink when active: on chrome the title bar's raised
+    /// surface ([`raised_on_bar`]), on a panel the hover fill and a hairline.
     Switch(bool),
     /// Panel push button with open-layer highlight (`role="button"`): panel `selected` fill when active.
     PanelActive(bool),
@@ -355,7 +367,10 @@ impl<'a> IconButton<'a> {
             }
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
-                if on {
+                if on && matches!(self.zone, Zone::Chrome) {
+                    e = raised_on_bar(e, p, p.side, k);
+                    (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
+                } else if on {
                     e = e.fill(hover_bg).border(1.0 * k, edge);
                     (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
                 } else {

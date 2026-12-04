@@ -275,11 +275,10 @@ pub(super) fn canvas(v: V) -> El {
             }
         }
     }
-    // The add toolbar over a new node's glass (MAP-087), at Source's size on screen.
-    let bar = s.map_new_node().zip(glass).map(|(new, ([x, y, _, _], _))| {
+    // The add toolbar by a new node's glass (MAP-087), at Source's size on screen.
+    let bar = s.map_new_node().zip(glass).zip(editing).map(|((new, (g, _)), i)| {
         let k = 1.0 / s.map_bar_zoom();
-        let h = map_app::KIND_BAR_H * k;
-        (new, [x, y - map_app::KIND_BAR_GAP * k - h, KIND_BAR_W * k, h], k)
+        (new, map_app::kind_bar_box(&l, i, g, k), k)
     });
     if plain_label {
         let mut static_links = Vec::new();
@@ -687,15 +686,11 @@ fn field(v: V, p: Place, room: f32, st: rune::TextStyle, w: f32, m: &crate::map_
     .pin(Some(x), Some(y), None, None)
 }
 
-/// The add toolbar over a new node's glass, its top-left corner at `at` (MAP-087): the types the
+/// The add toolbar by a new node's glass, its top-left corner at `at` (MAP-087): the types the
 /// node can be written as, as Source's formatting toolbar draws them, its own marked and those
 /// its place can't take greyed. Its sizes are points on screen times `k`, one over the map's
 /// zoom, so it keeps Source's size at every zoom. A press keeps the keyboard in the field, which
 /// neither commits nor closes.
-/// The add toolbar's width: 5 buttons of `MINI_BTN` (24), a separator of 5 (1 + 2×2), 5 gaps of 1
-/// and `MINI_BAR_PX` (2) of padding at each end (same scale as `map-zoom-hud`).
-const KIND_BAR_W: f32 = 134.0;
-
 fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
     use super::components::{
         IconButton, IconButtonSize, MINI_BAR_GAP, MINI_BAR_PX, MINI_BAR_RADIUS, ToggleKind, bar_sep, toolbar_surface,

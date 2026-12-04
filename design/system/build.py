@@ -193,11 +193,12 @@ def components():
         [("Sizes (max 2)", "Sm 24 × 24 (titlebar, sidebar, find, mini-bars, hover actions); Md 28 × 28 (formatting toolbar, dialog close)"), ("Radius", "6 (CONTROL); 4 (INNER) with .inner_radius()"),
          ("Content", "IconButton::new (Phosphor SVG), IconButton::text ('Aa', 'W', '−', '+', zoom%), IconButton::disclosure (rotating chevron)"),
          ("Icon ink", "Zone::icon_rest (>= 3.2:1 contrast), ink under the pointer"),
-         ("ToggleKind", "Switch, PanelActive, AccentSwitch, Radio"), ("Disabled", "icon at 38% (state::DISABLED_CONTENT), no hover, no button role"),
+         ("ToggleKind", "Switch, PanelActive, AccentSwitch, Radio"),
+         ("Switch on", "on chrome, the title bar's raised surface (as the active mode): page colour, 1 hairline >= 1.28:1 on the bar, Elevation::Segment; on a panel, hover fill and 1 hairline"), ("Disabled", "icon at 38% (state::DISABLED_CONTENT), no hover, no button role"),
          ("Pointer-only", "on_press_pointer() for hover-revealed inline row actions (sidebar × and +) without stealing Tab stops")]))
     c.append(comp("bar.mini", "Mini-bar and mini button", "ui/components/mini_bar.rs",
         f'<span class="q-minibar"><span class="q-ibtn q-mini">{G12}</span><span class="q-ibtn q-mini is-hover">{G12}</span><span class="q-ibtn q-mini">{G12}</span></span>',
-        [("Bar", "28 tall, padding 2 (PAD_TRACK), gap 1 (GAP_MICRO), radius 6 (CONTROL)"), ("Button", "delegates to IconButton(Sm) with inner_radius (24 × 24, radius 4)"), ("Surface", "page colour at 94%, 1 line border, Elevation::Toolbar"),
+        [("Bar", "28 tall, padding 2 (PAD_TRACK), gap 1 (GAP_MICRO), radius 6 (CONTROL)"), ("Button", "delegates to IconButton(Sm) with inner_radius (24 × 24, radius 4)"), ("Surface", "opaque page colour, 1 line border, Elevation::Toolbar"),
          ("Icon ink", "Zone::Page.icon_rest (>= 3.2:1); ink under the pointer"), ("Scale", "every number times k on the map, so the bar follows zoom"),
          ("Used by", "block actions in the reader, map cards, mini-cards (edit sheet, kanban card preview/edit, lightbox), map zoom HUD, map add-toolbar")]))
     c.append(comp("card.mini", "Mini-card", "ui/components/mini_card.rs MiniCard",
@@ -258,7 +259,7 @@ def components():
          ("Helpers", "Keycap::new(), Keycap::chord(), kbd(), kbd_spacer(), kbd_measure_w(), key_hint()")]))
     c.append(comp("tooltip", "Tooltip", "ui/components/tooltip.rs tooltip_look",
         '<span class="q-tooltip">Find in note</span><span class="q-tooltip">Show preview</span><span class="q-tooltip">Reveal folder in sidebar</span>',
-        [("Surface", "floating pill surface: page colour at 94%, 1 pt p.line border, Elevation::Toolbar"),
+        [("Surface", "floating pill surface: opaque page colour, 1 pt p.line border, Elevation::Toolbar"),
          ("Shape and padding", "radius 6 (CONTROL), padding 8 by 4, max width 360 (TIP_WRAP)"),
          ("Text", "panel family 11 (styles::tooltip), p.ink"),
          ("Content", "plain action name or full truncated label text with no keycaps; shortcuts live in menus, Help, Settings → Shortcuts, and Palette")]))
@@ -462,7 +463,7 @@ table{border-collapse:collapse;font-size:12.5px}th,td{text-align:left;vertical-a
 .q-seg .is-on{background:var(--q-bg);color:var(--q-ink);box-shadow:var(--q-sh-seg)}.q-modes span{height:22px;padding:0 9px;font-size:11.5px}
 .q-kbd{display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:400 10px/14px var(--q-font-mono);letter-spacing:-0.013em;font-feature-settings:var(--q-font-mono-features);color:var(--q-ink2)}
 .q-kbd-c{font-size:10px;line-height:14px;gap:3px;padding:2px 4px}
-.q-tooltip{display:inline-flex;align-items:center;padding:4px 8px;border-radius:var(--q-r-control);border:1px solid var(--q-line);background:color-mix(in srgb,var(--q-bg) 94%,transparent);box-shadow:var(--q-sh-toolbar);font:11.5px/15px var(--q-font-panel);color:var(--q-ink)}
+.q-tooltip{display:inline-flex;align-items:center;padding:4px 8px;border-radius:var(--q-r-control);border:1px solid var(--q-line);background:var(--q-bg);box-shadow:var(--q-sh-toolbar);font:11.5px/15px var(--q-font-panel);color:var(--q-ink)}
 .q-input{display:inline-flex;align-items:center;height:var(--q-h-control-dialog);padding:0 var(--q-sp-input-x);border-radius:var(--q-r-field);border:1px solid var(--q-line);background:var(--q-bg);color:var(--q-mute);font:var(--q-fs-body) var(--q-font-ui)}
 .q-input.is-focus{outline:1.5px solid var(--q-mute);outline-offset:-2.5px}.q-search{height:var(--q-h-control-panel);border-radius:var(--q-r-control);background:var(--q-side);border-color:transparent;font-size:12.5px}.q-bare{border:0;height:24px;padding:0 6px}
 .q-menu{display:inline-flex;flex-direction:column;gap:1px;min-width:208px;padding:4px;border-radius:var(--q-r-field);background:var(--q-bg);border:1px solid var(--q-line);box-shadow:var(--q-sh-popup)}
