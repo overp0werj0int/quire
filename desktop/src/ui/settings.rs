@@ -35,8 +35,12 @@ pub(super) fn settings(v: V) -> Card {
                     .px(space::PX_8)
                     .center_y()
                     .radius(radius::CONTROL)
-                    .fill(if on { p.act } else { Color::TRANSPARENT })
-                    .hover(if on { p.act } else { p.hover })
+                    .fill(if on { super::components::Highlight::active_fill(p) } else { Color::TRANSPARENT })
+                    .hover(if on {
+                        super::components::Highlight::active_hover_fill(p)
+                    } else {
+                        super::components::Highlight::active_fill(p)
+                    })
                     .hover_group()
                     .role("tab")
                     .control(move |s: &mut App, _: &mut Tx| s.set_settings_sec(id))

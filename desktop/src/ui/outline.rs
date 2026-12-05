@@ -293,7 +293,7 @@ pub fn outline(v: V) -> El {
                     panel::BODY,
                     0,
                     0.0,
-                    &c,
+                    v.p,
                     col_item.active,
                 )
                 .label(aria);
@@ -448,16 +448,16 @@ pub fn outline(v: V) -> El {
                     .shrink()
                     .min_w(0.0)
                     .help_when_truncated(text_.clone());
-                let mut shade = panel::shade(format!("ol-{i}"), size, depth, lead, &c, on).label(text_);
+                let mut shade = panel::shade(format!("ol-{i}"), size, depth, lead, v.p, on).label(text_);
                 if r.has_children && !filtering {
                     shade = shade.expanded(!r.collapsed);
                 }
                 // The current row is marked by its shade and its ink, nothing else (RD-47).
                 if live {
                     let mark = crate::reader::Mark {
-                        on: [panel::shade_fill(&c, true), panel::ink(&c, depth, true)],
-                        off: [panel::shade_fill(&c, false), panel::ink(&c, depth, false)],
-                        fill: Live::new(panel::shade_fill(&c, on)),
+                        on: [panel::shade_fill(v.p, true), panel::ink(&c, depth, true)],
+                        off: [panel::shade_fill(v.p, false), panel::ink(&c, depth, false)],
+                        fill: Live::new(panel::shade_fill(v.p, on)),
                         ink: Live::new(panel::ink(&c, depth, on)),
                     };
                     shade = shade.live_fill(&mark.fill);

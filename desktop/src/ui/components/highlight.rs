@@ -473,6 +473,46 @@ pub struct Highlight<'a> {
 }
 
 impl<'a> Highlight<'a> {
+    /// Single unified active / toggled / current surface fill (`Roles::panel(p).hover` — quiet
+    /// neutral ink tint calibrated >= 1.13:1 on every dark and light theme). Used by every
+    /// toggled button, active toolbar mode pill, active sidebar tab/result, active outline
+    /// heading/column, active settings nav tab, active menu item, and active choice card/pill.
+    pub fn active_fill(p: &Pal) -> Color {
+        Roles::panel(p).hover
+    }
+
+    /// Opaque sRGB equivalent of [`Self::active_fill`] composited onto `surface` (for sliding
+    /// indicators such as `segmented_toolbar` and `choice_card` that must mask underlying content
+    /// while matching translucent `active_fill` pixel-for-pixel).
+    pub fn active_fill_on(p: &Pal, surface: Color) -> Color {
+        let fill = Self::active_fill(p);
+        crate::roles::mix(surface, fill.alpha(1.0), fill.a)
+    }
+
+    /// Unified hover fill when hovering an already-active control or row (one quiet step stronger
+    /// than [`Self::active_fill`]).
+    pub fn active_hover_fill(p: &Pal) -> Color {
+        Roles::panel(p).selected
+    }
+
+    /// Unified hairline border for framed active controls (toggled icon buttons and active toolbar
+    /// mode segments).
+    pub fn active_border(p: &Pal) -> Color {
+        Roles::panel(p).hairline
+    }
+
+    /// Applies the single unified active-control surface (`active_fill` + `1 pt` `active_border`,
+    /// scaled by `k`) to any toggled button across Sidebar, Topbar, Find bar, Mini-bars, and Panels.
+    pub fn apply_active_control(e: El, p: &Pal, k: f32) -> El {
+        e.fill(Self::active_fill(p)).border(k, Self::active_border(p))
+    }
+
+    /// Opaque variant of [`Self::apply_active_control`] composited onto `surface` (for sliding
+    /// indicators such as `segmented_toolbar` that cover resting glyphs underneath).
+    pub fn apply_active_control_on(e: El, p: &Pal, surface: Color, k: f32) -> El {
+        e.fill(Self::active_fill_on(p, surface)).border(k, Self::active_border(p))
+    }
+
     /// Standard UI chrome selection + independent zone hover for `zone`.
     ///
     /// Keyboard selection renders Quire's canonical Fey/Linear accent border (no fill)
@@ -1238,5 +1278,33 @@ mod tests {
         assert!(rt.find("pal-0").is_some(), "palette first selected row mounts");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_surface_model_is_single_unified_token_across_zones() {
+        for t in crate::theme::THEMES {
+            let p = crate::theme::theme_pal(t.id, t.dark);
+            let fill = Highlight::active_fill(p);
+            let hover_active = Highlight::active_hover_fill(p);
+            assert!(hover_active.a > fill.a, "{}: active_hover_fill stronger than active_fill", t.id);
+            assert_eq!(Zone::Chrome.hover(p), fill, "{}: Chrome hover matches unified active_fill", t.id);
+            assert_eq!(Zone::Panel.hover(p), fill, "{}: Panel hover matches unified active_fill", t.id);
+            assert_eq!(Zone::Page.hover(p), fill, "{}: Page hover matches unified active_fill", t.id);
+            assert_eq!(Zone::Chrome.selected(p), hover_active, "{}: Chrome selected matches active_hover_fill", t.id);
+            assert_eq!(Zone::Panel.selected(p), hover_active, "{}: Panel selected matches active_hover_fill", t.id);
+            assert_eq!(Zone::Page.selected(p), hover_active, "{}: Page selected matches active_hover_fill", t.id);
+            assert_eq!(
+                Highlight::active_fill_on(p, p.bg),
+                crate::roles::mix(p.bg, fill.alpha(1.0), fill.a),
+                "{}: active_fill_on matches sRGB composite over p.bg",
+                t.id,
+            );
+            assert_eq!(
+                crate::ui::panel::shade_fill(p, true),
+                fill,
+                "{}: outline/panel active row matches unified active_fill",
+                t.id,
+            );
+        }
     }
 }

@@ -5,8 +5,8 @@
 //! for Settings). Standalone `segmented` / `segmented_sm` / `settings_seg` groups use a raised
 //! active pill (`p.bg` + `Elevation::Segment`) on a tinted track (`p.side`), while toolbar mode
 //! groups (`segmented_toolbar`) sit flush on the title bar (`p.bg`, inside `main`, with no sunken
-//! track) with a raised active surface (`raised_on_bar`: `p.bg` lifted by `p.hover`, a `1 pt`
-//! hairline at least `1.28:1` against `p.bg`, and `Elevation::Segment`). A
+//! track) with the same quiet toggled surface as the sidebar toggle (`raised_on_bar`: `c.hover`
+//! composited opaquely onto `p.bg` in sRGB plus a `1 pt` `c.hairline` border). A
 //! toolbar segment shows its name beside its icon when the bar has the room (`segmented_toolbar_width`),
 //! and is then named by it (disabled too, its reason as the tooltip).
 //! Both variants share the clipped active-ink sweep that glides smoothly on pointer

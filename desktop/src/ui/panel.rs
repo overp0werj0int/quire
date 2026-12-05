@@ -33,9 +33,10 @@ pub fn row_h(size: f32) -> f32 {
     panel_line(size) + 12.0
 }
 
-/// A row's shade: inset `INSET` each side, the hover colour under the pointer, a tenth of the
-/// accent on the current row. `lead` is the room left of the text for a chevron.
-pub fn shade(key: impl Into<String>, size: f32, depth: usize, lead: f32, c: &Roles, current: bool) -> El {
+/// A row's shade: inset `INSET` each side, unified `Highlight::active_fill` when current, and
+/// unified hover fill under the pointer. `lead` is the room left of the text for a chevron.
+pub fn shade(key: impl Into<String>, size: f32, depth: usize, lead: f32, p: &crate::theme::Pal, current: bool) -> El {
+    use super::components::Highlight;
     row()
         .key(key.into())
         .h(row_h(size))
@@ -44,13 +45,13 @@ pub fn shade(key: impl Into<String>, size: f32, depth: usize, lead: f32, c: &Rol
         .pr(RIGHT - INSET)
         .center_y()
         .radius(RADIUS)
-        .fill(shade_fill(c, current))
-        .hover(c.hover)
+        .fill(shade_fill(p, current))
+        .hover(if current { Highlight::active_hover_fill(p) } else { Highlight::active_fill(p) })
 }
 
-/// A row's fill: a wash of the accent when current.
-pub fn shade_fill(c: &Roles, current: bool) -> Color {
-    if current { c.accent.alpha(0.1) } else { Color::TRANSPARENT }
+/// A row's fill: unified `Highlight::active_fill` when current.
+pub fn shade_fill(p: &crate::theme::Pal, current: bool) -> Color {
+    if current { super::components::Highlight::active_fill(p) } else { Color::TRANSPARENT }
 }
 
 /// The text colour of a row: the text colour when current, dim at the top level, between dim

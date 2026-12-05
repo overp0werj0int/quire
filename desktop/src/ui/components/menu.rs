@@ -344,13 +344,13 @@ fn render_menu_surface(
                 if let Some(chk) = it.check {
                     r = r.role(chk.role()).checked(chk.is_checked());
                     if matches!(chk, MenuCheck::Radio(true)) {
-                        r = r.fill(p.act);
+                        r = r.fill(Highlight::active_fill(p));
                     }
                 } else {
                     r = r.role("menuitem");
                 }
                 if is_active_trigger {
-                    r = r.fill(p.hover);
+                    r = r.fill(Highlight::active_fill(p));
                 }
 
                 let digit_key = it

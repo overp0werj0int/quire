@@ -7,22 +7,19 @@
 
 use rune::{Color, Cursor, El, Icon, Spring, Tx, icon, row, text};
 
-use super::{Control, Selectable, label};
+use super::{Control, Highlight, Selectable, label};
 use crate::app::App;
 use crate::roles::Roles;
-use crate::theme::{Pal, contrast};
+use crate::theme::Pal;
 use crate::ui::focus;
 use crate::ui::styles::{self, nav};
-use crate::ui::tokens::{Elevation, FocusRing, Zone, motion, radius, size, space, state};
+use crate::ui::tokens::{FocusRing, Zone, motion, radius, size, space, state};
 
-/// The raised surface of an active toggle sitting flush on the title bar (`p.bg`, inside `main`,
-/// passed as `bar` for `segmented_toolbar`'s active segment and the bar's `ToggleKind::Switch`
-/// buttons): `p.bg` lifted by `p.hover` where that stands further off `bar`, a `1 pt` hairline at
-/// least `1.28:1` against `bar`, and `Elevation::Segment`, all scaled by `k`.
+/// Active surface for toggled controls sitting on the title bar (`segmented_toolbar`'s active
+/// segment and `ToggleKind::Switch(true)` chrome buttons): delegates directly to the app's single
+/// unified active-control highlight (`Highlight::apply_active_control_on`).
 pub(super) fn raised_on_bar(e: El, p: &Pal, bar: Color, k: f32) -> El {
-    let lifted = p.bg.mix(p.hover.alpha(1.0), p.hover.a);
-    let fill = if contrast(lifted, bar) >= contrast(p.bg, bar) { lifted } else { p.bg };
-    Elevation::Segment.apply(e.fill(fill).border(k, Roles::readable_on(p.line, bar, 1.28)), p, k)
+    Highlight::apply_active_control_on(e, p, bar, k)
 }
 
 /// Coupled target size, glyph size and corner radius — locked to 2 sizes maximum.
@@ -366,11 +363,8 @@ impl<'a> IconButton<'a> {
             }
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
-                if on && matches!(self.zone, Zone::Chrome) {
-                    e = raised_on_bar(e, p, p.bg, k);
-                    (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
-                } else if on {
-                    e = e.fill(hover_bg).border(1.0 * k, edge);
+                if on {
+                    e = Highlight::apply_active_control(e, p, k);
                     (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
                 } else {
                     e = e.hover_group();
@@ -378,24 +372,20 @@ impl<'a> IconButton<'a> {
                 }
             }
             ToggleKind::PanelActive(on) => {
-                e = e
-                    .role("button")
-                    .fill(if on { c.selected } else { Color::TRANSPARENT })
-                    .hover_group();
-                let ic = if on {
-                    self.render_glyph(c.text, None)
+                e = e.role("button");
+                if on {
+                    e = Highlight::apply_active_control(e, p, k);
+                    (self.render_glyph(c.text, None), c.text, sel_bg)
                 } else {
-                    self.render_glyph(rest_ink, Some(c.text))
-                };
-                (ic, if on { c.text } else { c.faint }, if on { c.selected } else { c.hover })
+                    e = e.hover_group();
+                    (self.render_glyph(rest_ink, Some(c.text)), c.faint, hover_bg)
+                }
             }
             ToggleKind::AccentSwitch(on) => {
                 e = e.role("switch").checked(on);
                 if on {
-                    e = e
-                        .fill(p.act)
-                        .border(1.0 * k, p.acc.alpha(if p.dark { 0.45 } else { 0.35 }));
-                    (self.render_glyph(p.acc, None), p.acc, p.act)
+                    e = Highlight::apply_active_control(e, p, k);
+                    (self.render_glyph(p.acc, None), p.acc, sel_bg)
                 } else {
                     e = e.hover_group();
                     (self.render_glyph(rest_ink, Some(hot_ink)), c.faint, hover_bg)
@@ -404,8 +394,8 @@ impl<'a> IconButton<'a> {
             ToggleKind::Radio(on) => {
                 e = e.role("radio").checked(on);
                 if on {
-                    e = e.fill(p.act);
-                    (self.render_glyph(p.acc, None), p.acc, p.act)
+                    e = Highlight::apply_active_control(e, p, k);
+                    (self.render_glyph(p.acc, None), p.acc, sel_bg)
                 } else {
                     e = e.hover_group();
                     (self.render_glyph(rest_ink, Some(hot_ink)), c.faint, hover_bg)

@@ -42,10 +42,9 @@ pub(super) fn list(el: El, role: &'static str) -> El {
 /// Uses [`super::components::Selectable`] for unified Fey/Linear accent keyboard selection,
 /// independently of pointer hover.
 pub(super) fn item(el: El, p: &Pal, current: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-    use super::components::Selectable;
-    let c = crate::roles::Roles::panel(p);
+    use super::components::{Highlight, Selectable};
     super::focus::stop(el)
-        .hover(if current { c.selected } else { c.hover })
+        .hover(if current { Highlight::active_hover_fill(p) } else { Highlight::active_fill(p) })
         .focusable(true)
         .focus_selected(current)
         .keeps_text_selection()

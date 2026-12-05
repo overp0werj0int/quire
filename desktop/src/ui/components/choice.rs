@@ -6,7 +6,7 @@
 
 use rune::{Color, Cursor, El, Tx, col, icon, row};
 
-use super::{Control, Selectable};
+use super::{Control, Highlight, Selectable};
 use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
@@ -57,13 +57,13 @@ pub fn choice_card(
     let mut card = col()
         .key(key)
         .radius(radius::FIELD)
-        .fill(if selected { p.soft } else { p.bg })
+        .fill(if selected { Highlight::active_fill_on(p, p.bg) } else { p.bg })
         .border(if selected { 1.5 } else { 1.0 }, if selected { p.acc } else { border_idle.unwrap_or(p.line) })
         .border_layout()
         .label(aria_label.into())
         .choice(selected, run);
     if !selected {
-        card = card.hover(p.hover);
+        card = card.hover(Highlight::active_fill(p));
     }
     card.selection(p, Zone::Chrome)
 }
@@ -91,9 +91,9 @@ pub fn choice_pill(
         .border_layout()
         .label(aria_label.into());
     if selected {
-        base = base.fill(p.soft);
+        base = base.fill(Highlight::active_fill_on(p, p.bg));
     } else {
-        base = base.hover(p.hover);
+        base = base.hover(Highlight::active_fill(p));
     }
     let base = base.selection(p, Zone::Chrome);
     if is_radio {

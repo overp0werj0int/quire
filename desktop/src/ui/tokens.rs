@@ -588,19 +588,11 @@ impl Zone {
     }
 
     pub fn hover(self, p: &Pal) -> Color {
-        match self {
-            Zone::Chrome => p.hover,
-            Zone::Panel => Roles::panel(p).hover,
-            Zone::Page => Roles::new(p).hover,
-        }
+        crate::ui::components::Highlight::active_fill(p)
     }
 
     pub fn selected(self, p: &Pal) -> Color {
-        match self {
-            Zone::Chrome => p.act,
-            Zone::Panel => Roles::panel(p).selected,
-            Zone::Page => Roles::new(p).selected,
-        }
+        crate::ui::components::Highlight::active_hover_fill(p)
     }
 
     /// Rest ink for icon buttons on this zone, lifted to at least 3.2:1 graphic contrast on every
@@ -849,8 +841,19 @@ mod tests {
             }
             let src = std::fs::read_to_string(&path).unwrap();
             for (i, line) in src.lines().enumerate() {
+                if line.trim() == "#[cfg(test)]" {
+                    break;
+                }
                 let code = line.split("//").next().unwrap_or("").trim();
-                for raw in [".focus_ring(", ".focus_highlight(", ".focus_fill(", ".focus_border("] {
+                for raw in [
+                    ".focus_ring(",
+                    ".focus_highlight(",
+                    ".focus_fill(",
+                    ".focus_border(",
+                    ".fill(c.selected)",
+                    ".fill(p.act)",
+                    "c.accent.alpha(0.1)",
+                ] {
                     if code.contains(raw) {
                         hits.push(format!("{rel}:{}: raw `{raw}` bypasses components::Highlight: {code}", i + 1));
                     }

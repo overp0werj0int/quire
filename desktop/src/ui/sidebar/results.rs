@@ -209,7 +209,7 @@ fn note_row(v: V, key: &str, path: &str, (name, marks): (String, Vec<Span>), lin
     };
     let caption = row().w_full().child(caption).children(open.then(|| text(" · open").font(small).color(c.faint)));
     let el = two_rows(key, title, caption).pr(ROW_PX).gap(7.0).role("button").label(md::base(path).to_string());
-    if on { el.fill(c.selected) } else { el.hover(c.hover) }
+    if on { el.fill(super::super::components::Highlight::active_fill(v.p)) } else { el.hover(super::super::components::Highlight::active_fill(v.p)) }
 }
 
 /// A tag's row: the tag icon, the tag with the query's letters marked, and how many notes
@@ -232,7 +232,7 @@ fn tag_row(v: V, key: &str, tag: &str, n: usize, q: &str, on: bool) -> El {
         .child(rich(name, marks).font(nav(ROW_TEXT, false)).color(if on { c.text } else { c.dim }).truncate().grow(1.0).shrink().min_w(0.0).help_when_truncated(format!("#{tag}")))
         .children(on.then(|| kbd(v, crate::keymap::label_of("Enter"))))
         .child(text(notes).font(nav(COUNT_TEXT, false)).color(c.faint));
-    if on { el.fill(c.selected) } else { el.hover(c.hover) }
+    if on { el.fill(super::super::components::Highlight::active_fill(v.p)) } else { el.hover(super::super::components::Highlight::active_fill(v.p)) }
 }
 
 /// `name` with the first place it holds the lowered query `q` in the accent as text, where

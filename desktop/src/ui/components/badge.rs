@@ -25,7 +25,7 @@ pub fn count_pill(p: &Pal, key: impl Into<String>, count: usize) -> El {
 pub fn count_pill_on(p: &Pal, key: impl Into<String>, count: usize, selected: bool) -> El {
     let c = Roles::panel(p);
     let over = |under: Color, fg: Color| crate::roles::mix(under, Color { a: 1.0, ..fg }, fg.a);
-    let base = if selected { over(p.side, c.selected) } else { p.side };
+    let base = if selected { super::Highlight::active_fill_on(p, p.side) } else { p.side };
     let fill = if selected { p.ink.alpha(if p.dark { 0.14 } else { 0.10 }) } else { c.hover };
     let pill_bg = over(base, fill);
     let ink = if selected { Roles::readable_on(c.dim, pill_bg, 5.0) } else { Roles::readable_on(c.faint, pill_bg, 4.8) };

@@ -12,7 +12,7 @@ use super::super::V;
 use super::super::lists;
 use super::super::styles::nav;
 use super::super::icons::{CHEVRON_DOWN, CLOSE, IMAGE};
-use super::super::components::{IconButton, IconButtonSize, active_bar, name_tip, note_status_icons};
+use super::super::components::{Highlight, IconButton, IconButtonSize, active_bar, name_tip, note_status_icons};
 use super::super::tokens::{Elevation, Zone};
 use super::ICON;
 use super::parts::{COL, GAP, ICON_IN, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
@@ -312,7 +312,7 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         el = el.expanded(out);
     }
     el = if on {
-        el.fill(c.selected).child(active_bar("active-tab-bar", v.p.acc, 8.0))
+        el.fill(Highlight::active_fill(v.p)).child(active_bar("active-tab-bar", v.p.acc, 8.0))
     } else {
         el
     };
@@ -511,11 +511,14 @@ fn tab_key(s: &mut App, t: &Shelved, sections: usize, ev: &KeyEvent, tx: &mut ru
 
 /// A tab the pointer can drag to a new place, `i` of `len` (SB-21).
 fn reorder(v: V, el: El, i: usize, len: usize, drag: Option<Reorder>, lead: f32, pitch: f32) -> El {
-    let c = Roles::panel(v.p);
     let el = match drag {
         Some(r) if r.lifted() == Some(i) => {
             // Opaque over `v.p.side` (matching the elevated card's surface).
-            let fill = if v.s.shelved().is_some_and(|t| v.s.shelf().get(i) == Some(&t)) { c.selected } else { c.hover };
+            let fill = if v.s.shelved().is_some_and(|t| v.s.shelf().get(i) == Some(&t)) {
+                Highlight::active_hover_fill(v.p)
+            } else {
+                Highlight::active_fill(v.p)
+            };
             Elevation::Popup
                 .apply(
                     el.raise()
