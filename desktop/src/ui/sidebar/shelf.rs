@@ -658,7 +658,7 @@ mod tests {
         for _ in 0..10 {
             rt.frame(1.0 / 60.0);
         }
-        // 1. Opening narrow drawer via keyboard lands focus in `search`, NOT `vault-switcher`.
+        // 1. Opening narrow drawer via keyboard lands focus on a real sidebar stop, NOT `vault-switcher`.
         rt.key(rune::KeyEvent {
             key: rune::Key::Command('b'),
             mods: rune::Mods { cmd: true, ctrl: true, shift: true, ..rune::Mods::default() },
@@ -668,7 +668,7 @@ mod tests {
         }
         let els = rt.elements();
         let focused = els.iter().find(|e| e.focused && !e.exiting).and_then(|e| e.key.as_deref());
-        assert_eq!(focused, Some("search"), "drawer keyboard open focuses search, not vault-switcher");
+        assert_eq!(focused, Some("dir:Nested"), "drawer keyboard open focuses sidebar stop, not vault-switcher");
 
         // 2. Folded shelf with 25-heading outline stays bounded so vault label & tree stay visible.
         let vault_r = els.iter().find(|e| e.key.as_deref() == Some("vault") && !e.exiting).expect("vault visible").rect;
@@ -719,16 +719,15 @@ mod tests {
         let els = rt.elements();
         let find = |k: &str| els.iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).unwrap_or_else(|| panic!("missing {k}")).rect;
 
-        // 0. Elevated Open card sits directly beneath the 40 pt header, and Search floats directly
-        // above the footer below the Vault section.
+        // 0. Elevated Open card sits directly beneath the 40 pt header while search is collapsed,
+        // and Vault reaches directly down to the footer.
         let r_head = find("side-head");
         let r_shelf = find("shelf");
         let r_vault = find("vault");
-        let r_search = find("side-top");
         let r_foot = find("side-foot");
+        assert!(els.iter().all(|e| e.exiting || e.key.as_deref() != Some("side-top")), "search bar starts collapsed");
         assert!((r_shelf[1] - (r_head[1] + r_head[3] + 4.0)).abs() < 0.5, "Open card sits 4 pt under header: {r_shelf:?} vs {r_head:?}");
-        assert!(r_search[1] >= r_vault[1] + r_vault[3] - 0.5, "Search sits below Vault: {r_search:?} vs {r_vault:?}");
-        assert!((r_search[1] + r_search[3] - r_foot[1]).abs() < 0.5, "Search floats directly above footer: {r_search:?} vs {r_foot:?}");
+        assert!((r_vault[1] + r_vault[3] - r_foot[1]).abs() < 0.5, "Vault meets footer directly when search is collapsed: {r_vault:?} vs {r_foot:?}");
 
         // 1. Active root note with 2 headings is two-line (38 pt); inactive unique root note is
         // single-line (34 pt); inactive subfolder note keeps its folder caption (38 pt).
@@ -874,7 +873,7 @@ mod tests {
             "failed sync displays Retry sync label"
         );
 
-        // 4. Vault menu on a 250+ char path at 520x400 keeps Switch folder & New folder inside viewport.
+        // 4. Vault menu at 520x400 keeps recent vaults & More… cleanly inside viewport.
         rt.set_viewport((520.0, 400.0), 1.0);
         rt.frame(1.0 / 60.0);
         rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Folder, (8.0, 40.0), tx));
@@ -882,9 +881,10 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         let els_m = rt.elements();
-        let sw = els_m.iter().find(|e| e.key.as_deref() == Some("menu-switch") && !e.exiting).expect("menu-switch").rect;
-        let nf = els_m.iter().find(|e| e.key.as_deref() == Some("menu-new-folder") && !e.exiting).expect("menu-new-folder").rect;
-        assert!(sw[1] + sw[3] <= 396.0 && nf[1] + nf[3] <= 396.0, "vault menu actions stay inside 400 pt viewport: sw={sw:?} nf={nf:?}");
+        let v0 = els_m.iter().find(|e| e.key.as_deref() == Some("menu-vault-0") && !e.exiting).expect("menu-vault-0").rect;
+        let more = els_m.iter().find(|e| e.key.as_deref() == Some("menu-more") && !e.exiting).expect("menu-more").rect;
+        assert!(els_m.iter().all(|e| e.exiting || e.key.as_deref() != Some("menu-new-folder")), "New folder removed from vault menu");
+        assert!(v0[1] + v0[3] <= 396.0 && more[1] + more[3] <= 396.0, "vault menu actions stay inside 400 pt viewport: v0={v0:?} more={more:?}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

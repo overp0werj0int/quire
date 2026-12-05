@@ -273,34 +273,25 @@ pub(super) fn canvas(v: V) -> El {
     }
     // Explicitly selected map nodes (including focused when also selected) share the exact
     // `GLASS_PAD`/`GLASS_R` footprint (decision 0016).
-    if let Some(mv) = s.map_view()
-        && !mv.multi_sel.is_empty()
-    {
-        let [px, py] = crate::map_layout::GLASS_PAD;
-        for &i in &nodes {
-            if !mv.multi_sel.contains(&t.nodes[i].id) {
-                continue;
-            }
-            if let Some(g) = l.at[i] {
-                let lw = g.line_room();
-                let r = [g.x - px, g.y - py, g.w + 2.0 * px, g.h + lw + 2.0 * py];
-                let rad = super::components::GLASS_R.min(r[3] / 2.0);
-                let border_w = if i == sel { 1.0_f32.max(rim) } else { 1.5_f32.max(rim) };
-                let border_alpha = if i == sel { 0.45 } else { 0.75 };
-                world = world.child(
-                    super::components::selection_overlay(
-                        v.p,
-                        format!("map-multi-sel:{}", t.nodes[i].id),
-                        rad,
-                        border_w,
-                        border_alpha,
-                    )
-                    .pin(Some(r[0] + W), Some(r[1] + W), None, None)
-                    .size(r[2], r[3]),
-                );
-            }
-        }
-    }
+    let multi_sel_boxes: Vec<(usize, [f32; 4], f32)> = s
+        .map_view()
+        .filter(|mv| !mv.multi_sel.is_empty())
+        .map(|mv| {
+            let [px, py] = crate::map_layout::GLASS_PAD;
+            nodes
+                .iter()
+                .copied()
+                .filter(|&i| mv.multi_sel.contains(&t.nodes[i].id))
+                .filter_map(|i| {
+                    let g = l.at[i]?;
+                    let lw = g.line_room();
+                    let r = [g.x - px, g.y - py, g.w + 2.0 * px, g.h + lw + 2.0 * py];
+                    let rad = super::components::GLASS_R.min(r[3] / 2.0);
+                    Some((i, r, rad))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     // The add toolbar by a new node's glass (MAP-087), at Source's size on screen.
     let bar = s.map_new_node().zip(glass).zip(editing).map(|((new, (g, _)), i)| {
         let k = 1.0 / s.map_bar_zoom();
@@ -323,6 +314,31 @@ pub(super) fn canvas(v: V) -> El {
         for &i in &links {
             world = world.child(link(&t, &l, i, c, dim(i), false));
         }
+    }
+    // Mask branch underlines inside selection borders while letting node text, borders, and fold
+    // rings paint cleanly above.
+    if let Some(([x, y, w, h], rad)) = glass {
+        world = world.child(
+            el().key("map-sel-mask")
+                .pin(Some(x + W), Some(y + W), None, None)
+                .size(w, h)
+                .radius(rad)
+                .fill(c.bg)
+                .inert(),
+        );
+    }
+    for &(i, r, rad) in &multi_sel_boxes {
+        if i == sel && glass.is_some() {
+            continue;
+        }
+        world = world.child(
+            el().key(format!("map-multi-sel-mask:{}", t.nodes[i].id))
+                .pin(Some(r[0] + W), Some(r[1] + W), None, None)
+                .size(r[2], r[3])
+                .radius(rad)
+                .fill(c.bg)
+                .inert(),
+        );
     }
     let query = s.find_query();
     let opts = s.find_opts();
@@ -350,6 +366,21 @@ pub(super) fn canvas(v: V) -> El {
     // controls sit above it. The rim stays at least a pixel wide on screen when zoomed out.
     if let Some(g) = sel_glass {
         world = world.child(g.rim_el());
+    }
+    for &(i, r, rad) in &multi_sel_boxes {
+        let border_w = if i == sel { 1.0_f32.max(rim) } else { 1.5_f32.max(rim) };
+        let border_alpha = if i == sel { 0.45 } else { 0.75 };
+        world = world.child(
+            super::components::selection_overlay(
+                v.p,
+                format!("map-multi-sel:{}", t.nodes[i].id),
+                rad,
+                border_w,
+                border_alpha,
+            )
+            .pin(Some(r[0] + W), Some(r[1] + W), None, None)
+            .size(r[2], r[3]),
+        );
     }
     let p_pal = v.p;
     for &i in &nodes {
@@ -1467,4 +1498,79 @@ pub(super) fn zoom_hud(v: V) -> Option<El> {
 
 fn color_bits(c: Color) -> [u32; 4] {
     [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::Mode;
+    use crate::bench::{DT, open};
+
+    #[test]
+    fn map_selection_mask_covers_link_under_node_and_preserves_fold_ring() {
+        let _env = crate::gui_tests::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-map-sel-mask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let md = "# Root\n\n## Branch A\n\n- Leaf 1\n- Leaf 2\n\n## Branch B\n\n- Leaf 3\n";
+        let (mut rt, _) = open(&dir, md, Mode::Map);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+
+        // Select "Branch A" (has incoming link + underline AND outgoing fold dot/ring) and
+        // multi-select "Branch B" so both single-selection and multi-selection masks mount.
+        let (branch_a_id, branch_a_key, branch_b_id, branch_b_key) = {
+            let t = rt.state.map_tree();
+            let a = t.nodes.iter().position(|n| n.label.contains("Branch A")).expect("Branch A");
+            let b = t.nodes.iter().position(|n| n.label.contains("Branch B")).expect("Branch B");
+            (t.nodes[a].id.clone(), super::node_key(&t, a), t.nodes[b].id.clone(), super::node_key(&t, b))
+        };
+        let branch_a_tail = super::key_tail(&branch_a_key).to_string();
+        let branch_b_tail = super::key_tail(&branch_b_key).to_string();
+        rt.update(|s, _| {
+            if let Some(mv) = s.map_view_mut() {
+                mv.selected = branch_a_id.clone();
+                mv.multi_sel.insert(branch_b_id.clone());
+            }
+        });
+        for _ in 0..8 {
+            rt.frame(DT);
+        }
+
+        let els = rt.elements();
+        let pos = |k: &str| els.iter().position(|e| !e.exiting && e.key.as_deref() == Some(k));
+        let link_a = pos(&format!("map-link:{branch_a_tail}")).expect("Branch A link mounts");
+        let link_b = pos(&format!("map-link:{branch_b_tail}")).expect("Branch B link mounts");
+        let mask = pos("map-sel-mask").expect("map-sel-mask mounts");
+        let multi_mask = pos(&format!("map-multi-sel-mask:{branch_b_id}")).expect("map-multi-sel-mask mounts");
+        let node_a = pos(&branch_a_key).expect("Branch A node mounts");
+        let node_b = pos(&branch_b_key).expect("Branch B node mounts");
+        let sel_rim = pos("map-selection").expect("map-selection mounts");
+        let multi_rim = pos(&format!("map-multi-sel:{branch_b_id}")).expect("map-multi-sel mounts");
+        let dot_a = pos(&format!("map-dot:{branch_a_tail}")).expect("Branch A fold dot mounts");
+        let dot_b = pos(&format!("map-dot:{branch_b_tail}")).expect("Branch B fold dot mounts");
+
+        assert!(link_a < mask && link_b < mask, "links must paint before selection masks");
+        assert!(mask < node_a && multi_mask < node_b, "selection masks must paint before nodes");
+        assert!(node_a < sel_rim && node_b < multi_rim, "selection borders must paint after nodes");
+        assert!(sel_rim < dot_a && multi_rim < dot_b, "fold dots must paint above selection borders");
+
+        let mask_rect = els[mask].rect;
+        let sel_rect = els[sel_rim].rect;
+        for idx in 0..4 {
+            assert!(
+                (mask_rect[idx] - sel_rect[idx]).abs() < 0.5,
+                "map-sel-mask rect {mask_rect:?} must match map-selection rect {sel_rect:?}"
+            );
+        }
+        let multi_mask_rect = els[multi_mask].rect;
+        let multi_sel_rect = els[multi_rim].rect;
+        for idx in 0..4 {
+            assert!(
+                (multi_mask_rect[idx] - multi_sel_rect[idx]).abs() < 0.5,
+                "map-multi-sel-mask rect {multi_mask_rect:?} must match map-multi-sel rect {multi_sel_rect:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

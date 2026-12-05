@@ -15,14 +15,12 @@
 
 use std::borrow::Cow;
 
-use rune::{El, Icon, col, el, text};
+use rune::{El, Icon};
 
 use super::V;
 use super::icons;
 use super::layer::Card;
-use super::panel;
-use super::styles::literal;
-use super::tokens::{motion, space};
+use super::tokens::motion;
 use crate::app::App;
 use crate::folders::MenuOn;
 use crate::keymap;
@@ -30,9 +28,6 @@ use crate::layer::{Menu, MenuOf};
 use crate::md;
 
 type Run = Box<dyn Fn(&mut App, &mut rune::Tx)>;
-
-/// Total height of a horizontal group divider (`PX_4` top + `PX_1` rule + `PX_4` bottom).
-const MENU_SEP_H: f32 = space::PX_4 + space::PX_1 + space::PX_4;
 
 /// A menu entry: an interactive row or a horizontal group divider.
 enum Entry {
@@ -157,47 +152,34 @@ fn list(v: V, key: &str, at: (f32, f32), min_w: f32, head: Option<El>, head_h: f
     super::components::menu_list(v, key, Some(at), min_w, head, head_h, into_component_entries(entries))
 }
 
-/// The vault label's menu, where it was opened: the folder's path, then Switch folder and New
-/// folder, which names a folder at the root and unfolds a folded vault first (SB-110, SB-111).
+/// The folder switcher's menu: up to 3 most recent vaults with the active folder checked,
+/// followed by a divider and `More…` (which opens the Welcome screen).
 fn folder(v: V, key: &str, at: (f32, f32)) -> El {
-    let p = v.p;
-    let path = v.s.vault.as_ref().map_or(String::new(), |x| crate::store::tilde(&x.path));
-    let min_w: f32 = 228.0;
-    let head_style = literal(panel::BODY_SMALL).lh(16.0);
-    // Keep the path header to a single head-truncated line so long/deep paths never push
-    // Switch folder / New folder below a short viewport (F4).
-    let head_h = if path.is_empty() { 0.0 } else { (16.0 + space::PX_6 + space::PX_4 + MENU_SEP_H).ceil() };
-    let head = (!path.is_empty()).then(|| {
-        col()
-            .w_full()
-            .child(
-                text(path.clone())
-                    .font(head_style)
-                    .color(p.mute)
-                    .truncate_head()
-                    .w_full()
-                    .help_when_truncated(path)
-                    .pt(space::PX_6)
-                    .px(space::PX_8)
-                    .pb(space::PX_4),
-            )
-            .child(el().w_full().px(space::PX_6).py(space::PX_4).inert().child(el().w_full().h(space::PX_1).fill(p.line)))
-    });
-    let entries = vec![
-        entry(Item { key: Some("menu-switch"), ..item(&icons::FOLDER_OPEN, "Switch folder…", Box::new(|s, tx| s.go_welcome(tx))) }),
-        entry(Item {
-            key: Some("menu-new-folder"),
+    let min_w: f32 = 208.0;
+    let mut entries: Vec<Entry> = Vec::new();
+    for (i, vault) in v.s.persist.vaults.iter().take(3).enumerate() {
+        let is_current = v.s.vault.as_ref().is_some_and(|cur| cur.path == vault.path);
+        let path = vault.path.clone();
+        entries.push(entry(Item {
+            dyn_key: Some(format!("menu-vault-{i}")),
+            check: Some(super::components::MenuCheck::Radio(is_current)),
             ..item(
-                &icons::FOLDER_PLUS,
-                "New folder",
-                Box::new(|s, tx| {
-                    s.persist.sidebar.unfold(crate::sidebar::Section::Vault);
-                    s.start_new_folder("", tx);
+                &icons::FOLDER,
+                vault.name.clone(),
+                Box::new(move |s, tx| {
+                    if !is_current {
+                        s.open_vault(path.clone(), tx);
+                    }
                 }),
             )
-        }),
-    ];
-    list(v, key, at, min_w, head, head_h, entries)
+        }));
+    }
+    push_sep(&mut entries);
+    entries.push(entry(Item {
+        key: Some("menu-more"),
+        ..item(&icons::FOLDER_OPEN, "More…", Box::new(|s, tx| s.go_welcome(tx)))
+    }));
+    list(v, key, at, min_w, None, 0.0, entries)
 }
 
 /// A recent folder row's context menu on the welcome screen.

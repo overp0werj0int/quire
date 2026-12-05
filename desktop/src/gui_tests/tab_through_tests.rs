@@ -71,9 +71,9 @@ fn tab_through_preview_full_cycle_and_arrows() {
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("toggle-left"));
 
-    // 1. Header: 1 Tab stop; Right/Left move across `toggle-left`, `vault-switcher`, `new-note`
+    // 1. Header: 1 Tab stop; Right/Left move across `toggle-left`, `vault-switcher`, `side-search-btn`, `new-note`
     // and wrap, and Shift+Tab from inside it leaves it.
-    for expected in ["vault-switcher", "new-note", "toggle-left", "vault-switcher"] {
+    for expected in ["vault-switcher", "side-search-btn", "new-note", "toggle-left", "vault-switcher"] {
         send_key(&mut rt, Key::Right, Mods::default());
         assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow in the header steps to {expected}");
     }
@@ -82,7 +82,7 @@ fn tab_through_preview_full_cycle_and_arrows() {
     send_key(&mut rt, Key::Right, Mods::default());
     send_key(&mut rt, Key::Tab, Mods { shift: true, ..Mods::default() });
     assert!(
-        !matches!(focused(&rt).as_deref(), Some("toggle-left" | "vault-switcher" | "new-note")),
+        !matches!(focused(&rt).as_deref(), Some("toggle-left" | "vault-switcher" | "side-search-btn" | "new-note")),
         "Shift+Tab leaves the header, got {:?}",
         focused(&rt)
     );
@@ -110,17 +110,9 @@ fn tab_through_preview_full_cycle_and_arrows() {
     let tree_moved = focused(&rt).unwrap_or_default();
     assert_ne!(tree_moved, tree_first, "Down arrow moves inside Vault tree group");
 
-    // 4. Search bar: Down/Up in empty search stays in search (never jumps to tabs when no results panel shows).
+    // 4. Sidebar footer (search starts collapsed under side-search-btn; Right arrow moves across Tags -> Trash -> Settings).
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("search"), "Tab 5: search field");
-    send_key(&mut rt, Key::Down, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("search"), "Down in empty search must stay in search");
-    send_key(&mut rt, Key::Up, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("search"), "Up in empty search must stay in search");
-
-    // 5. Sidebar footer (1 Tab stop; Right arrow moves across Tags -> Trash -> Settings).
-    send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("foot-tags"), "Tab 6: sidebar footer");
+    assert_eq!(focused(&rt).as_deref(), Some("foot-tags"), "Tab 5: sidebar footer");
     send_key(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("foot-trash"), "Right arrow in footer reaches trash");
     send_key(&mut rt, Key::Right, Mods::default());
@@ -188,9 +180,9 @@ fn tab_through_preview_full_cycle_and_arrows() {
     let sec2 = focused(&rt).unwrap_or_default();
     assert!(sec2.starts_with("preview-sec:") && sec2 != sec1, "Tab advances to third Preview section: {sec1} -> {sec2}");
 
-    // 9. Outline: Tab enters filter input -> Tab enters Contents (arrows inside) -> Tab enters Linked from (arrows inside).
+    // 9. Outline: Tab enters filter button -> Tab enters Contents (arrows inside) -> Tab enters Linked from (arrows inside).
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "Tab past last Preview section enters Outline filter input");
+    assert_eq!(focused(&rt).as_deref(), Some("outline-filter-btn"), "Tab past last Preview section enters Outline filter button");
     send_key(&mut rt, Key::Tab, Mods::default());
     let ol0 = focused(&rt).unwrap_or_default();
     assert!(ol0.starts_with("ol-"), "Tab past Outline filter enters Outline Contents, got {ol0:?}");
@@ -331,9 +323,9 @@ Sprint scope notes that fold and unfold.
     assert!(opened, "`]` on the rail opens the column and keeps it selected");
     assert_eq!(focused(&rt).as_deref(), Some("board-columns"));
 
-    // 4. Outline filter -> Outline Columns stop, then wrap to `toggle-left`.
+    // 4. Outline filter button -> Outline Columns stop, then wrap to `toggle-left`.
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "Tab moves from the columns into Outline filter");
+    assert_eq!(focused(&rt).as_deref(), Some("outline-filter-btn"), "Tab moves from the columns into Outline filter button");
     send_key(&mut rt, Key::Tab, Mods::default());
     assert!(focused(&rt).is_some_and(|k| k.starts_with("ol-")), "Tab moves from Outline filter into Outline Columns");
     send_key(&mut rt, Key::Tab, Mods::default());

@@ -59,6 +59,7 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("notes-sort", Pane::Sidebar),
     ("pin:", Pane::Sidebar),
     ("vault-switcher", Pane::Sidebar),
+    ("side-search-btn", Pane::Sidebar),
     ("new-note", Pane::Sidebar),
     ("empty-", Pane::Sidebar),
     ("new-folder", Pane::Sidebar),
@@ -300,7 +301,7 @@ impl App {
         let shift = ev.mods.shift;
         let into = match from {
             Pane::Note => !shift,
-            Pane::Outline => shift && self.docked().1 && tx.focused().is_some_and(|k| k == "outline-filter" || k.starts_with("ol-") || !self.outline_stop().starts_with("ol-")),
+            Pane::Outline => shift && self.docked().1 && tx.focused().is_some_and(|k| k == "outline-filter" || k == "outline-filter-btn" || k.starts_with("ol-") || !self.outline_stop().starts_with("ol-")),
             Pane::Sidebar => false,
         };
         if into {
@@ -387,7 +388,7 @@ impl App {
         if let Some(t) = self.shelved().filter(|_| self.shelf_shows() && folded != Some(Section::Shelf)) {
             return t.key();
         }
-        self.tree_stop().unwrap_or_else(|| "search".into())
+        self.tree_stop().unwrap_or_else(|| if self.search_active() { "search".into() } else { "side-search-btn".into() })
     }
 
     /// The tree's stop: its current row, the open note's, while the note's folders are open,
@@ -430,7 +431,7 @@ impl App {
             let cur = cols.iter().position(|c| c.active).or((!cols.is_empty()).then_some(0));
             return match cur {
                 Some(n) => format!("ol-{}", cols[n].head_idx),
-                None => "outline-filter".into(),
+                None => if self.outline_filter_active() { "outline-filter".into() } else { "outline-filter-btn".into() },
             };
         }
         let rows = self.outline_rows(&heads);
@@ -464,7 +465,7 @@ impl App {
             });
         match cur.or((!rows.is_empty()).then_some(0)) {
             Some(n) => format!("ol-{}", rows[n].head_idx),
-            None => "outline-filter".into(),
+            None => if self.outline_filter_active() { "outline-filter".into() } else { "outline-filter-btn".into() },
         }
     }
 }

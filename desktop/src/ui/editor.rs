@@ -884,7 +884,7 @@ pub(super) fn crumb(v: V) -> El {
     let s = v.s;
     let active = s.active.clone().unwrap_or_default();
     let dir = md::dir(&active).to_string();
-    let style = literal(scale::MONO_SM);
+    let style = styles::control();
     // The separator and the extension read on every theme at 4.5:1.
     let quiet = Roles::panel(p);
     // A long folder or name is cut to the bar's room: the folder keeps its end, the name its start.
@@ -1004,8 +1004,8 @@ pub(super) fn crumb(v: V) -> El {
         Some(edit) => {
             // The field grows with the name, up to the title's room less ".md", and the name
             // then scrolls inside it under the caret.
-            let w = (edit.text.chars().count() as f32 + 1.0).max(8.0) * 12.0 * 0.6 + 10.0;
-            let least = 8.0 * 12.0 * 0.6 + 10.0;
+            let w = rune::text::measure(&edit.text, &[], style, None).0.ceil().max(56.0) + 18.0;
+            let least = 56.0 + 18.0;
             r.child(
                 row()
                     .key("rename-row")

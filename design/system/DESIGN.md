@@ -99,12 +99,14 @@ All tokens live in `desktop/src/ui/tokens.rs`:
 
 ## Elevation
 
-`tokens::Elevation` defines seven theme-aware elevations (warm brown on light themes, neutral
-black on dark themes): `Toolbar` (compact soft blur for mini-bars, formatting toolbar, zen pill,
+`tokens::Elevation` defines eight theme-aware elevations (warm brown on light themes, neutral
+achromatic tones on dark themes): `Toolbar` (compact soft blur for mini-bars, formatting toolbar, zen pill,
 toasts, tooltips, canvas HUDs), `Card` (two-layer warm-brown / dark-neutral lift for elevated inset
 panel cards such as the docked sidebar Open tabs shelf), `Popup` (menus, find bar, layout picker,
 Zen floating tabs card), `Dialog` (Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox),
-`Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (tight soft lift for spatial
+`Control` (tactile triple-shadow bevel — crisp top inner highlight, bottom thickness lip, and soft
+grounding drop shadow — for outlined buttons, keycaps, and raised bar toggles),
+`Segment` (raised segment inside a segmented track), `Knob` (switch knob), and `SelectionGlass` (tight soft lift for spatial
 canvas/picker selection on Map, Board, and Map Layout Picker only). Docked side panels sit
 seamlessly on `p.side` with no shadow or panel divider border (the framed main surface's 1 pt
 `Roles::panel(p).hairline` supplies the edge, while narrow-window overlay drawers keep
@@ -169,7 +171,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 | `components/status_toggle.rs` | `status_toggle` | Dedicated task status toggle pill (`progress_dot` + `"Open"`/`"Done"`/`"New task"`, distinct from square checkboxes) in Card Mini-Window. |
 | `components/action_card.rs` | `action_card` | Clickable bordered push-button action card (`role="button"`, `Highlight::chrome`) for Welcome entry actions. |
 | `components/switch.rs` | `switch` | 50 × 28 pill toggle switch with 24 pt `Elevation::Knob` thumb in Settings. |
-| `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `segmented_toolbar`, `segmented_toolbar_width`, `settings_seg`, `settings_seg_literal`, `Seg`, `seg_icon`, `Seg::label` | Unified segmented controls with clipped active-ink sweep gliding on `TAB_SLIDE_SPRING` for pointer clicks, instant snap on keyboard switches (`P-MOT-01`, `P-MOT-04`) and reduced motion, and optional `disabled_reason` tooltips: standalone `segmented`/`segmented_sm`/`settings_seg` use a raised `Elevation::Segment` pill on a `p.side` track (Help mode tabs at `Sm`; Settings at `Md`), while `segmented_toolbar` sits flush on the title bar (`p.bg`, inside `main`, with no sunken track) with a raised active surface (`raised_on_bar`: `p.bg` lifted by `p.hover`, a `1 pt` hairline at least `1.28:1` against `p.bg`, and `Elevation::Segment`), shared with the bar's active toggles. A toolbar `seg_icon` given `Seg::label` shows its name (Inter Variable 11) beside its 14 pt icon and is named by it, a disabled one too with its reason as the tooltip; the title bar's view switch names Source, Preview, Map and Board only where, with the names, its widest set of buttons (`segmented_toolbar_width`) still leaves the note's name or zen mode's hint 240 pt, and otherwise falls back to 24 × 24 icons whose tooltips carry the names. |
+| `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `segmented_toolbar`, `segmented_toolbar_width`, `settings_seg`, `settings_seg_literal`, `Seg`, `seg_icon`, `Seg::label` | Unified segmented controls with clipped active-ink sweep gliding on `TAB_SLIDE_SPRING` for pointer clicks, instant snap on keyboard switches (`P-MOT-01`, `P-MOT-04`) and reduced motion, and optional `disabled_reason` tooltips: standalone `segmented`/`segmented_sm`/`settings_seg` use a raised `Elevation::Segment` pill on a `p.side` track (Help mode tabs at `Sm`; Settings at `Md`), while `segmented_toolbar` sits flush on the title bar (`p.bg`, inside `main`, with no sunken track) with a raised active surface (`raised_on_bar`: `p.bg` lifted by `p.hover`, a `1 pt` hairline at least `1.28:1` against `p.bg`, and `Elevation::Control`), shared with the bar's active toggles. A toolbar `seg_icon` given `Seg::label` shows its name (Inter Variable 11) beside its 14 pt icon and is named by it, a disabled one too with its reason as the tooltip; the title bar's view switch names Source, Preview, Map and Board only where, with the names, its widest set of buttons (`segmented_toolbar_width`) still leaves the note's name or zen mode's hint 240 pt, and otherwise falls back to 24 × 24 icons whose tooltips carry the names. |
 | `components/stepper.rs` | `stepper` | Numeric `− / value / +` stepper composed from `IconButton::text(Sm)` on a `p.side` track (Settings font size). |
 | `components/kbd.rs` | `Keycap`, `kbd`, `kbd_spacer`, `kbd_measure_w`, `key_hint`, `normalize_label` (single `Ctrl+K` golden size) | All `<kbd>` badges and `key + caption` hints across Ctrl-K Palette, Tag Picker, Keyboard Help, Settings → Shortcuts, menus, sidebar, sheets, lightbox, layouts, toasts, and autocomplete. |
 | `components/badge.rs` | `TagBadge`, `TagTone::{Accent, Neutral, Tinted}`, `TagBadge::inline` (the chip as a span inside wrapping text), `tag_badge`, `count_pill`, `count_pill_on`, `status_dot`, `progress_dot`, `ProgressRailSize::{Sm(72), Md(96)}`, `segmented_progress_rail`, `progress_summary`, `subtask_progress`, `subtask_progress_measure_w`, `drag_stack_badge`, `note_status_icons`, `error_line` | Unified borderless tag chips (`radius::INNER`; accent and tinted washes are the page `14%` toward the colour in dark themes, `12%` in light, with ink lifted to `4.8:1` on the chip) across Preview frontmatter, Board cards/swimlanes/tags, map node labels and card text (`TagBadge::inline`, MAP-053), Tag Picker, Palette mode dropdown, and Settings; tabular counts, status dots, `2 pt` segmented hairline progress rails (`p.ink` done / `c.faint` pending, `2 pt` gaps up to 24 items collapsing to continuous hairline past 24), drag stack pill, lock/conflict icons, and WCAG error lines. |
@@ -303,9 +305,10 @@ autocomplete popup, formatting toolbar, and undo toasts):
     explicitly** (never lowercase `b` or implicit uppercase `B` alone: plain `b` → `B`, shifted `B`
     → `⇧ B`, `g g` → `G G`, `M` → `⇧ M`, `Ctrl+B` → `⌃ B`, `Ctrl+Shift+B` → `⌃ ⇧ B`). Multi-word
     mouse actions such as `Right-click` keep sentence case.
-- **Surface**: `radius::INNER` (`4 pt`), `panel.raised` fill, `1 pt` `panel.hairline` border,
-  `panel.dim` ink (`>= 4.5:1`), `styles::keys` (`Berkeley Mono` / bundled `JetBrains Mono`,
-  weight `400`, `-0.013em` tracking, `'cv01' 1, 'ss03' 1`).
+- **Surface**: `radius::INNER` (`4 pt`), opaque lifted face (`mix(p.bg, p.ink, 0.05)` on dark
+  themes, `p.bg` on light themes), `1 pt` `panel.hairline` border, `Elevation::Control` tactile
+  triple-shadow bevel, contrast-lifted ink (`>= 4.5:1`), `styles::keys` (`Berkeley Mono` / bundled
+  `JetBrains Mono`, weight `400`, `-0.013em` tracking, `'cv01' 1, 'ss03' 1`).
 - **Phosphor icons and spacing**: every modifier and special key inside `<kbd>` renders as its
   Phosphor Regular SVG icon (`ui/icons.rs`, `keycap_icon`) sized to match the `10 pt` badge font
   cap-height (`11 pt`), dropping `+` and keeping letters/digits/function keys in `styles::keys`:

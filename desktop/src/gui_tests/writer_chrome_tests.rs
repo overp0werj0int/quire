@@ -1574,7 +1574,7 @@ fn linear_shell_layout_framing_alignment_and_full_bleed_unframe() {
     let titlebar = info(&rt, "titlebar").expect("titlebar").rect;
     let left_zone = info(&rt, "left-zone").expect("left-zone").rect;
     let side_head = info(&rt, "side-head").expect("side-head").rect;
-    let outline_bar = info(&rt, "outline-filter-bar").expect("outline-filter-bar").rect;
+    let outline_bar = info(&rt, "outline-head").expect("outline-head").rect;
 
     assert_eq!(side[1], 0.0, "left sidebar starts at y=0: {side:?}");
     assert_eq!(side[3], vh, "left sidebar spans full window height: {side:?}");
@@ -1594,10 +1594,23 @@ fn linear_shell_layout_framing_alignment_and_full_bleed_unframe() {
         ("left-zone", left_zone),
         ("side-head", side_head),
         ("titlebar", titlebar),
-        ("outline-filter-bar", outline_bar),
+        ("outline-head", outline_bar),
     ] {
         assert!((r[1] - bar_top).abs() < 0.5, "{name} top aligns with bar_top={bar_top}: {r:?}");
         assert!((r[3] - bar_h).abs() < 0.5, "{name} height equals BAR_H={bar_h}: {r:?}");
+    }
+
+    // Expanding the outline filter replaces `outline-head` on the exact same aligned header band.
+    rt.update(|s, tx| s.open_outline_filter(tx));
+    for _ in 0..8 {
+        rt.frame(DT);
+    }
+    let filter_bar = info(&rt, "outline-filter-bar").expect("outline-filter-bar").rect;
+    assert!((filter_bar[1] - bar_top).abs() < 0.5, "outline-filter-bar top aligns with bar_top={bar_top}: {filter_bar:?}");
+    assert!((filter_bar[3] - bar_h).abs() < 0.5, "outline-filter-bar height equals BAR_H={bar_h}: {filter_bar:?}");
+    rt.update(|s, tx| s.close_outline_filter(tx));
+    for _ in 0..8 {
+        rt.frame(DT);
     }
 
     // 2. Both sidebars closed: `main` returns to full-bleed `[0, 0, vw, vh]` and `titlebar` to `y = 0`.

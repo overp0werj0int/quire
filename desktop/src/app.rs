@@ -809,8 +809,12 @@ pub struct App {
     pub note_sort: crate::sidebar::NoteSort,
     pub mode: Mode,
     pub query: TextEdit,
+    /// Whether the collapsible sidebar note search field is expanded.
+    pub search_open: bool,
     /// Live heading/column filter input at the top of the right Outline panel (`P-SIDE-02`).
     pub outline_query: TextEdit,
+    /// Whether the collapsible Outline heading/column filter input is expanded.
+    pub outline_filter_open: bool,
     /// Collapsed Outline heading groups per open tab path (`P-SIDE-02`, ephemeral per session).
     pub outline_collapsed: HashMap<String, HashSet<OutlineKey>>,
     /// Monotonic counter bumped when `outline_collapsed` changes so `outline-heads` memo rebuilds.
@@ -1166,7 +1170,9 @@ pub fn init() -> App {
         note_sort: crate::sidebar::NoteSort::Name,
         mode: Mode::Source,
         query: TextEdit::new(""),
+        search_open: false,
         outline_query: TextEdit::new(""),
+        outline_filter_open: false,
         outline_collapsed: HashMap::new(),
         outline_collapse_gen: 0,
         search: Default::default(),
@@ -2729,6 +2735,7 @@ impl App {
         self.reader.code_expanded.clear();
         self.reader.code_wrapped.clear();
         self.outline_query = TextEdit::new("");
+        self.outline_filter_open = false;
         self.outline_collapsed.clear();
         self.outline_collapse_gen = self.outline_collapse_gen.wrapping_add(1);
         self.board.note_modes = ses
@@ -2748,9 +2755,8 @@ impl App {
             self.tree_reveal = Some(a);
         }
         if v.scope == Scope::Folder {
-            if !self.persist.vaults.iter().any(|r| r.path == path) {
-                self.persist.vaults.push(VaultRef { name: v.name.clone(), path: path.clone() });
-            }
+            self.persist.vaults.retain(|r| r.path != path);
+            self.persist.vaults.insert(0, VaultRef { name: v.name.clone(), path: path.clone() });
             self.persist.last = Some(path);
         }
         self.disk_sync.reset_from_vault(v.files().iter());
@@ -2773,6 +2779,7 @@ impl App {
         self.screen = Screen::Vault;
         self.creating = None;
         self.query = TextEdit::new("");
+        self.search_open = false;
         self.res_focus = None;
         self.search_opened_sidebar = false;
         self.reset_search_busy();
@@ -2835,6 +2842,7 @@ impl App {
         self.flush_notes();
         self.store_session();
         self.screen = Screen::Welcome;
+        self.search_open = false;
         self.search_opened_sidebar = false;
         self.reset_search_busy();
         self.layers.clear();
@@ -3066,6 +3074,7 @@ impl App {
         self.mode_swapped = false;
         self.mode_source = crate::motion::InputSource::Keyboard;
         self.outline_query = TextEdit::new("");
+        self.outline_filter_open = false;
     }
 
     pub fn open_file(&mut self, path: &str, sel: Option<Sel>, tx: &mut Tx) {
@@ -4276,6 +4285,9 @@ impl App {
             self.close_layers(tx);
         } else {
             self.open_layer(Layer::Drawer(d), tx);
+            if d == Drawer::Sidebar && tx.by_keys() && !self.search_active() {
+                tx.focus(self.sidebar_stop(), true);
+            }
         }
     }
 
@@ -4436,10 +4448,16 @@ impl App {
         tx.focus("search", false);
     }
 
+    /// Whether the collapsible sidebar note search field is currently shown.
+    pub fn search_active(&self) -> bool {
+        self.search_open || !self.query.text.is_empty()
+    }
+
     pub fn open_search(&mut self, tx: &mut Tx) {
         if self.note_mode() {
             return;
         }
+        self.search_open = true;
         let docked = self.view_w.get() >= SIDEBAR_DOCK_W;
         if docked && !self.persist.left_open {
             self.search_opened_sidebar = true;
@@ -4452,6 +4470,28 @@ impl App {
         self.query.set_selection(0, n);
         self.query.focused = true;
         tx.focus("search", false);
+    }
+
+    /// Toggles the collapsible sidebar note search field from the header magnifier button.
+    pub fn toggle_search(&mut self, tx: &mut Tx) {
+        if self.note_mode() {
+            return;
+        }
+        if self.search_active() {
+            self.query = TextEdit::new("");
+            self.res_focus = None;
+            self.reset_search_busy();
+            self.search_open = false;
+            self.query.focused = false;
+            self.search_opened_sidebar = false;
+            if self.layer().is_none() {
+                self.keys_to_note(tx);
+            } else {
+                tx.focus("side-search-btn", false);
+            }
+        } else {
+            self.open_search(tx);
+        }
     }
 
     /// The vault's tree, folders and notes in the active sort order, with each folder's count.
@@ -4631,21 +4671,53 @@ impl App {
         }
     }
 
+    /// Whether the collapsible Outline heading/column filter input is currently shown.
+    pub fn outline_filter_active(&self) -> bool {
+        self.outline_filter_open || !self.outline_query.text.is_empty()
+    }
+
+    /// Expands the Outline filter input in-place and focuses it with any existing query selected.
+    pub fn open_outline_filter(&mut self, tx: &mut Tx) {
+        self.outline_filter_open = true;
+        let n = self.outline_query.text.len();
+        self.outline_query.set_selection(0, n);
+        self.outline_query.focused = true;
+        self.wake_quiet_typing(true);
+        tx.focus("outline-filter", false);
+    }
+
+    /// Collapses the Outline filter input, clearing any query and returning focus cleanly.
+    pub fn close_outline_filter(&mut self, tx: &mut Tx) {
+        self.outline_query = TextEdit::new("");
+        self.outline_filter_open = false;
+        self.outline_query.focused = false;
+        if self.layer().is_none() {
+            self.keys_to_note(tx);
+        } else {
+            tx.focus("outline-filter-btn", false);
+        }
+    }
+
     /// Esc in Outline filter or rows (`P-SIDE-02`): a showing notice goes first; then a non-empty
     /// filter query clears and focus returns to `outline-filter` with its ring, docked or in the
-    /// drawer. False when the filter was empty already, so the caller returns focus to the note
-    /// or closes the outline drawer.
+    /// drawer. False when the filter was empty already (collapsing it back to the header), so the
+    /// caller returns focus to the note or closes the outline drawer.
     pub fn outline_escape(&mut self, tx: &mut Tx) -> bool {
         if self.esc_takes_notice() {
             return true;
         }
-        if self.outline_query.text.is_empty() {
-            return false;
+        if !self.outline_query.text.is_empty() {
+            self.outline_query = TextEdit::new("");
+            self.outline_filter_open = true;
+            self.outline_query.focused = true;
+            tx.focus("outline-filter", true);
+            return true;
         }
-        self.outline_query = TextEdit::new("");
-        self.outline_query.focused = true;
-        tx.focus("outline-filter", true);
-        true
+        if self.outline_filter_open {
+            self.outline_filter_open = false;
+            self.outline_query.focused = false;
+        }
+        false
     }
 
     /// Borrowed set of collapsed Outline heading keys for the active tab (zero allocation on view frames).
@@ -4730,20 +4802,25 @@ impl App {
             return true;
         }
         if self.query.text.is_empty() {
+            self.search_open = false;
+            self.query.focused = false;
             return false;
         }
         self.query = TextEdit::new("");
         self.res_focus = None;
         self.reset_search_busy();
+        self.search_open = true;
         self.query.focused = true;
         tx.focus("search", true);
         true
     }
 
-    /// Esc step 2 from an empty docked search field (`P-PAL-04`): returns focus directly to
-    /// the active note pane and collapses the docked sidebar if `Ctrl+Shift+F` auto-opened it.
+    /// Esc step 2 from an empty docked search field (`P-PAL-04`): collapses the search bar,
+    /// returns focus directly to the active note pane and collapses the docked sidebar if
+    /// `Ctrl+Shift+F` auto-opened it.
     pub fn leave_search(&mut self, tx: &mut Tx) {
         self.res_focus = None;
+        self.search_open = false;
         self.query.focused = false;
         self.reset_search_busy();
         if self.search_opened_sidebar {
@@ -4757,18 +4834,20 @@ impl App {
 
     /// The footer's tags button (SB-74, SB-75): every tag, as the search for "#", with the
     /// keyboard in the field and the caret after it, so typing narrows them. While the tags
-    /// show it clears the field instead, and a keyboard on a result goes to the field.
+    /// show it clears the field and collapses search instead.
     pub fn toggle_tags(&mut self, tx: &mut Tx) {
         if self.query.text.trim_start().starts_with('#') {
             self.query = TextEdit::new("");
             self.res_focus = None;
             self.reset_search_busy();
+            self.search_open = false;
+            self.query.focused = false;
             if tx.focused().is_some_and(|k| k.starts_with("res-")) {
-                self.query.focused = true;
-                tx.focus("search", true);
+                tx.focus("foot-tags", true);
             }
             return;
         }
+        self.search_open = true;
         self.query = TextEdit::new("#");
         self.res_focus = None;
         self.reset_search_busy();
@@ -4782,6 +4861,7 @@ impl App {
         if self.note_mode() {
             return;
         }
+        self.search_open = true;
         self.show_left(tx);
         self.query = TextEdit::new(format!("#{tag}"));
         self.res_focus = None;

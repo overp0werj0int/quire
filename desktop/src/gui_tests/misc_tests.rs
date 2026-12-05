@@ -672,11 +672,13 @@ mod edit_menu_tests {
         for _ in 0..3 {
             rt.frame(DT);
         }
-        assert_eq!(marked(&rt), Some(("menu-switch".into(), true)), "Shift+F10 opened the vault's menu, first item marked");
+        assert_eq!(marked(&rt), Some(("menu-vault-0".into(), true)), "Shift+F10 opened the vault's menu, first item marked");
         key(&mut rt, Key::Down);
-        assert_eq!(marked(&rt), Some(("menu-new-folder".into(), true)));
+        assert_eq!(marked(&rt), Some(("menu-vault-1".into(), true)));
         key(&mut rt, Key::Down);
-        assert_eq!(marked(&rt), Some(("menu-switch".into(), true)), "Down wraps");
+        assert_eq!(marked(&rt), Some(("menu-more".into(), true)));
+        key(&mut rt, Key::Down);
+        assert_eq!(marked(&rt), Some(("menu-vault-0".into(), true)), "Down wraps");
         key(&mut rt, Key::Escape);
         let mut open = true;
         rt.update_if(|s, _| {

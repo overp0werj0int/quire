@@ -1,8 +1,9 @@
 //! The left sidebar (`docs/reader-writer/behavior/sidebar.md`): the 40 pt header with the window
-//! corner's room, vault switcher and "+", the elevated Open card over the vault (or search's
-//! results, or the tags), the floating search bar directly above the footer, and the footer with
-//! the tags, trash, sync and settings buttons. In Note mode the shelf and a footer with the
-//! settings button alone (SB-119). One builder serves the docked sidebar and the drawer.
+//! corner's room, vault switcher, search toggle and "+", the collapsible search bar directly under
+//! the header when active, the elevated Open card over the vault (or search's results, or the
+//! tags), and the footer with the tags, trash, sync and settings buttons. In Note mode the shelf
+//! and a footer with the settings button alone (SB-119). One builder serves the docked sidebar and
+//! the drawer.
 
 mod parts;
 mod results;
@@ -17,7 +18,7 @@ use rune::{El, Key, KeyEvent, Mods, Tx, col, el, icon, row, text, text_input};
 use super::V;
 use super::panel;
 use super::styles::{medium, nav};
-use super::icons::{CHEVRON_DOWN, CIRCLE_DASHED, GEAR, PLUS, TAG, TRASH};
+use super::icons::{CHEVRON_DOWN, CIRCLE_DASHED, GEAR, PLUS, SEARCH, TAG, TRASH};
 use super::components::{Hint, Button, ButtonVariant, IconButton, IconButtonSize, InputSize, SearchField, ToggleKind, panel_scroll, status_dot};
 use super::tokens::Zone;
 use crate::app::App;
@@ -98,22 +99,24 @@ pub fn sidebar(v: V) -> El {
     } else if bar_top > 0.0 {
         side = side.child(el().key("side-top-edge").w_full().h(bar_top).window_drag());
     }
-    let side = side.child(header(v));
+    let mut side = side.child(header(v));
     if s.note_mode() {
         // Note mode has no folder: no search, "+", vault or tags.
         return side.child(sections::lists(v)).child(foot(v));
     }
+    if s.search_active() {
+        side = side.child(search_bar(v));
+    }
     // While the field holds text other than spaces, the results take the room of both lists
     // (SB-57). The lists' folds, split, scroll and open folders wait as they were.
-    // With no match, the empty state sits at the foot, over the field that holds the query (SB-69).
     let middle = match s.results() {
         Some(r) if r.first().is_none() => {
-            col().w_full().grow(1.0).min_h(0.0).justify_end().pb(12.0).child(results::results(v, &r))
+            col().w_full().grow(1.0).min_h(0.0).pt(12.0).child(results::results(v, &r))
         }
         Some(r) => scroll("results-scroll", results::results(v, &r)),
         None => sections::lists(v),
     };
-    side.child(middle).child(search_bar(v)).child(foot(v))
+    side.child(middle).child(foot(v))
 }
 
 /// The unified 40 pt sidebar header: reserves `corner-room` for the window corner's toggle,
@@ -152,7 +155,7 @@ fn header(v: V) -> El {
         .truncate()
         .expanded(menu_open)
         .aria_label(format!("{vault_name} folder menu"))
-        .help("Switch folder or create new folder")
+        .help("Switch folder")
         .focus_stop()
         .keeps_text_selection()
         .trailing(icon(&CHEVRON_DOWN, 10.0).color(c.faint))
@@ -167,6 +170,15 @@ fn header(v: V) -> El {
         .px(SWITCHER_PX)
         .gap(4.0)
         .radius(parts::RADIUS);
+    let search_btn = IconButton::new(p, "side-search-btn", &SEARCH, s.keymap.tip("Search notes", "app.search-notes"))
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
+        .toggle(ToggleKind::PanelActive(s.search_active()))
+        .aria_label("Search notes")
+        .focus_stop()
+        .keeps_text_selection()
+        .no_window_drag()
+        .on_press(|s: &mut App, tx| s.toggle_search(tx));
     let new_note = IconButton::new(p, "new-note", &PLUS, s.keymap.tip("New note", "app.new-note"))
         .size(IconButtonSize::Sm)
         .zone(Zone::Panel)
@@ -175,21 +187,26 @@ fn header(v: V) -> El {
         .keeps_text_selection()
         .no_window_drag()
         .on_press(|s: &mut App, tx| s.new_note(None, tx));
-    head = head.child(head_control(v, "vault-switcher", switcher)).child(head_control(v, "new-note", new_note));
+    let actions = row()
+        .gap(4.0)
+        .center_y()
+        .child(head_control(v, "side-search-btn", search_btn))
+        .child(head_control(v, "new-note", new_note));
+    head = head.child(head_control(v, "vault-switcher", switcher)).child(actions);
     head_arrows(v, head)
 }
 
 /// The header's controls, left to right: the window corner's toggle while the sidebar is
-/// docked (over the drawer it lies outside), the folder switcher and "+". They are one Tab stop
-/// with arrows inside (SB-80). The toggle sits in the window corner, outside the sidebar, so no
-/// one element holds all three and the header roves its Tab stop itself.
+/// docked (over the drawer it lies outside), the folder switcher, search toggle, and "+". They are
+/// one Tab stop with arrows inside (SB-80). The toggle sits in the window corner, outside the
+/// sidebar, so no one element holds them all and the header roves its Tab stop itself.
 fn head_keys(v: V) -> &'static [&'static str] {
     if v.s.note_mode() {
         &[]
     } else if v.left_visible() {
-        &["toggle-left", "vault-switcher", "new-note"]
+        &["toggle-left", "vault-switcher", "side-search-btn", "new-note"]
     } else if v.left_over() {
-        &["vault-switcher", "new-note"]
+        &["vault-switcher", "side-search-btn", "new-note"]
     } else {
         &[]
     }
@@ -243,23 +260,20 @@ pub(super) fn scroll(key: &str, body: El) -> El {
     panel_scroll(key, col().w_full().pt(panel::RING_ROOM).pb(12.0).child(body)).grow(1.0)
 }
 
-/// The floating search bar anchored directly above the footer (SB-01, SB-09): spans full
-/// sidebar width with clean breathing room above the footer hairline so the elevated Open card
-/// sits directly beneath the 40 pt header. In browse mode it omits a top border so the vault
-/// scroll fade meets it seamlessly; while search results replace the lists, a 1 pt top hairline
-/// frames the bottom input bar cleanly.
+/// The collapsible search bar directly below the 40 pt header when expanded (SB-01, SB-09):
+/// spans full sidebar width, framing results below with a subtle 1 pt bottom hairline when active.
 fn search_bar(v: V) -> El {
     let mut bar = row()
         .key("side-top")
         .w_full()
         .px(BAR_PAD)
-        .pt(4.0)
+        .pt(2.0)
         .pb(BAR_PAD)
         .center_y()
         .child(search_field(v));
     if v.s.results().is_some() {
         let c = Roles::panel(v.p);
-        bar = bar.pt(BAR_PAD).border_sides([1.0, 0.0, 0.0, 0.0], c.hairline).border_layout();
+        bar = bar.border_sides([0.0, 0.0, 1.0, 0.0], c.hairline).border_layout();
     }
     bar
 }
@@ -343,12 +357,6 @@ fn search_field(v: V) -> El {
                 .color(c.faint)
                 .rotate(s.search_spinner.angle(crate::motion::reduced())),
         );
-    }
-    if s.query.text.is_empty() && !s.query.focused {
-        let hint = s.keymap.label("app.search-notes");
-        if !hint.is_empty() {
-            sf = sf.trailing(kbd(v, hint));
-        }
     }
     sf.build(field).pl(SEARCH_PL).grow(1.0).min_w(0.0)
 }
@@ -881,6 +889,142 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
             .collect();
         assert!(hidden_in_vault.is_empty(), "zero hidden files inside vault folder: {hidden_in_vault:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collapsible_sidebar_search_button_and_no_kbd_hint() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rt, dir) = open_vault("collapsible-search", Mode::Preview, true);
+
+        let rect_of = |rt: &Runtime<App>, k: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(k))
+                .map(|e| e.rect)
+        };
+
+        // 1. Starts collapsed behind ghost magnifier button next to `+` in `side-head`.
+        assert!(rect_of(&rt, "side-top").is_none(), "search bar starts collapsed");
+        assert!(rect_of(&rt, "search-box").is_none(), "search-box starts collapsed");
+        let sbtn = rect_of(&rt, "side-search-btn").expect("side-search-btn");
+        let nbtn = rect_of(&rt, "new-note").expect("new-note");
+        assert!(sbtn[0] + sbtn[2] <= nbtn[0] + 0.5, "side-search-btn sits immediately to the left of +: {sbtn:?} vs {nbtn:?}");
+
+        // 2. Clicking `side-search-btn` expands `search-box` directly below `side-head` with NO <kbd> keycap.
+        let (sx, sy) = (sbtn[0] + sbtn[2] / 2.0, sbtn[1] + sbtn[3] / 2.0);
+        rt.pointer_move(sx, sy);
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert_eq!(focused_key(&mut rt).as_deref(), Some("search"));
+        let r_head = rect_of(&rt, "side-head").expect("side-head");
+        let r_top = rect_of(&rt, "side-top").expect("side-top");
+        let r_lists = rect_of(&rt, "lists").expect("lists");
+        assert!(
+            r_top[1] >= r_head[1] + r_head[3] - 0.5 && r_top[1] + r_top[3] <= r_lists[1] + 0.5,
+            "search sits below header and above lists: head={r_head:?} top={r_top:?} lists={r_lists:?}"
+        );
+
+        // Even when blurred and empty, search-box renders NO <kbd> keycap.
+        rt.update(|s, tx| {
+            s.query.focused = false;
+            tx.blur();
+        });
+        settle(&mut rt);
+        let has_kbd_in_search = rt.elements().iter().any(|e| {
+            !e.exiting && e.path.contains("/search-box/") && e.key.as_deref() == Some("kbd")
+        });
+        assert!(!has_kbd_in_search, "search-box must never render a <kbd> shortcut keycap");
+
+        // 3. Clicking `side-search-btn` a second time collapses `search-box`.
+        rt.pointer_move(sx, sy);
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        settle(&mut rt);
+        assert!(rect_of(&rt, "search-box").is_none(), "second click on side-search-btn collapses search-box");
+
+        // 4. Ctrl+Shift+F expands search, Esc step 1 clears query, Esc step 2 collapses search.
+        rt.key(KeyEvent { key: Key::Command('f'), mods: cmd(true) });
+        settle(&mut rt);
+        assert!(rect_of(&rt, "search-box").is_some(), "Ctrl+Shift+F expands search-box");
+        type_str(&mut rt, "Alpha");
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert!(rt.state.query.text.is_empty());
+        assert!(rect_of(&rt, "search-box").is_some(), "Esc step 1 keeps search-box open");
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(&mut rt);
+        assert!(rect_of(&rt, "search-box").is_none(), "Esc step 2 collapses search-box");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_menu_shows_three_recent_vaults_and_more_without_new_folder() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rt, dir) = open_vault("folder-menu-3", Mode::Preview, true);
+
+        let v1 = dir.join("VaultOne");
+        let v2 = dir.join("VaultTwo");
+        let v3 = dir.join("VaultThree");
+        let v4 = dir.join("VaultFour");
+        for (p, title) in [(&v1, "One"), (&v2, "Two"), (&v3, "Three"), (&v4, "Four")] {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::write(p.join("Note.md"), format!("# {title}\n")).unwrap();
+        }
+        let (p1, p2, p3, p4) = (v1.clone(), v2.clone(), v3.clone(), v4.clone());
+        rt.update(move |s, tx| {
+            s.open_vault(p1, tx);
+            s.open_vault(p2, tx);
+            s.open_vault(p3, tx);
+            s.open_vault(p4, tx);
+            s.open_menu(crate::layer::MenuOf::Folder, (8.0, 48.0), tx);
+        });
+        settle(&mut rt);
+
+        let els = rt.elements();
+        let menu_keys: Vec<String> = els
+            .iter()
+            .filter(|e| !e.exiting && e.path.contains("vault-menu") && e.key.as_deref().is_some_and(|k| k.starts_with("menu-")))
+            .filter_map(|e| e.key.clone())
+            .collect();
+        assert_eq!(menu_keys, vec!["menu-vault-0", "menu-vault-1", "menu-vault-2", "menu-more"]);
+        assert!(els.iter().all(|e| e.exiting || e.key.as_deref() != Some("menu-new-folder")), "never shows New folder");
+
+        let label_of = |k: &str| {
+            els.iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(format!("lbl:{k}").as_str()))
+                .and_then(|e| e.text.clone())
+        };
+        assert_eq!(label_of("menu-vault-0").as_deref(), Some("VaultFour"));
+        assert_eq!(label_of("menu-vault-1").as_deref(), Some("VaultThree"));
+        assert_eq!(label_of("menu-vault-2").as_deref(), Some("VaultTwo"));
+        assert_eq!(label_of("menu-more").as_deref(), Some("More…"));
+
+        // Clicking `menu-vault-1` switches directly to VaultThree.
+        let r1 = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("menu-vault-1")).expect("menu-vault-1").rect;
+        let (x, y) = (r1[0] + r1[2] / 2.0, r1[1] + r1[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert_eq!(rt.state.vault.as_ref().map(|v| v.name.as_str()), Some("VaultThree"));
+
+        // Clicking `menu-more` opens Screen::Welcome (which hosts Create a new folder).
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Folder, (8.0, 48.0), tx));
+        settle(&mut rt);
+        let rm = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("menu-more")).expect("menu-more").rect;
+        let (mx, my) = (rm[0] + rm[2] / 2.0, rm[1] + rm[3] / 2.0);
+        rt.pointer_move(mx, my);
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        settle(&mut rt);
+        assert_eq!(rt.state.screen, crate::app::Screen::Welcome);
+        assert!(rt.find("create").is_some(), "Welcome screen provides Create a new folder");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

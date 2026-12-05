@@ -276,7 +276,7 @@ fn a_cut_name_keeps_a_thin_gap_before_its_extension() {
     let name = "A very long name for a note that keeps going and going on and on past every edge";
     let folder = "Quarterly planning notes for the product and design teams across every region";
     let mut rt = vault(&dir, &[(&format!("{folder}/{name}.md"), "# A\n"), (&format!("{folder}/Short.md"), "# B\n")], crate::watch::EVERY);
-    let style = crate::ui::styles::literal(12.0);
+    let style = crate::ui::styles::control();
     let bar = |rt: &Runtime<crate::app::App>| -> Vec<rune::ElementInfo> {
         rt.elements().into_iter().filter(|e| e.path.contains("/crumb/") && !e.exiting && e.text.is_some()).collect()
     };

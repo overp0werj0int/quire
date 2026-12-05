@@ -5,8 +5,8 @@
 use rune::{El, Key, KeyEvent, Live, Mods, col, el, row, text, text_input};
 
 use super::components::{
-    Hint, IconButton, InputSize, SearchField, TagBadge, TagTone, branch_bar, count_pill,
-    count_pill_on, label, name_tip, panel_scroll, section_header,
+    Hint, IconButton, IconButtonSize, InputSize, SearchField, TagBadge, TagTone, branch_bar,
+    count_pill, count_pill_on, label, name_tip, panel_scroll, section_header,
 };
 use super::editor::group;
 use super::tokens::{Zone, space};
@@ -144,13 +144,17 @@ fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Optio
         .zone(Zone::Panel)
         .fill(c.shelf)
         .clearable(
-            !s.outline_query.text.is_empty(),
+            s.outline_filter_active(),
             "outline-filter-clear",
-            "Clear filter",
+            if s.outline_query.text.is_empty() { "Close filter" } else { "Clear filter" },
             |s: &mut App, tx| {
-                s.outline_query = rune::TextEdit::new("");
-                s.outline_query.focused = true;
-                tx.focus("outline-filter", false);
+                if s.outline_query.text.is_empty() {
+                    s.close_outline_filter(tx);
+                } else {
+                    s.outline_query = rune::TextEdit::new("");
+                    s.outline_query.focused = true;
+                    tx.focus("outline-filter", false);
+                }
             },
         );
     let mut bar = row().key("outline-filter-bar").w_full().px(panel::INSET).center_y();
@@ -160,6 +164,44 @@ fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Optio
         bar = bar.h(super::titlebar::BAR_H);
     }
     bar.child(sf.build(field).grow(1.0).min_w(0.0))
+}
+
+/// Unified Outline top band: renders `CONTENTS` / `COLUMNS` with a ghost magnifier button at rest,
+/// expanding in-place into the live filter input when active.
+fn outline_header(
+    v: V,
+    section_title: &str,
+    boarding: bool,
+    first_key: Option<String>,
+    first_line: Option<usize>,
+) -> El {
+    if v.s.outline_filter_active() {
+        return filter_bar(v, boarding, first_key, first_line);
+    }
+    let p = v.p;
+    let ph = if boarding { "Filter columns…" } else { "Filter headings…" };
+    let search_btn = IconButton::new(p, "outline-filter-btn", &super::icons::SEARCH, ph)
+        .size(IconButtonSize::Sm)
+        .zone(Zone::Panel)
+        .aria_label(ph)
+        .focus_stop()
+        .keeps_text_selection()
+        .on_press(|s: &mut App, tx| s.open_outline_filter(tx));
+    let mut head = row()
+        .key("outline-head")
+        .w_full()
+        .pl(panel::TEXT_X)
+        .pr(panel::INSET)
+        .center_y()
+        .child(section_header(p, section_title, false))
+        .child(el().grow(1.0))
+        .child(search_btn);
+    if v.right_over() {
+        head = head.pt(space::PX_12).pb(panel::CAPTION_GAP);
+    } else {
+        head = head.h(super::titlebar::BAR_H);
+    }
+    head
 }
 
 /// Shared outer shell for every layout's right Outline / Inspector panel (`PANEL_W`, `p.side`,
@@ -498,9 +540,9 @@ pub fn outline(v: V) -> El {
     let mut list = col()
         .key("outline-list")
         .w_full()
+        .pt(panel::RING_ROOM)
         .pb(12.0)
         .child_exit(rune::Transition::none())
-        .child(section_header(p, section_title, false).pl(panel::TEXT_X).pt(space::PX_12).pb(panel::CAPTION_GAP))
         .child(contents);
     if let Some(msg) = empty_msg {
         list = list.child(text(msg).font(styles::nav(panel::BODY_SMALL, false)).color(c.faint).pl(panel::TEXT_X));
@@ -538,7 +580,7 @@ pub fn outline(v: V) -> El {
     if let Some(f) = footer(v, line_col) {
         footers.push(f);
     }
-    outline_shell(v, Some(filter_bar(v, boarding, first_key, first_line)), list, footers)
+    outline_shell(v, Some(outline_header(v, section_title, boarding, first_key, first_line)), list, footers)
 }
 
 /// Right `236 pt` inspector panel shown when the Attachments Gallery Tab is active (`P-ATT-02`):
@@ -939,20 +981,44 @@ Board intro.
             rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
         };
 
-        // 1. 28 pt filter input exists at top of Outline.
+        // 1. Outline filter starts collapsed behind ghost magnifier inline with CONTENTS; clicking
+        //    `outline-filter-btn` expands the 28 pt filter input in-place to replace the header row.
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-head")),
+            "outline-head renders at rest"
+        );
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("outline-filter-box")),
+            "outline-filter-box starts collapsed"
+        );
+        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-1", "ol-2", "ol-3", "ol-4"]);
+
+        let filter_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("outline-filter-btn"))
+            .expect("outline-filter-btn");
+        let (fx, fy) = (filter_btn.rect[0] + filter_btn.rect[2] / 2.0, filter_btn.rect[1] + filter_btn.rect[3] / 2.0);
+        rt.pointer_move(fx, fy);
+        rt.pointer_down(fx, fy);
+        rt.pointer_up(fx, fy);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("outline-head")),
+            "outline-head is replaced in-place when filter opens"
+        );
         let filter_box = rt
             .elements()
             .into_iter()
             .find(|e| !e.exiting && e.key.as_deref() == Some("outline-filter-box"))
             .expect("outline-filter-box");
         assert!((filter_box.rect[3] - 28.0).abs() < 0.5, "filter input height is 28 pt: {:?}", filter_box.rect);
-        assert_eq!(ol_keys(&rt), vec!["ol-0", "ol-1", "ol-2", "ol-3", "ol-4"]);
+        assert_eq!(focused(&rt).as_deref(), Some("outline-filter"), "clicking filter button focuses outline-filter");
 
-        // 2. Live heading filter narrows rows immediately, Esc clears query first, second Esc returns to note.
-        rt.update(|_, tx| tx.focus("outline-filter", true));
-        for _ in 0..4 {
-            rt.frame(DT);
-        }
+        // 2. Live heading filter narrows rows immediately, Esc clears query first, second Esc collapses
+        //    the filter back to outline-head and returns focus to note.
         for ch in ["s", "t", "o", "r"] {
             rt.key(KeyEvent { key: Key::Text(ch.into()), mods: Mods::default() });
         }
@@ -973,9 +1039,39 @@ Board intro.
             rt.frame(DT);
         }
         assert!(
+            rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-head")),
+            "second Esc collapses filter back to outline-head"
+        );
+        assert!(
+            rt.elements().iter().all(|e| e.exiting || e.key.as_deref() != Some("outline-filter-box")),
+            "outline-filter-box is gone after second Esc"
+        );
+        assert!(
             matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)),
             "second Esc on empty filter returns focus to note, got {:?}",
             focused(&rt)
+        );
+
+        // Clicking outline-filter-clear on an empty open filter also collapses it cleanly.
+        rt.update(|s, tx| s.open_outline_filter(tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let clear_btn = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("outline-filter-clear"))
+            .expect("outline-filter-clear");
+        let (cx, cy) = (clear_btn.rect[0] + clear_btn.rect[2] / 2.0, clear_btn.rect[1] + clear_btn.rect[3] / 2.0);
+        rt.pointer_move(cx, cy);
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert!(
+            rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("outline-head")),
+            "clear button on empty filter collapses back to outline-head"
         );
 
         // 3. Click 10 pt chevron `outline-toggle-0` to collapse Overview, hiding Setup & Usage.
@@ -1030,7 +1126,7 @@ Board intro.
         for _ in 0..4 {
             rt.frame(DT);
         }
-        rt.update(|_, tx| tx.focus("outline-filter", true));
+        rt.update(|s, tx| s.open_outline_filter(tx));
         for _ in 0..4 {
             rt.frame(DT);
         }

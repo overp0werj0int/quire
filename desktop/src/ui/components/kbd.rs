@@ -1,8 +1,9 @@
 //! Unified `<kbd>` key cap (`Keycap`, `SZ-07`, `LK-01`) — single canonical `Ctrl+K` golden
 //! standard across the entire application (`10 pt` Linear UI monospace `Berkeley Mono` / bundled
 //! `JetBrains Mono`, `14 pt` line height, `4 × 2` padding, `3 pt` inner gap, `11 pt` Phosphor
-//! Regular SVG keycap icons, `radius::INNER` `4 pt`, `panel.raised` fill, `1 pt panel.hairline`
-//! border, `panel.dim` ink `>= 4.5:1`).
+//! Regular SVG keycap icons, `radius::INNER` `4 pt`, opaque lifted face fill, `1 pt
+//! panel.hairline` border, `Elevation::Control` triple-shadow bevel, and contrast-lifted ink
+//! `>= 4.5:1`).
 //!
 //! Every keycap input is normalized through [`normalize_label`] (`keymap::label_of` + symbolic
 //! aliases) inside this component so modifiers and special keys (`Tab`, `Space`, `Enter`, `Esc`,
@@ -16,7 +17,7 @@ use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::icons::keycap_icon;
 use crate::ui::styles::{self, CAPTION, keys};
-use crate::ui::tokens::{radius, space};
+use crate::ui::tokens::{Elevation, radius, space};
 
 /// Canonical keycap metrics — single golden-standard size matching `Ctrl+K` everywhere.
 pub const KBD_FONT: f32 = CAPTION;
@@ -120,6 +121,8 @@ impl<'a> Keycap<'a> {
 
     pub fn el(self) -> El {
         let c = Roles::panel(self.p);
+        let face = if self.p.dark { crate::roles::mix(self.p.bg, self.p.ink, 0.05) } else { self.p.bg };
+        let ink = Roles::readable_on(c.dim, face, 4.5);
         let norm = normalize_label(&self.raw);
         let tokens: Vec<&str> = norm.split(' ').filter(|t| !t.is_empty()).collect();
         let mut badge = row()
@@ -127,7 +130,7 @@ impl<'a> Keycap<'a> {
             .py(KBD_PY)
             .gap(KBD_GAP)
             .radius(radius::INNER)
-            .fill(c.raised)
+            .fill(face)
             .border(1.0, c.hairline)
             .border_layout()
             .center()
@@ -137,17 +140,17 @@ impl<'a> Keycap<'a> {
             badge = badge.key(k);
         }
         if tokens.is_empty() {
-            badge = badge.child(text(norm).font(keys(KBD_FONT).lh(KBD_LH)).color(c.dim));
+            badge = badge.child(text(norm).font(keys(KBD_FONT).lh(KBD_LH)).color(ink));
         } else {
             for tok in tokens {
                 if let Some(ic) = keycap_icon(tok) {
-                    badge = badge.child(icon(ic, KBD_ICON).color(c.dim));
+                    badge = badge.child(icon(ic, KBD_ICON).color(ink));
                 } else {
-                    badge = badge.child(text(tok.to_string()).font(keys(KBD_FONT).lh(KBD_LH)).color(c.dim));
+                    badge = badge.child(text(tok.to_string()).font(keys(KBD_FONT).lh(KBD_LH)).color(ink));
                 }
             }
         }
-        badge
+        Elevation::Control.apply(badge, self.p, 1.0)
     }
 }
 

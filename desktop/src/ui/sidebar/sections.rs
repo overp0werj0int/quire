@@ -33,10 +33,10 @@ const VAULT_TOP: f32 = 2.0;
 /// Quiet hover-revealed resize lip under the elevated Open card (SB-33).
 const HANDLE: f32 = 10.0;
 
-/// The height the shelf card and the vault share: the window less its header, the bottom search
-/// bar and the footer.
+/// The height the shelf card and the vault share: the window less its header, the collapsible
+/// search bar (when active) and the footer.
 fn room(v: V) -> f32 {
-    let search_bar = 4.0 + BUTTON + BAR_PAD;
+    let search_bar = if v.s.search_active() { 2.0 + BUTTON + BAR_PAD } else { 0.0 };
     let foot_bar = BUTTON + 12.0 + 1.0;
     let top_edge = if v.left_over() { 0.0 } else { v.shell_frame().bar_top() };
     (v.vh - top_edge - super::super::titlebar::BAR_H - search_bar - foot_bar - CARD_MT).max(0.0)

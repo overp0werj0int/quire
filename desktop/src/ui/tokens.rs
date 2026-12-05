@@ -401,6 +401,8 @@ pub enum Elevation {
     Popup,
     /// Modal dialogs: Settings, Lock, Trash, Palette, Help and Edit sheet.
     Dialog,
+    /// Tactile triple-shadow bevel for outlined buttons, keycaps, and raised bar toggles.
+    Control,
     /// Raised active segment inside a segmented track.
     Segment,
     /// Switch knob.
@@ -461,6 +463,69 @@ impl Elevation {
                     inset: false,
                 },
             ],
+            Elevation::Control => {
+                if p.dark {
+                    vec![
+                        // Soft grounding drop shadow painted first beneath the bevel lip.
+                        Shadow {
+                            x: 0.0,
+                            y: 2.0 * k,
+                            blur: 4.0 * k,
+                            spread: -1.0 * k,
+                            color: Color::BLACK.alpha(0.40),
+                            inset: false,
+                        },
+                        // Crisp tactile bottom thickness lip peeking cleanly below the opaque face.
+                        Shadow {
+                            x: 0.0,
+                            y: 1.5 * k,
+                            blur: 0.0,
+                            spread: 0.0,
+                            color: Color::WHITE.alpha(0.14),
+                            inset: false,
+                        },
+                        // Crisp top inner highlight along the top edge.
+                        Shadow {
+                            x: 0.0,
+                            y: 1.0 * k,
+                            blur: 0.0,
+                            spread: 0.0,
+                            color: Color::WHITE.alpha(0.08),
+                            inset: true,
+                        },
+                    ]
+                } else {
+                    vec![
+                        // Soft grounding drop shadow painted first beneath the bevel lip.
+                        Shadow {
+                            x: 0.0,
+                            y: 2.5 * k,
+                            blur: 4.0 * k,
+                            spread: -1.0 * k,
+                            color: rgba("#1e1405", 0.10),
+                            inset: false,
+                        },
+                        // Crisp tactile bottom thickness lip peeking cleanly below the opaque face.
+                        Shadow {
+                            x: 0.0,
+                            y: 1.5 * k,
+                            blur: 0.0,
+                            spread: 0.0,
+                            color: rgba("#1e1405", 0.14),
+                            inset: false,
+                        },
+                        // Crisp top inner highlight along the top edge.
+                        Shadow {
+                            x: 0.0,
+                            y: 1.0 * k,
+                            blur: 0.0,
+                            spread: 0.0,
+                            color: Color::WHITE.alpha(0.75),
+                            inset: true,
+                        },
+                    ]
+                }
+            }
             Elevation::Segment => vec![
                 Shadow {
                     x: 0.0,
@@ -664,6 +729,31 @@ mod tests {
             for sh in elev.shadows(ink, 1.0) {
                 assert_eq!((sh.color.r, sh.color.g, sh.color.b), (0.0, 0.0, 0.0), "{elev:?} dark shadow should be neutral black");
             }
+        }
+    }
+
+    #[test]
+    fn control_elevation_is_triple_bevel_and_achromatic_on_dark() {
+        let ink = theme_pal("ink", true);
+        let paper = theme_pal("paper", false);
+        for (name, pal) in [("ink", ink), ("paper", paper)] {
+            let sh1 = Elevation::Control.shadows(pal, 1.0);
+            let sh2 = Elevation::Control.shadows(pal, 2.0);
+            assert_eq!(sh1.len(), 3, "{name}: Elevation::Control must emit 3 bevel shadows");
+            assert_eq!(sh1.iter().filter(|s| s.inset).count(), 1, "{name}: 1 inset top highlight");
+            assert_eq!(sh1.iter().filter(|s| !s.inset).count(), 2, "{name}: 2 outset bottom bevel/grounding shadows");
+            for (a, b) in sh1.iter().zip(sh2.iter()) {
+                assert!((b.y - a.y * 2.0).abs() < 1e-4, "{name}: y scales linearly with k");
+                assert!((b.blur - a.blur * 2.0).abs() < 1e-4, "{name}: blur scales linearly with k");
+                assert!((b.spread - a.spread * 2.0).abs() < 1e-4, "{name}: spread scales linearly with k");
+            }
+        }
+        for sh in Elevation::Control.shadows(ink, 1.0) {
+            assert!(
+                (sh.color.r - sh.color.g).abs() < 1e-6 && (sh.color.g - sh.color.b).abs() < 1e-6,
+                "dark Elevation::Control shadows must be strictly achromatic, got {:?}",
+                sh.color
+            );
         }
     }
 

@@ -579,7 +579,7 @@ fn search_state(rt: &mut Runtime<App>) -> (String, String, Mode, bool) {
 
 /// Types `q` into the sidebar's search field, with the keyboard there.
 fn search_for(rt: &mut Runtime<App>, q: &str) {
-    rt.update(|_, tx| tx.focus("search", true));
+    rt.update(|s, tx| s.open_search(tx));
     settle(rt);
     key(rt, Key::Text(q.into()), Mods::default());
 }
@@ -1427,6 +1427,10 @@ fn in_a_drawer_esc_takes_the_message_first() {
         rt.update(|s, tx| s.open_layer(crate::layer::Layer::Drawer(drawer), tx));
         settle(&mut rt);
         if let Some(k) = at {
+            if k == "search" {
+                rt.update(|s, tx| s.open_search(tx));
+                settle(&mut rt);
+            }
             rt.update(|_, tx| tx.focus(k, true));
             settle(&mut rt);
         }
@@ -1519,7 +1523,7 @@ fn a_long_name_stays_in_the_title_bar() {
             assert!(el(&rt, "rename-box").rect[0] + el(&rt, "rename-box").rect[2] <= room && ext[0] + ext[2] <= room, "{mode:?} {w}: the field and .md {ext:?} stay in the title's room, to x {room}");
             let caret = field.caret.expect("the field's caret");
             assert!(caret[0] >= field.rect[0] && caret[0] + caret[2] <= field.rect[0] + field.rect[2], "{mode:?} {w}: the caret {caret:?} shows in the field {:?}", field.rect);
-            assert!((short[2] - (8.0 * 12.0 * 0.6 + 10.0)).abs() < 0.1, "{mode:?} {w}: a one-letter name keeps the field's least width: {short:?}");
+            assert!((short[2] - (56.0 + 18.0)).abs() < 0.1, "{mode:?} {w}: a one-letter name keeps the field's least width: {short:?}");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -2907,7 +2911,7 @@ fn the_vault_menu_opens_from_its_label() {
     let ([mx, my, _, _], _) = rt.presented("vault-menu").expect("a right-click opens the menu");
     assert!((mx - x).abs() < 1.0 && (my - y).abs() < 1.0, "at the pointer: {mx},{my} for {x},{y}");
     let items: Vec<String> = rt.elements().into_iter().filter(|e| e.path.contains("vault-menu") && e.key.as_deref().is_some_and(|k| k.starts_with("menu-"))).filter_map(|e| e.key).collect();
-    assert_eq!(items, ["menu-switch", "menu-new-folder"], "Switch folder and New folder, no Settings");
+    assert_eq!(items, ["menu-vault-0", "menu-vault-1", "menu-more"], "recent vaults and More…, no New folder or Settings");
     key(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
     rt.update(|s, _| s.persist.sidebar.folded = Some(Section::Vault));
@@ -2917,16 +2921,15 @@ fn the_vault_menu_opens_from_its_label() {
     key(&mut rt, Key::Function(10), Mods { shift: true, ..Mods::default() });
     settle(&mut rt);
     assert!(rt.presented("vault-menu").is_some(), "Shift+F10 opens it too");
-    rt.update(|_, tx| tx.focus("menu-new-folder", true));
+    rt.update(|_, tx| tx.focus("menu-more", true));
     key(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
-    let mut folded = Some(Section::Vault);
+    let mut screen = crate::app::Screen::Vault;
     rt.update_if(|s, _| {
-        folded = s.persist.sidebar.folded;
+        screen = s.screen;
         false
     });
-    assert_eq!(folded, None, "New folder unfolds the vault");
-    assert_eq!(focused(&rt).as_deref(), Some("new-folder"), "and the name field has the keyboard");
+    assert_eq!(screen, crate::app::Screen::Welcome, "More… opens the Welcome screen");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -4115,7 +4118,7 @@ fn every_stop_follows_the_focus_rule() {
     // each composite group.
     let mut rt = garden_shelf(&dir, Mode::Preview);
     // The sidebar header is one stop (SB-80): Tab reaches the toggle, arrows the rest.
-    let wants = ["toggle-left", "tab:", "file:", "search", "foot-tags", "copy-path", "copy-all", "preview-sec:", "ol-", "bl-"];
+    let wants = ["toggle-left", "tab:", "file:", "foot-tags", "copy-path", "copy-all", "preview-sec:", "outline-filter-btn", "ol-", "bl-"];
     let mut reached = Vec::new();
     for _ in 0..120 {
         key(&mut rt, Key::Tab, Mods::default());
@@ -4146,12 +4149,11 @@ fn every_stop_follows_the_focus_rule() {
     if focused(&rt).as_deref() != Some("search") || query(&mut rt) != "#" {
         fails.push(format!("Enter on the tags button: focus on {:?}, query {:?}", focused(&rt), query(&mut rt)));
     }
-    let shift = Mods { shift: true, ..Mods::default() };
     if !(0..4).any(|_| {
-        key(&mut rt, Key::Tab, shift);
+        key(&mut rt, Key::Tab, Mods::default());
         focused(&rt).is_some_and(|f| f.starts_with("res-tag:"))
     }) {
-        fails.push(format!("Shift+Tab from the bottom search field never reaches a tag: focus on {:?}", focused(&rt)));
+        fails.push(format!("Tab from the top search field never reaches a tag: focus on {:?}", focused(&rt)));
     }
     rt.update(|_, tx| tx.focus("foot-tags", true));
     settle(&mut rt);
@@ -4160,7 +4162,7 @@ fn every_stop_follows_the_focus_rule() {
     if !query(&mut rt).is_empty() {
         fails.push(format!("the tags button again leaves {:?} in the field", query(&mut rt)));
     }
-    rt.update(|_, tx| tx.focus("search", true));
+    rt.update(|s, tx| s.open_search(tx));
     settle(&mut rt);
     for c in ["k", "e", "p", "t"] {
         text_key(&mut rt, c);
@@ -4394,6 +4396,10 @@ fn every_stop_follows_the_focus_rule() {
     ];
     for (k, aways) in stops {
         let mut rt = garden_shelf(&dir, Mode::Preview);
+        if k == "search" {
+            rt.update(|s, tx| s.open_search(tx));
+            settle(&mut rt);
+        }
         let k2 = k.to_string();
         rt.update(move |_, tx| tx.focus(k2, true));
         settle(&mut rt);
@@ -4414,6 +4420,10 @@ fn every_stop_follows_the_focus_rule() {
         }
         // A layer that closes gives the stop back with its ring.
         let mut rt = garden_shelf(&dir, Mode::Preview);
+        if k == "search" {
+            rt.update(|s, tx| s.open_search(tx));
+            settle(&mut rt);
+        }
         let k2 = k.to_string();
         rt.update(move |_, tx| tx.focus(k2, true));
         settle(&mut rt);
@@ -4427,6 +4437,10 @@ fn every_stop_follows_the_focus_rule() {
         for (how, away) in aways.iter() {
             for (label, press) in [("Space", Key::Text(" ".into())), ("Down", Key::Down)] {
                 let mut rt = garden_shelf(&dir, Mode::Preview);
+                if k == "search" {
+                    rt.update(|s, tx| s.open_search(tx));
+                    settle(&mut rt);
+                }
                 let k2 = k.to_string();
                 rt.update(move |_, tx| tx.focus(k2, true));
                 settle(&mut rt);
