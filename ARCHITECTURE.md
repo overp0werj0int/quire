@@ -111,7 +111,7 @@ selection changed; below `0.20×` zoom opaque links batch into one memoized canv
 are cached per text, folds and fonts. The selected node is framed by Quire's unified Fey/Linear accent selection (`Highlight::spatial`
 with `SelectionStyle::spatial`, `DEFAULT_GLASS = None`: no fill, so nothing behind the node is tinted;
 a crisp `1.5 pt` zoom-compensated accent border + optional inner accent edge
-glow in `map-selection` over the frame when `Settings::outline_blur` is on (off by default for crisp outlines), with zero zoom jump or drop shadow). The layout keeps every
+glow in `map-selection` over the frame when `Settings::outline_blur` is on (off by default for crisp outlines), with zero zoom jump or drop shadow). Between `links` and `nodes`, an inert opaque `c.bg` mask (`map-sel-mask`, and `map-multi-sel-mask:<id>` for multi-selected nodes) covers each selected node's frame so the connected branch underline stays hidden inside the selection box while `fold` rings paint above the frame. The layout keeps every
 gap between nodes wider than the selection frame's reach (`map_layout::GLASS_PAD`), so a node's
 selection never covers its neighbour. A branch is drawn
 as short strokes, shorter where it bends, each widening from the taper's width where it starts
@@ -485,17 +485,17 @@ or the outline. A test checks that every focusable element in the panes is in it
   key stays the system's.
 - F6 and Shift+F6 (`App::step_pane`) move between the panes that show, left to right: the
   sidebar's stop (`App::sidebar_stop`: the filled result while search shows, else the
-  active tab, else the tree's current row, else the search field), the note, the outline's
+  active tab, else the tree's current row, else `search` when expanded or `side-search-btn`), the note, the outline's
   current heading. `keys::on_key_capture` takes the pane keys before anything that has focus,
   unless a layer is open: Rune cycles its own landmarks on F6 first, and the board's canvas and
   a conflict banner are labelled regions that would keep focus inside. Tab moves across
   composite stops in visual tree order: Sidebar header
-  (`toggle-left` → `vault-switcher` → `new-note`; the toggle lies in the window corner, outside
-  the sidebar, so the header roves its one stop itself: `ui::sidebar::head_control`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
-  Search (`search`), Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`), Topbar right zone
+  (`toggle-left` → `vault-switcher` (opening up to 3 recent vaults plus `More…` to `Screen::Welcome`) → `side-search-btn` → `new-note`; the toggle lies in the window corner, outside
+  the sidebar, so the header roves its one stop itself: `ui::sidebar::head_control`), optional collapsible Search (`search`, expanded below the header by `side-search-btn` or `Ctrl/Cmd+Shift+F`), Open tabs (`open-notes`), optional Pinned notes (`pinned-notes`), Vault tree (`tree`),
+  Sidebar footer (`side-foot`), Topbar breadcrumb (`crumb`, rendered in `styles::control()` UI sans), Topbar right zone
   (`right-zone`), Preview sections (`preview-sec:*`, arrows scroll) or Kanban stops
-  (`board-title-fold` → `board-columns`), and Outline filter (`outline-filter`,
-  `App::outline_escape` clearing query before returning to the note or closing the drawer) /
+  (`board-title-fold` → `board-columns`), and Outline header filter (`outline-filter-btn` inline with `CONTENTS`/`COLUMNS`, expanding in-place into `outline-filter`,
+  `App::outline_escape` clearing query then collapsing before returning to the note or closing the drawer) /
   `Contents` (with per-tab `10 pt` collapsible heading groups, `Left`/`Right` collapse/expand) or
   Board `Columns` / `Linked from` lists, with arrow keys navigating inside each composite stop while Map and Source keep their
   special `Tab`/`Enter` behaviors. Tab from the toolbar and Shift+Tab from the outline give the
