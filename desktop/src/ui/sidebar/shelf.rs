@@ -14,7 +14,8 @@ use super::super::styles::nav;
 use super::super::icons::{CHEVRON_DOWN, CLOSE, IMAGE};
 use super::super::components::{IconButton, IconButtonSize, active_bar, name_tip, note_status_icons};
 use super::super::tokens::{Elevation, Zone};
-use super::parts::{GAP, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
+use super::ICON;
+use super::parts::{COL, GAP, ICON_IN, OUT_TEXT, RADIUS, ROW_TEXT, TAB_TITLE_LH, TWO_ROWS_H, caption_style};
 use super::tree::last_part;
 use crate::app::{App, Shelved};
 use crate::md;
@@ -29,10 +30,11 @@ const TAB_H: f32 = TWO_ROWS_H;
 const STEP: Spring = Spring::new(0.18, 0.0);
 /// An outline entry's height: its 11.5 pt line and the room above and below it (SB-08, SB-30).
 const ENTRY_H: f32 = 24.0;
-/// The outline's guide line, in from the card's inner edge.
-const GUIDE_X: f32 = 16.0;
-/// An entry's edge in from the guide line and its text padding.
-const ENTRY_IN: f32 = 7.0;
+/// The outline's guide line, in from the card's inner edge: on the icon axis, under the tree's
+/// first guide line.
+const GUIDE_X: f32 = super::sections::CARD_PX + ICON / 2.0 - ICON_IN - 0.5;
+/// An entry's edge in from the guide line and its text padding: its text starts in the name column.
+const ENTRY_IN: f32 = COL - (ICON / 2.0 - ICON_IN + 0.5) - ENTRY_PAD;
 const ENTRY_PAD: f32 = 5.0;
 /// Vertical padding around the inline outline block inside the elevated card.
 const OUTLINE_PY: f32 = 4.0;
@@ -293,8 +295,8 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
         .key(t.key())
         .w_full()
         .h(row_h)
-        .pl(12.0)
-        .pr(4.0)
+        .pl(super::sections::CARD_PX)
+        .pr(0.0)
         .gap(4.0)
         .center_y()
         .hover_group()

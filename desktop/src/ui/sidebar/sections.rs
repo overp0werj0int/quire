@@ -11,7 +11,7 @@ use super::super::styles::{INTER_FEATURES_COUNT, medium, nav};
 use super::super::tokens::{Elevation, Zone, space};
 use super::super::icons::{CHEVRON_DOWN, SORT};
 use super::super::components::{Button, CARD_BORDER, Control, panel_card, panel_scroll, section_header};
-use super::parts::{COUNT_TEXT, GAP, INSET, LABEL_H, RADIUS, ROW_H, ROW_PX, ROW_TEXT, label_row};
+use super::parts::{COUNT_TEXT, END_TEXT, GAP, INSET, LABEL_H, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TEXT_X, label_row};
 use super::{BAR_PAD, BUTTON, shelf, tree};
 use crate::app::App;
 use crate::roles::Roles;
@@ -19,6 +19,9 @@ use crate::sidebar::{Section, split};
 
 /// Outer top margin above the elevated Open card directly beneath the 40 pt header.
 const CARD_MT: f32 = 4.0;
+/// The card's padding on each side: its text starts at the rows' text edge and its fold chevron
+/// ends where the rows' counts do.
+pub(super) const CARD_PX: f32 = TEXT_X - INSET - CARD_BORDER;
 /// Header height inside the elevated Open card ("Open  4 open" + fold chevron).
 const CARD_HEAD_H: f32 = 34.0;
 /// Maximum tabs shown before the elevated Open card scrolls automatically.
@@ -196,7 +199,8 @@ fn card_header(v: V, n: usize, folded: Option<bool>) -> El {
         .key("label-shelf")
         .w_full()
         .h(CARD_HEAD_H)
-        .px(12.0)
+        .pl(CARD_PX)
+        .pr(END_TEXT - CARD_BORDER)
         .gap(6.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline)
@@ -259,7 +263,7 @@ fn sort_button(v: V) -> El {
             };
             s.toggle_note_sort_menu(pos, tx);
         })
-        .px(space::PX_6)
+        .px(END_TEXT)
         .gap(space::GAP_TIGHT)
         .radius(RADIUS)
         .tab_index(-1)

@@ -13,6 +13,16 @@ pub(super) const INSET: f32 = super::super::tokens::space::PX_8;
 pub(super) const ROW_PX: f32 = super::super::tokens::space::PX_8;
 /// Where a root row's text or icon starts: outer margin plus row padding.
 pub(super) const TEXT_X: f32 = INSET + ROW_PX;
+/// One column of the sidebar's grid: from the text edge to the name column, where a folder's
+/// name, the Notes label and the search text start, and one level of the tree's indent, so a
+/// folder's notes start under its name.
+pub(super) const COL: f32 = 20.0;
+/// How far left of the text edge a leading 14 pt icon starts, so its centre sits on the axis of
+/// the top bar's and the footer's 24 pt buttons (20 pt from the sidebar's edge).
+pub(super) const ICON_IN: f32 = 3.0;
+/// From a trailing count's or label's last glyph to the rows' right edge. A 14 pt icon in a
+/// 24 pt button at that edge ends its ink there too, on the axis of the bars' right buttons.
+pub(super) const END_TEXT: f32 = 7.0;
 /// Room between adjacent rows in a sidebar list.
 pub(super) const GAP: f32 = super::super::tokens::space::GAP_MICRO;
 /// A single-line row's height, aligned with the outline panel (`SZ-05`, `CONTROL_PANEL`).
@@ -66,8 +76,9 @@ pub(super) fn label_row(p: &Pal, key: &str, lead: Option<El>, name: &str, count:
     if inset {
         out = out.mx(INSET);
     }
+    // The lead sits in a folder icon's place, centred on the icon axis, the name in the name column.
     let out = match lead {
-        Some(lead) => out.child(lead),
+        Some(lead) => out.pl(ROW_PX - ICON_IN).child(row().w(super::ICON).mr(COL - super::ICON + ICON_IN - 6.0).justify_center().center_y().child(lead)),
         None => out,
     };
     label_parts(p, out, name, count)

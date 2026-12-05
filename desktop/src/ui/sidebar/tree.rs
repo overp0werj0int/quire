@@ -13,8 +13,8 @@ use super::super::components::{
     name_tip, note_status_icons, popup_frame,
 };
 use super::super::tokens::Zone;
-use super::parts::{COUNT_TEXT, GAP, INNER_RADIUS, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TEXT_X};
-use super::{BUTTON_END, ICON};
+use super::parts::{COL, COUNT_TEXT, END_TEXT, GAP, ICON_IN, INNER_RADIUS, INSET, RADIUS, ROW_H, ROW_PX, ROW_TEXT, TEXT_X};
+use super::ICON;
 use crate::app::App;
 use crate::folders::{Folder, MenuOn, row_key};
 use crate::layer::MenuOf;
@@ -23,8 +23,6 @@ use crate::roles::Roles;
 
 /// The size of a folder's "+": the smallest pointer target. The drawn icon stays 14 pt.
 const TARGET: f32 = 24.0;
-/// From a count's last digit to the end of the "+"'s 24 pt target, where the 14 pt "+" ends.
-const COUNT_END: f32 = 5.0;
 
 /// The tree: every folder and note, one Tab stop. Memoized while idle so typing, saving, mode
 /// switches, and palette opens skip rebuilding the vault tree (`LIVEPACE`).
@@ -215,16 +213,17 @@ pub(super) fn last_part(dir: &str, style: rune::TextStyle) -> f32 {
     }
 }
 
-/// One level's indent: tighter 16 pt step so deep hierarchies keep readable room (SB-50).
-const STEP: f32 = 16.0;
-/// Deepest indented level: past depth 5 (96 pt left edge in the 248 pt sidebar), deeper rows
+/// One level's indent: one grid column, so a folder's notes start under its name (SB-50).
+const STEP: f32 = COL;
+/// Deepest indented level: past depth 5 (116 pt left edge in the 248 pt sidebar), deeper rows
 /// stay at this indent so folder and note names always keep readable room (SB-129).
 const MAX_DEPTH: usize = 5;
-/// Room between a folder's 14 pt icon and its name.
-const ICON_GAP: f32 = 6.0;
+/// Room between a folder's 14 pt icon and its name, which starts one column past the text edge.
+const ICON_GAP: f32 = COL - ICON + ICON_IN;
 
-/// The left edge of a row's first icon or name at `depth`: the rows' text edge at the root,
-/// one step in for each level up to `MAX_DEPTH` (SB-50, SB-129).
+/// The left edge of a row's name at `depth`, with no icon before it: the rows' text edge at the
+/// root, one step in for each level up to `MAX_DEPTH` (SB-50, SB-129). A row's icon starts
+/// `ICON_IN` before it.
 fn lead(depth: usize) -> f32 {
     TEXT_X + depth.min(MAX_DEPTH) as f32 * STEP
 }
@@ -250,7 +249,7 @@ fn guides(v: V, rows: Vec<(usize, Vec<String>, bool, El)>) -> Vec<El> {
             let next = depths.get(i + 1).copied().unwrap_or(0);
             r.children((0..depth.min(MAX_DEPTH)).map(|k| {
                 // At the parent folder icon's horizontal centre.
-                let x = lead(k) + ICON / 2.0 - 1.0 - INSET;
+                let x = lead(k) - ICON_IN + ICON / 2.0 - 0.5 - INSET;
                 let on_active = active_idx.is_some_and(|ai| i <= ai)
                     && anc.get(k).is_some()
                     && anc.get(k) == active_ancestors.get(k);
@@ -274,7 +273,7 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
             .active
             .as_deref()
             .is_some_and(|a| a.starts_with(&format!("{}/", f.path)));
-    let mut r = shade(v, &key).pr(BUTTON_END).gap(4.0).hover_group().role("treeitem").label(f.name().to_string()).expanded(open);
+    let mut r = shade(v, &key).pr(0.0).gap(4.0).hover_group().role("treeitem").label(f.name().to_string()).expanded(open);
     if target {
         r = r.fill(p.soft).border(1.0, p.acc.alpha(0.45));
     }
@@ -290,7 +289,7 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
         .h_full()
         .center_y()
         .clip_rounded(0.0)
-        .child(el().w(lead(depth) - INSET))
+        .child(el().w(lead(depth) - ICON_IN - INSET))
         .child(icon(glyph, ICON).key(icon_key).color(if open { c.dim } else { c.faint }))
         .child(name(f.name(), &f.path, medium(ROW_TEXT), c.text).ml(ICON_GAP));
     r.child(head).child(count_or_add(v, f))
@@ -302,8 +301,8 @@ fn folder_row(v: V, f: &Folder, depth: usize, open: bool) -> El {
 fn count_or_add(v: V, f: &Folder) -> El {
     let c = Roles::panel(v.p);
     let path = f.path.clone();
-    // Phosphor's PLUS glyph ends 1.75 pt inside its 14 pt box (224/256), so nudging the
-    // 24 pt target 1.5 pt right aligns the drawn '+' right edge with the count it replaces.
+    // Phosphor's PLUS glyph ends 1.75 pt inside its 14 pt box (224/256), so in a 24 pt target at
+    // the row's end the drawn '+' ends where the count it replaces does (`END_TEXT`).
     let add = IconButton::new(v.p, "add", &PLUS, "New note in this folder")
         .size(IconButtonSize::Sm)
         .zone(Zone::Panel)
@@ -311,10 +310,10 @@ fn count_or_add(v: V, f: &Folder) -> El {
         .tint(c.dim, c.text)
         .group_opacity(0.0, 1.0)
         .on_press_pointer(move |s: &mut App, tx| s.new_note_in(Some(&path), None, tx))
-        .pin(None, Some(0.0), Some(-1.5), None);
+        .pin(None, Some(0.0), Some(0.0), None);
     let count_lbl = if f.count > 0 { f.count.to_string() } else { String::new() };
     let count = text(count_lbl).key("count").font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_COUNT)).color(c.faint).group_opacity(1.0, 0.0);
-    row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count).child(add)
+    row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(END_TEXT).child(count).child(add)
 }
 
 /// The `attachments/` folder row in the vault tree: opens the live Gallery Tab (`TabKind::Attachments`)
@@ -323,7 +322,7 @@ fn attachments_folder_row(v: V, f: &Folder, depth: usize, on: bool, att_count: u
     let c = Roles::panel(v.p);
     let key = row_key("dir", &f.path);
     let mut r = shade(v, &key)
-        .pr(BUTTON_END)
+        .pr(0.0)
         .gap(4.0)
         .role("treeitem")
         .label(f.name().to_string());
@@ -338,7 +337,7 @@ fn attachments_folder_row(v: V, f: &Folder, depth: usize, on: bool, att_count: u
         .h_full()
         .center_y()
         .clip_rounded(0.0)
-        .child(el().w(lead(depth) - INSET))
+        .child(el().w(lead(depth) - ICON_IN - INSET))
         .child(icon(&IMAGE, ICON).key("folder-attachments").color(if on { c.text } else { c.dim }))
         .child(name(f.name(), &f.path, if on { nav(ROW_TEXT, true) } else { medium(ROW_TEXT) }, c.text).ml(ICON_GAP));
     let count_lbl = if att_count > 0 { att_count.to_string() } else { String::new() };
@@ -346,7 +345,7 @@ fn attachments_folder_row(v: V, f: &Folder, depth: usize, on: bool, att_count: u
         .key("count")
         .font(nav(COUNT_TEXT, false).features(super::super::styles::INTER_FEATURES_COUNT))
         .color(c.faint);
-    r.child(head).child(row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(COUNT_END).child(count))
+    r.child(head).child(row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(END_TEXT).child(count))
 }
 
 /// The `PINNED · N` list rendered cleanly between the Open shelf and the vault tree (`P-SIDE-03`).
@@ -378,7 +377,7 @@ fn pinned_row(v: V, path: &str) -> El {
         .child(el().w(TEXT_X - INSET))
         .child(name(md::base(path), path, nav(ROW_TEXT, on), if on { c.text } else { c.dim }));
     let unpin_path = path.to_string();
-    let unpin_right = if locked || conflict { BUTTON_END + 20.0 } else { BUTTON_END };
+    let unpin_right = if locked || conflict { 20.0 } else { 0.0 };
     let unpin_btn = IconButton::new(v.p, row_key("unpin-btn", path), &PIN, "Unpin note")
         .size(IconButtonSize::Sm)
         .zone(Zone::Panel)
@@ -433,7 +432,7 @@ fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
         .child(name(md::base(path), path, nav(ROW_TEXT, on), if on { c.text } else { c.dim }));
     let pin_btn = (!pinned).then(|| {
         let pin_path = path.to_string();
-        let pin_right = if locked || conflict { BUTTON_END + 20.0 } else { BUTTON_END };
+        let pin_right = if locked || conflict { 20.0 } else { 0.0 };
         IconButton::new(v.p, row_key("pin-btn", path), &PIN, "Pin note")
             .size(IconButtonSize::Sm)
             .zone(Zone::Panel)
@@ -479,7 +478,7 @@ fn inline_folder_row(
     let p = v.p;
     let c = Roles::panel(p);
     shade(v, row_key)
-        .pl(lead(depth) - INSET)
+        .pl(lead(depth) - ICON_IN - INSET)
         .gap(ICON_GAP - FIELD_PAD)
         .child(icon(glyph, ICON).color(c.dim))
         .child(

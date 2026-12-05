@@ -725,8 +725,9 @@ fn rd_34_35_preview_buttons() {
     assert!(left_btn.role == "switch" && left_btn.fill.a > 0.0, "the sidebar button shows as on in source mode");
     let button = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toggle-right") && !e.exiting).expect("the outline button");
     assert!(button.role == "switch" && button.fill.a > 0.0, "the outline button shows as on in source mode");
-    // A collapsible section label's chevron starts on the text edge of the rows it labels,
-    // with the label name 16 pt past it (10 pt chevron + 6 pt gap). It folds once the Open
+    // A collapsible section label's chevron is centred on the icon axis, 4 pt past the text edge
+    // of the rows it labels, with the label name in the name column, 20 pt past that edge. It
+    // folds once the Open
     // shelf shows, with a second note open (SB-125).
     rt.update(|s, tx| {
         s.open_file("b.md", None, tx);
@@ -739,8 +740,8 @@ fn rd_34_35_preview_buttons() {
     let chevron = els.iter().find(|e| e.text.is_none() && e.path.contains("/label-vault/") && (e.rect[2] - 10.0).abs() < 0.1).expect("the vault's chevron");
     let label = els.iter().find(|e| e.text.is_some() && e.path.contains("/label-vault/")).expect("the vault's name");
     let row = els.iter().find(|e| e.text.as_deref() == Some("note") && e.path.contains("file:note.md")).expect("the note's row");
-    assert_eq!(chevron.rect[0], row.rect[0], "the vault's label chevron lines up with the rows");
-    assert_eq!(label.rect[0], row.rect[0] + 16.0, "the vault's label name sits past its chevron");
+    assert_eq!(chevron.rect[0] + chevron.rect[2] / 2.0, row.rect[0] + 4.0, "the vault's label chevron sits on the icon axis");
+    assert_eq!(label.rect[0], row.rect[0] + 20.0, "the vault's label name sits in the name column");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

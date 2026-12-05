@@ -28,10 +28,14 @@ pub(super) const W: f32 = crate::page::SIDEBAR_W;
 /// What the docked sidebar takes from the page: its width and the line on its right edge.
 pub(super) const DOCKED_W: f32 = crate::page::SIDEBAR_DOCKED_W;
 
-/// A row's room after its 24 pt button so the 14 pt icon inside ends 8 pt from the row's end.
-const BUTTON_END: f32 = 3.0;
 /// The top bar's and the footer's buttons, and the search field's height.
 const BUTTON: f32 = 28.0;
+/// The folder switcher's padding: its name starts on the grid's second column (56 pt), where a
+/// nested folder's name starts.
+const SWITCHER_PX: f32 = parts::TEXT_X + 2.0 * parts::COL - (super::titlebar::CORNER_W + 6.0);
+/// The search field's left padding inside its 1 pt border: its 13 pt magnifier sits on the icon
+/// axis and the text after it starts in the name column.
+const SEARCH_PL: f32 = parts::TEXT_X - parts::ICON_IN - BAR_PAD - 1.0 + (ICON - 13.0) / 2.0;
 /// The top bar's and the footer's padding.
 const BAR_PAD: f32 = 8.0;
 /// The sidebar's icons (SB-07).
@@ -153,7 +157,7 @@ fn header(v: V) -> El {
         .shrink()
         .min_w(0.0)
         .justify_start()
-        .px(6.0)
+        .px(SWITCHER_PX)
         .gap(4.0)
         .radius(parts::RADIUS);
     let new_note = IconButton::new(p, "new-note", &PLUS, s.keymap.tip("New note", "app.new-note"))
@@ -338,7 +342,7 @@ fn search_field(v: V) -> El {
             sf = sf.trailing(kbd(v, hint));
         }
     }
-    sf.build(field).grow(1.0).min_w(0.0)
+    sf.build(field).pl(SEARCH_PL).grow(1.0).min_w(0.0)
 }
 
 /// A key's name in a chip, as the field's hint (SB-10) and the filled result's (SB-65).
