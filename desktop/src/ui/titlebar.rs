@@ -229,6 +229,24 @@ fn layout_switcher(v: V, layout: Layout) -> Option<El> {
     }
 }
 
+/// Vertical divider between top bar button groups: light themes keep `p.line`; dark themes use a
+/// tone darker than `p.bg` so the rule reads as an inset groove (falling back to `topbar_border`
+/// on pure `#000000` OLED themes where nothing can be darker than `p.bg`).
+pub(crate) fn topbar_sep_color(p: &crate::theme::Pal) -> rune::Color {
+    if !p.dark {
+        return p.line;
+    }
+    if p.bg.r.max(p.bg.g).max(p.bg.b) > 0.01 {
+        crate::roles::mix(p.bg, rune::Color::BLACK, 0.45)
+    } else {
+        super::editor::topbar_border(p)
+    }
+}
+
+fn topbar_sep(p: &crate::theme::Pal, key: &str) -> El {
+    super::components::bar_sep(p, key, 16.0).fill(topbar_sep_color(p))
+}
+
 /// The bar's buttons for any active [`Layout`], split into three uniform sections separated by
 /// hairlines: `[1. layout-specific tools] | [2. layout switcher (when >=2)] | [3. global actions]`.
 /// Shared verbatim by the docked title bar and Zen mode's floating pill (`focus_bar`).
@@ -339,10 +357,10 @@ fn actions(v: V, mut r: El) -> El {
     // 2. Layout switcher (middle section, only when the active target has >= 2 layouts).
     let switcher = layout_switcher(v, layout);
     if has_layout_tools {
-        r = r.child(super::components::bar_sep(p, "bar-sep", 16.0));
+        r = r.child(topbar_sep(p, "bar-sep"));
     }
     if let Some(sw) = switcher {
-        r = r.child(sw).child(super::components::bar_sep(p, "bar-sep-global", 16.0));
+        r = r.child(sw).child(topbar_sep(p, "bar-sep-global"));
     }
 
     // 3. Global all-layout actions (right section: Find, Help, Zen, Outline/Inspector).
@@ -473,4 +491,33 @@ fn focus_bar(v: V) -> El {
         .on_focus_within_change(|s: &mut App, focused, tx| s.zen_actions_focus(focused, tx))
         .child(hint)
         .child(inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::topbar_sep_color;
+    use crate::roles::Roles;
+    use crate::theme::theme_pal;
+    use crate::ui::editor::topbar_border;
+
+    #[test]
+    fn dark_topbar_border_is_quieter_than_frame_and_sep_is_inset() {
+        let luma = |c: rune::Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        for id in ["ink", "nord", "gruvbox-dark", "catppuccin-mocha", "tokyo-night", "rose-pine", "solarized-dark"] {
+            let p = theme_pal(id, true);
+            let frame = Roles::panel(p).hairline;
+            let bar = topbar_border(p);
+            let sep = topbar_sep_color(p);
+            assert!(luma(p.bg) < luma(bar) && luma(bar) < luma(frame), "{id}: topbar border sits between bg and frame hairline");
+            assert!(luma(sep) < luma(p.bg), "{id}: dark topbar separator must be darker than p.bg so it looks inset");
+        }
+        let oled = theme_pal("black", true);
+        assert!(luma(topbar_sep_color(oled)) > luma(oled.bg), "pure black theme keeps separator visible");
+
+        for id in ["paper", "white"] {
+            let p = theme_pal(id, false);
+            assert_eq!(topbar_border(p), p.line, "{id}: light topbar border unchanged");
+            assert_eq!(topbar_sep_color(p), p.line, "{id}: light topbar separator unchanged");
+        }
+    }
 }

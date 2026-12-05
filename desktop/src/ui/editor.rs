@@ -15,6 +15,17 @@ use crate::md;
 use super::styles::{self, keys, literal, note, sans, scale, weight};
 use crate::theme;
 
+/// Bottom hairline under the title bar: light themes keep `p.line`, dark themes step slightly
+/// darker than the main frame's `Roles::panel(p).hairline` so the bar seam sits quieter than the
+/// outer shell border.
+pub(crate) fn topbar_border(p: &theme::Pal) -> Color {
+    if p.dark {
+        crate::roles::mix(p.bg, Roles::panel(p).hairline, 0.72)
+    } else {
+        p.line
+    }
+}
+
 pub fn body(v: V) -> El {
     let p = v.p;
     let focus = v.focus();
@@ -34,7 +45,7 @@ pub fn body(v: V) -> El {
         }
     }
     if !focus {
-        sheet = sheet.border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout();
+        sheet = sheet.border_sides([1.0, 0.0, 0.0, 0.0], topbar_border(p)).border_layout();
     }
     // Where no editor shows, the reader's keyboard anchor takes focus that lost its element.
     let layout = v.layout();
