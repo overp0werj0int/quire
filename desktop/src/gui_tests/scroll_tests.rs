@@ -1547,13 +1547,16 @@ fn page_84_reduced_motion_lands_at_once() {
 }
 
 /// One sidebar toggle: while the sidebar closes and opens again, one toggle shows, and it
-/// stays under the pointer.
+/// There is always one sidebar toggle: it stays pixel-locked while the shell remains framed
+/// (right outline open), and keeps its x-position and size while shifting smoothly between framed
+/// (`bar_top`) and full-bleed (`y = 0`) when the last sidebar closes and reopens.
 #[test]
 fn one_sidebar_toggle_stays_put() {
     use crate::bench::DT;
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toggle-{}", std::process::id()));
     let mut rt = vault(&dir, &[("note.md", "# A\n\nSome text.\n")], crate::watch::EVERY);
+    rt.update(|s, _| s.persist.right_open = true);
     for _ in 0..40 {
         rt.frame(DT);
     }
@@ -1566,8 +1569,32 @@ fn one_sidebar_toggle_stays_put() {
         rt.pointer_up(x, y);
         for i in 1..=20 {
             rt.frame(DT);
-            assert_eq!(toggles(&rt), vec![at], "frame {i}: one toggle, where it was");
+            assert_eq!(toggles(&rt), vec![at], "framed frame {i}: one toggle, where it was");
         }
+    }
+    // With the right outline closed, toggling left switches framed <-> full-bleed: still one
+    // toggle with fixed x/size across every frame, shifting cleanly by `bar_top`.
+    rt.update(|s, _| s.persist.right_open = false);
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    let framed_y = toggles(&rt)[0][1];
+    let bar_top = crate::ui::tokens::size::MAIN_TOP + 1.0;
+    for step in 0..2 {
+        let (x, y) = rt.find("toggle-left").expect("the sidebar toggle");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for i in 1..=40 {
+            rt.frame(DT);
+            let now = toggles(&rt);
+            assert_eq!(now.len(), 1, "unframing step {step} frame {i}: always one toggle");
+            assert_eq!(now[0][0], at[0], "x stays fixed: {now:?}");
+            assert_eq!(now[0][2], at[2], "width stays fixed: {now:?}");
+            assert_eq!(now[0][3], at[3], "height stays fixed: {now:?}");
+        }
+        let want_y = if step == 0 { framed_y - bar_top } else { framed_y };
+        assert!((toggles(&rt)[0][1] - want_y).abs() < 0.5, "step {step}: landed at y={want_y}, got {:?}", toggles(&rt)[0]);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

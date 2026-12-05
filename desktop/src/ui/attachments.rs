@@ -84,6 +84,7 @@ pub(super) fn layout_tools(v: V, r: El) -> El {
     } else {
         format!("Filter attachments: {}", s.attachments.filter.label())
     };
+    let bar_bottom = v.shell_frame().bar_bottom();
     let filter_rect = Live::new([0.0; 4]);
     let filter_anchor = filter_rect.clone();
     let filter_btn = IconButton::new(p, "att-filter-btn", &FUNNEL, filter_tip)
@@ -98,7 +99,7 @@ pub(super) fn layout_tools(v: V, r: El) -> El {
             let pos = if r[2] > 0.0 && r[3] > 0.0 {
                 (r[0] + r[2] - FILTER_MENU_W, r[1] + r[3] + space::PX_4)
             } else {
-                (s.view_w.get() - FILTER_MENU_W - 8.0, super::titlebar::BAR_H + space::PX_4)
+                (s.view_w.get() - FILTER_MENU_W - 8.0, bar_bottom + space::PX_4)
             };
             s.toggle_attachment_filter_menu(pos, tx);
         })
@@ -120,7 +121,7 @@ pub(super) fn layout_tools(v: V, r: El) -> El {
             let pos = if r[2] > 0.0 && r[3] > 0.0 {
                 (r[0] + r[2] - SORT_MENU_W, r[1] + r[3] + space::PX_4)
             } else {
-                (s.view_w.get() - SORT_MENU_W - 8.0, super::titlebar::BAR_H + space::PX_4)
+                (s.view_w.get() - SORT_MENU_W - 8.0, bar_bottom + space::PX_4)
             };
             s.toggle_attachment_sort_menu(pos, tx);
         })

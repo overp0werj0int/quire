@@ -7,7 +7,7 @@
 use rune::{Color, El, Key, KeyEvent, ScrollFade, ScrollSpec, TextEdit, TextHighlight, TextStyle, Tx, col, el, icon, row, text, text_input};
 
 use super::components::{Hint, Control, IconButton, IconButtonSize, input_focus_ring, label, name_tip};
-use super::{V, outline, preview};
+use super::{V, preview};
 use crate::app::{App, Mode};
 use crate::keymap::Ctx;
 use crate::roles::Roles;
@@ -173,15 +173,7 @@ pub fn body(v: V) -> El {
         .children(conflict_banner(v))
         .children(conflict_diff_view(v))
         .child(main_area);
-    let mut inner = row().key("sheet-row").grow(1.0).min_h(0.0).w_full().child(area);
-    // The outline slides in from the right (moving left) and out to the right over 160 ms (WR-99).
-    let ds = super::tokens::motion::drawer_spring();
-    let t = super::tokens::motion::slide_reversible(super::tokens::motion::Travel::Left, ds, false);
-    if v.right_visible() {
-        // Docked, its slot closes as it leaves.
-        inner = inner.child(super::quiet_chrome(outline::outline(v), v).transition(t.hold_layout()));
-    }
-    sheet = sheet.child(inner);
+    sheet = sheet.child(area);
     row().key("body").grow(1.0).min_h(0.0).w_full().child(sheet)
 }
 
@@ -572,9 +564,9 @@ fn doc_scroll(v: V) -> El {
         );
         content = content.child(column);
     } else if s.files().is_empty() {
-        content = content.min_h(v.vh - super::titlebar::BAR_H - 1.0).justify_center().padding(40.0).child(empty_vault(v));
+        content = content.min_h(v.vh - v.shell_frame().bar_bottom() - 1.0).justify_center().padding(40.0).child(empty_vault(v));
     } else {
-        content = content.min_h(v.vh - super::titlebar::BAR_H - 1.0).justify_center().padding(40.0).child(no_tab(v));
+        content = content.min_h(v.vh - v.shell_frame().bar_bottom() - 1.0).justify_center().padding(40.0).child(no_tab(v));
     }
     // A scroll viewport is a column: in a row its content would stretch to the viewport's
     // height and leave nothing to scroll.
@@ -1132,15 +1124,15 @@ pub(crate) const CUT_GAP: f32 = 1.5;
 fn crumb_fit(dir: &str, name: &str, room: f32, style: TextStyle) -> (String, String) {
     let width = |t: &str| rune::text::measure(t, &[], style, None).0;
     let gap = 6.0;
-    let md = width(".md");
-    let slash = if dir.is_empty() { 0.0 } else { gap + width("/") + gap };
-    let least = if dir.is_empty() { 0.0 } else { width("…").min(width(dir)) };
-    // Rune rounds a text's box up to whole device pixels: a cut keeps a point to spare.
+    let md = width(".md").ceil();
+    let slash = if dir.is_empty() { 0.0 } else { gap + width("/").ceil() + gap };
+    let least = if dir.is_empty() { 0.0 } else { width("…").min(width(dir)).ceil() };
+    // Rune rounds each text box up to whole device pixels: keep a point to spare.
     let fits = |t: &str, w: f32| width(t) <= w - 1.0;
     let name_room = room - md - slash - least;
-    let (shown, after) = if width(name) <= name_room { (name.to_string(), 0.0) } else { (cut_end(name, name_room - CUT_GAP, &fits), CUT_GAP) };
-    let folder_room = room - md - slash - width(&shown) - after;
-    let folder = if dir.is_empty() || width(dir) <= folder_room { dir.to_string() } else { cut_head(dir, folder_room, &fits) };
+    let (shown, after) = if fits(name, name_room) { (name.to_string(), 0.0) } else { (cut_end(name, name_room - CUT_GAP, &fits), CUT_GAP) };
+    let folder_room = room - md - slash - width(&shown).ceil() - after;
+    let folder = if dir.is_empty() || fits(dir, folder_room) { dir.to_string() } else { cut_head(dir, folder_room, &fits) };
     (folder, shown)
 }
 
@@ -1183,9 +1175,14 @@ pub fn source_column(v: V) -> crate::page::Column {
     crate::page::column(v.vw - left - right, set.size as f32, avg, v.s.wide(), left - right)
 }
 
-/// The widths of the docked sidebar and outline, 0 for one that is not docked.
+/// The widths of the docked sidebar and outline (including adjacent `main` frame hairlines),
+/// 0 for one that is not docked.
 pub(super) fn docked(v: V) -> (f32, f32) {
-    (if v.left_visible() { super::sidebar::DOCKED_W } else { 0.0 }, if v.right_visible() { super::OUTLINE_W } else { 0.0 })
+    let shell = v.shell_frame();
+    (
+        if v.left_visible() { super::sidebar::W + shell.borders[3] } else { 0.0 },
+        if v.right_visible() { super::OUTLINE_W + shell.borders[1] } else { 0.0 },
+    )
 }
 
 /// The writer (`behavior/writer.md`): one field, painted with the formatting spans of

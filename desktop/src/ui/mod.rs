@@ -113,6 +113,49 @@ impl V<'_> {
             && !self.focus()
             && self.vw < crate::app::OUTLINE_DOCK_W
     }
+    /// Geometry of the inset main surface and aligned top bar band.
+    pub(crate) fn shell_frame(&self) -> ShellFrame {
+        ShellFrame::compute(self.is_vault(), self.focus(), self.left_visible(), self.right_visible())
+    }
+}
+
+/// Geometry of the unified Linear-style shell frame (`main` inset surface over seamless `p.side`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ShellFrame {
+    pub framed: bool,
+    pub top: f32,
+    pub corners: [f32; 4],
+    pub borders: [f32; 4],
+}
+
+impl ShellFrame {
+    pub(crate) fn compute(is_vault: bool, focus: bool, left: bool, right: bool) -> Self {
+        let framed = is_vault && !focus && (left || right);
+        let r = tokens::radius::FIELD;
+        if framed {
+            Self {
+                framed: true,
+                top: tokens::size::MAIN_TOP,
+                corners: [if left { r } else { 0.0 }, if right { r } else { 0.0 }, 0.0, 0.0],
+                borders: [1.0, if right { 1.0 } else { 0.0 }, 0.0, if left { 1.0 } else { 0.0 }],
+            }
+        } else {
+            Self {
+                framed: false,
+                top: 0.0,
+                corners: [0.0; 4],
+                borders: [0.0; 4],
+            }
+        }
+    }
+
+    pub fn bar_top(self) -> f32 {
+        self.top + self.borders[0]
+    }
+
+    pub fn bar_bottom(self) -> f32 {
+        self.bar_top() + titlebar::BAR_H
+    }
 }
 
 /// Global fallback keyboard focus ring (`Cx::focus_ring`): unified Fey/Linear crisp `1.5 pt`
@@ -270,7 +313,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.help_look(components::tooltip_look(p));
 
     let focus = v.focus();
-    let win_bg = if v.is_vault() && !focus { p.side } else { p.bg };
+    let shell = v.shell_frame();
+    let win_bg = if shell.framed { p.side } else { p.bg };
     let mut root = col().key("root").w_full().h_full().fill(win_bg).on_background_press(|s: &mut App| {
         s.touch_activity();
         s.close_bloom_instant();
@@ -299,17 +343,35 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         Screen::Welcome => root.child(welcome::welcome(v)),
         Screen::Components => root.child(gallery::gallery(v)),
         Screen::Vault => {
-            // The sidebar runs the full height; the title bar and the page share the rest. Zen
-            // mode's bar spans the window from the frame it shows, so its pill never rides the
-            // page's widening as the sidebar goes.
+            // Both sidebars run the full height on seamless `p.side`; `main` sits between them as
+            // an inset rounded surface on `p.bg` holding the title bar and body. Zen mode's bar
+            // spans the window from the frame it shows, so its pill never rides the page's widening
+            // as the sidebar goes.
             let slide = tokens::motion::drawer_spring();
             let side = v.left_visible().then(|| {
                 quiet_chrome(sidebar::sidebar(v), v)
                     .transition(tokens::motion::slide_reversible(tokens::motion::Travel::Right, slide, false))
             });
+            let right = v.right_visible().then(|| {
+                quiet_chrome(outline::outline(v), v)
+                    .transition(tokens::motion::slide_reversible(tokens::motion::Travel::Left, slide, false).hold_layout())
+            });
             let bar = if focus { el().key("titlebar-room").h(titlebar::BAR_H) } else { titlebar::titlebar(v) };
-            let main = col().key("main").grow(1.0).min_w(0.0).h_full().motion(slide).child(bar).child(editor::body(v));
-            let frame = row().key("frame").w_full().h_full().children(side).child(main);
+            let mut main = col().key("main").grow(1.0).w_full().min_w(0.0).min_h(0.0).fill(p.bg);
+            if shell.framed {
+                main = main
+                    .corners(shell.corners)
+                    .clip_corners(shell.corners)
+                    .border_sides(shell.borders, crate::roles::Roles::panel(p).hairline)
+                    .border_layout();
+            }
+            main = main.child(bar).child(editor::body(v));
+            let mut main_wrap = col().key("main-wrap").grow(1.0).min_w(0.0).h_full().motion(slide);
+            if shell.top > 0.0 {
+                main_wrap = main_wrap.child(el().key("main-top-edge").w_full().h(shell.top).window_drag());
+            }
+            main_wrap = main_wrap.child(main);
+            let frame = row().key("frame").w_full().h_full().children(side).child(main_wrap).children(right);
             if focus {
                 root.child(frame)
                     .child(titlebar::titlebar(v).pin(Some(0.0), Some(0.0), Some(0.0), None))
@@ -378,9 +440,15 @@ fn drawer(v: V, source: tokens::motion::InputSource) -> Option<layer::Card> {
         let panel = el().key("sidebar-over").pin(Some(0.0), Some(0.0), None, Some(0.0)).fill(v.p.side).box_shadow(shadow(6.0)).label("Sidebar").child(sidebar::sidebar(v));
         (panel, tokens::motion::Travel::Right)
     } else if v.right_over() {
-        // Under the title bar and the page's top border, where the docked outline sits.
+        // Under the title bar and the page's top border.
         let lbl = v.layout().map_or("Outline", |l| l.spec().outline_label);
-        let panel = el().key("outline-over").pin(None, Some(titlebar::BAR_H + 1.0), Some(0.0), Some(0.0)).fill(v.p.bg).box_shadow(shadow(-6.0)).label(lbl).child(outline::outline(v));
+        let panel = el()
+            .key("outline-over")
+            .pin(None, Some(v.shell_frame().bar_bottom() + 1.0), Some(0.0), Some(0.0))
+            .fill(v.p.side)
+            .box_shadow(shadow(-6.0))
+            .label(lbl)
+            .child(outline::outline(v));
         (panel, tokens::motion::Travel::Left)
     } else {
         return None;
@@ -455,5 +523,51 @@ mod tests {
             }
             assert!(w >= 1.5 && (gap + w).abs() < f32::EPSILON, "{}: focus ring {w} wide, {gap} offset", t.id);
         }
+    }
+
+    #[test]
+    fn shell_frame_geometry_across_sidebar_and_zen_states() {
+        use super::ShellFrame;
+        let top = super::tokens::size::MAIN_TOP;
+        let r = super::tokens::radius::FIELD;
+        let bar_h = super::titlebar::BAR_H;
+
+        let both = ShellFrame::compute(true, false, true, true);
+        assert!(both.framed);
+        assert_eq!(both.top, top);
+        assert_eq!(both.corners, [r, r, 0.0, 0.0]);
+        assert_eq!(both.borders, [1.0, 1.0, 0.0, 1.0]);
+        assert_eq!(both.bar_top(), top + 1.0);
+        assert_eq!(both.bar_bottom(), top + 1.0 + bar_h);
+
+        let left_only = ShellFrame::compute(true, false, true, false);
+        assert!(left_only.framed);
+        assert_eq!(left_only.top, top);
+        assert_eq!(left_only.corners, [r, 0.0, 0.0, 0.0]);
+        assert_eq!(left_only.borders, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(left_only.bar_top(), top + 1.0);
+        assert_eq!(left_only.bar_bottom(), top + 1.0 + bar_h);
+
+        let right_only = ShellFrame::compute(true, false, false, true);
+        assert!(right_only.framed);
+        assert_eq!(right_only.top, top);
+        assert_eq!(right_only.corners, [0.0, r, 0.0, 0.0]);
+        assert_eq!(right_only.borders, [1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(right_only.bar_top(), top + 1.0);
+        assert_eq!(right_only.bar_bottom(), top + 1.0 + bar_h);
+
+        let neither = ShellFrame::compute(true, false, false, false);
+        assert!(!neither.framed);
+        assert_eq!(neither.top, 0.0);
+        assert_eq!(neither.corners, [0.0; 4]);
+        assert_eq!(neither.borders, [0.0; 4]);
+        assert_eq!(neither.bar_top(), 0.0);
+        assert_eq!(neither.bar_bottom(), bar_h);
+
+        let zen = ShellFrame::compute(true, true, true, true);
+        assert_eq!(zen, neither);
+
+        let welcome = ShellFrame::compute(false, false, true, true);
+        assert_eq!(welcome, neither);
     }
 }

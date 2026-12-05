@@ -92,6 +92,8 @@ pub mod size {
     pub const PALETTE_ROW: f32 = 36.0;
     /// Window title bar height.
     pub const TITLEBAR_H: f32 = 40.0;
+    /// Top inset above the framed main surface when a docked sidebar is visible.
+    pub const MAIN_TOP: f32 = super::space::PX_8;
     /// Shared left/right panel footer height (`CONTROL_PANEL` + 6 pt top/bottom pad + 1 pt border).
     pub const FOOTER_H: f32 = CONTROL_PANEL + 2.0 * super::space::PX_6 + 1.0;
     /// Docked outline panel width.

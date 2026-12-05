@@ -4,9 +4,9 @@
 //! titlebar mode switchers, Help mode tabs, and Attachments filters; `SegmentedSize::Md` 28 pt
 //! for Settings). Standalone `segmented` / `segmented_sm` / `settings_seg` groups use a raised
 //! active pill (`p.bg` + `Elevation::Segment`) on a tinted track (`p.side`), while toolbar mode
-//! groups (`segmented_toolbar`) sit flush on the bar (no sunken track) with a raised active
-//! surface: the page colour, lifted by `p.hover` where that stands further off the bar (dark
-//! themes), a `1 pt` hairline at least `1.28:1` against the bar, and `Elevation::Segment`. A
+//! groups (`segmented_toolbar`) sit flush on the title bar (`p.bg`, inside `main`, with no sunken
+//! track) with a raised active surface (`raised_on_bar`: `p.bg` lifted by `p.hover`, a `1 pt`
+//! hairline at least `1.28:1` against `p.bg`, and `Elevation::Segment`). A
 //! toolbar segment shows its name beside its icon when the bar has the room (`segmented_toolbar_width`),
 //! and is then named by it (disabled too, its reason as the tooltip).
 //! Both variants share the clipped active-ink sweep that glides smoothly on pointer
@@ -479,9 +479,10 @@ pub fn segmented_sm(p: &Pal, key: &str, aria_label: &str, segs: Vec<Seg>) -> El 
 
 /// Compact toolbar mode switcher (`SegmentedSize::Sm`, 24 pt icon buttons, each with its name
 /// beside the icon where [`Seg::label`] gives one; see [`segmented_toolbar_width`]) participating in the
-/// parent toolbar's `focus_group()` (`role="group"` + `role="switch"`), sitting flush on the bar
-/// (raised active surface with a hairline, no sunken track) while gliding the indicator + clipped
-/// active-ink sweep on pointer clicks (`TAB_SLIDE_SPRING`) and snapping instantaneously on keyboard mode switches (`source == InputSource::Keyboard`).
+/// parent toolbar's `focus_group()` (`role="group"` + `role="switch"`), sitting flush on the title
+/// bar (`p.bg`, raised active surface with a hairline, no sunken track) while gliding the indicator
+/// + clipped active-ink sweep on pointer clicks (`TAB_SLIDE_SPRING`) and snapping instantaneously on
+/// keyboard mode switches (`source == InputSource::Keyboard`).
 pub fn segmented_toolbar(
     p: &Pal,
     key: &str,
@@ -497,7 +498,7 @@ pub fn segmented_toolbar(
         SegmentedSize::Sm,
         SegmentedSize::Sm.default_pad_x(),
         styles::small(),
-        p.side,
+        p.bg,
         SegBehavior::ToolbarGroup,
         source,
     )

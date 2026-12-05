@@ -88,7 +88,7 @@ fn page_scrim(v: V, paint: i16, source: InputSource) -> El {
     let fade = motion::overlay_fade(motion::drawer_spring(), source);
     rune::el()
         .key("drawer-scrim")
-        .pin(Some(0.0), Some(super::titlebar::BAR_H), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(v.shell_frame().bar_bottom()), Some(0.0), Some(0.0))
         .paint_order(paint)
         .fill(v.p.scrim)
         .transition(fade)

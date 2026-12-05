@@ -1065,27 +1065,51 @@ fn wr_108_the_first_block_leaves_preview_at_the_top() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The sidebar runs the window's full height, and its toggle keeps its place in the window's
-/// corner whether the sidebar is open or closed.
+/// The sidebar runs the window's full height; `toggle-left` stays pixel-locked in the corner
+/// while framed (right sidebar open) and keeps its x-position while shifting cleanly to `y = 0`
+/// when both sidebars close and the shell unframes.
 #[test]
 fn the_sidebar_toggle_stays_in_the_corner() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toggle-{}", std::process::id()));
     let (mut rt, _) = open(&dir, LONG, crate::app::Mode::Source);
-    rt.update(|s, _| s.persist.left_open = true);
+    rt.update(|s, _| {
+        s.persist.left_open = true;
+        s.persist.right_open = true;
+    });
     for _ in 0..10 {
         rt.frame(DT);
     }
     let side = info(&rt, "sidebar").expect("the sidebar shows").rect;
     assert!(side[1] == 0.0 && side[3] == rt.presented("root").unwrap().0[3], "the sidebar runs top to bottom: {side:?}");
-    let open = info(&rt, "toggle-left").expect("the toggle shows").rect;
+    let open_both = info(&rt, "toggle-left").expect("the toggle shows").rect;
+    let zone_both = info(&rt, "left-zone").expect("left-zone shows").rect;
+    let want_bar_top = crate::ui::tokens::size::MAIN_TOP + 1.0;
+    assert_eq!(zone_both[1], want_bar_top, "framed left-zone aligns with bar_top(): {zone_both:?}");
+
+    // Closing the left sidebar while the right outline stays docked keeps the shell framed:
+    // `toggle-left` stays pixel-locked.
     rt.update(|s, tx| s.toggle_left(tx));
     for _ in 0..120 {
         rt.frame(DT);
     }
-    let closed = info(&rt, "toggle-left").expect("the toggle shows with the sidebar closed").rect;
+    let closed_framed = info(&rt, "toggle-left").expect("the toggle shows with only right sidebar open").rect;
     assert!(info(&rt, "sidebar").is_none(), "the sidebar closed");
-    assert_eq!(open, closed, "the toggle stays put");
+    assert_eq!(open_both, closed_framed, "the toggle stays pixel-locked while framed");
+
+    // Closing the right sidebar too returns to full-bleed unframed chrome: same x/size, shifted to y = 0.
+    rt.update(|s, tx| s.toggle_right(tx));
+    for _ in 0..120 {
+        rt.frame(DT);
+    }
+    let closed_unframed = info(&rt, "toggle-left").expect("the toggle shows unframed").rect;
+    let zone_unframed = info(&rt, "left-zone").expect("left-zone unframed").rect;
+    assert!(info(&rt, "outline").is_none(), "the outline closed");
+    assert_eq!(zone_unframed[1], 0.0, "unframed left-zone returns to y = 0: {zone_unframed:?}");
+    assert_eq!(closed_unframed[0], open_both[0], "x stays fixed when unframing");
+    assert_eq!(closed_unframed[2], open_both[2], "width stays fixed when unframing");
+    assert_eq!(closed_unframed[3], open_both[3], "height stays fixed when unframing");
+    assert!((closed_unframed[1] - (open_both[1] - want_bar_top)).abs() < 0.5, "y shifts cleanly by bar_top: {open_both:?} -> {closed_unframed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1214,7 +1238,7 @@ fn wr_118_find_marks_every_match() {
         s.reader.find.q = rune::TextEdit::new("tool".to_string());
         s.writer_find(tx);
     });
-    for _ in 0..30 {
+    for _ in 0..90 {
         rt.frame(DT);
     }
     let mut roles = None;
@@ -1372,15 +1396,16 @@ fn wr_99_the_outline_slides() {
     rt.pointer_up(x, y);
     rt.frame(DT);
     rt.frame(DT);
-    let sheet = rt.presented("sheet-row").unwrap().0;
-    let end = sheet[0] + sheet[2];
+    let frame = rt.presented("frame").unwrap().0;
+    let end = frame[0] + frame[2];
     let early = rt.presented("outline").expect("the outline mounts").0;
-    assert!(early[0] > end - 236.0 + 20.0, "two frames in, the outline is still sliding: {early:?}, row ends at {end}");
+    assert!(early[0] > end - 236.0 + 20.0, "two frames in, the outline is still sliding: {early:?}, frame ends at {end}");
     for _ in 0..30 {
         rt.frame(DT);
     }
     let done = rt.presented("outline").unwrap().0;
     assert!((done[0] - (end - 236.0)).abs() < 0.5, "it rests at the right: {done:?}");
+    assert!(done[1] == 0.0 && done[3] == frame[3], "the outline runs full window height: {done:?} in {frame:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1510,5 +1535,102 @@ fn p_md_03_regex_find_replace_and_inline_error() {
         });
         assert_eq!(hits, 3, "{mode:?} regex find expected 3 matches, got {hits}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Linear-style unified shell layout:
+/// - Both docked sidebars span full window height (`0..vh`) on seamless `p.side`.
+/// - `main` is inset by `MAIN_TOP` (`8.0`) at the top and holds `titlebar` strictly inside its
+///   own horizontal bounds (never spanning over the docked right outline).
+/// - `left-zone`, `side-head`, `titlebar`, and `outline-filter-bar` align vertically on the exact
+///   same `bar_top..bar_bottom` band.
+/// - Closing both sidebars (or entering Zen mode) returns `main` to full-bleed `[0, 0, vw, vh]`
+///   with `titlebar` at `y = 0`.
+#[test]
+fn linear_shell_layout_framing_alignment_and_full_bleed_unframe() {
+    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("quire-linear-shell-{}", std::process::id()));
+    let (mut rt, _) = open(&dir, LONG, crate::app::Mode::Preview);
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    rt.update(|s, _| {
+        s.persist.left_open = true;
+        s.persist.right_open = true;
+    });
+    for _ in 0..90 {
+        rt.frame(DT);
+    }
+
+    let root = info(&rt, "root").expect("root").rect;
+    let (vw, vh) = (root[2], root[3]);
+    let main_top = crate::ui::tokens::size::MAIN_TOP;
+    let bar_top = main_top + 1.0;
+    let bar_h = crate::ui::titlebar::BAR_H;
+
+    // 1. Both sidebars docked: full window height, framed `main`, `titlebar` strictly inside `main`,
+    //    and all four top header bands vertically aligned on `bar_top..bar_bottom`.
+    let side = info(&rt, "sidebar").expect("sidebar").rect;
+    let outline = info(&rt, "outline").expect("outline").rect;
+    let main = info(&rt, "main").expect("main").rect;
+    let titlebar = info(&rt, "titlebar").expect("titlebar").rect;
+    let left_zone = info(&rt, "left-zone").expect("left-zone").rect;
+    let side_head = info(&rt, "side-head").expect("side-head").rect;
+    let outline_bar = info(&rt, "outline-filter-bar").expect("outline-filter-bar").rect;
+
+    assert_eq!(side[1], 0.0, "left sidebar starts at y=0: {side:?}");
+    assert_eq!(side[3], vh, "left sidebar spans full window height: {side:?}");
+    assert_eq!(outline[1], 0.0, "right outline starts at y=0: {outline:?}");
+    assert_eq!(outline[3], vh, "right outline spans full window height: {outline:?}");
+
+    assert_eq!(main[1], main_top, "framed main starts at y=MAIN_TOP: {main:?}");
+    assert_eq!(main[1] + main[3], vh, "framed main ends flush with window bottom: {main:?}");
+    assert!((main[0] - (side[0] + side[2])).abs() < 0.5, "main abuts left sidebar: side={side:?} main={main:?}");
+    assert!((main[0] + main[2] - outline[0]).abs() < 0.5, "main abuts right outline: main={main:?} outline={outline:?}");
+
+    assert!(
+        titlebar[0] >= main[0] && titlebar[0] + titlebar[2] <= outline[0] + 0.5,
+        "titlebar sits strictly inside main to the left of outline: titlebar={titlebar:?} main={main:?} outline={outline:?}",
+    );
+    for (name, r) in [
+        ("left-zone", left_zone),
+        ("side-head", side_head),
+        ("titlebar", titlebar),
+        ("outline-filter-bar", outline_bar),
+    ] {
+        assert!((r[1] - bar_top).abs() < 0.5, "{name} top aligns with bar_top={bar_top}: {r:?}");
+        assert!((r[3] - bar_h).abs() < 0.5, "{name} height equals BAR_H={bar_h}: {r:?}");
+    }
+
+    // 2. Both sidebars closed: `main` returns to full-bleed `[0, 0, vw, vh]` and `titlebar` to `y = 0`.
+    rt.update(|s, _| {
+        s.persist.left_open = false;
+        s.persist.right_open = false;
+    });
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    assert!(info(&rt, "sidebar").is_none(), "sidebar closed");
+    assert!(info(&rt, "outline").is_none(), "outline closed");
+    let main_full = info(&rt, "main").expect("main full-bleed").rect;
+    let bar_full = info(&rt, "titlebar").expect("titlebar full-bleed").rect;
+    let zone_full = info(&rt, "left-zone").expect("left-zone full-bleed").rect;
+    assert_eq!(main_full, [0.0, 0.0, vw, vh], "unframed main returns to full-bleed: {main_full:?}");
+    assert_eq!(bar_full[1], 0.0, "unframed titlebar sits at y=0: {bar_full:?}");
+    assert_eq!(bar_full[2], vw, "unframed titlebar spans full window width: {bar_full:?}");
+    assert_eq!(zone_full[1], 0.0, "unframed left-zone sits at y=0: {zone_full:?}");
+
+    // 3. Zen mode with sidebars enabled in persist still unframes `main` to full-bleed.
+    rt.update(|s, tx| {
+        s.persist.left_open = true;
+        s.persist.right_open = true;
+        s.toggle_focus(tx);
+    });
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    let main_zen = info(&rt, "main").expect("main in zen").rect;
+    let bar_zen = info(&rt, "titlebar").expect("titlebar in zen").rect;
+    assert_eq!(main_zen, [0.0, 0.0, vw, vh], "zen mode main is full-bleed: {main_zen:?}");
+    assert_eq!(bar_zen[1], 0.0, "zen mode titlebar sits at y=0: {bar_zen:?}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

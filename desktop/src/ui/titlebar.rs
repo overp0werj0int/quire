@@ -13,6 +13,7 @@ use super::components::{DOTS_W, dots, label};
 use crate::app::{App, Mode};
 use crate::layer::Kind;
 use crate::layout::{FolderLayout, Layout};
+use super::tokens::Zone;
 use super::styles::sans;
 
 /// The title bar's height: omarky's header, 40 points.
@@ -29,13 +30,18 @@ fn bar_button(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help
         .on_press(run)
 }
 
-fn bar_toggle(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, on: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+fn bar_toggle_in(p: &crate::theme::Pal, zone: Zone, key: &str, glyph: &'static rune::Icon, help: &str, on: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     IconButton::new(p, key, glyph, help)
         .size(IconButtonSize::Sm)
+        .zone(zone)
         .toggle(ToggleKind::Switch(on))
         .focus_stop()
         .keeps_text_selection()
         .on_press(run)
+}
+
+fn bar_toggle(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, on: bool, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    bar_toggle_in(p, Zone::Chrome, key, glyph, help, on, run)
 }
 
 fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str) -> El {
@@ -68,13 +74,15 @@ pub fn corner(v: V) -> El {
     let p = v.p;
     let sidebar_action = v.layout().map_or("app.toggle-sidebar", Layout::sidebar_action);
     let sidebar_tip = v.s.keymap.tip(crate::commands::sidebar_name(v.s), sidebar_action);
-    let toggle = bar_toggle(p, "toggle-left", &SIDEBAR_LEFT, &sidebar_tip, v.left_visible() || v.left_over(), |s: &mut App, tx| s.toggle_left(tx)).no_window_drag();
+    let left_open = v.left_visible() || v.left_over();
+    let toggle_zone = if left_open { Zone::Panel } else { Zone::Chrome };
+    let toggle = bar_toggle_in(p, toggle_zone, "toggle-left", &SIDEBAR_LEFT, &sidebar_tip, left_open, |s: &mut App, tx| s.toggle_left(tx)).no_window_drag();
     // With the sidebar docked, the toggle is the first of its header's controls (SB-80).
     let zone = super::sidebar::head_arrows(
         v,
         row()
             .key("left-zone")
-            .pin(Some(0.0), Some(0.0), None, None)
+            .pin(Some(0.0), Some(v.shell_frame().bar_top()), None, None)
             .w(CORNER_W)
             .paint_order(37)
             .h(BAR_H)
@@ -178,8 +186,10 @@ fn labels_fit(v: V) -> bool {
     let room = if v.focus() {
         v.vw - zen_text_pads(v) - PILL_ROOM - labels_w()
     } else {
+        let shell = v.shell_frame();
         let lead = if v.left_visible() { crate::page::SIDEBAR_W + 20.0 } else { CORNER_W + 6.0 };
-        v.vw - v.trailing - lead - 8.0 - BAR_ROOM - labels_w()
+        let right = if v.right_visible() { crate::page::OUTLINE_W } else { 0.0 };
+        v.vw - v.trailing - lead - right - shell.borders[1] - shell.borders[3] - 8.0 - BAR_ROOM - labels_w()
     };
     room >= TEXT_ROOM
 }

@@ -38,7 +38,8 @@ const HANDLE: f32 = 10.0;
 fn room(v: V) -> f32 {
     let search_bar = 4.0 + BUTTON + BAR_PAD;
     let foot_bar = BUTTON + 12.0 + 1.0;
-    (v.vh - super::super::titlebar::BAR_H - search_bar - foot_bar - CARD_MT).max(0.0)
+    let top_edge = if v.left_over() { 0.0 } else { v.shell_frame().bar_top() };
+    (v.vh - top_edge - super::super::titlebar::BAR_H - search_bar - foot_bar - CARD_MT).max(0.0)
 }
 
 /// The elevated card's outer height for inner list content `rows` tall.

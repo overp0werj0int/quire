@@ -943,9 +943,9 @@ fn a_toast_sits_on_the_page_colour() {
         settle(&mut rt);
         let band = rect(&rt, "toast-band").unwrap_or_else(|| panic!("{mode:?}: a band under the toast"));
         let pill = rect(&rt, "toast").expect("the toast shows");
-        let main = rect(&rt, "main").expect("the note area");
-        assert_eq!(band[1] + band[3], main[1] + main[3], "{mode:?}: the band reaches the note area's foot");
-        assert!(band[0] <= main[0] && band[0] + band[2] >= main[0] + main[2], "{mode:?}: the band spans the note area: {band:?} {main:?}");
+        let sheet = rect(&rt, "sheet").expect("the note area");
+        assert_eq!(band[1] + band[3], sheet[1] + sheet[3], "{mode:?}: the band reaches the note area's foot");
+        assert!(band[0] <= sheet[0] && band[0] + band[2] >= sheet[0] + sheet[2], "{mode:?}: the band spans the note area: {band:?} {sheet:?}");
         // Its 32 px fade ends 16 px above the pill, so the pill sits on solid page colour.
         assert!(band[1] + 32.0 <= pill[1] - 16.0, "{mode:?}: band {band:?}, pill {pill:?}");
     }

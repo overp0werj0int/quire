@@ -153,29 +153,33 @@ fn filter_bar(v: V, boarding: bool, first_key: Option<String>, first_line: Optio
                 tx.focus("outline-filter", false);
             },
         );
-    row()
-        .key("outline-filter-bar")
-        .w_full()
-        .px(panel::INSET)
-        .pt(space::PX_8)
-        .pb(space::PX_4)
-        .center_y()
-        .child(sf.build(field).grow(1.0).min_w(0.0))
+    let mut bar = row().key("outline-filter-bar").w_full().px(panel::INSET).center_y();
+    if v.right_over() {
+        bar = bar.pt(space::PX_8).pb(space::PX_4);
+    } else {
+        bar = bar.h(super::titlebar::BAR_H);
+    }
+    bar.child(sf.build(field).grow(1.0).min_w(0.0))
 }
 
-/// Shared outer shell for every layout's right Outline / Inspector panel (`PANEL_W`, `c.wash`,
-/// left hairline border, `panel_scroll`, and aligned bottom footer band).
+/// Shared outer shell for every layout's right Outline / Inspector panel (`PANEL_W`, `p.side`,
+/// aligned top bar band when docked, `panel_scroll`, and aligned bottom footer band).
 fn outline_shell(v: V, top_bar: Option<El>, body: El, footers: Vec<El>) -> El {
     let c = Roles::panel(v.p);
+    let overlay = v.right_over();
+    let bar_top = v.shell_frame().bar_top();
     let scroll = panel_scroll("outline-scroll", body).grow(1.0);
     let mut pane = super::focus::pane(col(), crate::focus::Pane::Outline)
         .key("outline")
         .w(PANEL_W)
         .h_full()
         .min_h(0.0)
-        .fill(c.wash)
-        .border_sides([0.0, 0.0, 0.0, 1.0], v.p.line)
-        .border_layout();
+        .fill(v.p.side);
+    if overlay {
+        pane = pane.border_sides([0.0, 0.0, 0.0, 1.0], c.hairline).border_layout();
+    } else if bar_top > 0.0 {
+        pane = pane.child(el().key("outline-top-edge").w_full().h(bar_top).window_drag());
+    }
     if let Some(top) = top_bar {
         pane = pane.child(top);
     }
@@ -663,7 +667,7 @@ fn attachments_inspector(v: V) -> El {
         .w_full()
         .px(PANEL_X)
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .border_sides([1.0, 0.0, 0.0, 0.0], c.hairline)
         .border_layout()
         .child(
             label(
@@ -714,7 +718,7 @@ fn counts(v: V) -> El {
     } else {
         // In preview there is no status footer beneath counts; match side-foot's 41 pt height
         // and top hairline so the left and right panels align across the window's foot.
-        r = r.h(super::tokens::size::FOOTER_H).border_sides([1.0, 0.0, 0.0, 0.0], p.line).border_layout();
+        r = r.h(super::tokens::size::FOOTER_H).border_sides([1.0, 0.0, 0.0, 0.0], c.hairline).border_layout();
     }
     r
 }
@@ -746,7 +750,7 @@ fn footer(v: V, line_col: Option<(usize, usize)>) -> Option<El> {
         .gap(12.0)
         .px(PANEL_X)
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line)
+        .border_sides([1.0, 0.0, 0.0, 0.0], c.hairline)
         .border_layout()
         .clip_rounded(0.0)
         .child(label(at, style, c.faint).key("caret-pos"));

@@ -18,7 +18,6 @@ use crate::ui::V;
 use crate::ui::icons::CHECK;
 use crate::ui::layer::Card;
 use crate::ui::styles::{sans, scale, weight};
-use crate::ui::titlebar::BAR_H;
 use crate::ui::components::{kbd, popup_frame};
 use crate::ui::tokens::{motion, radius};
 
@@ -69,7 +68,7 @@ pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
         .key("layouts")
         .role("dialog")
         .label("Layout")
-        .absolute(x, BAR_H + 6.0)
+        .absolute(x, v.shell_frame().bar_bottom() + 6.0)
         .w(w)
         .padding(PAD)
         .gap(10.0)

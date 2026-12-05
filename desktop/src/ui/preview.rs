@@ -100,8 +100,7 @@ impl Tone {
 pub fn column(v: V) -> page::Column {
     let set = v.s.settings();
     let prose = theme::resolve_prose_font(&set.preview_font);
-    let left = if v.left_visible() { super::sidebar::DOCKED_W } else { 0.0 };
-    let right = if v.right_visible() { super::OUTLINE_W } else { 0.0 };
+    let (left, right) = super::editor::docked(v);
     page::column(v.vw - left - right, set.size as f32, page::avg_char(prose.family), v.s.wide(), left - right)
 }
 

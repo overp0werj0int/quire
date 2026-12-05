@@ -15,11 +15,10 @@ use crate::ui::focus;
 use crate::ui::styles::{self, nav};
 use crate::ui::tokens::{Elevation, FocusRing, Zone, motion, radius, size, space, state};
 
-/// The raised surface of an active toggle sitting flush on the title bar, whose colour is `bar`
-/// (`segmented_toolbar`'s active segment and the bar's `ToggleKind::Switch` buttons): the page
-/// colour, lifted by `p.hover` where that stands further off the bar (dark themes; on light ones
-/// the ink tint sinks the page back to the bar), a `1 pt` hairline at least `1.28:1` against the
-/// bar, and `Elevation::Segment`, all scaled by `k`.
+/// The raised surface of an active toggle sitting flush on the title bar (`p.bg`, inside `main`,
+/// passed as `bar` for `segmented_toolbar`'s active segment and the bar's `ToggleKind::Switch`
+/// buttons): `p.bg` lifted by `p.hover` where that stands further off `bar`, a `1 pt` hairline at
+/// least `1.28:1` against `bar`, and `Elevation::Segment`, all scaled by `k`.
 pub(super) fn raised_on_bar(e: El, p: &Pal, bar: Color, k: f32) -> El {
     let lifted = p.bg.mix(p.hover.alpha(1.0), p.hover.a);
     let fill = if contrast(lifted, bar) >= contrast(p.bg, bar) { lifted } else { p.bg };
@@ -368,7 +367,7 @@ impl<'a> IconButton<'a> {
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
                 if on && matches!(self.zone, Zone::Chrome) {
-                    e = raised_on_bar(e, p, p.side, k);
+                    e = raised_on_bar(e, p, p.bg, k);
                     (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
                 } else if on {
                     e = e.fill(hover_bg).border(1.0 * k, edge);

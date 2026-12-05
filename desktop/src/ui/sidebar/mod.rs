@@ -25,8 +25,6 @@ use crate::roles::Roles;
 
 /// The sidebar's width, docked or in its drawer.
 pub(super) const W: f32 = crate::page::SIDEBAR_W;
-/// What the docked sidebar takes from the page: its width and the line on its right edge.
-pub(super) const DOCKED_W: f32 = crate::page::SIDEBAR_DOCKED_W;
 
 /// The top bar's and the footer's buttons, and the search field's height.
 const BUTTON: f32 = 28.0;
@@ -85,16 +83,22 @@ pub fn sidebar(v: V) -> El {
     let p = v.p;
     let c = Roles::panel(p);
     let s = v.s;
-    // The sidebar runs the window's full height, its edge a visible panel-derived line from top to bottom.
-    let side = super::focus::pane(col(), crate::focus::Pane::Sidebar)
+    let overlay = v.left_over();
+    let bar_top = v.shell_frame().bar_top();
+    // Docked, the sidebar sits directly on the unified `p.side` shell with no divider border
+    // (`main` carries the inset frame border); in narrow drawer mode it keeps its trailing hairline.
+    let mut side = super::focus::pane(col(), crate::focus::Pane::Sidebar)
         .key("sidebar")
         .w(W)
         .h_full()
         .min_h(0.0)
-        .fill(p.side)
-        .border_sides([0.0, 1.0, 0.0, 0.0], c.hairline)
-        .border_layout()
-        .child(header(v));
+        .fill(p.side);
+    if overlay {
+        side = side.border_sides([0.0, 1.0, 0.0, 0.0], c.hairline).border_layout();
+    } else if bar_top > 0.0 {
+        side = side.child(el().key("side-top-edge").w_full().h(bar_top).window_drag());
+    }
+    let side = side.child(header(v));
     if s.note_mode() {
         // Note mode has no folder: no search, "+", vault or tags.
         return side.child(sections::lists(v)).child(foot(v));
@@ -126,6 +130,7 @@ fn header(v: V) -> El {
         .pr(BAR_PAD)
         .gap(6.0)
         .center_y()
+        .window_drag()
         .child(super::titlebar::corner_room().w(super::titlebar::CORNER_W));
     if s.note_mode() {
         return head.child(
@@ -140,6 +145,7 @@ fn header(v: V) -> El {
     }
     let vault_name = s.vault.as_ref().map_or_else(|| "Folder".to_string(), |x| x.name.clone());
     let menu_open = matches!(s.layer(), Some(crate::layer::Layer::Menu(m)) if matches!(m.of, crate::layer::MenuOf::Folder));
+    let menu_y = if v.left_over() { super::titlebar::BAR_H } else { v.shell_frame().bar_bottom() };
     let switcher = Button::ghost(p, "vault-switcher", vault_name.clone())
         .sm()
         .zone(Zone::Panel)
@@ -150,9 +156,10 @@ fn header(v: V) -> El {
         .focus_stop()
         .keeps_text_selection()
         .trailing(icon(&CHEVRON_DOWN, 10.0).color(c.faint))
-        .on_press(|s: &mut App, tx| {
-            s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, super::titlebar::BAR_H), tx);
+        .on_press(move |s: &mut App, tx| {
+            s.open_menu(crate::layer::MenuOf::Folder, (BAR_PAD, menu_y), tx);
         })
+        .no_window_drag()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
@@ -166,6 +173,7 @@ fn header(v: V) -> El {
         .aria_label("New note")
         .focus_stop()
         .keeps_text_selection()
+        .no_window_drag()
         .on_press(|s: &mut App, tx| s.new_note(None, tx));
     head = head.child(head_control(v, "vault-switcher", switcher)).child(head_control(v, "new-note", new_note));
     head_arrows(v, head)
