@@ -918,13 +918,10 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
             if rc.v.s.board_editable() {
                 let toggle_tip = if checked { "Mark not done" } else { "Mark done" };
                 // The card's own surface under the bar: its fill, under the hover wash unless
-                // the card is selected, under the multi-selection wash when it is in one.
+                // the card is selected.
                 let mut surface = c.on_page(c.card);
                 if !selected {
                     surface = crate::roles::mix(surface, c.hover.alpha(1.0), c.hover.a);
-                }
-                if multi_selected {
-                    surface = crate::roles::mix(surface, c.accent, super::super::components::SELECTION_FILL_A);
                 }
                 let actions = super::super::components::task_hover_bar(
                     rc.v.p,

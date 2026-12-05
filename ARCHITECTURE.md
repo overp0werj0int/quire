@@ -107,8 +107,8 @@ zoom sets the live values, and runs the view only when that mount, a detail thre
 selection changed; below `0.20×` zoom opaque links batch into one memoized canvas
 (`map-links-batch`) and text nodes mount as flat plain labels. The tree, node sizes and layout
 are cached per text, folds and fonts. The selected node is framed by Quire's unified Fey/Linear accent selection (`Highlight::spatial`
-with `SelectionStyle::spatial`, `DEFAULT_GLASS = None`: subtle backlit accent wash in `map-glass`
-behind the node text, crisp `1.5 pt` zoom-compensated accent border + optional inner accent edge
+with `SelectionStyle::spatial`, `DEFAULT_GLASS = None`: no fill, so nothing behind the node is tinted;
+a crisp `1.5 pt` zoom-compensated accent border + optional inner accent edge
 glow in `map-selection` over the frame when `Settings::outline_blur` is on (off by default for crisp outlines), with zero zoom jump or drop shadow). The layout keeps every
 gap between nodes wider than the selection frame's reach (`map_layout::GLASS_PAD`), so a node's
 selection never covers its neighbour. A branch is drawn
@@ -450,7 +450,7 @@ or the outline. A test checks that every focusable element in the panes is in it
   Autocomplete, text inputs, and Preview sections — plus spatial views (Map nodes, Kanban Board
   cards/columns/rails, Attachments Gallery tiles) share one customizable Fey/Linear-inspired
   accent selection codepath (`ui::components::Selectable`, `SelectionStyle`, `Highlight`),
-  rendering a crisp `1.5 pt` contrast-verified accent border, subtle backlit accent wash, and
+  rendering a crisp `1.5 pt` contrast-verified accent border with no fill behind it, and
   optional inner accent edge glow (`Settings::outline_blur`, off by default in Settings → Appearance; with a `2 pt` outset ring on solid-filled controls) completely
   independent of pointer hover. Global `Cx::focus_glass` is removed and `DEFAULT_GLASS` is `None`
   (zero glass zoom or drop shadow by default; opt-in `.glass(...)` remains available for special

@@ -5,7 +5,7 @@
 //! [`rune::El`], and the [`Highlight`] builder — governs every selectable surface in Quire
 //! using a Fey / Linear-inspired accent language completely independent of pointer hover:
 //! - Crisp `1.5 pt` contrast-verified accent border (`>= 3.1:1` on every light and dark theme).
-//! - Soft backlit accent wash on selected chrome, list rows, cards, and spatial nodes.
+//! - No fill: the border alone marks the selection, so nothing behind it is tinted.
 //! - Subtle Fey-style diffused inner accent edge glow on controlled lists and spatial overlays.
 //! - Outset (`2 pt` gap) accent ring on solid-filled controls (`Primary` / `ArmedDestructive` /
 //!   `Switch`) so the ring stays razor-sharp against accent or error fills.
@@ -32,15 +32,6 @@ pub const OUTLINE_W: f32 = SELECTION_STROKE_W;
 pub const SELECTION_OUTSET_GAP: f32 = 2.0;
 /// Minimum graphic contrast of the accent selection stroke against its surface (`WCAG 2.4.13`, `MAP-055`).
 pub const OUTLINE_MIN_CONTRAST: f32 = 3.1;
-/// Subtle backlit accent wash opacity on selected chrome, menus, palette, and list items.
-pub const SELECTION_WASH_DARK: f32 = 0.12;
-pub const SELECTION_WASH_LIGHT: f32 = 0.09;
-/// Subtle backlit accent wash opacity behind unboxed spatial nodes (Map).
-pub const SPATIAL_WASH_DARK: f32 = 0.08;
-pub const SPATIAL_WASH_LIGHT: f32 = 0.055;
-/// Subtle backlit accent wash opacity over boxed spatial cards and tiles (Board, Attachments).
-pub const SPATIAL_CARD_WASH_DARK: f32 = 0.05;
-pub const SPATIAL_CARD_WASH_LIGHT: f32 = 0.04;
 /// Subtle Fey-style diffused inner accent edge glow.
 pub const SELECTION_GLOW_BLUR: f32 = 10.0;
 pub const SELECTION_GLOW_DARK: f32 = 0.22;
@@ -145,11 +136,11 @@ impl OutlineConfig {
 /// Backdrop layer placement for spatial selection overlays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassBackdrop {
-    /// Mounts the backlit accent wash *behind* unboxed canvas items painted directly over `c.bg`
-    /// (Map nodes) so label text stays razor-sharp on top while the crisp border and inner glow
-    /// paint over the frame.
+    /// Mounts any explicit `.fill(...)` *behind* unboxed canvas items painted directly over
+    /// `c.bg` (Map nodes) so label text stays razor-sharp on top while the crisp border and inner
+    /// glow paint over the frame.
     OpaqueBase,
-    /// Paints border, subtle wash, and inset glow in one overlay layer with no separate base
+    /// Paints border, any explicit fill, and inset glow in one overlay layer with no separate base
     /// element behind the item (Board cards/headers/folded columns, Attachments tiles).
     RimOnly,
 }
@@ -174,7 +165,7 @@ impl Default for GlassConfig {
 }
 
 /// Unified, customizable visual specification for keyboard and pointer selection across the entire
-/// app (Fey / Linear-inspired crisp accent border, subtle backlit accent wash, and diffused inner
+/// app (Fey / Linear-inspired crisp accent border with no fill, and optional diffused inner
 /// accent edge glow — completely independent of pointer hover).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectionStyle {
@@ -185,8 +176,8 @@ pub struct SelectionStyle {
     /// Ring offset in points for Rune's `focus_ring` (`-stroke_w` = flush inside element bounds,
     /// `0.0` = flush outside, `> 0.0` = outset gap).
     pub offset: f32,
-    /// Subtle backlit accent tint painted inside the selected bounds (`None` on solid-filled
-    /// controls and text inputs).
+    /// Optional tint painted inside the selected bounds (`None` by default: the border alone
+    /// marks the selection).
     pub wash: Option<Color>,
     /// Subtle Fey-style diffused inner accent edge glow (`inset: true`), painted on controlled
     /// list rows and spatial overlays.
@@ -210,12 +201,11 @@ impl SelectionStyle {
     /// menus, sidebar/outline lists, settings, command palette, tag picker, and help rows.
     pub fn standard(p: &Pal, zone: Zone) -> Self {
         let stroke = Self::accent_for(p, zone.bg(p));
-        let wash_a = if p.dark { SELECTION_WASH_DARK } else { SELECTION_WASH_LIGHT };
         Self {
             stroke,
             stroke_w: SELECTION_STROKE_W,
             offset: -SELECTION_STROKE_W,
-            wash: Some(stroke.alpha(wash_a)),
+            wash: None,
             glow: outline_blur().then(|| crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
             lit: 1.0,
             radius: None,
@@ -257,17 +247,13 @@ impl SelectionStyle {
 
     /// Canonical Fey/Linear accent selection for spatial canvas and grid overlays (Map nodes,
     /// Board cards/headers/folded columns, Attachments gallery tiles).
-    pub fn spatial(p: &Pal, c: &Roles, backdrop: GlassBackdrop) -> Self {
+    pub fn spatial(p: &Pal, c: &Roles) -> Self {
         let stroke = Roles::readable_on(c.accent, c.bg, OUTLINE_MIN_CONTRAST);
-        let wash_a = match backdrop {
-            GlassBackdrop::OpaqueBase => if p.dark { SPATIAL_WASH_DARK } else { SPATIAL_WASH_LIGHT },
-            GlassBackdrop::RimOnly => if p.dark { SPATIAL_CARD_WASH_DARK } else { SPATIAL_CARD_WASH_LIGHT },
-        };
         Self {
             stroke,
             stroke_w: SELECTION_STROKE_W,
             offset: 0.0,
-            wash: Some(stroke.alpha(wash_a)),
+            wash: None,
             glow: outline_blur().then(|| crate::ui::tokens::selection_glow(stroke, p.dark, SELECTION_GLOW_BLUR, SELECTION_GLOW_DARK, SELECTION_GLOW_LIGHT)),
             lit: 1.0,
             radius: None,
@@ -489,7 +475,7 @@ pub struct Highlight<'a> {
 impl<'a> Highlight<'a> {
     /// Standard UI chrome selection + independent zone hover for `zone`.
     ///
-    /// Keyboard selection renders Quire's canonical Fey/Linear accent border + subtle backlit wash
+    /// Keyboard selection renders Quire's canonical Fey/Linear accent border (no fill)
     /// via [`Selectable`]; pointer hover renders `zone.hover(p)` independently.
     pub fn chrome(p: &'a Pal, zone: Zone) -> Self {
         let style = SelectionStyle::standard(p, zone);
@@ -589,8 +575,8 @@ impl<'a> Highlight<'a> {
     }
 
     /// Externally-indexed list row selection (`Ctrl+K` Command Palette, Tag Picker, Keyboard Help,
-    /// Editor Autocomplete): renders Quire's canonical Fey/Linear accent border, backlit wash, and
-    /// subtle inner glow when `active` is true, completely independent of pointer hover.
+    /// Editor Autocomplete): renders Quire's canonical Fey/Linear accent border and optional
+    /// inner glow when `active` is true, completely independent of pointer hover.
     pub fn controlled(p: &'a Pal, active: bool) -> Self {
         let style = SelectionStyle::standard(p, Zone::Chrome);
         Self {
@@ -657,12 +643,12 @@ impl<'a> Highlight<'a> {
     /// Spatial sliding selection overlay for Map, Kanban Board, and Attachments Gallery.
     ///
     /// Defaults to Quire's unified Fey/Linear accent selection (`SelectionStyle::spatial`: crisp
-    /// `1.5 pt` contrast-lifted accent border flush on the item's edge, subtle backlit accent
-    /// wash, and diffused inner accent edge glow, with zero zoom or drop shadow). Callers can
+    /// `1.5 pt` contrast-lifted accent border flush on the item's edge, no fill, and optional
+    /// diffused inner accent edge glow, with zero zoom or drop shadow). Callers can
     /// customize any property or opt into `.glass(GlassConfig)` through the same builder.
     pub fn spatial(prefix: &str, p: &'a Pal, c: &'a Roles, rect: [f32; 4]) -> Self {
         let backdrop = GlassBackdrop::RimOnly;
-        let style = SelectionStyle::spatial(p, c, backdrop);
+        let style = SelectionStyle::spatial(p, c);
         Self {
             p,
             c: Some(c),
@@ -803,16 +789,12 @@ impl<'a> Highlight<'a> {
         self
     }
 
-    /// Sets the spatial backdrop placement (`OpaqueBase` mounts the backlit wash behind unboxed
-    /// Map node text; `RimOnly` paints border, wash, and glow in one overlay).
+    /// Sets the spatial backdrop placement (`OpaqueBase` mounts any explicit fill behind unboxed
+    /// Map node text; `RimOnly` paints border, fill, and glow in one overlay).
     pub fn backdrop(mut self, backdrop: GlassBackdrop) -> Self {
         self.backdrop = backdrop;
         if let Some(g) = &mut self.glass {
             g.backdrop = backdrop;
-        } else if !self.wash_overridden
-            && let Some(c) = self.c
-        {
-            self.fill = SelectionStyle::spatial(self.p, c, backdrop).wash;
         }
         self
     }
@@ -985,8 +967,8 @@ impl<'a> Highlight<'a> {
     }
 
     /// Builds the optional spatial backdrop element mounted behind unboxed canvas items
-    /// (`GlassBackdrop::OpaqueBase` on Map): paints the subtle backlit Fey accent wash behind node
-    /// text (or the opt-in glass base when `.glass(...)` is explicitly enabled).
+    /// (`GlassBackdrop::OpaqueBase` on Map): paints an explicit `.fill(...)` behind node
+    /// text, if one was set, (or the opt-in glass base when `.glass(...)` is explicitly enabled).
     pub fn base_el(&self) -> Option<El> {
         let [x, y, w, h] = self.rect;
         let rad = self.radius.unwrap_or_else(|| GLASS_R.min(h * 0.5));
@@ -1026,7 +1008,7 @@ impl<'a> Highlight<'a> {
     }
 
     /// Builds the persistent spatial selection overlay element: crisp contrast-verified accent
-    /// border, subtle backlit accent wash (when `RimOnly`), and diffused Fey inner accent glow
+    /// border, any explicit fill (when `RimOnly`), and optional diffused Fey inner accent glow
     /// (or opt-in top-lit glass rim when `.glass(...)` is explicitly enabled).
     pub fn rim_el(&self) -> El {
         let [rx, ry, rw, rh] = self.rect;
@@ -1132,7 +1114,7 @@ mod tests {
                     assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id} {zone:?}: selection stroke contrast {cr:.2}:1 (< {OUTLINE_MIN_CONTRAST})");
                     assert_eq!(st.stroke_w, SELECTION_STROKE_W);
                     assert_eq!(st.offset, -SELECTION_STROKE_W);
-                    assert!(st.wash.is_some());
+                    assert!(st.wash.is_none(), "{id} {zone:?}: selection paints no fill");
                     assert_eq!(st.glow.is_some(), blur, "{id} {zone:?}: standard glow with outline_blur={blur}");
 
                     let out = SelectionStyle::outset(p, zone);
@@ -1144,10 +1126,10 @@ mod tests {
                     assert!(inp.wash.is_none());
                 }
                 let c = Roles::new(p);
-                let sp = SelectionStyle::spatial(p, &c, GlassBackdrop::RimOnly);
+                let sp = SelectionStyle::spatial(p, &c);
                 let cr = contrast(sp.stroke, c.bg);
                 assert!(cr >= OUTLINE_MIN_CONTRAST - 0.05, "{id}: spatial selection stroke contrast {cr:.2}:1");
-                assert!(sp.wash.is_some());
+                assert!(sp.wash.is_none(), "{id}: spatial selection paints no fill");
                 assert_eq!(sp.glow.is_some(), blur, "{id}: spatial glow with outline_blur={blur}");
             }
         }
@@ -1168,9 +1150,9 @@ mod tests {
         assert_eq!(Highlight::scaled_rect(rect, false), (rect, 1.0));
         let _rim = def.rim_el();
 
-        // OpaqueBase (Map) mounts a backlit wash base behind text and border+glow on rim.
+        // OpaqueBase (Map) mounts no base by default: the selection is the border alone.
         let map_hl = Highlight::spatial("map", p, &c, rect).backdrop(GlassBackdrop::OpaqueBase);
-        assert!(map_hl.base_el().is_some(), "OpaqueBase mounts backlit wash behind unboxed nodes");
+        assert!(map_hl.base_el().is_none(), "OpaqueBase mounts no fill behind unboxed nodes");
         let _map_rim = map_hl.rim_el();
 
         // Custom outline width, distance, line type, transparency, and opt-in glass remain available.
@@ -1240,12 +1222,12 @@ mod tests {
             "board-selection {sel_r:?} must match unscaled card bounds {card_r:?}",
         );
 
-        // 3. Map spatial selection mounts backlit wash base (`map-glass`) and accent border (`map-selection`).
+        // 3. Map spatial selection mounts only the accent border (`map-selection`), no fill base.
         rt.update(|s, tx| s.enter_map(tx));
         for _ in 0..15 {
             rt.frame(crate::bench::DT);
         }
-        assert!(rt.find("map-glass").is_some(), "map backlit wash base mounts behind selected node");
+        assert!(rt.find("map-glass").is_none(), "map selection paints no fill behind the node");
         assert!(rt.find("map-selection").is_some(), "map accent selection border mounts over selected node");
 
         // 4. Command palette (`Ctrl+K`) renders selected row cleanly with no layout jitter.

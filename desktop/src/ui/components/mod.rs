@@ -94,7 +94,7 @@ pub use segmented::{
     settings_seg_literal,
 };
 #[allow(unused_imports)]
-pub use selection::{BarAction, SELECTION_FILL_A, drop_zone, fold_pill, selection_bar, selection_overlay, task_hover_bar};
+pub use selection::{BarAction, drop_zone, fold_pill, selection_bar, selection_overlay, task_hover_bar};
 #[allow(unused_imports)]
 pub use status_toggle::status_toggle;
 #[allow(unused_imports)]

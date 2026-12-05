@@ -113,16 +113,13 @@ pub fn selection_bar(
         .child(toolbar_surface(bar, p, 1.0))
 }
 
-/// Alpha of the accent wash [`selection_overlay`] lays over what it selects.
-pub const SELECTION_FILL_A: f32 = 0.08;
-
-/// Accent multi-selection overlay pinned across a card, column, or map node.
+/// Accent multi-selection border pinned across a card, column, or map node. It has no fill, so
+/// what it selects keeps its own colour.
 pub fn selection_overlay(p: &Pal, key: impl Into<String>, rad: f32, border_w: f32, border_alpha: f32) -> El {
     let c = Roles::new(p);
     el().key(key.into())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .radius(rad)
-        .fill(c.accent.alpha(SELECTION_FILL_A))
         .border(border_w, c.accent.alpha(border_alpha))
         .border_layout()
         .inert()
