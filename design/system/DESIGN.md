@@ -83,7 +83,12 @@ All tokens live in `desktop/src/ui/tokens.rs`:
 - Control heights (4 pt steps): `CONTROL_BAR` (24) in bars and pills, `CONTROL_PANEL` (28) in
   panels, segments, switches and row buttons, `CONTROL_DIALOG` (32) in dialog buttons and
   inputs. Interactive menu and Settings navigation rows are `MENU_ROW` (30); Command Palette rows
-  are `PALETTE_ROW` (36); title bar is 40; side-panel rows share 28 with 8 inset and text at 16;
+  are `PALETTE_ROW` (36); title bar is 40 (`TITLEBAR_H`), sitting inside the main surface on
+  `p.bg`; when any docked sidebar is visible outside Zen mode (`ui::ShellFrame`), the window uses
+  one seamless `p.side` outer background behind both full-height sidebars and frames the main
+  surface `MAIN_TOP` (8) from the top edge with `FIELD` (8) rounded top corners beside each open
+  sidebar and a 1 pt `Roles::panel(p).hairline` border, returning to full-bleed `p.bg` when both
+  sidebars close or Zen mode is active; side-panel rows share 28 with 8 inset and text at 16;
   both panel footers share `FOOTER_H` (41).
 - Icon sizes couple to button size: 12 in 24 pt mini-bars and find bar, 14 in 24 pt title bar
   and 28 pt panel or dialog close buttons, 16 in the 28 pt formatting toolbar, 10 for fold
@@ -100,9 +105,11 @@ toasts, tooltips, canvas HUDs), `Card` (two-layer warm-brown / dark-neutral lift
 panel cards such as the docked sidebar Open tabs shelf), `Popup` (menus, find bar, layout picker,
 Zen floating tabs card), `Dialog` (Settings, Lock, Trash, Palette, Help, Edit sheet, Lightbox),
 `Segment` (raised segment), `Knob` (switch knob), and `SelectionGlass` (tight soft lift for spatial
-canvas/picker selection on Map, Board, and Map Layout Picker only). Side panels themselves have no
-shadow, only a hairline (while the docked Open tabs shelf inset card inside the sidebar uses
-`Elevation::Card`). Floating minibars apply `group_opacity` directly on the pill rather than on a
+canvas/picker selection on Map, Board, and Map Layout Picker only). Docked side panels sit
+seamlessly on `p.side` with no shadow or panel divider border (the framed main surface's 1 pt
+`Roles::panel(p).hairline` supplies the edge, while narrow-window overlay drawers keep
+`drawer_shadow` and a 1 pt hairline, and the docked Open tabs shelf inset card inside the sidebar
+uses `Elevation::Card`). Floating minibars apply `group_opacity` directly on the pill rather than on a
 clipped ancestor wrapper so opacity fades never clip their shadow into a rectangle. Overflowing
 board columns, swimlanes, and 3+ line cards use native alpha fades (`El::scroll_fade`,
 `El::clip_fade_linear`) rather than painted opaque gradient slabs.
@@ -162,7 +169,7 @@ buttons lapse after 2 s in both the edit sheet and Trash.
 | `components/status_toggle.rs` | `status_toggle` | Dedicated task status toggle pill (`progress_dot` + `"Open"`/`"Done"`/`"New task"`, distinct from square checkboxes) in Card Mini-Window. |
 | `components/action_card.rs` | `action_card` | Clickable bordered push-button action card (`role="button"`, `Highlight::chrome`) for Welcome entry actions. |
 | `components/switch.rs` | `switch` | 50 × 28 pill toggle switch with 24 pt `Elevation::Knob` thumb in Settings. |
-| `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `segmented_toolbar`, `segmented_toolbar_width`, `settings_seg`, `settings_seg_literal`, `Seg`, `seg_icon`, `Seg::label` | Unified segmented controls with clipped active-ink sweep gliding on `TAB_SLIDE_SPRING` for pointer clicks, instant snap on keyboard switches (`P-MOT-01`, `P-MOT-04`) and reduced motion, and optional `disabled_reason` tooltips: standalone `segmented`/`segmented_sm`/`settings_seg` use a raised `Elevation::Segment` pill on a `p.side` track (Help mode tabs at `Sm`; Settings at `Md`), while `segmented_toolbar` sits flush on the title bar (no sunken track) with a raised active surface: the page colour, lifted by `p.hover` where that stands further off the bar (dark themes), a `1 pt` hairline at least `1.28:1` against the bar, and `Elevation::Segment`, shared with the bar's active toggles. A toolbar `seg_icon` given `Seg::label` shows its name (Inter Variable 11) beside its 14 pt icon and is named by it, a disabled one too with its reason as the tooltip; the title bar's view switch names Source, Preview, Map and Board only where, with the names, its widest set of buttons (`segmented_toolbar_width`) still leaves the note's name or zen mode's hint 240 pt, and otherwise falls back to 24 × 24 icons whose tooltips carry the names. |
+| `components/segmented.rs` | `SegmentedSize::{Sm(24), Md(28)}`, `segmented`, `segmented_sm`, `segmented_toolbar`, `segmented_toolbar_width`, `settings_seg`, `settings_seg_literal`, `Seg`, `seg_icon`, `Seg::label` | Unified segmented controls with clipped active-ink sweep gliding on `TAB_SLIDE_SPRING` for pointer clicks, instant snap on keyboard switches (`P-MOT-01`, `P-MOT-04`) and reduced motion, and optional `disabled_reason` tooltips: standalone `segmented`/`segmented_sm`/`settings_seg` use a raised `Elevation::Segment` pill on a `p.side` track (Help mode tabs at `Sm`; Settings at `Md`), while `segmented_toolbar` sits flush on the title bar (`p.bg`, inside `main`, with no sunken track) with a raised active surface (`raised_on_bar`: `p.bg` lifted by `p.hover`, a `1 pt` hairline at least `1.28:1` against `p.bg`, and `Elevation::Segment`), shared with the bar's active toggles. A toolbar `seg_icon` given `Seg::label` shows its name (Inter Variable 11) beside its 14 pt icon and is named by it, a disabled one too with its reason as the tooltip; the title bar's view switch names Source, Preview, Map and Board only where, with the names, its widest set of buttons (`segmented_toolbar_width`) still leaves the note's name or zen mode's hint 240 pt, and otherwise falls back to 24 × 24 icons whose tooltips carry the names. |
 | `components/stepper.rs` | `stepper` | Numeric `− / value / +` stepper composed from `IconButton::text(Sm)` on a `p.side` track (Settings font size). |
 | `components/kbd.rs` | `Keycap`, `kbd`, `kbd_spacer`, `kbd_measure_w`, `key_hint`, `normalize_label` (single `Ctrl+K` golden size) | All `<kbd>` badges and `key + caption` hints across Ctrl-K Palette, Tag Picker, Keyboard Help, Settings → Shortcuts, menus, sidebar, sheets, lightbox, layouts, toasts, and autocomplete. |
 | `components/badge.rs` | `TagBadge`, `TagTone::{Accent, Neutral, Tinted}`, `TagBadge::inline` (the chip as a span inside wrapping text), `tag_badge`, `count_pill`, `count_pill_on`, `status_dot`, `progress_dot`, `ProgressRailSize::{Sm(72), Md(96)}`, `segmented_progress_rail`, `progress_summary`, `subtask_progress`, `subtask_progress_measure_w`, `drag_stack_badge`, `note_status_icons`, `error_line` | Unified borderless tag chips (`radius::INNER`; accent and tinted washes are the page `14%` toward the colour in dark themes, `12%` in light, with ink lifted to `4.8:1` on the chip) across Preview frontmatter, Board cards/swimlanes/tags, map node labels and card text (`TagBadge::inline`, MAP-053), Tag Picker, Palette mode dropdown, and Settings; tabular counts, status dots, `2 pt` segmented hairline progress rails (`p.ink` done / `c.faint` pending, `2 pt` gaps up to 24 items collapsing to continuous hairline past 24), drag stack pill, lock/conflict icons, and WCAG error lines. |
@@ -202,11 +209,12 @@ buttons lapse after 2 s in both the edit sheet and Trash.
   card padding), the input focus ring (`input_focus_ring`) while its field has the keyboard, a
   bare `rune::text_input` in the card title style (as the map's inline field and the new-column
   field are), and a row of `key_hint`s for add, add and open, and done.
-- **Top bar 3-section layout**: the 40 pt window title bar (`titlebar.rs`) organizes right-side
-  controls into three hairline-separated sections: `[mode-specific tools] | [mode switches] |
-  [global all-mode actions (Find, Help, Zen, Outline)]`. Both the mode switches and global actions
-  keep identical pixel coordinates across Source, Preview, Map, and Board, and fold cleanly into
-  the hover-revealed `zen-actions` pill in Zen mode.
+- **Top bar 3-section layout**: the 40 pt title bar (`titlebar.rs`) lives inside the main surface
+  on `p.bg` (beside docked sidebars rather than spanning across the right outline) and organizes
+  right-side controls into three hairline-separated sections: `[mode-specific tools] | [mode
+  switches] | [global all-mode actions (Find, Help, Zen, Outline)]`. Both the mode switches and
+  global actions keep identical pixel coordinates across Source, Preview, Map, and Board, and fold
+  cleanly into the hover-revealed `zen-actions` pill in Zen mode.
 - **Board top-bar controls, Tags dropdown & horizontal swimlanes**: Board's mode-specific top-bar
   toggles (`IconButtonSize::Sm`, `24 × 24`, `14 pt` glyphs) are `Hide done` (`icons::CIRCLE_DASHED`,
   Linear-style open-tasks icon), `Swimlanes` (`icons::ROWS`), and `Tags` (`icons::TAG`), leaving

@@ -338,7 +338,7 @@ def components():
     c.append(comp("outline.rows", "Outline rows", "ui/panel.rs; ui/outline.rs",
         '<span class="q-panel" style="width:220px"><span class="q-olabel">Outline</span><span class="q-orow q-o0 is-current">Introduction</span>'
         '<span class="q-orow q-o1">Background</span><span class="q-orow q-o1 is-hover">Method</span><span class="q-orow q-o0">Results</span></span>',
-        [("Panel", "236 wide (OUTLINE_W), left divider p.line, footer FOOTER_H (41)"), ("Row", "28 tall at top level, 8 from the panel edge, text start 16, radius 6 (CONTROL)"),
+        [("Panel", "236 wide (OUTLINE_W), seamless p.side fill when docked (edge owned by framed main surface), footer FOOTER_H (41)"), ("Row", "28 tall at top level, 8 from the panel edge, text start 16, radius 6 (CONTROL)"),
          ("Text", "panel family: 12 bold at the top level, 11 below; indent 14 a level"), ("Ink", "dim at the top level, between dim and faint below, text colour when current"),
          ("Current", "accent at 10% and the text colour (RD-47); top-level branches wear components::branch_bar"), ("Caption", "components::section_header")]))
     c.append(comp("bar.find", "Find bar and floating bars", "ui/reader.rs; ui/components/dialog.rs bar_edge",
@@ -369,7 +369,7 @@ def components():
     c.append(comp("titlebar", "Title bar", "ui/titlebar.rs",
         f'<span class="q-titlebar"><span class="q-ibtn" style="width:24px;height:24px">{G14}</span><span class="q-crumb">Journal / <b>Field notes</b>.md</span>'
         f'<span class="q-seg q-modes"><span class="is-on">Preview</span><span>Source</span><span>Map</span></span><span class="q-ibtn" style="width:24px;height:24px">{G14}</span></span>',
-        [("Height", "40 (TITLEBAR_H); everything centred 20 down"), ("Buttons", "IconButtonSize::Sm 24 × 24 (CONTROL_BAR), radius 6 (CONTROL), icons 14"), ("Corner", "padding 8 (14 where the window dots show)"),
+        [("Height", "40 (TITLEBAR_H) inside main on p.bg (aligned MAIN_TOP + 1 down when framed beside docked sidebars)"), ("Buttons", "IconButtonSize::Sm 24 × 24 (CONTROL_BAR), radius 6 (CONTROL), icons 14"), ("Corner", "padding 8 (14 where the window dots show)"),
          ("Crumb", "folder in faint, name in ink2, '.md' in faint; click to rename; Single file uses Button::pill(Sm)"), ("Mode buttons", "IconButton ToggleKind::Switch"),
          ("Pointer", "a press keeps the note's focus and selection"), ("Zen", "hidden; a pill 32 tall, radius 8 (FIELD), shows when the pointer nears the top (spring 0.25)")]))
     c.append(comp("page.type", "The note page", "page.rs; ui/preview.rs; docs/reader-writer/behavior/page-and-typography.md",
