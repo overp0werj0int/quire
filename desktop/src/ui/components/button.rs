@@ -12,7 +12,7 @@ use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::focus;
 use crate::ui::styles::{self, error_ink};
-use crate::ui::tokens::{Zone, apply_control_bevel, radius, size, space, state};
+use crate::ui::tokens::{Zone, radius, size, space, state};
 
 /// Visual intent of a text button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,8 +244,6 @@ impl<'a> Button<'a> {
         let interactive = !self.disabled && !self.busy;
         let a11y = self.aria_label.unwrap_or_else(|| self.text.clone());
         let zone_bg = self.zone.bg(p);
-        let default_face = if p.dark { crate::roles::mix(zone_bg, p.ink, 0.045) } else { p.bg };
-        let outline_face = self.fill_override.unwrap_or(default_face);
         let zone_edge = if matches!(self.zone, Zone::Panel) { c.hairline } else { p.line };
         let zone_ink = if matches!(self.zone, Zone::Panel) { c.text } else { p.ink };
 
@@ -254,7 +252,7 @@ impl<'a> Button<'a> {
             ButtonVariant::Outline => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
             ButtonVariant::AccentOutline => (
                 styles::control_medium(),
-                if self.disabled { p.mute } else { Roles::readable_on(p.acc, outline_face, 4.5) },
+                if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
             ),
             ButtonVariant::Ghost => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
             ButtonVariant::GhostAccent => (
@@ -316,13 +314,10 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::Outline => {
-                let rad = self.size.radius(self.variant);
-                let e = e.fill(outline_face).border(1.0, zone_edge).border_layout();
-                let e = if !self.disabled {
-                    apply_control_bevel(e, p, outline_face, zone_edge, rad, 1.0, None, 1.0)
-                } else {
-                    e
-                };
+                let mut e = e.border(1.0, zone_edge).border_layout();
+                if let Some(bg) = self.fill_override {
+                    e = e.fill(bg);
+                }
                 if interactive {
                     e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
@@ -330,14 +325,11 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::AccentOutline => {
-                let rad = self.size.radius(self.variant);
                 let border = if self.disabled { zone_edge } else { p.acc.alpha(0.55) };
-                let e = e.fill(outline_face).border(1.0, border).border_layout();
-                let e = if !self.disabled {
-                    apply_control_bevel(e, p, outline_face, border, rad, 1.0, Some(p.acc), 1.0)
-                } else {
-                    e
-                };
+                let mut e = e.border(1.0, border).border_layout();
+                if let Some(bg) = self.fill_override {
+                    e = e.fill(bg);
+                }
                 if interactive {
                     e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
@@ -374,14 +366,11 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::Destructive => {
-                let rad = self.size.radius(self.variant);
                 let border = if self.disabled { zone_edge } else { p.err.alpha(0.65) };
-                let e = e.fill(outline_face).border(1.0, border).border_layout();
-                let e = if !self.disabled {
-                    apply_control_bevel(e, p, outline_face, border, rad, 1.0, Some(p.err), 1.0)
-                } else {
-                    e
-                };
+                let mut e = e.border(1.0, border).border_layout();
+                if let Some(bg) = self.fill_override {
+                    e = e.fill(bg);
+                }
                 if interactive {
                     e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {

@@ -506,65 +506,6 @@ impl Elevation {
     }
 }
 
-/// Stepped bottom-bevel colors `(mid, outer)` derived directly from a control's resolved `1 pt`
-/// border color (`edge` composited over `face`) so outlined buttons, keycaps, and raised bar
-/// toggles always show 3 monotonic color layers along the bottom border and bottom corners only,
-/// leaving the top edge and left/right sides completely untouched.
-pub fn control_bevel_colors(p: &Pal, face: Color, edge: Color, tint: Option<Color>) -> (Color, Color) {
-    let base = crate::roles::mix(face, edge.alpha(1.0), edge.a);
-    match tint {
-        Some(t) => {
-            if p.dark {
-                (crate::roles::mix(base, t, 0.25), crate::roles::mix(base, t, 0.45))
-            } else {
-                (crate::roles::mix(base, t, 0.18), crate::roles::mix(base, t, 0.34))
-            }
-        }
-        None => {
-            let (s1, s2) = if p.dark { (0.08, 0.17) } else { (0.08, 0.17) };
-            (crate::roles::mix(base, p.ink, s1), crate::roles::mix(base, p.ink, s2))
-        }
-    }
-}
-
-/// Attaches two inert concentric bottom-only border layers to an outlined control so the bottom
-/// border and bottom corners feature 3 stepped color layers (each with increasing height and bottom
-/// corner radius) while top and sides receive zero pixels:
-///
-/// - Layer 1 (`H`, bottom radius `r`): the control's own uniform `1 pt` border (`edge`).
-/// - Layer 2 (`H + 1k`, bottom radius `r + 1k`): `border_sides([0, 0, 1k, 0], mid)`.
-/// - Layer 3 (`H + 2k`, bottom radius `r + 2k`): `border_sides([0, 0, 2k, 0], outer)`, painted
-///   under Layer 2 so their curved corner boundary has no anti-aliasing seam.
-///
-/// `border_inset` is the parent's `.border_layout()` inset (`1.0 * k` when `.border_layout()` is
-/// active on a `1k` border, `0.0` otherwise).
-pub fn apply_control_bevel(
-    e: El,
-    p: &Pal,
-    face: Color,
-    edge: Color,
-    r: f32,
-    border_inset: f32,
-    tint: Option<Color>,
-    k: f32,
-) -> El {
-    let (mid, outer) = control_bevel_colors(p, face, edge, tint);
-    let step1 = 1.0 * k;
-    let step2 = 2.0 * k;
-    let neg_in = -border_inset;
-    let layer_outer = rune::el()
-        .inert()
-        .pin(Some(neg_in), Some(neg_in), Some(neg_in), Some(neg_in - step2))
-        .corners([r, r, r + step2, r + step2])
-        .border_sides([0.0, 0.0, step2, 0.0], outer);
-    let layer_mid = rune::el()
-        .inert()
-        .pin(Some(neg_in), Some(neg_in), Some(neg_in), Some(neg_in - step1))
-        .corners([r, r, r + step1, r + step1])
-        .border_sides([0.0, 0.0, step1, 0.0], mid);
-    e.child(layer_outer).child(layer_mid)
-}
-
 /// Side-drawer shadow matching `Elevation::Toolbar` along the horizontal axis.
 pub fn drawer_shadow(p: &Pal, x: f32) -> Shadow {
     Shadow {
@@ -724,25 +665,6 @@ mod tests {
                 assert_eq!((sh.color.r, sh.color.g, sh.color.b), (0.0, 0.0, 0.0), "{elev:?} dark shadow should be neutral black");
             }
         }
-    }
-
-    #[test]
-    fn control_bevel_steps_monotonically_from_border_on_light_and_dark() {
-        let ink = theme_pal("ink", true);
-        let paper = theme_pal("paper", false);
-        let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-
-        let dark_face = crate::roles::mix(ink.bg, ink.ink, 0.05);
-        let (dark_mid, dark_outer) = control_bevel_colors(ink, dark_face, ink.line, None);
-        assert!(luma(dark_face) < luma(ink.line), "dark layer 1 (border) brighter than face");
-        assert!(luma(ink.line) < luma(dark_mid), "dark layer 2 brighter than border");
-        assert!(luma(dark_mid) < luma(dark_outer), "dark layer 3 brighter than layer 2");
-
-        let light_face = paper.bg;
-        let (light_mid, light_outer) = control_bevel_colors(paper, light_face, paper.line, None);
-        assert!(luma(light_face) > luma(paper.line), "light layer 1 (border) darker than face");
-        assert!(luma(paper.line) > luma(light_mid), "light layer 2 darker than border");
-        assert!(luma(light_mid) > luma(light_outer), "light layer 3 darker than layer 2");
     }
 
     #[test]
