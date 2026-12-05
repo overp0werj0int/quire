@@ -13,16 +13,17 @@ use crate::roles::Roles;
 use crate::theme::{Pal, contrast};
 use crate::ui::focus;
 use crate::ui::styles::{self, nav};
-use crate::ui::tokens::{Elevation, FocusRing, Zone, motion, radius, size, space, state};
+use crate::ui::tokens::{FocusRing, Zone, apply_control_bevel, motion, radius, size, space, state};
 
 /// The raised surface of an active toggle sitting flush on the title bar (`p.bg`, inside `main`,
 /// passed as `bar` for `segmented_toolbar`'s active segment and the bar's `ToggleKind::Switch`
 /// buttons): `p.bg` lifted by `p.hover` where that stands further off `bar`, a `1 pt` hairline at
-/// least `1.28:1` against `bar`, and `Elevation::Control`, all scaled by `k`.
-pub(super) fn raised_on_bar(e: El, p: &Pal, bar: Color, k: f32) -> El {
+/// least `1.28:1` against `bar`, and the 3-layer bottom bevel (`apply_control_bevel`), scaled by `k`.
+pub(super) fn raised_on_bar(e: El, p: &Pal, bar: Color, r: f32, k: f32) -> El {
     let lifted = p.bg.mix(p.hover.alpha(1.0), p.hover.a);
     let fill = if contrast(lifted, bar) >= contrast(p.bg, bar) { lifted } else { p.bg };
-    Elevation::Control.apply(e.fill(fill).border(k, Roles::readable_on(p.line, bar, 1.28)), p, k)
+    let edge = Roles::readable_on(p.line, bar, 1.28);
+    apply_control_bevel(e.fill(fill).border(k, edge), p, fill, edge, r, 0.0, None, k)
 }
 
 /// Coupled target size, glyph size and corner radius — locked to 2 sizes maximum.
@@ -358,7 +359,16 @@ impl<'a> IconButton<'a> {
                 e = e.role("button");
                 if self.outlined {
                     let face = if p.dark { crate::roles::mix(self.zone.bg(p), p.ink, 0.045) } else { p.bg };
-                    e = Elevation::Control.apply(e.fill(face).border(1.0 * k, edge).border_layout(), p, k);
+                    e = apply_control_bevel(
+                        e.fill(face).border(1.0 * k, edge).border_layout(),
+                        p,
+                        face,
+                        edge,
+                        rad,
+                        1.0 * k,
+                        None,
+                        k,
+                    );
                     (self.render_glyph(hot_ink, None), c.faint, hover_bg)
                 } else {
                     e = e.hover_group();
@@ -368,7 +378,7 @@ impl<'a> IconButton<'a> {
             ToggleKind::Switch(on) => {
                 e = e.role("switch").checked(on);
                 if on && matches!(self.zone, Zone::Chrome) {
-                    e = raised_on_bar(e, p, p.bg, k);
+                    e = raised_on_bar(e, p, p.bg, rad, k);
                     (self.render_glyph(hot_ink, None), hot_ink, sel_bg)
                 } else if on {
                     e = e.fill(hover_bg).border(1.0 * k, edge);

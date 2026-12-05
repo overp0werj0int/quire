@@ -2,8 +2,8 @@
 //! standard across the entire application (`10 pt` Linear UI monospace `Berkeley Mono` / bundled
 //! `JetBrains Mono`, `14 pt` line height, `4 × 2` padding, `3 pt` inner gap, `11 pt` Phosphor
 //! Regular SVG keycap icons, `radius::INNER` `4 pt`, opaque lifted face fill, `1 pt
-//! panel.hairline` border, `Elevation::Control` triple-shadow bevel, and contrast-lifted ink
-//! `>= 4.5:1`).
+//! panel.hairline` border, 3-layer concentric bottom bevel (`apply_control_bevel`), and
+//! contrast-lifted ink `>= 4.5:1`).
 //!
 //! Every keycap input is normalized through [`normalize_label`] (`keymap::label_of` + symbolic
 //! aliases) inside this component so modifiers and special keys (`Tab`, `Space`, `Enter`, `Esc`,
@@ -17,7 +17,7 @@ use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::icons::keycap_icon;
 use crate::ui::styles::{self, CAPTION, keys};
-use crate::ui::tokens::{Elevation, radius, space};
+use crate::ui::tokens::{apply_control_bevel, radius, space};
 
 /// Canonical keycap metrics — single golden-standard size matching `Ctrl+K` everywhere.
 pub const KBD_FONT: f32 = CAPTION;
@@ -150,7 +150,7 @@ impl<'a> Keycap<'a> {
                 }
             }
         }
-        Elevation::Control.apply(badge, self.p, 1.0)
+        apply_control_bevel(badge, self.p, face, c.hairline, radius::INNER, 1.0, None, 1.0)
     }
 }
 

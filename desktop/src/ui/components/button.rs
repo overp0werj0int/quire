@@ -12,7 +12,7 @@ use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::focus;
 use crate::ui::styles::{self, error_ink};
-use crate::ui::tokens::{Elevation, Zone, radius, size, space, state};
+use crate::ui::tokens::{Zone, apply_control_bevel, radius, size, space, state};
 
 /// Visual intent of a text button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,8 +316,13 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::Outline => {
+                let rad = self.size.radius(self.variant);
                 let e = e.fill(outline_face).border(1.0, zone_edge).border_layout();
-                let e = if !self.disabled { Elevation::Control.apply(e, p, 1.0) } else { e };
+                let e = if !self.disabled {
+                    apply_control_bevel(e, p, outline_face, zone_edge, rad, 1.0, None, 1.0)
+                } else {
+                    e
+                };
                 if interactive {
                     e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
@@ -325,9 +330,14 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::AccentOutline => {
+                let rad = self.size.radius(self.variant);
                 let border = if self.disabled { zone_edge } else { p.acc.alpha(0.55) };
                 let e = e.fill(outline_face).border(1.0, border).border_layout();
-                let e = if !self.disabled { Elevation::Control.apply(e, p, 1.0) } else { e };
+                let e = if !self.disabled {
+                    apply_control_bevel(e, p, outline_face, border, rad, 1.0, Some(p.acc), 1.0)
+                } else {
+                    e
+                };
                 if interactive {
                     e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {
@@ -364,9 +374,14 @@ impl<'a> Button<'a> {
                 }
             }
             ButtonVariant::Destructive => {
+                let rad = self.size.radius(self.variant);
                 let border = if self.disabled { zone_edge } else { p.err.alpha(0.65) };
                 let e = e.fill(outline_face).border(1.0, border).border_layout();
-                let e = if !self.disabled { Elevation::Control.apply(e, p, 1.0) } else { e };
+                let e = if !self.disabled {
+                    apply_control_bevel(e, p, outline_face, border, rad, 1.0, Some(p.err), 1.0)
+                } else {
+                    e
+                };
                 if interactive {
                     e.hover(self.zone.hover(p)).selection(p, self.zone)
                 } else {

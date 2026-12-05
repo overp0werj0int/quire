@@ -427,6 +427,7 @@ fn build_segmented(
                     .child(sweep_clip),
                 p,
                 track,
+                radius::CONTROL,
                 1.0,
             ),
         };

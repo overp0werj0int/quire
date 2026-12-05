@@ -401,8 +401,6 @@ pub enum Elevation {
     Popup,
     /// Modal dialogs: Settings, Lock, Trash, Palette, Help and Edit sheet.
     Dialog,
-    /// Tactile triple-shadow bevel for outlined buttons, keycaps, and raised bar toggles.
-    Control,
     /// Raised active segment inside a segmented track.
     Segment,
     /// Switch knob.
@@ -463,69 +461,6 @@ impl Elevation {
                     inset: false,
                 },
             ],
-            Elevation::Control => {
-                if p.dark {
-                    vec![
-                        // Soft grounding drop shadow painted first beneath the bevel lip.
-                        Shadow {
-                            x: 0.0,
-                            y: 2.0 * k,
-                            blur: 4.0 * k,
-                            spread: -1.0 * k,
-                            color: Color::BLACK.alpha(0.40),
-                            inset: false,
-                        },
-                        // Crisp tactile bottom thickness lip peeking cleanly below the opaque face.
-                        Shadow {
-                            x: 0.0,
-                            y: 1.5 * k,
-                            blur: 0.0,
-                            spread: 0.0,
-                            color: Color::WHITE.alpha(0.14),
-                            inset: false,
-                        },
-                        // Crisp top inner highlight along the top edge.
-                        Shadow {
-                            x: 0.0,
-                            y: 1.0 * k,
-                            blur: 0.0,
-                            spread: 0.0,
-                            color: Color::WHITE.alpha(0.08),
-                            inset: true,
-                        },
-                    ]
-                } else {
-                    vec![
-                        // Soft grounding drop shadow painted first beneath the bevel lip.
-                        Shadow {
-                            x: 0.0,
-                            y: 2.5 * k,
-                            blur: 4.0 * k,
-                            spread: -1.0 * k,
-                            color: rgba("#1e1405", 0.10),
-                            inset: false,
-                        },
-                        // Crisp tactile bottom thickness lip peeking cleanly below the opaque face.
-                        Shadow {
-                            x: 0.0,
-                            y: 1.5 * k,
-                            blur: 0.0,
-                            spread: 0.0,
-                            color: rgba("#1e1405", 0.14),
-                            inset: false,
-                        },
-                        // Crisp top inner highlight along the top edge.
-                        Shadow {
-                            x: 0.0,
-                            y: 1.0 * k,
-                            blur: 0.0,
-                            spread: 0.0,
-                            color: Color::WHITE.alpha(0.75),
-                            inset: true,
-                        },
-                    ]
-                }
-            }
             Elevation::Segment => vec![
                 Shadow {
                     x: 0.0,
@@ -569,6 +504,65 @@ impl Elevation {
         }
         e
     }
+}
+
+/// Stepped bottom-bevel colors `(mid, outer)` derived directly from a control's resolved `1 pt`
+/// border color (`edge` composited over `face`) so outlined buttons, keycaps, and raised bar
+/// toggles always show 3 monotonic color layers along the bottom border and bottom corners only,
+/// leaving the top edge and left/right sides completely untouched.
+pub fn control_bevel_colors(p: &Pal, face: Color, edge: Color, tint: Option<Color>) -> (Color, Color) {
+    let base = crate::roles::mix(face, edge.alpha(1.0), edge.a);
+    match tint {
+        Some(t) => {
+            if p.dark {
+                (crate::roles::mix(base, t, 0.25), crate::roles::mix(base, t, 0.45))
+            } else {
+                (crate::roles::mix(base, t, 0.18), crate::roles::mix(base, t, 0.34))
+            }
+        }
+        None => {
+            let (s1, s2) = if p.dark { (0.08, 0.17) } else { (0.08, 0.17) };
+            (crate::roles::mix(base, p.ink, s1), crate::roles::mix(base, p.ink, s2))
+        }
+    }
+}
+
+/// Attaches two inert concentric bottom-only border layers to an outlined control so the bottom
+/// border and bottom corners feature 3 stepped color layers (each with increasing height and bottom
+/// corner radius) while top and sides receive zero pixels:
+///
+/// - Layer 1 (`H`, bottom radius `r`): the control's own uniform `1 pt` border (`edge`).
+/// - Layer 2 (`H + 1k`, bottom radius `r + 1k`): `border_sides([0, 0, 1k, 0], mid)`.
+/// - Layer 3 (`H + 2k`, bottom radius `r + 2k`): `border_sides([0, 0, 2k, 0], outer)`, painted
+///   under Layer 2 so their curved corner boundary has no anti-aliasing seam.
+///
+/// `border_inset` is the parent's `.border_layout()` inset (`1.0 * k` when `.border_layout()` is
+/// active on a `1k` border, `0.0` otherwise).
+pub fn apply_control_bevel(
+    e: El,
+    p: &Pal,
+    face: Color,
+    edge: Color,
+    r: f32,
+    border_inset: f32,
+    tint: Option<Color>,
+    k: f32,
+) -> El {
+    let (mid, outer) = control_bevel_colors(p, face, edge, tint);
+    let step1 = 1.0 * k;
+    let step2 = 2.0 * k;
+    let neg_in = -border_inset;
+    let layer_outer = rune::el()
+        .inert()
+        .pin(Some(neg_in), Some(neg_in), Some(neg_in), Some(neg_in - step2))
+        .corners([r, r, r + step2, r + step2])
+        .border_sides([0.0, 0.0, step2, 0.0], outer);
+    let layer_mid = rune::el()
+        .inert()
+        .pin(Some(neg_in), Some(neg_in), Some(neg_in), Some(neg_in - step1))
+        .corners([r, r, r + step1, r + step1])
+        .border_sides([0.0, 0.0, step1, 0.0], mid);
+    e.child(layer_outer).child(layer_mid)
 }
 
 /// Side-drawer shadow matching `Elevation::Toolbar` along the horizontal axis.
@@ -733,28 +727,22 @@ mod tests {
     }
 
     #[test]
-    fn control_elevation_is_triple_bevel_and_achromatic_on_dark() {
+    fn control_bevel_steps_monotonically_from_border_on_light_and_dark() {
         let ink = theme_pal("ink", true);
         let paper = theme_pal("paper", false);
-        for (name, pal) in [("ink", ink), ("paper", paper)] {
-            let sh1 = Elevation::Control.shadows(pal, 1.0);
-            let sh2 = Elevation::Control.shadows(pal, 2.0);
-            assert_eq!(sh1.len(), 3, "{name}: Elevation::Control must emit 3 bevel shadows");
-            assert_eq!(sh1.iter().filter(|s| s.inset).count(), 1, "{name}: 1 inset top highlight");
-            assert_eq!(sh1.iter().filter(|s| !s.inset).count(), 2, "{name}: 2 outset bottom bevel/grounding shadows");
-            for (a, b) in sh1.iter().zip(sh2.iter()) {
-                assert!((b.y - a.y * 2.0).abs() < 1e-4, "{name}: y scales linearly with k");
-                assert!((b.blur - a.blur * 2.0).abs() < 1e-4, "{name}: blur scales linearly with k");
-                assert!((b.spread - a.spread * 2.0).abs() < 1e-4, "{name}: spread scales linearly with k");
-            }
-        }
-        for sh in Elevation::Control.shadows(ink, 1.0) {
-            assert!(
-                (sh.color.r - sh.color.g).abs() < 1e-6 && (sh.color.g - sh.color.b).abs() < 1e-6,
-                "dark Elevation::Control shadows must be strictly achromatic, got {:?}",
-                sh.color
-            );
-        }
+        let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+
+        let dark_face = crate::roles::mix(ink.bg, ink.ink, 0.05);
+        let (dark_mid, dark_outer) = control_bevel_colors(ink, dark_face, ink.line, None);
+        assert!(luma(dark_face) < luma(ink.line), "dark layer 1 (border) brighter than face");
+        assert!(luma(ink.line) < luma(dark_mid), "dark layer 2 brighter than border");
+        assert!(luma(dark_mid) < luma(dark_outer), "dark layer 3 brighter than layer 2");
+
+        let light_face = paper.bg;
+        let (light_mid, light_outer) = control_bevel_colors(paper, light_face, paper.line, None);
+        assert!(luma(light_face) > luma(paper.line), "light layer 1 (border) darker than face");
+        assert!(luma(paper.line) > luma(light_mid), "light layer 2 darker than border");
+        assert!(luma(light_mid) > luma(light_outer), "light layer 3 darker than layer 2");
     }
 
     #[test]
