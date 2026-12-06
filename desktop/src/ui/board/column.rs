@@ -972,7 +972,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
 }
 
 /// Renders a task card's inner content (BRD-010): the title (the task's first source line) at
-/// medium weight, capped to 3 lines with a soft bottom fade (a temporary in-card scroll viewport
+/// regular weight, capped to 3 lines with a soft bottom fade (a temporary in-card scroll viewport
 /// when Find matches text in an overflowing title), led by a tick when the task is done; the body
 /// in `dim`, capped to 2 lines; then one footer row of tags on the left and, on the right, the
 /// folding handle, the subtask progress and one mark per kind of block under the task.

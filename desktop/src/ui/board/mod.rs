@@ -63,10 +63,11 @@ pub(super) fn card_text_style(b: f32, _prose: rune::Family) -> rune::TextStyle {
     styles::ui(sz, styles::weight::REGULAR, page::line(sz, 1.35))
 }
 
-/// A card's title: the label style at medium weight (`510`), so titles stand out from bodies.
+/// A card's title on the board: regular weight (`400`) matching the label style so dense boards
+/// stay calm; bodies separate via `c.dim` and Card Mini Windows keep their own bold heading.
 pub(super) fn card_title_style(b: f32) -> rune::TextStyle {
     let sz = page::r(b * 0.94);
-    styles::ui(sz, styles::weight::MEDIUM, page::line(sz, 1.35))
+    styles::ui(sz, styles::weight::REGULAR, page::line(sz, 1.35))
 }
 
 /// Lines a card's body shows before it fades out.
