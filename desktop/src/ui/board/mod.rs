@@ -10,6 +10,7 @@ use rune::{Anim, Drag, El, ScrollSpec, Spring, SpringPair, TextHighlight, Transi
 mod column;
 mod drag;
 mod header;
+mod radial;
 mod swimlanes;
 mod tags;
 
@@ -237,6 +238,12 @@ pub(super) fn board(v: V) -> El {
         filters,
         target_lane,
     };
+
+    if model.has_headings()
+        && let Some(kind) = crate::board_radial::RadialKind::from_layout(s.board_layout())
+    {
+        return radial::radial_board(&rc, &doc, &model, kind);
+    }
 
     let header_el = board_header_el(&rc, &doc, &model, col_w, col_gap, outer_pad);
     let top_pad = if header_el.is_some() { space::PX_8 } else { outer_pad };
@@ -532,7 +539,7 @@ pub(super) fn sel_card_alpha(vis_top: f32, card_h: f32, col_h: f32) -> f32 {
 
 /// Computes the `board-canvas`-local rect, corner radius, scroll anchor, and current opacity for
 /// the single persistent sliding selection glass around the selected card, header or rail `sid`.
-fn selection_glass_rect(
+pub(super) fn selection_glass_rect(
     s: &App,
     sid: NodeId,
     folded_cols: &std::collections::HashSet<NodeId>,
@@ -541,6 +548,25 @@ fn selection_glass_rect(
     let layout = s.board.layout.borrow();
     let view = layout.view;
     if view[2] <= 0.0 {
+        return None;
+    }
+    if let Some(kind) = crate::board_radial::RadialKind::from_layout(s.board_layout()) {
+        if let Some(&r) = layout.cards.get(&sid) {
+            let (rect, k) = Highlight::scaled_rect([r[0] - view[0], r[1] - view[1], r[2], r[3]], reduced);
+            let corner = match kind {
+                crate::board_radial::RadialKind::Dither => 0.0,
+                crate::board_radial::RadialKind::Amoeba => (18.0 * k).min(rect[3] * 0.5),
+            };
+            return Some((rect, corner, None, 1.0));
+        }
+        if let Some(&r) = layout.heads.get(&sid) {
+            let (rect, k) = Highlight::scaled_rect([r[0] - view[0], r[1] - view[1], r[2], r[3]], reduced);
+            let corner = match kind {
+                crate::board_radial::RadialKind::Dither => 0.0,
+                crate::board_radial::RadialKind::Amoeba => (10.0 * k).min(rect[3] * 0.5),
+            };
+            return Some((rect, corner, None, 1.0));
+        }
         return None;
     }
     let [off_x, off_y] = s.board.sel_scroll_offset.get();

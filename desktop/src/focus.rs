@@ -124,6 +124,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "mode-board",
     "board-add-column",
     "board-layout",
+    "board-radial-add",
     "board-filter-done",
     "board-swimlanes",
     "board-tags-btn",

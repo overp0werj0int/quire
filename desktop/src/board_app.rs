@@ -2499,6 +2499,9 @@ impl App {
     /// Smoothly glides the board row and owning column by the least that shows board item `i`
     /// with breathing room (BRD-025, BRD-030), preserving full outer padding on first/last columns.
     pub fn board_scroll_to_item(&mut self, i: usize, t: &map::Tree, tx: &mut Tx) {
+        if self.board_layout().is_radial() {
+            return;
+        }
         let n = &t.nodes[i];
         let is_head = n.parent == Some(map::ROOT) && board::is_heading(t, i);
         let model = board::build(t);
@@ -4172,5 +4175,272 @@ mod tests {
             assert!(!s.active_text().contains("Shipped"), "folded column cards deleted");
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn setup_board_runtime(tag: &str, note: &str) -> (std::path::PathBuf, rune::Runtime<App>) {
+        let dir = std::env::temp_dir().join(format!("quire-board-layouts-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("notes");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Board.md"), note).unwrap();
+        // SAFETY: callers hold scroll_tests::ENV lock.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+        let mut rt = rune::Runtime::new(
+            crate::app::init(),
+            crate::ui::view,
+            (1280.0, 800.0),
+            rune::Env { system_dark: false, scale: 1.0 },
+        );
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.frame(1.0 / 60.0);
+        let v = root.clone();
+        rt.update(move |s, tx| {
+            s.open_vault(v, tx);
+            s.open_file("Board.md", None, tx);
+        });
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        (dir, rt)
+    }
+
+    fn rect_of(rt: &rune::Runtime<App>, key: &str) -> Option<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .map(|e| e.rect)
+    }
+
+    fn focused_of(rt: &mut rune::Runtime<App>) -> Option<String> {
+        let mut out = None;
+        rt.update(|_, tx| out = tx.focused().map(str::to_string));
+        out
+    }
+
+    fn click_key(rt: &mut rune::Runtime<App>, key: &str) {
+        let r = rect_of(rt, key).unwrap_or_else(|| panic!("expected element {key} to be mounted"));
+        let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn board_layout_picker_button_hotkey_tiles_undo_and_map_parity() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let src = "---\nkanban-plugin: board\n---\n# Sprint\n\n## Raw\n\n- [ ] Voice capture #product\n- [ ] Sticker packs #play\n\n## Shaped\n\n- [ ] Onboarding quiz #product\n\n## Tested\n\n- [ ] Offline mode #play\n\n## Core\n\n- [ ] One-tap share #product\n";
+        let (dir, mut rt) = setup_board_runtime("picker", src);
+        assert_eq!(rt.state.mode, Mode::Board);
+        assert_eq!(rt.state.board_layout(), board::Layout::Columns);
+
+        // 1. Clicking the titlebar Layout button opens the unified picker focused on `layout-columns`.
+        click_key(&mut rt, "board-layout");
+        assert!(rect_of(&rt, "layouts").is_some(), "layout picker opens under board-layout");
+        assert!(rect_of(&rt, "layout-columns").is_some());
+        assert!(rect_of(&rt, "layout-dither").is_some());
+        assert!(rect_of(&rt, "layout-amoeba").is_some());
+        assert_eq!(focused_of(&mut rt).as_deref(), Some("layout-columns"));
+
+        // Escape dismisses without modifying the note.
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert!(rect_of(&rt, "layouts").is_none());
+        assert_eq!(rt.state.active_text(), src);
+
+        // 2. Pressing `L` opens the picker; clicking Dither writes `kanban-layout: dither` and switches view.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("L".into()), mods: rune::Mods { shift: true, ..Default::default() } });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_of(&mut rt).as_deref(), Some("layout-columns"));
+        click_key(&mut rt, "layout-dither");
+        assert!(rect_of(&rt, "layouts").is_none());
+        assert_eq!(rt.state.board_layout(), board::Layout::Dither);
+        assert!(rt.state.active_text().contains("kanban-layout: dither"));
+        assert!(rect_of(&rt, "dither-backdrop").is_some(), "Dither backdrop mounted");
+        assert!(rect_of(&rt, "dither-core").is_some());
+
+        // 3. Pressing `L` again focuses `layout-dither`; pressing `3` picks Amoeba.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("L".into()), mods: rune::Mods { shift: true, ..Default::default() } });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_of(&mut rt).as_deref(), Some("layout-dither"));
+        rt.key(rune::KeyEvent { key: rune::Key::Text("3".into()), mods: rune::Mods::default() });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.board_layout(), board::Layout::Amoeba);
+        assert!(rt.state.active_text().contains("kanban-layout: amoeba"));
+        assert!(rect_of(&rt, "amoeba-backdrop").is_some(), "Amoeba backdrop mounted");
+        assert!(rect_of(&rt, "amoeba-core").is_some());
+
+        // 4. Picking Columns removes `kanban-layout:` and restores original bytes; Ctrl+Z undoes back to Amoeba.
+        click_key(&mut rt, "board-layout");
+        click_key(&mut rt, "layout-columns");
+        assert_eq!(rt.state.board_layout(), board::Layout::Columns);
+        assert_eq!(rt.state.active_text(), src, "Columns restores original note bytes");
+        assert!(rect_of(&rt, "board-row").is_some());
+
+        let cmd = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() };
+        rt.key(rune::KeyEvent { key: rune::Key::Command('z'), mods: cmd });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.board_layout(), board::Layout::Amoeba, "Ctrl+Z undoes layout change");
+
+        // 5. Map mode still uses the exact same unified picker without regression.
+        rt.update(|s, tx| s.show_mode(Mode::Map, tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        click_key(&mut rt, "map-layout");
+        assert!(rect_of(&rt, "layouts").is_some());
+        assert!(rect_of(&rt, "layout-down").is_some());
+        click_key(&mut rt, "layout-down");
+        assert_eq!(rt.state.map_tree().opts.layout, crate::map::Layout::Down);
+        assert!(rt.state.active_text().contains("layout: down"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn radial_dither_and_amoeba_card_click_mini_window_and_keyboard_nav_work() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        for (word, layout) in [("dither", board::Layout::Dither), ("amoeba", board::Layout::Amoeba)] {
+            let src = format!(
+                "---\nkanban-plugin: board\nkanban-layout: {word}\n---\n# Sprint\n\n## Raw\n\n- [ ] Alpha task #product\n- [ ] Beta task #play\n\n## Core\n\n- [ ] Gamma task #product\n"
+            );
+            let (dir, mut rt) = setup_board_runtime(word, &src);
+            assert_eq!(rt.state.board_layout(), layout);
+            let (t, model) = rt.state.board_model();
+            let alpha_id = t.nodes[model.columns[0].cards[0].node].id;
+            let beta_id = t.nodes[model.columns[0].cards[1].node].id;
+            let gamma_id = t.nodes[model.columns[1].cards[0].node].id;
+
+            // Clicking a card chip opens the Card Mini Window (`Layer::Sheet`).
+            click_key(&mut rt, &card_key(alpha_id));
+            assert!(rt.state.layer_is(crate::layer::Kind::Sheet), "{word}: clicking card opens Card Mini Window");
+            rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert!(!rt.state.layer_is(crate::layer::Kind::Sheet));
+
+            // Arrow navigation moves selection across cards and columns.
+            assert_eq!(rt.state.board_selected(), Some(alpha_id));
+            rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.board_selected(), Some(beta_id), "{word}: Down selects next card");
+
+            rt.key(rune::KeyEvent { key: rune::Key::Right, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.board_selected(), Some(gamma_id), "{word}: Right moves to next ring");
+
+            rt.key(rune::KeyEvent { key: rune::Key::Left, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.board_selected(), Some(alpha_id), "{word}: Left returns to previous ring row 0");
+
+            // `x` toggles task completion.
+            rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.active_text().contains("- [x] Alpha task #product"), "{word}: x ticks task");
+
+            // `Space` opens the Card Mini Window for the selected card.
+            rt.key(rune::KeyEvent { key: rune::Key::Text(" ".into()), mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.layer_is(crate::layer::Kind::Sheet), "{word}: Space opens Card Mini Window");
+            rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+
+            // `c` opens inline card composer in the bottom-left corner.
+            rt.key(rune::KeyEvent { key: rune::Key::Text("c".into()), mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert!(rect_of(&rt, COMPOSER_FIELD).is_some(), "{word}: c opens inline composer");
+            rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert!(rect_of(&rt, COMPOSER_FIELD).is_none());
+
+            // `Delete` deletes the selected card and shows `board-undo-row`; Ctrl+Z restores it.
+            rt.key(rune::KeyEvent { key: rune::Key::Delete, mods: rune::Mods::default() });
+            rt.frame(1.0 / 60.0);
+            assert!(!rt.state.active_text().contains("Alpha task"), "{word}: Delete removes card");
+            assert!(rect_of(&rt, "board-undo-row").is_some(), "{word}: inline undo row shown");
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn radial_drag_across_rings_and_sectors_moves_and_retags_in_one_undo_step() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        for (word, kind) in [
+            ("dither", crate::board_radial::RadialKind::Dither),
+            ("amoeba", crate::board_radial::RadialKind::Amoeba),
+        ] {
+            let src = format!(
+                "---\nkanban-plugin: board\nkanban-layout: {word}\n---\n# Sprint\n\n## Raw\n\n- [ ] Voice capture #product\n- [ ] Sticker packs #play\n\n## Shaped\n\n- [ ] Onboarding quiz #product\n\n## Tested\n\n- [ ] Offline mode #play\n\n## Core\n\n- [ ] One-tap share #product\n"
+            );
+            let (dir, mut rt) = setup_board_runtime(&format!("drag-{word}"), &src);
+            let (t, model) = rt.state.board_model();
+            let card_id = t.nodes[model.columns[0].cards[0].node].id;
+            let start_rect = rect_of(&rt, &card_key(card_id)).expect("card rect mounted");
+            let sx = start_rect[0] + start_rect[2] * 0.5;
+            let sy = start_rect[1] + start_rect[3] * 0.5;
+
+            // Compute exact viewport point for ring 2 (`## Tested`), sector 1 (`#play`).
+            let (r_origin, r_scale, num_rings, num_sectors) = {
+                let l = rt.state.board.layout.borrow();
+                (l.radial_origin, l.radial_scale, l.radial_rings, l.radial_sectors.len())
+            };
+            assert_eq!(num_rings, 4);
+            assert_eq!(num_sectors, 2);
+            let spec = crate::board_radial::RadialSpec::new(kind, num_rings, num_sectors);
+            let target_win = crate::board_radial::ref_to_view(spec.slot_pos(2, 1, 0, 1), r_origin, r_scale);
+
+            // Drag slowly so release velocity is near zero and lands precisely in `(ring=2, sector=1)`.
+            rt.pointer_down(sx, sy);
+            rt.frame(1.0 / 60.0);
+            for step in 1..=6 {
+                let frac = step as f32 / 6.0;
+                rt.pointer_move(sx + (target_win[0] - sx) * frac, sy + (target_win[1] - sy) * frac);
+                rt.frame(1.0 / 60.0);
+            }
+            // Pause > 80ms before release so throw projection stays zero and lands on target cell.
+            for _ in 0..8 {
+                rt.frame(1.0 / 60.0);
+            }
+            rt.pointer_up(target_win[0], target_win[1]);
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+
+            let after = rt.state.active_text().to_string();
+            let tested_pos = after.find("## Tested").unwrap();
+            let core_pos = after.find("## Core").unwrap();
+            let moved_pos = after
+                .find("- [ ] Voice capture #play")
+                .unwrap_or_else(|| panic!("{word}: expected moved + retagged card, got:\n{after}"));
+            assert!(
+                moved_pos > tested_pos && moved_pos < core_pos,
+                "{word}: card should live under ## Tested:\n{after}"
+            );
+
+            // Single Ctrl+Z reverts BOTH the column move and the `#tag` rewrite in one undo step.
+            let cmd = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() };
+            rt.key(rune::KeyEvent { key: rune::Key::Command('z'), mods: cmd });
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(
+                rt.state.active_text(),
+                src,
+                "{word}: one Ctrl+Z must undo both ring move and sector retag"
+            );
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

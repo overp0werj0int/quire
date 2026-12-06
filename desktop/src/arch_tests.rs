@@ -157,6 +157,7 @@ fn spatial_views_do_not_depend_on_writer_app() {
         "ui/board/column.rs",
         "ui/board/drag.rs",
         "ui/board/header.rs",
+        "ui/board/radial.rs",
         "ui/board/swimlanes.rs",
         "ui/board/tags.rs",
     ] {

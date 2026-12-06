@@ -14,7 +14,7 @@ Quire is a native desktop app that edits a folder of plain `.md` files.
 | Folder | What it holds |
 | --- | --- |
 | `Cargo.toml`, `.cargo/config.toml` | Cargo workspace (`crates/quire-core` + `desktop`), shared profiles (`dev`, `fast`, `release`, `dist`), Rune `[patch.crates-io]`, and `target-dir = "desktop/target"` so `./dev`, `tests/probe.py`, `tests/cases.py`, `tests/component_fsm.py`, `tools/agent-eval/check.py`, and release packaging all share `desktop/target/`. |
-| `crates/quire-core/` | UI-free core Rust library (`front_matter`, `md`, `blocks`, `format`, `writer`, `map`, `map_geom`, `map_fold`, `board`, `lock`, `disk_sync`, pure `vault` helpers, and pure `sync` engine/store/sign/crypto) with zero `rune`/`winit`/`wgpu` dependencies, enabling fast `cargo test -p quire-core`, CLI/fuzz reuse, and future UniFFI bindings (`P-ENG-08`). |
+| `crates/quire-core/` | UI-free core Rust library (`front_matter`, `md`, `blocks`, `format`, `writer`, `map`, `map_geom`, `map_fold`, `board`, `board_radial`, `lock`, `disk_sync`, pure `vault` helpers, and pure `sync` engine/store/sign/crypto) with zero `rune`/`winit`/`wgpu` dependencies, enabling fast `cargo test -p quire-core`, CLI/fuzz reuse, and future UniFFI bindings (`P-ENG-08`). |
 | `desktop/` | The desktop app, in Rust, on the [Rune](https://github.com/anomalyco/rune) GPU UI framework, re-exporting `quire-core` modules and adding Rune adapters, `App` controllers, and `ui/`. |
 | `design/` | `design/system/` is the desktop design-system reference (tokens, components, issues); `Quire.dc.html` is the historical browser prototype the app was first ported from. |
 | `site/` | The website, static files for GitHub Pages. |
@@ -163,23 +163,7 @@ layout motion inside it (`El::instant_changes`), which pairs elements by key: a 
 its source line, which a move changes. The rest of the window keeps its motion, so a toast
 or the edit sheet still fades.
 
-The title bar's Layout button, key `L` and a palette command open the layout picker
-(`Layer::Layouts`, `ui/map/layouts.rs`), a light layer with no scrim that hangs under the
-button (the bar's `map-layout` button reports its laid-out right edge into
-`MapState::layout_button_right`, and the card's right edge is that). Its five tiles are
-`Control`s in a `focus_group`, with
-role `button` and not `radio`, because Rune picks a radio on an arrow key and the picker
-must write the note only on Enter, Space, a press or a digit. Each tile draws the real
-`map_layout::layout` on a fixed sample tree through `map::build`, with the map's own branch
-curves (`tapered_on`, along `Laid::ringless_branch`), memoised on the layout and the palette's
-address. A pick is `App::map_set_layout`:
-`map::layout_splice` writes `markmap: layout` into the front matter (refused when the note
-already says it, and with a toast when `markmap:` has its options on one line; it fences bare
-front matter; Both sides removes every `layout:` line and whatever that leaves empty), and `map_apply_inner`
-takes `Reveal::Keep`, which leaves the selection where it was and scrolls nothing, then the
-camera glides: a map that was all in view stays so (MAP-089), else the selected node is centred
-at the zoom it had. `layout` is read by the desktop
-only (`SYNC.md`).
+The title bar's Layout button (`map-layout` in Map mode, `board-layout` in Board mode, sharing one titlebar helper), key `L`, and a palette command open the unified layout picker (`Layer::Layouts`, `ui/layouts.rs`), a light layer with no scrim that hangs under the button (both buttons report their laid-out right edge into `App::layout_button_right`, and the card's right edge is that). Its tiles are `choice_card` controls in a `focus_group` so arrows move focus and only Enter, Space, a click, or a digit `1..=N` writes the note. In Map mode each tile draws `ui/map/layouts.rs::schematic`, the real `map_layout::layout` on a fixed sample tree through `map::build`, with the map's own branch curves (`tapered_on`, along `Laid::ringless_branch`), memoised on the layout and the palette's address, and picking calls `App::map_set_layout` (`map::layout_splice` under `markmap:`, `Reveal::Keep`, camera glide). In Board mode the picker offers `Columns`, `Dither`, and `Amoeba` (`board::Layout`), each with a memoised vector preview (`ui/board::layout_schematic`), and picking calls `App::board_set_layout` (`board::layout_splice` writing or clearing `kanban-layout` in front matter as one undo step). `layout` and `kanban-layout` are read by the desktop only (`SYNC.md`).
 
 Images go into the map as they go into the editor (`images.rs`): picked with Ctrl+Shift+I,
 dropped or pasted, copied into `attachments/`, then linked. On the map the link is a new node
@@ -282,8 +266,12 @@ layer opens or the board changes under them. Selection is the tab's
 and followable via `Ctrl+Enter` without taking keyboard focus), and the selected card, subtask row, or
 column header renders through the unified `Highlight::spatial` overlay
 (`ui::components::highlight`), tracking vertical column scroll live via `Live` offset/opacity
-with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `swimlanes`, `drag`, `column`) lays
-columns and cards out with Rune flow layout using shared tokens and components from `ui/tokens.rs`
+with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `radial`, `swimlanes`, `drag`, `column`) lays
+columns and cards out with Rune flow layout (or, when `kanban-layout` is `dither` or `amoeba`, renders
+pure `board_radial::RadialSpec` concentric 1-bit dithered rings or organic dotted amoeba contours with
+headings as rings, primary `#tag`s as sectors, velocity-projected drag-and-throw across rings/sectors
+in one undo step, and full Kanban selection/mini-window/keyboard/composer support) using shared tokens
+and components from `ui/tokens.rs`
 and `ui/components/` (`radius::COLUMN`, `motion::hover_fade`, `motion::layout_glide_spring`,
 `motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, `segmented_progress_rail`,
 `progress_summary`, native `scroll_fade` on scrollable columns and `overflow_dots_row` / `overflow_dots_badge` triple-dots overflow indicators on click-to-reveal Board cards and Map nodes/cards,
