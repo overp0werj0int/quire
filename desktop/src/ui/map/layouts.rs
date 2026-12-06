@@ -1,34 +1,17 @@
-//! The layout picker (MAP-089): a card under the title bar's layout button with one tile for
-//! each way the map's branches can grow. Each tile's schematic is the real layout pass on a
-//! small sample tree, so it cannot drift from what picking it does. The title bar's 16 pt
-//! glyphs (`icons::LAYOUT_*`) are drawn by hand and can.
+//! Map layout tile schematics (MAP-089): each tile draws the real layout pass on a small sample
+//! tree so it cannot drift from what picking it does. The shared picker shell lives in
+//! `ui::layouts`.
 
-use rune::{El, LineCap, Shape, col, el, icon, row, text};
+use rune::{El, LineCap, Shape};
 
 use super::{brace, branch_color, tapered_on};
-use crate::app::App;
-use crate::keymap;
-use crate::layer::tile_key;
 use crate::map::{Layout, ROOT, Tree};
-use crate::map_geom::line_width;
 use crate::map_fold::Folds;
+use crate::map_geom::line_width;
 use crate::map_layout::{Metrics, layout};
 use crate::roles::Roles;
-use crate::ui::V;
-use crate::ui::icons::CHECK;
-use crate::ui::layer::Card;
-use crate::ui::styles::{sans, scale, weight};
-use crate::ui::components::{kbd, popup_frame};
-use crate::ui::tokens::{motion, radius};
+use crate::ui::layouts::THUMB;
 
-const PAD: f32 = 12.0;
-const GAP: f32 = 8.0;
-const TILE_W: f32 = 112.0;
-const TILE_H: f32 = 99.0;
-const THUMB: [f32; 2] = [100.0, 66.0];
-/// A tile's room round its schematic, and the card's from the window's edge.
-const TILE_PAD: f32 = 5.0;
-const EDGE: f32 = 8.0;
 /// A sample's room inside its plate.
 const INSET: f32 = 7.0;
 
@@ -38,97 +21,10 @@ const SAMPLE: &str = "# R\n\n## A\n\n- a\n- b\n\n## B\n\n## C\n";
 /// its drawing is not shrunk to fit.
 const SAMPLE_BOTH: &str = "# R\n\n## A\n\n## B\n\n## C\n\n## D\n\n## E\n\n## F\n";
 
-pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
-    let c = Roles::new(v.p);
-    let now = v.s.map_tree().opts.layout;
-    let across = ((v.vw - 2.0 * EDGE - 2.0 * PAD + GAP) / (TILE_W + GAP)).floor().clamp(1.0, 5.0) as usize;
-    let per = if across >= 5 { 5 } else { across.min(3) };
-    let mut grid = col().key("layout-tiles").gap(GAP).role("radiogroup").label("Layout").focus_group();
-    for (row_idx, chunk) in Layout::ALL.chunks(per).enumerate() {
-        let mut line = row().gap(GAP);
-        for (col_idx, &l) in chunk.iter().enumerate() {
-            let idx = row_idx * per + col_idx;
-            line = line.child(tile(v, &c, l, idx, l == now));
-        }
-        grid = grid.child(line);
-    }
-    let w = per as f32 * TILE_W + (per - 1) as f32 * GAP + 2.0 * PAD;
-    let x = (v.s.map.layout_button_right - w).max(EDGE);
-    let esc = keymap::label_of("Esc");
-    let header = row()
-        .key("layouts-header")
-        .h(crate::ui::tokens::size::CONTROL_BAR)
-        .gap(crate::ui::tokens::space::GAP_CONTROL)
-        .center_y()
-        .child(text("Layout").font(sans(scale::CONTROL, weight::SEMIBOLD)).color(c.text))
-        .child(el().grow(1.0))
-        .child(kbd(v.p, esc));
-    let foot = text("Saved in this note, under markmap").font(sans(scale::SMALL, weight::REGULAR)).color(v.p.mute);
-    let card = popup_frame(col(), v.p)
-        .key("layouts")
-        .role("dialog")
-        .label("Layout")
-        .absolute(x, v.shell_frame().bar_bottom() + 6.0)
-        .w(w)
-        .padding(PAD)
-        .gap(10.0)
-        .radius(radius::FIELD)
-        .child(header)
-        .child(grid)
-        .child(foot)
-        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
-            let rune::Key::Text(t) = &ev.key else { return false };
-            let plain = ev.mods == rune::Mods::default();
-            match t.parse::<usize>().ok().and_then(|n| Layout::ALL.get(n.wrapping_sub(1))) {
-                Some(&l) if plain => {
-                    s.map_set_layout(l, tx);
-                    true
-                }
-                _ => false,
-            }
-        });
-    Card { el: card.transition(motion::modal_fade(source)), plane: None }
-}
-
-fn tile(v: V, c: &Roles, l: Layout, idx: usize, current: bool) -> El {
-    let plate = el()
-        .w(THUMB[0])
-        .h(THUMB[1])
-        .radius(radius::CONTROL)
-        .clip_rounded(radius::CONTROL)
-        .fill(c.sunken)
-        .child(schematic(v.p, l));
-    let digit = idx + 1;
-    let key_badge = kbd(v.p, digit.to_string()).key(format!("layout-key-{digit}"));
-    let mut name = row()
-        .gap(5.0)
-        .center_y()
-        .child(key_badge)
-        .child(
-            text(l.name())
-                .font(sans(scale::CONTROL, if current { weight::SEMIBOLD } else { weight::REGULAR }))
-                .color(if current { c.text } else { v.p.mute }),
-        );
-    if current {
-        name = name.child(icon(&CHECK, 10.0).color(c.accent_text));
-    }
-    let tk = tile_key(l);
-    crate::ui::components::choice_card(v.p, tk, l.name(), current, None, move |s: &mut App, tx| s.map_set_layout(l, tx))
-        .size(TILE_W, TILE_H)
-        .padding(TILE_PAD)
-        .gap(6.0)
-        .items_center()
-        .justify_center()
-        .cursor(rune::Cursor::Pointer)
-        .help(l.name())
-        .child(plate)
-        .child(name)
-}
-
 /// The sample under layout `l`, laid out by the map's own pass with sizes of a label's bar, and
 /// drawn scaled into a plate: branches through the map's curve code in the branch colours,
 /// labels as bars, the root's the strongest.
-fn schematic(p: &'static crate::theme::Pal, l: Layout) -> El {
+pub(in crate::ui) fn schematic(p: &'static crate::theme::Pal, l: Layout) -> El {
     // A palette is made once and kept (`theme::themed`), so its address stands for its colours.
     let key = (l, std::ptr::from_ref(p) as usize);
     rune::memo(format!("layout-thumb:{}", l.word()), key, move || {

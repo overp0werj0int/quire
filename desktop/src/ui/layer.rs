@@ -48,7 +48,7 @@ fn layer(v: V, open: &Open, out: &mut Vec<El>) {
         Layer::Lightbox(lb) => Some(super::map::lightbox(v, lb)),
         Layer::Table(et) => Some(super::preview::table::expanded_card(v, et)),
         Layer::Mermaid(em) => Some(super::preview::mermaid::expanded_card(v, em)),
-        Layer::Layouts => Some(super::map::layouts(v, source)),
+        Layer::Layouts => Some(super::layouts::layouts(v, source)),
     };
     let Some(card) = card else { return };
     // A press outside any layer routes through `App::dismiss` (for the edit sheet, `sheet_escape`:

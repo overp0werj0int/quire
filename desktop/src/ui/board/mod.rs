@@ -666,3 +666,92 @@ pub(super) fn bind_col_scroll(e: El, rc: &RenderCtx, scroll_id: u64) -> El {
         }
     })
 }
+
+/// Vector preview schematic (`100 × 66`) for a Board layout tile inside the shared layout picker.
+pub(in crate::ui) fn layout_schematic(p: &'static crate::theme::Pal, l: board::Layout) -> El {
+    let key = (l, std::ptr::from_ref(p) as usize);
+    rune::memo(format!("board-layout-thumb:{}", l.word()), key, move || {
+        use rune::{LineCap, Shape};
+        let c = Roles::new(p);
+        let [pw, ph] = super::layouts::THUMB;
+        let accent = Roles::readable_on(c.accent, c.sunken, 3.1);
+        let ink = c.strong;
+        let muted = c.dim;
+        let panel = c.on_page(c.panel);
+        let mut shape = Shape::new();
+        match l {
+            board::Layout::Columns => {
+                let col_w = 24.0;
+                let gap = 6.0;
+                let x0 = (pw - (3.0 * col_w + 2.0 * gap)) * 0.5;
+                let heights = [48.0, 36.0, 44.0];
+                let card_counts = [3usize, 2, 2];
+                for i in 0..3 {
+                    let cx = x0 + i as f32 * (col_w + gap);
+                    let cy = 9.0;
+                    shape = shape.rounded_rect([cx, cy, col_w, heights[i]], 4.0, panel);
+                    shape = shape.rounded_rect([cx + 4.0, cy + 4.0, 12.0, 3.0], 1.5, ink);
+                    for j in 0..card_counts[i] {
+                        let card_y = cy + 11.0 + j as f32 * 11.0;
+                        let fill = if i == 1 && j == 0 { accent } else { muted.alpha(0.55) };
+                        shape = shape.rounded_rect([cx + 3.0, card_y, col_w - 6.0, 8.0], 2.0, fill);
+                    }
+                }
+            }
+            board::Layout::Dither => {
+                let spec = crate::board_radial::RadialSpec::new(crate::board_radial::RadialKind::Dither, 4, 5);
+                let scale = (ph - 12.0) / (spec.rings[0] * 2.0);
+                let map_pt = |[x, y]: [f32; 2]| [pw * 0.5 + (x - spec.cx) * scale, ph * 0.5 + (y - spec.cy) * scale];
+                // Subtle concentric rings (dashed segments) + radial spokes + solid core + square card chips.
+                for (r_idx, &r) in spec.rings.iter().take(4).enumerate() {
+                    let rv = r * scale;
+                    let segs = (24 - r_idx * 4).max(10);
+                    let col_ink = if r_idx == 0 { ink.alpha(0.75) } else { muted.alpha(0.65) };
+                    for k in 0..segs {
+                        let a0 = (k as f32 / segs as f32) * std::f32::consts::TAU;
+                        let a1 = ((k as f32 + 0.45) / segs as f32) * std::f32::consts::TAU;
+                        shape = shape.line(
+                            [pw * 0.5 + rv * a0.cos(), ph * 0.5 + rv * a0.sin()],
+                            [pw * 0.5 + rv * a1.cos(), ph * 0.5 + rv * a1.sin()],
+                            1.1,
+                            LineCap::Butt,
+                            col_ink,
+                        );
+                    }
+                }
+                for (a, b) in spec.spokes() {
+                    shape = shape.line(map_pt(a), map_pt(b), 0.9, LineCap::Butt, muted.alpha(0.5));
+                }
+                let core: Vec<[f32; 2]> = spec.ring_contour(4, 24).into_iter().map(map_pt).collect();
+                shape = shape.fill(core, ink);
+                for (idx, (ring, sec)) in [(0, 0), (0, 2), (1, 1), (1, 4), (2, 3)].into_iter().enumerate() {
+                    let pt = map_pt(spec.slot_pos(ring, sec, 0, 1));
+                    let fill = if idx == 2 { accent } else { ink };
+                    shape = shape.rect([pt[0] - 4.0, pt[1] - 2.0, 8.0, 4.0], fill);
+                }
+            }
+            board::Layout::Amoeba => {
+                let spec = crate::board_radial::RadialSpec::new(crate::board_radial::RadialKind::Amoeba, 4, 5);
+                let scale = (ph - 12.0) / (spec.rings[0] * 2.25);
+                let map_pt = |[x, y]: [f32; 2]| [pw * 0.5 + (x - spec.cx) * scale, ph * 0.5 + (y - spec.cy) * scale];
+                for r_idx in 0..4 {
+                    let contour: Vec<[f32; 2]> = spec.ring_contour(r_idx, 32).into_iter().map(map_pt).collect();
+                    let dot_ink = if r_idx == 0 { ink.alpha(0.8) } else { muted.alpha(0.7) };
+                    for pt in contour {
+                        shape = shape.line(pt, [pt[0] + 0.01, pt[1]], 1.4, LineCap::Round, dot_ink);
+                    }
+                }
+                for (a, b) in spec.spokes() {
+                    shape = shape.line(map_pt(a), map_pt(b), 0.8, LineCap::Round, muted.alpha(0.45));
+                }
+                let core: Vec<[f32; 2]> = spec.ring_contour(4, 28).into_iter().map(map_pt).collect();
+                shape = shape.fill(core, accent);
+                for (ring, sec) in [(0, 0), (0, 3), (1, 1), (2, 2)] {
+                    let pt = map_pt(spec.slot_pos(ring, sec, 0, 1));
+                    shape = shape.rounded_rect([pt[0] - 4.5, pt[1] - 2.2, 9.0, 4.4], 2.2, ink);
+                }
+            }
+        }
+        rune::canvas(shape).size(pw, ph).inert()
+    })
+}

@@ -6,8 +6,8 @@ use rune::{El, Tx, el, row};
 use super::V;
 use super::components::{IconButton, IconButtonSize, ToggleKind, seg_icon, segmented_toolbar, segmented_toolbar_width};
 use super::icons::{
-    CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, PLUS, ROWS,
-    SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, icon_of,
+    CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_COLUMNS, LAYOUT_RIGHT, MAP, NARROW,
+    PARAGRAPH, PLUS, ROWS, SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, board_icon_of, icon_of,
 };
 use super::components::{DOTS_W, dots, label};
 use crate::app::{App, Mode};
@@ -49,6 +49,13 @@ fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::I
         .size(IconButtonSize::Sm)
         .disabled(true)
         .el()
+}
+
+/// Shared titlebar Layout chooser toggle used by both Map and Board modes, reporting its right
+/// edge into `App::layout_button_right` so `Layer::Layouts` anchors directly beneath it.
+fn layout_button(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, open: bool) -> El {
+    bar_toggle(p, key, glyph, help, open, act(|s, tx| s.open_layouts(tx)))
+        .on_layout_tx(|s: &mut App, [x, _, w, _], _| s.layout_button_right = x + w)
 }
 
 /// A title bar button's press, which stays live over a drawer: the drawer closes, then the
@@ -261,7 +268,6 @@ fn actions(v: V, mut r: El) -> El {
     let spec = layout.spec();
 
     // 1. Layout-specific tools (left section).
-    let mut has_layout_tools = false;
     match layout {
         Layout::File(Mode::Preview) => {
             if s.active_locked() {
@@ -274,7 +280,6 @@ fn actions(v: V, mut r: El) -> El {
             let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };
             let help = tip(name, "reader.toggle-wide");
             r = r.child(bar_toggle(p, "wide", glyph, &help, wide, act(|s, _| s.toggle_wide())));
-            has_layout_tools = true;
         }
         Layout::File(Mode::Map) => {
             if s.active_locked() {
@@ -282,15 +287,15 @@ fn actions(v: V, mut r: El) -> El {
             } else {
                 let lay = s.map_tree().opts.layout;
                 let help = tip("Layout", "map.layout");
-                let layout = bar_toggle(p, "map-layout", icon_of(lay), &help, s.layer_is(Kind::Layouts), act(|s, tx| s.open_layouts(tx)));
-                r = r.child(layout.on_layout_tx(|s: &mut App, [x, _, w, _], _| s.map.layout_button_right = x + w));
+                r = r.child(layout_button(p, "map-layout", icon_of(lay), &help, s.layer_is(Kind::Layouts)));
                 let help = tip("Fit the map", "map.fit");
                 r = r.child(bar_button(p, "map-fit", &FIT, &help, act(|s, tx| s.map_fit(tx))));
             }
-            has_layout_tools = true;
         }
         Layout::File(Mode::Board) => {
-            if !s.active_locked() {
+            if s.active_locked() {
+                r = r.child(bar_button_disabled(p, "board-layout", &LAYOUT_COLUMNS, "Unlock the note to change its layout"));
+            } else {
                 r = r.child(bar_button(
                     p,
                     "board-add-column",
@@ -298,7 +303,9 @@ fn actions(v: V, mut r: El) -> El {
                     "Add column",
                     act(|s, tx| s.board_start_add_column(tx)),
                 ));
-                has_layout_tools = true;
+                let lay = s.board_layout();
+                let help = tip("Layout", "board.layout");
+                r = r.child(layout_button(p, "board-layout", board_icon_of(lay), &help, s.layer_is(Kind::Layouts)));
                 let (t, model) = s.board_model();
                 let (_, total) = model.stats(&t);
                 if total > 0 {
@@ -313,14 +320,16 @@ fn actions(v: V, mut r: El) -> El {
                         act(|s, tx| s.board_toggle_hide_done(tx)),
                     ));
                     if !model.primary_tags(&t).is_empty() {
-                        r = r.child(bar_toggle(
-                            p,
-                            "board-swimlanes",
-                            &ROWS,
-                            "Swimlanes by tag",
-                            s.board_swimlanes(),
-                            act(|s, tx| s.board_toggle_swimlanes(tx)),
-                        ));
+                        if lay == crate::board::Layout::Columns {
+                            r = r.child(bar_toggle(
+                                p,
+                                "board-swimlanes",
+                                &ROWS,
+                                "Swimlanes by tag",
+                                s.board_swimlanes(),
+                                act(|s, tx| s.board_toggle_swimlanes(tx)),
+                            ));
+                        }
                         let tags_active = s.board_tags_menu_open() || filters.has_tag_filtering();
                         let tags_btn = bar_toggle(
                             p,
@@ -346,19 +355,15 @@ fn actions(v: V, mut r: El) -> El {
             r = r.child(bar_toggle(p, "typewriter", &TYPEWRITER, &help, set.typewriter_scroll, act(|s, tx| s.toggle_typewriter(tx))));
             let help = tip("Use next font", "writer.next-font");
             r = r.child(bar_button(p, "next-font", &FONT, &help, act(|s, tx| s.next_font(tx))));
-            has_layout_tools = true;
         }
         Layout::Folder(FolderLayout::Attachments) => {
             r = super::attachments::layout_tools(v, r);
-            has_layout_tools = true;
         }
     }
 
     // 2. Layout switcher (middle section, only when the active target has >= 2 layouts).
     let switcher = layout_switcher(v, layout);
-    if has_layout_tools {
-        r = r.child(topbar_sep(p, "bar-sep"));
-    }
+    r = r.child(topbar_sep(p, "bar-sep"));
     if let Some(sw) = switcher {
         r = r.child(sw).child(topbar_sep(p, "bar-sep-global"));
     }

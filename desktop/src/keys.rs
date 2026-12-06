@@ -387,7 +387,10 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-        if kind == Kind::Layouts && s.keymap.lookup(Ctx::Map, ev).iter().any(|a| a.id == "map.layout") {
+        if kind == Kind::Layouts
+            && (s.keymap.lookup(Ctx::Map, ev).iter().any(|a| a.id == "map.layout")
+                || s.keymap.lookup(Ctx::Board, ev).iter().any(|a| a.id == "board.layout"))
+        {
             s.close_layer(tx);
             return true;
         }
@@ -641,7 +644,7 @@ pub fn handler(id: &str) -> Option<Run> {
         "map.expand-all" => |s, tx| s.map_expand_all(tx),
         "map.collapse-to-level" => |s, tx| s.map_collapse_to_level(tx),
         "map.fit" => |s, tx| s.map_fit(tx),
-        "map.layout" => |s, tx| s.open_layouts(tx),
+        "map.layout" | "board.layout" => |s, tx| s.open_layouts(tx),
         "map.center" => |s, tx| s.map_center(tx),
         "map.zoom-in" => |s, tx| s.map_zoom_step(1.25, tx),
         "map.zoom-out" => |s, tx| s.map_zoom_step(0.8, tx),

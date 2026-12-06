@@ -181,7 +181,13 @@ pub fn mono_line(size: f32) -> f32 {
 /// UI monospace (`Berkeley Mono` / `JetBrains Mono`) at weight `400`, `-0.013em` tracking, and
 /// `'cv01' 1, 'ss03' 1`.
 pub fn mono(size: f32, lh: f32) -> TextStyle {
-    TextStyle::new(size, weight::REGULAR)
+    mono_weight(size, weight::REGULAR, lh)
+}
+
+/// UI monospace (`Berkeley Mono` / `JetBrains Mono`) at an explicit optical weight, `-0.013em`
+/// tracking, and `'cv01' 1, 'ss03' 1`.
+pub fn mono_weight(size: f32, weight: f32, lh: f32) -> TextStyle {
+    TextStyle::new(size, weight)
         .family(ui_mono_family())
         .lh(lh)
         .tracking(mono_tracking(size))

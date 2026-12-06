@@ -294,7 +294,7 @@ pub static LAYOUT_UP: Icon = Icon {
     body: r#"<g fill="currentColor"><rect x="88" y="184" width="80" height="48" rx="12"/><rect x="16" y="32" width="64" height="32" rx="10"/><rect x="96" y="32" width="64" height="32" rx="10"/><rect x="176" y="32" width="64" height="32" rx="10"/></g><path d="M128 184C128 124 48 124 48 64M128 184C128 124 128 124 128 64M128 184C128 124 208 124 208 64" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round"/>"#,
 };
 
-/// The icon for a layout, which the title bar's button shows for the note's own.
+/// The icon for a map layout, which the title bar's button shows for the note's own.
 pub fn icon_of(layout: crate::map::Layout) -> &'static Icon {
     use crate::map::Layout;
     match layout {
@@ -306,6 +306,33 @@ pub fn icon_of(layout: crate::map::Layout) -> &'static Icon {
     }
 }
 
+// Board layout icons: drawn to Phosphor's regular weight (14 units of stroke on 256).
+pub static LAYOUT_COLUMNS: Icon = Icon {
+    name: "LAYOUT_COLUMNS",
+    view: 256.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="28" y="40" width="52" height="160" rx="12"/><rect x="102" y="40" width="52" height="116" rx="12"/><rect x="176" y="40" width="52" height="176" rx="12"/></g>"#,
+};
+pub static LAYOUT_DITHER: Icon = Icon {
+    name: "LAYOUT_DITHER",
+    view: 256.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round"><circle cx="128" cy="128" r="96" stroke-dasharray="20 22"/><circle cx="128" cy="128" r="56" stroke-dasharray="16 20"/><path d="M128 32V72M224 128H184M128 224V184M32 128H72"/></g><circle cx="128" cy="128" r="22" fill="currentColor"/>"#,
+};
+pub static LAYOUT_AMOEBA: Icon = Icon {
+    name: "LAYOUT_AMOEBA",
+    view: 256.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><path d="M132 34C186 30 226 70 220 124C214 176 178 224 122 220C68 216 30 174 36 122C42 74 78 38 132 34Z"/><path d="M130 74C162 72 184 96 180 128C176 160 156 184 124 180C94 176 74 152 78 122C82 94 98 76 130 74Z" stroke-dasharray="2 22"/></g><circle cx="128" cy="128" r="22" fill="currentColor"/>"#,
+};
+
+/// The icon for a board layout, shown in the title bar's Layout button.
+pub fn board_icon_of(layout: crate::board::Layout) -> &'static Icon {
+    use crate::board::Layout;
+    match layout {
+        Layout::Columns => &LAYOUT_COLUMNS,
+        Layout::Dither => &LAYOUT_DITHER,
+        Layout::Amoeba => &LAYOUT_AMOEBA,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,7 +340,7 @@ mod tests {
     #[test]
     fn every_phosphor_icon_rasterizes() {
         let all: &[&Icon] = &[
-            &LAYOUT_RIGHT, &LAYOUT_LEFT, &LAYOUT_BOTH, &LAYOUT_DOWN, &LAYOUT_UP, &SIDEBAR_LEFT, &SIDEBAR_RIGHT, &SEARCH, &PLUS, &MINUS, &CLOSE, &CHEVRON_DOWN, &CHEVRON_UP, &CHEVRON_RIGHT, &CHEVRON_LEFT, &EXTERNAL, &FOLDER, &FOLDER_OPEN, &TAG, &GEAR, &EYE, &CODE, &MAP, &KANBAN, &ROWS, &CIRCLE_DASHED, &GRIP, &FOCUS, &WIDEN, &NARROW, &HELP, &FIT, &RESET, &COPY, &PARAGRAPH, &TYPEWRITER, &FONT, &BOLD, &ITALIC, &STRIKE, &HEADING, &LINK, &WIKI, &BULLETS, &NUMBERS, &TASK, &QUOTE, &IMAGE, &LOCK, &INFO, &LIGHT_BULB, &IMPORTANT, &WARNING, &CAUTION, &CALENDAR, &CHECK, &PENCIL, &EXPAND, &TRASH, &FILE_TEXT, &SCISSORS, &CLIPBOARD, &REDO, &SELECTION_ALL, &FILE_PLUS, &FOLDER_PLUS, &ARROW_RIGHT, &LOCK_OPEN, &KEY, &PIN, &SORT, &FUNNEL, &CLOCK, &HIGHLIGHTER, &WRAP, &TABLE, &DIAGRAM,
+            &LAYOUT_RIGHT, &LAYOUT_LEFT, &LAYOUT_BOTH, &LAYOUT_DOWN, &LAYOUT_UP, &LAYOUT_COLUMNS, &LAYOUT_DITHER, &LAYOUT_AMOEBA, &SIDEBAR_LEFT, &SIDEBAR_RIGHT, &SEARCH, &PLUS, &MINUS, &CLOSE, &CHEVRON_DOWN, &CHEVRON_UP, &CHEVRON_RIGHT, &CHEVRON_LEFT, &EXTERNAL, &FOLDER, &FOLDER_OPEN, &TAG, &GEAR, &EYE, &CODE, &MAP, &KANBAN, &ROWS, &CIRCLE_DASHED, &GRIP, &FOCUS, &WIDEN, &NARROW, &HELP, &FIT, &RESET, &COPY, &PARAGRAPH, &TYPEWRITER, &FONT, &BOLD, &ITALIC, &STRIKE, &HEADING, &LINK, &WIKI, &BULLETS, &NUMBERS, &TASK, &QUOTE, &IMAGE, &LOCK, &INFO, &LIGHT_BULB, &IMPORTANT, &WARNING, &CAUTION, &CALENDAR, &CHECK, &PENCIL, &EXPAND, &TRASH, &FILE_TEXT, &SCISSORS, &CLIPBOARD, &REDO, &SELECTION_ALL, &FILE_PLUS, &FOLDER_PLUS, &ARROW_RIGHT, &LOCK_OPEN, &KEY, &PIN, &SORT, &FUNNEL, &CLOCK, &HIGHLIGHTER, &WRAP, &TABLE, &DIAGRAM,
             &KEY_CTRL, &KEY_CMD, &KEY_ALT, &KEY_SHIFT, &KEY_ENTER, &KEY_TAB, &KEY_BACKSPACE, &KEY_DELETE, &KEY_UP, &KEY_DOWN, &KEY_LEFT, &KEY_HOME, &KEY_END, &KEY_PGUP, &KEY_PGDN, &KEY_ESC, &KEY_SPACE,
         ];
         for ic in all {

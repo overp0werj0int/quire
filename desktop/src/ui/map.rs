@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 use rune::{Color, Drag, El, LineCap, MagnifyEvent, Path, PointerButton, Shape, TextHighlight, TextStyle, Tx, WheelEvent, el, text};
 
 use super::preview::{Cx, Hl, Look, Rich, Tone, look_ui_at};
-pub(super) use layouts::layouts;
+pub(super) use layouts::schematic as layout_schematic;
 pub(super) use lightbox::lightbox;
 use super::components::Control;
 use super::tokens::motion;

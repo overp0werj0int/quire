@@ -119,6 +119,14 @@ pub struct BoardLayout {
     pub tag_slot_rel: Option<[f32; 4]>,
     /// Laid-out window rect of the inline new-column draft (`board-new-col`), for smooth reveal.
     pub new_col: Option<[f32; 4]>,
+    /// Window-space origin `[x, y]` of the `900×900` radial reference frame when a radial layout is active.
+    pub radial_origin: [f32; 2],
+    /// Scale mapping radial reference units to window points when a radial layout is active.
+    pub radial_scale: f32,
+    /// Number of rings (columns) rendered in the radial layout.
+    pub radial_rings: usize,
+    /// Ordered sector tag slots (`Some("ui")` or `None` for untagged) rendered in the radial layout.
+    pub radial_sectors: Vec<Option<String>>,
 }
 
 /// Active pointer drag state for reordering a tag row inside the Tags dropdown.
@@ -252,6 +260,18 @@ pub struct BoardState {
     pub composer_spare: rune::TextEdit,
     /// Active `4 s` inline draining-Undo row for a recently deleted Board card (`P-MOT-05`).
     pub inline_undo: Option<BoardInlineUndo>,
+    /// Card currently hovered in a radial layout (triggers the prototype 1.5× inverted chip expansion).
+    pub hovered_radial_card: Option<NodeId>,
+    /// Live rotation (radians) of Dither's 30 s stepped radar scan line.
+    pub radial_scan_rot: Live<f32>,
+    /// Live rotation (radians) of Dither's 6 s stepped marching ring boundaries.
+    pub radial_march_rot: Live<f32>,
+    /// Live uniform scale of Amoeba's 7 s breathing organic core.
+    pub radial_breathe_scale: Live<f32>,
+    /// Live rotation (radians) of Amoeba's 7 s breathing organic core.
+    pub radial_breathe_rot: Live<f32>,
+    /// Marching dot phase (seconds) for Amoeba's dotted contours.
+    pub radial_amoeba_phase: f32,
 }
 
 impl Default for BoardState {
@@ -296,6 +316,12 @@ impl Default for BoardState {
             composer: None,
             composer_spare: rune::TextEdit::new(""),
             inline_undo: None,
+            hovered_radial_card: None,
+            radial_scan_rot: Live::new(0.0),
+            radial_march_rot: Live::new(0.0),
+            radial_breathe_scale: Live::new(1.0),
+            radial_breathe_rot: Live::new(0.0),
+            radial_amoeba_phase: 0.0,
         }
     }
 }
@@ -312,6 +338,39 @@ impl App {
     /// True when Board mode shows an open, unlocked kanban note.
     pub fn board_editable(&self) -> bool {
         self.mode == Mode::Board && self.active_is_kanban()
+    }
+
+    /// Active visual layout for the current Kanban note (`kanban-layout` front matter).
+    pub fn board_layout(&self) -> board::Layout {
+        board::layout_of(self.active_text())
+    }
+
+    /// Switches the active Kanban note's layout by splicing `kanban-layout` in front matter as one
+    /// undo step, matching `App::map_set_layout`.
+    pub fn board_set_layout(&mut self, layout: board::Layout, tx: &mut Tx) {
+        self.close_layers(tx);
+        self.keys_to_note(tx);
+        if !self.board_editable() {
+            return;
+        }
+        self.board_clear_drafts();
+        self.board_cancel_hold();
+        self.board.hovered_radial_card = None;
+        let (t, _) = self.board_model();
+        match board::layout_splice(self.active_text(), layout) {
+            Ok(s) => self.board_apply(&t, &s, tx),
+            Err(Some(msg)) => self.toast(msg, tx),
+            Err(None) => {}
+        }
+    }
+
+    /// Updates which card chip is hovered in a radial layout.
+    pub fn board_hover_radial_card(&mut self, id: NodeId, inside: bool) {
+        if inside {
+            self.board.hovered_radial_card = Some(id);
+        } else if self.board.hovered_radial_card == Some(id) {
+            self.board.hovered_radial_card = None;
+        }
     }
 
     /// Borrowed expanded parent card `NodeId`s for the active note (zero allocation on view frames).

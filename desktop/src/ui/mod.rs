@@ -7,6 +7,7 @@ pub mod components;
 mod focus;
 mod gallery;
 mod layer;
+mod layouts;
 mod lists;
 pub(crate) mod lock;
 mod map;

@@ -300,6 +300,7 @@ const BOARD: &[Group] = &[
         "Find & views",
         &[
             h("Find", &["board.find"]),
+            h("Choose the layout", &["board.layout"]),
             h("Next / previous match", &["board.find-next", "board.find-previous"]),
             h("Close find or cancel drag", &["board.escape", "app.escape"]),
             h("Sidebar", &["board.toggle-sidebar"]),

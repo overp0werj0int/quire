@@ -340,8 +340,13 @@ impl Kind {
     }
 }
 
-/// The key of the layout picker's tile for `l`.
+/// The key of the layout picker's tile for a map layout `l`.
 pub fn tile_key(l: crate::map::Layout) -> String {
+    format!("layout-{}", l.word())
+}
+
+/// The key of the layout picker's tile for a board layout `l`.
+pub fn board_tile_key(l: crate::board::Layout) -> String {
     format!("layout-{}", l.word())
 }
 
@@ -822,20 +827,32 @@ impl App {
         }
     }
 
-    /// Opens the map's layout picker and puts the keyboard on the tile of the layout the note
-    /// has, ringed when it came by keys (MAP-089). Closes it when already open.
+    /// Opens the layout picker for Map or Board mode and puts the keyboard on the tile of the
+    /// note's active layout, ringed when opened by keys (MAP-089). Closes it when already open.
     pub fn open_layouts(&mut self, tx: &mut Tx) {
         if self.layer_is(Kind::Layouts) {
             self.close_layer(tx);
             return;
         }
-        if !self.map_editable() {
-            return;
-        }
-        self.map_commit(tx);
-        let now = self.map_tree().opts.layout;
+        let focus_key = match self.mode {
+            Mode::Map => {
+                if !self.map_editable() {
+                    return;
+                }
+                self.map_commit(tx);
+                tile_key(self.map_tree().opts.layout)
+            }
+            Mode::Board => {
+                if !self.board_editable() {
+                    return;
+                }
+                self.board_clear_drafts();
+                board_tile_key(self.board_layout())
+            }
+            _ => return,
+        };
         self.open_layer(Layer::Layouts, tx);
-        tx.focus(tile_key(now), tx.by_keys());
+        tx.focus(focus_key, tx.by_keys());
     }
 
     /// Opens a menu of `of` at `at`. A key that opens it (Shift+F10, the Menu key, `M`, Enter)
@@ -1062,7 +1079,7 @@ pub fn toggles(id: &str) -> Option<Kind> {
         "app.help" | "reader.help" | "map.help" | "board.help" => Some(Kind::Help),
         "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" | "board.toggle-sidebar" => Some(Kind::Drawer(Drawer::Sidebar)),
         "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" | "board.toggle-outline" => Some(Kind::Drawer(Drawer::Outline)),
-        "map.layout" => Some(Kind::Layouts),
+        "map.layout" | "board.layout" => Some(Kind::Layouts),
         _ => None,
     }
 }
