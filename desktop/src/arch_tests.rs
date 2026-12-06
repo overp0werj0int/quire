@@ -74,6 +74,7 @@ fn quire_core_is_strictly_ui_and_rune_free() {
         "map_geom.rs",
         "map_fold.rs",
         "board.rs",
+        "board_radial.rs",
         "lock.rs",
         "vault.rs",
         "sync/mod.rs",

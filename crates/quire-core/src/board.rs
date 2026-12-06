@@ -31,6 +31,151 @@ pub fn is_kanban_text(src: &str) -> bool {
     crate::front_matter::parse(&raw).iter().any(|f| is_kanban_entry(&f.key, &f.value))
 }
 
+/// Visual layout for Board mode, persisted in front matter under `kanban-layout`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Layout {
+    #[default]
+    Columns,
+    Dither,
+    Amoeba,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 3] = [Layout::Columns, Layout::Dither, Layout::Amoeba];
+
+    /// Front matter value written under `kanban-layout`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Layout::Columns => "columns",
+            Layout::Dither => "dither",
+            Layout::Amoeba => "amoeba",
+        }
+    }
+
+    /// Human-readable label shown in the layout picker.
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Columns => "Columns",
+            Layout::Dither => "Dither",
+            Layout::Amoeba => "Amoeba",
+        }
+    }
+
+    /// Parses a `kanban-layout` front-matter value case-insensitively.
+    pub fn parse(s: &str) -> Option<Layout> {
+        let trimmed = s.trim();
+        Layout::ALL.into_iter().find(|l| l.word().eq_ignore_ascii_case(trimmed))
+    }
+
+    pub fn is_radial(self) -> bool {
+        !matches!(self, Layout::Columns)
+    }
+}
+
+/// Reads `kanban-layout` from `src`'s front matter, defaulting to [`Layout::Columns`].
+pub fn layout_of(src: &str) -> Layout {
+    let Some(raw) = crate::front_matter::raw(src) else { return Layout::Columns };
+    crate::front_matter::parse(&raw)
+        .iter()
+        .find(|f| f.key.eq_ignore_ascii_case("kanban-layout"))
+        .and_then(|f| Layout::parse(&f.value))
+        .unwrap_or(Layout::Columns)
+}
+
+fn front_matter_key(line: &str) -> Option<&str> {
+    if line.starts_with([' ', '\t']) {
+        return None;
+    }
+    let clean = line.trim_end_matches('\r');
+    let (key, rest) = clean.split_once(':')?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    Some(key.trim())
+}
+
+fn fenced_front_end(lines: &[&str]) -> Option<usize> {
+    if lines.first() != Some(&"---") {
+        return None;
+    }
+    lines.iter().skip(1).position(|l| *l == "---" || *l == "...").map(|i| i + 1)
+}
+
+/// Produces the minimal line splice that sets `kanban-layout` in `src`'s front matter.
+///
+/// `Layout::Columns` is the default, so setting it removes any `kanban-layout:` line(s) while
+/// leaving `kanban-plugin:` and every other field intact. Returns `Err(None)` when the note
+/// already resolves to `layout`.
+pub fn layout_splice(src: &str, layout: Layout) -> Result<map::Splice, Refused> {
+    const BOM: char = '\u{feff}';
+    if layout_of(src) == layout {
+        return Err(None);
+    }
+    let old: Vec<&str> = src.split('\n').collect();
+    let eol = if old.first().is_some_and(|l| l.ends_with('\r')) { "\r" } else { "" };
+    let mut new: Vec<String> = old.iter().map(|l| (*l).to_string()).collect();
+    let bom = new.first().is_some_and(|l| l.starts_with(BOM));
+    if bom {
+        new[0].remove(0);
+    }
+
+    let (is_bare, inner_start, inner_end) = {
+        let clean: Vec<&str> = new.iter().map(|l| l.trim_end_matches('\r')).collect();
+        if let Some(close) = fenced_front_end(&clean) {
+            (false, 1usize, close)
+        } else if let Some(bare_n) = crate::front_matter::bare_len(&clean) {
+            (true, 0usize, bare_n)
+        } else {
+            new.insert(0, format!("---{eol}"));
+            new.insert(1, format!("---{eol}"));
+            (false, 1usize, 1usize)
+        }
+    };
+
+    let layout_lines: Vec<usize> = (inner_start..inner_end)
+        .filter(|&i| front_matter_key(&new[i]).is_some_and(|k| k.eq_ignore_ascii_case("kanban-layout")))
+        .collect();
+    let mut gone = layout_lines.clone();
+
+    if layout == Layout::Columns {
+        let remaining_keys = (inner_start..inner_end)
+            .filter(|i| !gone.contains(i) && front_matter_key(&new[*i]).is_some())
+            .count();
+        new = new.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, l)| l).collect();
+        if is_bare && remaining_keys < 2 {
+            let kept = inner_end - gone.len();
+            new.insert(kept, format!("---{eol}"));
+            new.insert(0, format!("---{eol}"));
+        }
+    } else {
+        let replacement = format!("kanban-layout: {}{eol}", layout.word());
+        if let Some(&first) = layout_lines.first() {
+            new[first] = replacement;
+            gone.remove(0);
+            new = new.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, l)| l).collect();
+        } else {
+            let plugin_line = (inner_start..inner_end)
+                .find(|&i| front_matter_key(&new[i]).is_some_and(|k| k.eq_ignore_ascii_case("kanban-plugin")));
+            let insert_at = plugin_line.map_or(inner_end, |i| i + 1);
+            new.insert(insert_at, replacement);
+        }
+    }
+
+    if bom && let Some(first) = new.first_mut() {
+        first.insert(0, BOM);
+    }
+
+    let pre = old.iter().zip(&new).take_while(|(a, b)| **a == b.as_str()).count();
+    let room = old.len().min(new.len()) - pre;
+    let post = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| **a == b.as_str()).count();
+    Ok(map::Splice {
+        lines: pre..old.len() - post,
+        with: new[pre..new.len() - post].to_vec(),
+        focus: None,
+        moved: None,
+    })
+}
+
 /// True when tree node `i` is a task list item (`- [ ]` or `- [x]`).
 pub fn is_task(t: &Tree, i: usize) -> bool {
     matches!(t.nodes[i].kind, NodeKind::Item { task, .. } if task != Task::None)
@@ -1492,5 +1637,61 @@ mod tests {
         let text2: String = mid2.iter().map(|r| r.t.as_str()).collect();
         assert_eq!(text2, "Keep #mid inside sentence");
         assert!(tags2.is_empty());
+    }
+
+    #[test]
+    fn layout_of_and_layout_splice_round_trip_fenced_bare_bom_crlf_and_duplicates() {
+        let base = "---\nkanban-plugin: board\ntitle: Roadmap\n---\n\n## Todo\n- [ ] Alpha\n";
+        assert_eq!(layout_of(base), Layout::Columns);
+        assert_eq!(layout_splice(base, Layout::Columns), Err(None));
+
+        let to_dither = layout_splice(base, Layout::Dither).unwrap().apply(base);
+        assert_eq!(
+            to_dither,
+            "---\nkanban-plugin: board\nkanban-layout: dither\ntitle: Roadmap\n---\n\n## Todo\n- [ ] Alpha\n"
+        );
+        assert_eq!(layout_of(&to_dither), Layout::Dither);
+        assert_eq!(layout_splice(&to_dither, Layout::Dither), Err(None));
+
+        let to_amoeba = layout_splice(&to_dither, Layout::Amoeba).unwrap().apply(&to_dither);
+        assert_eq!(
+            to_amoeba,
+            "---\nkanban-plugin: board\nkanban-layout: amoeba\ntitle: Roadmap\n---\n\n## Todo\n- [ ] Alpha\n"
+        );
+        assert_eq!(layout_of(&to_amoeba), Layout::Amoeba);
+
+        // Switching back to Columns removes kanban-layout and restores original bytes.
+        let back = layout_splice(&to_amoeba, Layout::Columns).unwrap().apply(&to_amoeba);
+        assert_eq!(back, base);
+
+        // Case-insensitive parsing and duplicate cleanup.
+        let dup = "---\nkanban-plugin: board\nKanban-Layout: DITHER\ntitle: X\nkanban-layout: amoeba\n---\n\n## Todo\n";
+        assert_eq!(layout_of(dup), Layout::Dither);
+        let dedup = layout_splice(dup, Layout::Amoeba).unwrap().apply(dup);
+        assert_eq!(dedup, "---\nkanban-plugin: board\nkanban-layout: amoeba\ntitle: X\n---\n\n## Todo\n");
+        let cleared = layout_splice(dup, Layout::Columns).unwrap().apply(dup);
+        assert_eq!(cleared, "---\nkanban-plugin: board\ntitle: X\n---\n\n## Todo\n");
+
+        // UTF-8 BOM + CRLF preservation.
+        let crlf = "\u{feff}---\r\nkanban-plugin: board\r\n---\r\n\r\n## Todo\r\n";
+        let crlf_dither = layout_splice(crlf, Layout::Dither).unwrap().apply(crlf);
+        assert_eq!(crlf_dither, "\u{feff}---\r\nkanban-plugin: board\r\nkanban-layout: dither\r\n---\r\n\r\n## Todo\r\n");
+        assert_eq!(layout_of(&crlf_dither), Layout::Dither);
+        let crlf_back = layout_splice(&crlf_dither, Layout::Columns).unwrap().apply(&crlf_dither);
+        assert_eq!(crlf_back, crlf);
+
+        // Bare front matter round-trip and single-key fencing safety.
+        let bare = "kanban-plugin: board\ntitle: Bare\n\n## Todo\n";
+        let bare_dither = layout_splice(bare, Layout::Dither).unwrap().apply(bare);
+        assert_eq!(bare_dither, "kanban-plugin: board\nkanban-layout: dither\ntitle: Bare\n\n## Todo\n");
+        assert_eq!(layout_of(&bare_dither), Layout::Dither);
+        let bare_back = layout_splice(&bare_dither, Layout::Columns).unwrap().apply(&bare_dither);
+        assert_eq!(bare_back, bare);
+
+        let bare_two = "kanban-plugin: board\nkanban-layout: amoeba\n\n## Todo\n";
+        let bare_fenced = layout_splice(bare_two, Layout::Columns).unwrap().apply(bare_two);
+        assert_eq!(bare_fenced, "---\nkanban-plugin: board\n---\n\n## Todo\n");
+        assert!(is_kanban_text(&bare_fenced));
+        assert_eq!(layout_of(&bare_fenced), Layout::Columns);
     }
 }
