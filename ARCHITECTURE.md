@@ -286,7 +286,7 @@ with zero view commits. `ui/board/` (`mod`, `tags`, `header`, `swimlanes`, `drag
 columns and cards out with Rune flow layout using shared tokens and components from `ui/tokens.rs`
 and `ui/components/` (`radius::COLUMN`, `motion::hover_fade`, `motion::layout_glide_spring`,
 `motion::tilt_spring`, `motion::modal_spring`, `count_pill`, `progress_dot`, `segmented_progress_rail`,
-`progress_summary`, native `scroll_fade` / `clip_fade_linear`,
+`progress_summary`, native `scroll_fade` on scrollable columns and `overflow_dots_row` / `overflow_dots_badge` triple-dots overflow indicators on click-to-reveal Board cards and Map nodes/cards,
 `Highlight`), reports rects via `live_only` `El::on_layout_tx` (`BoardLayout`), and routes
 both horizontal (`board-scroll`) and vertical (`board-col-scroll:*`) touchpad scrolling, inertial
 throw, fling boost, `touchpad_hold`, and `Shift+wheel` directly through Rune's single native

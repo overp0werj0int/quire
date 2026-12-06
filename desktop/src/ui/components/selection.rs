@@ -4,6 +4,8 @@
 //! - [`drop_zone`]: dashed accent drop-target ring/slot (Board cards, columns, tags, folded columns, swimlanes).
 //! - [`fold_pill`]: clickable `+N` folded-branch/section count pill (Preview & Map).
 //! - [`task_hover_bar`]: shared 2-button (`Toggle done` + `Edit`) task hover mini-bar (Board & Map).
+//! - [`overflow_dots_row`] / [`overflow_dots_badge`]: crisp triple-dots overflow indicators for
+//!   click-to-reveal Board cards and Map nodes/cards (replacing blur/alpha fades).
 
 use rune::{Color, Cursor, El, Icon, Tx, el, icon, row, text};
 
@@ -12,7 +14,7 @@ use crate::app::App;
 use crate::roles::Roles;
 use crate::theme::Pal;
 use crate::ui::focus;
-use crate::ui::icons::{CHECK, CLOSE, PENCIL, RESET};
+use crate::ui::icons::{CHECK, CLOSE, DOTS_THREE, PENCIL, RESET};
 use crate::ui::styles;
 use crate::ui::tokens::{Zone, radius, size, space};
 
@@ -201,4 +203,33 @@ pub fn task_hover_bar(
         .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, bg.alpha(0.0)), (1.0, bg)])
         .inert();
     row().child(fade).child(bar)
+}
+
+/// Height reserved for an inline triple-dots overflow row beneath clipped card/node text.
+pub const OVERFLOW_DOTS_H: f32 = 14.0;
+
+/// Inline triple-dots overflow indicator placed cleanly beneath clipped click-to-reveal text
+/// (Board card titles/bodies and Mindmap text nodes) so no line is blurred or occluded.
+pub fn overflow_dots_row(key: impl Into<String>, ink: Color) -> El {
+    row()
+        .key(key.into())
+        .h(OVERFLOW_DOTS_H)
+        .center_y()
+        .inert()
+        .child(icon(&DOTS_THREE, 16.0).color(ink))
+}
+
+/// Compact bottom-right triple-dots overflow badge for fixed-size click-to-reveal cards
+/// (Mindmap Quote, Alert, Code, Diff, Table, and Gallery cards) replacing soft edge fades.
+pub fn overflow_dots_badge(key: impl Into<String>, fill: Color, border: Color, ink: Color) -> El {
+    row()
+        .key(key.into())
+        .size(24.0, 16.0)
+        .center()
+        .radius(radius::INNER)
+        .fill(fill)
+        .border(1.0, border)
+        .border_layout()
+        .inert()
+        .child(icon(&DOTS_THREE, 15.0).color(ink))
 }

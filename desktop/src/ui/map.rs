@@ -117,10 +117,6 @@ fn tags_last(runs: &[Run]) -> Vec<Run> {
     out
 }
 
-/// Bottom alpha fade height on overflowing mindmap text nodes (~1 line height so the final line
-/// dissolves smoothly into the card).
-const TEXT_BOTTOM_FADE: f32 = 22.0;
-
 /// Maximum height of a displayed (non-editing) mindmap text node: at most 7 lines of body text
 /// (`map_layout::card_max_h(b)`), snapped down to whole lines (at least 3 lines) so the final
 /// visible line is never sliced horizontally.
@@ -957,10 +953,16 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
                 let (_, nat_h) = rune::text::measure_with(&r.text, &r.spans, st, Some(inner_w), anywhere);
                 let text_el = r.el(st, color, None).wrap_anywhere().w(inner_w);
                 if nat_h > content_h + 1.0 {
-                    el().key(format!("map-text-clip:{body_tail}"))
+                    let clip_h = (((content_h - super::components::OVERFLOW_DOTS_H).max(st.line_height) / st.line_height)
+                        .floor()
+                        .max(1.0)
+                        * st.line_height)
+                        .min(content_h);
+                    rune::col()
+                        .key(format!("map-text-clip:{body_tail}"))
                         .size(inner_w, content_h)
-                        .clip_fade_linear(0.0, 0.0, 0.0, TEXT_BOTTOM_FADE)
-                        .child(text_el)
+                        .child(el().size(inner_w, clip_h).clip_rounded(0.0).child(text_el))
+                        .child(super::components::overflow_dots_row(format!("map-text-more:{body_tail}"), c.dim))
                 } else {
                     text_el.clip_soft(0.0)
                 }

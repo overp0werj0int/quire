@@ -46,7 +46,7 @@ pub(super) const CARD_GAP: f32 = space::GAP_CONTROL;
 /// Card padding: 10 px top/bottom, 12 px left/right (BRD-010).
 pub(super) const CARD_PY: f32 = space::PX_10;
 pub(super) const CARD_PX: f32 = space::PX_12;
-/// Maximum visible lines on a board card before soft bottom fade (with temporary scroll on Find).
+/// Maximum visible lines on a board card before clipping with triple dots (scrollable on Find).
 pub(super) const CARD_MAX_LINES: f32 = 3.0;
 /// Branch bar in column header: 3 × 14 px (BRD-009).
 pub(super) const BAR_W: f32 = 3.0;
@@ -70,7 +70,7 @@ pub(super) fn card_title_style(b: f32) -> rune::TextStyle {
     styles::ui(sz, styles::weight::REGULAR, page::line(sz, 1.35))
 }
 
-/// Lines a card's body shows before it fades out.
+/// Lines a card's body shows before clipping with triple dots.
 pub(super) const CARD_BODY_LINES: f32 = 2.0;
 
 /// Board's UI look at `width` (Inter Variable), with `dim` and `faint` lifted to readable contrast

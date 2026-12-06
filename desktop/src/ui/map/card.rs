@@ -1,7 +1,8 @@
 //! Cards on the map (MAP-049 to MAP-052): a block drawn by the reader's builders in a box whose
 //! size is known before Rune lays it out, so the map's layout can place it. A card is as wide
 //! as its content up to `cardMaxWidth` and as tall up to a cap; what runs past the right or the
-//! bottom edge fades out, and there is no scrolling inside a card (MAP-085).
+//! bottom edge clips cleanly with a triple-dots overflow badge, and there is no scrolling inside
+//! a card (MAP-085).
 
 use rune::{El, el, row, text};
 
@@ -17,10 +18,9 @@ use crate::ui::preview::table::Grid;
 use crate::ui::preview::{Cx, LOADING, Pic, Tone};
 use crate::ui::styles;
 use crate::ui::tokens::motion;
-use crate::ui::components::{MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at, mini_toggle_at};
-
-/// The fade over a card's clipped bottom edge (matching map text nodes & Kanban cards).
-const BOTTOM_FADE: f32 = 20.0;
+use crate::ui::components::{
+    MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at, mini_toggle_at, overflow_dots_badge,
+};
 
 /// A card's stand-in below `map_app::LITE_ZOOM` (MAP-045): its box, `w` × `h`, with a crisp
 /// outline and a centred kind label so zoomed-out cards remain scannable.
@@ -98,36 +98,43 @@ pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, chip_compact: Opti
 }
 
 /// A card drawn by a reader builder (Quote or HTML): `inner` at its natural size `[w, h]`, capped
-/// to `cap` (`card_max_h`) with a soft bottom alpha fade like Kanban cards when taller.
+/// to `cap` (`card_max_h`) with a triple-dots overflow badge when taller.
 #[allow(clippy::too_many_arguments)]
 fn capped(cx: &Cx, inner: El, [w, h]: [f32; 2], cap: f32, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+    let c = &cx.look.c;
     let shown = h.min(cap).ceil();
     let overflows = h > cap + 1.0;
     let k = bar_scale(chip_compact, 1, w, shown);
     let body = if overflows {
         el().pin(Some(0.0), Some(0.0), None, None)
             .size(w, shown)
-            .clip_fade_linear(0.0, 0.0, 0.0, BOTTOM_FADE)
+            .clip_rounded(0.0)
             .child(inner.pin(Some(0.0), Some(0.0), None, None).w(w))
     } else {
         inner.pin(Some(0.0), Some(0.0), None, None).w(w)
     };
-    let out = el()
+    let mut out = el()
         .size(w, shown)
         .hover_group()
         .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(body)
-        .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
+        .child(body);
+    if overflows {
+        out = out.child(
+            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+                .pin(None, None, Some(6.0), Some(6.0)),
+        );
+    }
+    out = out.child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, shown])
 }
 
-/// MAP-052: an alert card capped to `card_max_h` with a soft bottom fade when its body overflows.
+/// MAP-052: an alert card capped to `card_max_h` with a triple-dots overflow badge when its body overflows.
 fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
     let b = cx.look.b;
     let max = cx.look.width;
     let max_h = crate::map_layout::card_max_h(b);
     let [w, full_h] = cx.alert_size(kind, blocks, tone, max);
-    let (title, pad, gap, title_h, fill, border, _surf, inner_tone) = cx.alert_chrome(kind, tone);
+    let (title, pad, gap, title_h, fill, border, surf, inner_tone) = cx.alert_chrome(kind, tone);
     if full_h <= max_h + 1.0 {
         let h = full_h.ceil();
         let k = bar_scale(chip_compact, 1, w, h);
@@ -147,7 +154,7 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: u
     let body = el()
         .pin(Some(pad), Some(body_top), None, None)
         .size(inner_w, shown_body_h)
-        .clip_fade_linear(0.0, 0.0, 0.0, BOTTOM_FADE)
+        .clip_rounded(0.0)
         .child(cx.stack(blocks, inner_tone, false).key("body").pin(Some(0.0), Some(0.0), None, None).w(inner_w));
     let out = el()
         .size(w, total_h)
@@ -159,6 +166,10 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: u
         .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(title.pin(Some(pad), Some(pad), None, None).w(inner_w))
         .child(body)
+        .child(
+            overflow_dots_badge(format!("map-card-more:{tail}"), surf, border, cx.look.c.dim)
+                .pin(None, None, Some(6.0), Some(6.0)),
+        )
         .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, total_h])
 }
@@ -244,7 +255,7 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
     let wrapped = cx.v.s.code_is_wrapped(at);
     let clip_w = (w - 2.0 * pad_x).max(1.0);
     let clip_h = (h - pad_top - pad_b).max(lh);
-    let (lines, fades) = if wrapped {
+    let (lines, overflows) = if wrapped {
         let code_w = (clip_w - nums_w.map_or(0.0, |nw| nw + gap)).max(1.0);
         let anywhere = rune::text::RichLayoutOptions::new().wrap_anywhere();
         let (wrapped_el, wrapped_h) = if let Some(nw) = nums_w {
@@ -288,8 +299,7 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
                 .pin(Some(0.0), Some(0.0), None, None);
             (el_code, total_h)
         };
-        let bottom_fade = if rest > 0 || wrapped_h > clip_h + 1.0 { BOTTOM_FADE } else { 0.0 };
-        (wrapped_el, (0.0, bottom_fade))
+        (wrapped_el, rest > 0 || wrapped_h > clip_h + 1.0)
     } else {
         let mut lines = row().items_start().pin(Some(0.0), Some(0.0), None, None);
         if let Some(nw) = nums_w {
@@ -299,9 +309,9 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
         }
         let marks = cx.marks(pid, &body, 0).0;
         lines = lines.child(text(body).spans(spans).key("code").font(style).color(c.text).text_highlights(marks));
-        (lines, (if natural > w { r(b * 2.4) } else { 0.0 }, if rest > 0 { BOTTOM_FADE } else { 0.0 }))
+        (lines, natural > w || rest > 0)
     };
-    let clip = el().pin(Some(pad_x), Some(pad_top), None, None).size(clip_w, clip_h).clip_fade_linear(0.0, 0.0, fades.0, fades.1).child(lines);
+    let clip = el().pin(Some(pad_x), Some(pad_top), None, None).size(clip_w, clip_h).clip_rounded(0.0).child(lines);
     let copied = pcode::copied(cx, at);
     let mut out = el()
         .size(w, h)
@@ -310,6 +320,12 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
         .hover_group()
         .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(clip);
+    if overflows {
+        out = out.child(
+            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+                .pin(None, None, Some(6.0), Some(6.0)),
+        );
+    }
     if !lang.is_empty() {
         out = out.child(pcode::badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
     }
@@ -418,13 +434,13 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
         }
         rows = rows.child(rw);
     }
-    let fades = (if natural > w { r(b * 2.4) } else { 0.0 }, if rest > 0 { BOTTOM_FADE } else { 0.0 });
-    let body = el().pin(Some(0.0), Some(head_h), None, None).size(w, body_h).clip_fade_linear(0.0, 0.0, fades.0, fades.1).child(rows);
+    let overflows = natural > w || rest > 0;
+    let body = el().pin(Some(0.0), Some(head_h), None, None).size(w, body_h).clip_rounded(0.0).child(rows);
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
     let k = bar_scale(chip_compact, 2, w, h);
     let bar_h = MINI_BAR_H * k;
     let chip_top = if chip_compact.is_some() { 4.0 } else { ((head_h - bar_h) / 2.0).max(2.0) };
-    let inner = el()
+    let mut inner = el()
         .pin(Some(0.0), Some(0.0), None, None)
         .size(w, h)
         .radius(4.0)
@@ -432,6 +448,12 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
         .fill(c.panel)
         .child(head.pin(Some(0.0), Some(0.0), None, None))
         .child(body);
+    if overflows {
+        inner = inner.child(
+            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+                .pin(None, None, Some(6.0), Some(6.0)),
+        );
+    }
     let out = el()
         .size(w, h)
         .hover_group()
@@ -466,27 +488,30 @@ fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Opt
     }
     let overflows_h = full_inner_h + 2.0 > max_h + 1.0;
     let overflows_w = natural > w + 0.5;
+    let overflows = overflows_w || overflows_h;
     let total_h = (full_inner_h + 2.0).min(max_h).ceil();
     let inner_h = (total_h - 2.0).max(1.0);
-    let fades = (
-        if overflows_w { r(b * 2.2) } else { 0.0 },
-        if overflows_h { BOTTOM_FADE } else { 0.0 },
-    );
     let k = bar_scale(chip_compact, 1, w, total_h);
     let grid = el()
         .pin(Some(1.0), Some(1.0), None, None)
         .size((w - 2.0).max(1.0), inner_h)
-        .clip_fade_linear(0.0, 0.0, fades.0, fades.1)
+        .clip_rounded(0.0)
         .child(g.inner(cx, shown).pin(Some(0.0), Some(0.0), None, None));
-    let out = el()
+    let mut out = el()
         .size(w, total_h)
         .radius(4.0)
         .clip_rounded(4.0)
         .border(1.0, c.hairline)
         .hover_group()
         .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(grid)
-        .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
+        .child(grid);
+    if overflows {
+        out = out.child(
+            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+                .pin(None, None, Some(6.0), Some(6.0)),
+        );
+    }
+    out = out.child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, total_h])
 }
 
@@ -575,9 +600,10 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
     let full_h = rows.iter().map(|l| size(l)[1]).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32 + 2.0 * pad;
     let max_h = crate::map_layout::card_max_h(b);
     let h = full_h.min(max_h).ceil();
+    let overflows = full_h > max_h + 1.0;
     let mut out = rune::col().key(format!("map-gallery:{tail}")).size(w, h).padding(pad).gap(gap).radius(4.0).fill(c.panel);
-    if full_h > max_h + 1.0 {
-        out = out.clip_fade_linear(0.0, 0.0, 0.0, BOTTOM_FADE);
+    if overflows {
+        out = out.clip_rounded(4.0);
     }
     for (n, line) in rows.into_iter().enumerate() {
         let lh = size(&line)[1];
@@ -600,6 +626,12 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
             rw = rw.child(tile);
         }
         out = out.child(rw);
+    }
+    if overflows {
+        out = out.child(
+            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+                .pin(None, None, Some(6.0), Some(6.0)),
+        );
     }
     (out, [w, h])
 }

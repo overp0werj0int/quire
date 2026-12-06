@@ -1214,12 +1214,20 @@ fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
     );
     assert!(
         rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-clip:{long_tail}").as_str())),
-        "overflowing long text node mounts map-text-clip with bottom fade"
+        "overflowing long text node mounts map-text-clip"
+    );
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-more:{long_tail}").as_str())),
+        "overflowing long text node mounts triple-dots overflow indicator"
     );
     let short_tail = short_key.strip_prefix("map-node:").unwrap();
     assert!(
         !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-clip:{short_tail}").as_str())),
         "short text node ({short_r:?}) must not mount overflow clip"
+    );
+    assert!(
+        !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-more:{short_tail}").as_str())),
+        "short text node ({short_r:?}) must not mount triple-dots overflow indicator"
     );
     // Unselected node hover highlight matches selection glass padding (`GLASS_PAD = [12, 10]`).
     let hover_r = rect(&rt, &format!("map-hover:{short_tail}"));

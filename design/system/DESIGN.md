@@ -110,9 +110,10 @@ seamlessly on `p.side` with no shadow or panel divider border (the framed main s
 `Roles::panel(p).hairline` supplies the edge, while narrow-window overlay drawers keep
 `drawer_shadow` and a 1 pt hairline, and the docked Open tabs shelf inset card inside the sidebar
 uses `Elevation::Card`). Floating minibars apply `group_opacity` directly on the pill rather than on a
-clipped ancestor wrapper so opacity fades never clip their shadow into a rectangle. Overflowing
-board columns, swimlanes, and 3+ line cards use native alpha fades (`El::scroll_fade`,
-`El::clip_fade_linear`) rather than painted opaque gradient slabs.
+clipped ancestor wrapper so opacity fades never clip their shadow into a rectangle. Scrollable
+board columns and swimlanes use native alpha fades (`El::scroll_fade`) rather than painted opaque
+gradient slabs, while click-to-reveal overflowing Board cards and Map nodes/cards clip cleanly and
+signal overflow with the shared triple-dots indicator (`overflow_dots_row` / `overflow_dots_badge`).
 
 ## Motion
 

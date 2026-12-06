@@ -972,10 +972,11 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
 }
 
 /// Renders a task card's inner content (BRD-010): the title (the task's first source line) at
-/// regular weight, capped to 3 lines with a soft bottom fade (a temporary in-card scroll viewport
-/// when Find matches text in an overflowing title), led by a tick when the task is done; the body
-/// in `dim`, capped to 2 lines; then one footer row of tags on the left and, on the right, the
-/// folding handle, the subtask progress and one mark per kind of block under the task.
+/// regular weight, capped to 3 lines with a triple-dots overflow indicator (a temporary in-card
+/// scroll viewport when Find matches text in an overflowing title), led by a tick when the task
+/// is done; the body in `dim`, capped to 2 lines with triple dots on overflow; then one footer
+/// row of tags on the left and, on the right, the folding handle, the subtask progress and one
+/// mark per kind of block under the task.
 /// The card's face: title, body and footer. Its footer leaves out `lane`, the tag of the swimlane
 /// it sits in, since the lane's header already names it.
 pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_expanded: bool, interactive: bool, lane: Option<&str>) -> El {
@@ -1063,11 +1064,11 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         }
         sc
     } else {
-        el().key(format!("board-card-clip:{id}"))
+        col()
+            .key(format!("board-card-clip:{id}"))
             .w_full()
-            .h(max_label_h)
-            .clip_fade_linear(0.0, 0.0, 0.0, 12.0)
-            .child(label_el)
+            .child(el().w_full().h(max_label_h).clip_rounded(0.0).child(label_el))
+            .child(super::super::components::overflow_dots_row(format!("board-card-more:{id}"), c.faint))
     };
 
     // A done card is dimmed and led by a tick, never struck through (BRD-011).
@@ -1105,16 +1106,17 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             .w_full()
             .min_w(0.0);
         let body_box = if clamp {
-            el().key(format!("board-card-body-clip:{id}"))
+            col()
+                .key(format!("board-card-body-clip:{id}"))
                 .w_full()
-                .h(max_body_h)
-                .clip_fade_linear(0.0, 0.0, 0.0, 12.0)
-                .child(body_el)
+                .child(el().w_full().h(max_body_h).clip_rounded(0.0).child(body_el))
+                .child(super::super::components::overflow_dots_row(format!("board-card-body-more:{id}"), c.faint))
         } else {
             body_el
         };
         head = head.child(if face.quote {
-            let rule = el().w(space::PX_2).h(if clamp { max_body_h } else { body_h }).radius(1.0).fill(c.hairline);
+            let rule_h = if clamp { max_body_h + super::super::components::OVERFLOW_DOTS_H } else { body_h };
+            let rule = el().w(space::PX_2).h(rule_h).radius(1.0).fill(c.hairline);
             row().key(format!("board-card-quote:{id}")).w_full().gap(space::PX_8).child(rule).child(body_box.grow(1.0).min_w(0.0))
         } else {
             body_box
