@@ -311,8 +311,39 @@ pub(super) fn canvas(v: V) -> El {
             world = world.child(link(&t, &l, i, c, dim(i), false));
         }
     }
-    // Mask branch underlines inside selection borders while letting node text, borders, and fold
-    // rings paint cleanly above.
+    // Paint vertical curly brackets in the links layer (before selection masks) so the opaque
+    // selection mask passes smoothly over braces identically to horizontal underlines, with no
+    // unmount/fade animation when selection moves.
+    if !plain_label {
+        for &i in &nodes {
+            let Some(p) = l.at[i] else { continue };
+            if !p.braced() {
+                continue;
+            }
+            let line_h = p.line_room();
+            let line_top = p.line_top();
+            let lw = line_width(p.depth);
+            let branch = branch_color(c, t.nodes[i].branch);
+            let tail = key_tail(&node_key(&t, i)).to_string();
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (p.w.to_bits(), line_h.to_bits(), p.overlined(), lw.to_bits(), color_bits(branch)).hash(&mut h);
+            let shape = rune::memo(format!("map-brace-s:{tail}"), h.finish(), move || {
+                rune::canvas(brace(Shape::new(), [0.0, 0.0], [p.w, line_h], p.overlined(), lw, branch))
+                    .size(p.w, line_h)
+                    .inert()
+            });
+            world = world.child(
+                el().key(format!("map-brace:{tail}"))
+                    .pin(Some(p.x + W), Some(p.y + line_top + W), None, None)
+                    .size(p.w, line_h)
+                    .opacity(dim(i))
+                    .inert()
+                    .child(shape),
+            );
+        }
+    }
+    // Mask branch underlines and vertical curly brackets inside selection borders while letting
+    // node text, borders, and fold rings paint cleanly above.
     if let Some(([x, y, w, h], rad)) = glass {
         world = world.child(
             el().key("map-sel-mask")
@@ -355,8 +386,7 @@ pub(super) fn canvas(v: V) -> El {
         let rings = rings(i);
         let folded = !rings.is_empty() && rings.iter().all(|r| r.folded);
         let hidden = rings.iter().filter(|r| r.folded).map(|r| r.side.nodes.len()).sum();
-        let framed = (i == sel && glass.is_some()) || multi_sel_boxes.iter().any(|&(j, _, _)| j == i);
-        let st = State { folded, hidden, selected: i == sel, framed, editing: editing == Some(i), alpha: dim(i), lite, no_hover: no_hover || covered, plain_label, target, chip_compact, found };
+        let st = State { folded, hidden, selected: i == sel, editing: editing == Some(i), alpha: dim(i), lite, no_hover: no_hover || covered, plain_label, target, chip_compact, found };
         world = world.child(node(&cx, &t, &l, i, st));
     }
     // The glass's top-lit rim, over the node. Paint it BEFORE fold targets so hover-revealed fold
@@ -826,9 +856,6 @@ struct State<'a> {
     folded: bool,
     hidden: usize,
     selected: bool,
-    /// Node currently wears a selection frame (`map-selection` or `map-multi-sel`), so its
-    /// attached underline or vertical curly bracket stays hidden inside the selector.
-    framed: bool,
     editing: bool,
     alpha: f32,
     lite: bool,
@@ -860,7 +887,7 @@ fn label_marks(c: &Roles, text: &str, f: Found) -> Vec<TextHighlight> {
 }
 
 fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
-    let State { folded, hidden, selected, framed, editing, alpha, lite, no_hover, plain_label, target, chip_compact, found } = st;
+    let State { folded, hidden, selected, editing, alpha, lite, no_hover, plain_label, target, chip_compact, found } = st;
     let Some(p) = l.at[i] else { return el() };
     let (c, b) = (&cx.look.c, cx.look.b);
     let n = &t.nodes[i];
@@ -882,7 +909,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     let lw = line_width(p.depth);
     let line_h = p.line_room();
     // The content sits on the line, or hangs under it.
-    let ((top, content_h), line_top) = (p.content(pad_b), p.line_top());
+    let (top, content_h) = p.content(pad_b);
     let room_at = [(cell[0] - p.x).max(lo), cell[1] - p.y - top, (cell[2] - p.x).min(hi), cell[3] - p.y - top];
     let tail = key_tail(&key).to_string();
     // Below `PLAIN_LABEL_ZOOM` (0.20×, where rows are <= 5 px tall), mount text nodes as a
@@ -903,7 +930,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .pin(Some(p.x + W), Some(p.y + W), None, None)
             .size(p.w, p.h + line_h)
             .clip_soft(0.0)
-            .border_sides(if framed { [0.0; 4] } else if p.overlined() { [lw, 0.0, 0.0, 0.0] } else { [0.0, 0.0, if p.depth > 0 { lw } else { 0.0 }, 0.0] }, branch)
+            .border_sides(if p.overlined() { [lw, 0.0, 0.0, 0.0] } else { [0.0, 0.0, if p.depth > 0 { lw } else { 0.0 }, 0.0] }, branch)
             .role("treeitem")
             .label(spoken(t, i, folded, hidden))
             .level(n.depth as u32 + 1)
@@ -928,7 +955,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     // `(p.x, p.y, alpha)` so rigid translations during fold/unfold relayout glides hit the cache
     // on every unchanged branch without rebuilding labels, cards or task controls.
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (i, n.src, n.depth, selected, framed, editing, b.to_bits(), room.to_bits(), [p.w, p.h].map(f32::to_bits), color_bits(color), color_bits(branch)).hash(&mut h);
+    (i, n.src, n.depth, selected, editing, b.to_bits(), room.to_bits(), [p.w, p.h].map(f32::to_bits), color_bits(color), color_bits(branch)).hash(&mut h);
     let pics = if n.pictures() { cx.v.s.images.epoch.get() } else { 0 };
     (std::ptr::from_ref(cx.v.p) as usize, cx.v.s.names_gen, cx.look.family, cx.look.mono, copied, wrapped, pics, (lite, plain_label), target.to_bits(), chip_compact.map(f32::to_bits), room_at.map(f32::to_bits), found).hash(&mut h);
     p.dir.hash(&mut h);
@@ -985,13 +1012,6 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .pin(Some(0.0), Some(0.0), None, None)
             .size(p.w, p.h + line_h)
             .child(content)
-            .children((p.braced() && !framed).then(|| {
-                rune::canvas(brace(Shape::new(), [0.0, 0.0], [p.w, line_h], p.overlined(), lw, branch))
-                    .key(format!("map-brace:{body_tail}"))
-                    .size(p.w, line_h)
-                    .inert()
-                    .pin(Some(0.0), Some(line_top), None, None)
-            }))
     });
     let mut e = el().key(key)
         .pin(Some(p.x + W), Some(p.y + W), None, None)
@@ -1587,7 +1607,7 @@ mod tests {
     }
 
     #[test]
-    fn vertical_map_selection_hides_bracket_on_selected_and_multi_selected_nodes() {
+    fn vertical_map_selection_mask_passes_over_braces_without_unmounting() {
         let _env = crate::gui_tests::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("quire-map-vert-brace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1602,17 +1622,22 @@ mod tests {
             for _ in 0..8 {
                 rt.frame(DT);
             }
-            let (a_id, a_tail, b_id, b_tail, c_tail) = {
+            let (a_id, a_key, a_tail, b_id, b_key, b_tail, c_tail) = {
                 let t = rt.state.map_tree();
                 let a = t.nodes.iter().position(|n| n.label.contains("Branch A")).expect("Branch A");
                 let b = t.nodes.iter().position(|n| n.label.contains("Branch B")).expect("Branch B");
                 let c = t.nodes.iter().position(|n| n.label.contains("Branch C")).expect("Branch C");
+                let ak = super::node_key(&t, a);
+                let bk = super::node_key(&t, b);
+                let ck = super::node_key(&t, c);
                 (
                     t.nodes[a].id.clone(),
-                    super::key_tail(&super::node_key(&t, a)).to_string(),
+                    ak.clone(),
+                    super::key_tail(&ak).to_string(),
                     t.nodes[b].id.clone(),
-                    super::key_tail(&super::node_key(&t, b)).to_string(),
-                    super::key_tail(&super::node_key(&t, c)).to_string(),
+                    bk.clone(),
+                    super::key_tail(&bk).to_string(),
+                    super::key_tail(&ck).to_string(),
                 )
             };
             rt.update(|s, _| {
@@ -1627,12 +1652,42 @@ mod tests {
             }
 
             let els = rt.elements();
-            let has = |k: &str| els.iter().any(|e| !e.exiting && e.key.as_deref() == Some(k));
-            assert!(!has(&format!("map-brace:{a_tail}")), "{layout:?}: selected vertical node must hide its curly bracket");
-            assert!(!has(&format!("map-brace:{b_tail}")), "{layout:?}: multi-selected vertical node must hide its curly bracket");
-            assert!(has(&format!("map-brace:{c_tail}")), "{layout:?}: unselected vertical node keeps its curly bracket");
-            assert!(has(&format!("map-dot:{a_tail}")), "{layout:?}: selected vertical node keeps its fold dot");
-            assert!(has(&format!("map-dot:{b_tail}")), "{layout:?}: multi-selected vertical node keeps its fold dot");
+            let pos = |k: &str| els.iter().position(|e| !e.exiting && e.key.as_deref() == Some(k));
+            let brace_a = pos(&format!("map-brace:{a_tail}")).expect("selected vertical brace stays mounted");
+            let brace_b = pos(&format!("map-brace:{b_tail}")).expect("multi-selected vertical brace stays mounted");
+            let _brace_c = pos(&format!("map-brace:{c_tail}")).expect("unselected vertical brace stays mounted");
+            let mask = pos("map-sel-mask").expect("map-sel-mask mounts");
+            let multi_mask = pos(&format!("map-multi-sel-mask:{b_id}")).expect("map-multi-sel-mask mounts");
+            let node_a = pos(&a_key).expect("Branch A node mounts");
+            let node_b = pos(&b_key).expect("Branch B node mounts");
+            let sel_rim = pos("map-selection").expect("map-selection mounts");
+            let multi_rim = pos(&format!("map-multi-sel:{b_id}")).expect("map-multi-sel mounts");
+            let dot_a = pos(&format!("map-dot:{a_tail}")).expect("Branch A fold dot mounts");
+            let dot_b = pos(&format!("map-dot:{b_tail}")).expect("Branch B fold dot mounts");
+
+            assert!(brace_a < mask && brace_b < mask, "{layout:?}: braces must paint before selection masks");
+            assert!(mask < node_a && multi_mask < node_b, "{layout:?}: masks must paint before nodes");
+            assert!(node_a < sel_rim && node_b < multi_rim, "{layout:?}: borders must paint after nodes");
+            assert!(sel_rim < dot_a && multi_rim < dot_b, "{layout:?}: fold dots must paint above borders");
+
+            let contains = |outer: [f32; 4], inner: [f32; 4]| {
+                inner[0] >= outer[0] - 0.5
+                    && inner[1] >= outer[1] - 0.5
+                    && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+                    && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+            };
+            assert!(
+                contains(els[mask].rect, els[brace_a].rect),
+                "{layout:?}: map-sel-mask {:?} must cover map-brace {:?}",
+                els[mask].rect,
+                els[brace_a].rect
+            );
+            assert!(
+                contains(els[multi_mask].rect, els[brace_b].rect),
+                "{layout:?}: map-multi-sel-mask {:?} must cover map-brace {:?}",
+                els[multi_mask].rect,
+                els[brace_b].rect
+            );
         }
 
         let _ = std::fs::remove_dir_all(&dir);

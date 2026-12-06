@@ -111,7 +111,7 @@ selection changed; below `0.20×` zoom opaque links batch into one memoized canv
 are cached per text, folds and fonts. The selected node is framed by Quire's unified Fey/Linear accent selection (`Highlight::spatial`
 with `SelectionStyle::spatial`, `DEFAULT_GLASS = None`: no fill, so nothing behind the node is tinted;
 a crisp `1.5 pt` zoom-compensated accent border + optional inner accent edge
-glow in `map-selection` over the frame when `Settings::outline_blur` is on (off by default for crisp outlines), with zero zoom jump or drop shadow). Between `links` and `nodes`, an inert opaque `c.bg` mask (`map-sel-mask`, and `map-multi-sel-mask:<id>` for multi-selected nodes) covers each selected node's frame so the connected branch underline stays hidden inside the selection box while `fold` rings paint above the frame. The layout keeps every
+glow in `map-selection` over the frame when `Settings::outline_blur` is on (off by default for crisp outlines), with zero zoom jump or drop shadow). Between `links` (including vertical curly brackets `map-brace:<tail>`) and `nodes`, an inert opaque `c.bg` mask (`map-sel-mask`, and `map-multi-sel-mask:<id>` for multi-selected nodes) covers each selected node's frame so branch underlines and vertical brackets stay cleanly masked as the selector passes over them while `fold` rings paint above the frame. The layout keeps every
 gap between nodes wider than the selection frame's reach (`map_layout::GLASS_PAD`), so a node's
 selection never covers its neighbour. A branch is drawn
 as short strokes, shorter where it bends, each widening from the taper's width where it starts
