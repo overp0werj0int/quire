@@ -285,7 +285,7 @@ pub struct BoardState {
     pub radial_march_rot: Live<f32>,
     pub radial_breathe_scale: Live<f32>,
     pub radial_breathe_rot: Live<f32>,
-    pub radial_amoeba_phase: f32,
+    pub radial_legend_expanded: HashSet<String>,
 }
 
 impl Default for BoardState {
@@ -340,7 +340,7 @@ impl Default for BoardState {
             radial_march_rot: Live::new(0.0),
             radial_breathe_scale: Live::new(1.0),
             radial_breathe_rot: Live::new(0.0),
-            radial_amoeba_phase: 0.0,
+            radial_legend_expanded: HashSet::new(),
         }
     }
 }
@@ -593,6 +593,22 @@ impl App {
         self.active
             .as_deref()
             .is_some_and(|rel| self.board.header_expanded.contains(rel))
+    }
+
+    /// True when the active radial board's top-right Columns legend card is expanded.
+    pub fn board_radial_legend_expanded(&self) -> bool {
+        self.active
+            .as_deref()
+            .is_some_and(|rel| self.board.radial_legend_expanded.contains(rel))
+    }
+
+    /// Toggles the active radial board's top-right Columns legend card.
+    pub fn board_toggle_radial_legend(&mut self, tx: &mut Tx) {
+        let Some(rel) = self.active.clone() else { return };
+        if !self.board.radial_legend_expanded.remove(&rel) {
+            self.board.radial_legend_expanded.insert(rel);
+        }
+        tx.animated();
     }
 
     /// Borrowed folded column heading `NodeId`s for the active note (zero allocation on view frames).
@@ -1521,6 +1537,9 @@ impl App {
         }
         if self.board.header_expanded.remove(from) {
             self.board.header_expanded.insert(to.to_string());
+        }
+        if self.board.radial_legend_expanded.remove(from) {
+            self.board.radial_legend_expanded.insert(to.to_string());
         }
         if let Some(v) = self.board.folded_lanes.remove(from) {
             self.board.folded_lanes.insert(to.to_string(), v);
@@ -4463,7 +4482,7 @@ mod tests {
         assert_eq!(rt.state.board_layout(), board::Layout::Dither);
         assert!(rt.state.active_text().contains("kanban-layout: dither"));
         assert!(rect_of(&rt, "dither-backdrop").is_some(), "Dither backdrop mounted");
-        assert!(rect_of(&rt, "dither-core").is_some());
+        assert!(rect_of(&rt, "dither-static").is_some());
 
         // 3. Pressing `L` again focuses `layout-dither`; pressing `3` picks Amoeba.
         rt.key(rune::KeyEvent { key: rune::Key::Text("L".into()), mods: rune::Mods { shift: true, ..Default::default() } });

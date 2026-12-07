@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use rune::{
-    Anim, Color, Drag, El, ImageFilter, LineCap, MagnifyEvent, Pixels, PixelsWrap, PointerButton,
+    Anim, Color, Drag, El, ImageFilter, LineCap, MagnifyEvent, Pixels, PointerButton,
     ScrollSpec, Shape, Spring, Transition, Tx, WheelEvent, col, el, icon, row, text,
 };
 
@@ -31,36 +31,362 @@ use crate::ui::titlebar::BAR_H;
 use crate::ui::tokens::{Zone, motion, radius, space};
 
 const WORLD_HALF: f32 = 4096.0;
+const AMOEBA_CONTOUR_TEX_SIDE: usize = 1024;
+const AMOEBA_CORE_TEX_SIDE: usize = 256;
 
-fn dither_patterns() -> &'static [Pixels; 4] {
-    static PATS: OnceLock<[Pixels; 4]> = OnceLock::new();
-    PATS.get_or_init(|| {
-        let make = |w: u32, h: u32, blocks: &[(u32, u32)]| -> Pixels {
-            let mut rgba = vec![0u8; (w * h * 4) as usize];
-            for &(bx, by) in blocks {
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let x = (bx + dx) % w;
-                        let y = (by + dy) % h;
-                        let idx = ((y * w + x) * 4) as usize;
-                        rgba[idx] = 255;
-                        rgba[idx + 1] = 255;
-                        rgba[idx + 2] = 255;
-                        rgba[idx + 3] = 255;
-                    }
+fn dither_half_ref(spec: &RadialSpec) -> f32 {
+    (spec.rings[0] + 12.0).ceil()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BackdropKey {
+    kind: RadialKind,
+    num_rings: usize,
+    num_sectors: usize,
+}
+
+struct RadialBackdropCache {
+    key: Option<BackdropKey>,
+    primary: Pixels,
+    secondary: Pixels,
+}
+
+fn radial_backdrop_pixels(kind: RadialKind, spec: &RadialSpec) -> (Pixels, Pixels) {
+    static CACHE: OnceLock<Mutex<RadialBackdropCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(RadialBackdropCache {
+            key: None,
+            primary: Pixels::new(),
+            secondary: Pixels::new(),
+        })
+    });
+    let wanted = BackdropKey {
+        kind,
+        num_rings: spec.num_rings(),
+        num_sectors: spec.num_sectors(),
+    };
+    let mut g = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if g.key != Some(wanted) {
+        match kind {
+            RadialKind::Dither => bake_dither(spec, &g.primary, &g.secondary),
+            RadialKind::Amoeba => bake_amoeba(spec, &g.primary, &g.secondary),
+        }
+        g.key = Some(wanted);
+    }
+    (g.primary.clone(), g.secondary.clone())
+}
+
+fn write_max_alpha(rgba: &mut [u8], side: usize, x: usize, y: usize, a: u8) {
+    if a == 0 {
+        return;
+    }
+    let idx = (y * side + x) * 4;
+    if a > rgba[idx + 3] {
+        rgba[idx] = 255;
+        rgba[idx + 1] = 255;
+        rgba[idx + 2] = 255;
+        rgba[idx + 3] = a;
+    }
+}
+
+fn stamp_aa_dot(rgba: &mut [u8], side: usize, cx: f32, cy: f32, r: f32, max_alpha: f32) {
+    let reach = (r + 1.0).ceil() as i32;
+    let x0 = ((cx.floor() as i32) - reach).max(0) as usize;
+    let y0 = ((cy.floor() as i32) - reach).max(0) as usize;
+    let x1 = ((cx.ceil() as i32) + reach).min(side as i32 - 1) as usize;
+    let y1 = ((cy.ceil() as i32) + reach).min(side as i32 - 1) as usize;
+    for y in y0..=y1 {
+        let dy = y as f32 + 0.5 - cy;
+        for x in x0..=x1 {
+            let dx = x as f32 + 0.5 - cx;
+            let dist = dx.hypot(dy);
+            let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                let a = (cov * max_alpha * 255.0).round() as u8;
+                write_max_alpha(rgba, side, x, y, a);
+            }
+        }
+    }
+}
+
+fn rasterize_segment(
+    rgba: &mut [u8],
+    side: usize,
+    a: [f32; 2],
+    b: [f32; 2],
+    half_w: f32,
+    clear: bool,
+) {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len2 = abx * abx + aby * aby;
+    if len2 <= 1e-6 {
+        return;
+    }
+    let pad = half_w + 1.0;
+    let x0 = (a[0].min(b[0]) - pad).floor().max(0.0) as usize;
+    let y0 = (a[1].min(b[1]) - pad).floor().max(0.0) as usize;
+    let x1 = (a[0].max(b[0]) + pad).ceil().min((side - 1) as f32) as usize;
+    let y1 = (a[1].max(b[1]) + pad).ceil().min((side - 1) as f32) as usize;
+    for y in y0..=y1 {
+        let py = y as f32 + 0.5;
+        for x in x0..=x1 {
+            let px = x as f32 + 0.5;
+            let t = ((px - a[0]) * abx + (py - a[1]) * aby) / len2;
+            if !(0.0..=1.0).contains(&t) {
+                continue;
+            }
+            let cx = a[0] + abx * t;
+            let cy = a[1] + aby * t;
+            let dist = (px - cx).hypot(py - cy);
+            if dist <= half_w {
+                let idx = (y * side + x) * 4;
+                if clear {
+                    rgba[idx] = 0;
+                    rgba[idx + 1] = 0;
+                    rgba[idx + 2] = 0;
+                    rgba[idx + 3] = 0;
+                } else {
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 255;
+                    rgba[idx + 2] = 255;
+                    rgba[idx + 3] = 255;
                 }
             }
-            let p = Pixels::new();
-            p.set(w, h, rgba);
-            p
-        };
+        }
+    }
+}
+
+fn dither_pattern_bit(pat_idx: usize, x: usize, y: usize) -> bool {
+    match pat_idx {
+        0 => (x & 7) < 2 && (y & 7) < 2,
+        1 => ((x & 7) < 2 && (y & 7) < 2) || (((x + 4) & 7) < 2 && ((y + 4) & 7) < 2),
+        2 => (x & 3) < 2 && (y & 3) < 2,
+        _ => ((x & 3) < 2 && (y & 3) < 2) || (((x + 2) & 3) < 2 && ((y + 2) & 3) < 2),
+    }
+}
+
+fn bake_dither(spec: &RadialSpec, static_px: &Pixels, march_px: &Pixels) {
+    let half = dither_half_ref(spec);
+    let side = (half * 2.0) as usize;
+    let num_rings = spec.num_rings();
+    let r_out = spec.rings[0];
+    let r_out_sq = r_out * r_out;
+    let r_core = spec.rings[num_rings];
+    let r_core_sq = r_core * r_core;
+
+    let mut stat = vec![0u8; side * side * 4];
+    for y in 0..side {
+        let dy = y as f32 + 0.5 - half;
+        let dy2 = dy * dy;
+        for x in 0..side {
+            let dx = x as f32 + 0.5 - half;
+            let r2 = dx * dx + dy2;
+            if r2 > r_out_sq {
+                continue;
+            }
+            let lit = if r2 <= r_core_sq {
+                true
+            } else {
+                let r = r2.sqrt();
+                let mut ring_idx = num_rings - 1;
+                for i in 0..num_rings {
+                    if r >= spec.rings[i + 1] {
+                        ring_idx = i;
+                        break;
+                    }
+                }
+                dither_pattern_bit(dither_pattern_index(ring_idx, num_rings), x, y)
+            };
+            if lit {
+                let idx = (y * side + x) * 4;
+                stat[idx] = 255;
+                stat[idx + 1] = 255;
+                stat[idx + 2] = 255;
+                stat[idx + 3] = 255;
+            }
+        }
+    }
+
+    let to_tex = |pt: [f32; 2]| [pt[0] - spec.cx + half, pt[1] - spec.cy + half];
+    let spokes: Vec<([f32; 2], [f32; 2])> = spec
+        .spokes()
+        .into_iter()
+        .map(|(a, b)| (to_tex(a), to_tex(b)))
+        .collect();
+    for &(a, b) in &spokes {
+        rasterize_segment(&mut stat, side, a, b, 3.0, true);
+    }
+    for &(a, b) in &spokes {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let len = dx.hypot(dy);
+        if len <= 1e-3 {
+            continue;
+        }
+        let ux = dx / len;
+        let uy = dy / len;
+        let mut d = 0.0f32;
+        while d < len {
+            let d1 = (d + 2.0).min(len);
+            rasterize_segment(
+                &mut stat,
+                side,
+                [a[0] + ux * d, a[1] + uy * d],
+                [a[0] + ux * d1, a[1] + uy * d1],
+                1.0,
+                false,
+            );
+            d += 8.0;
+        }
+    }
+    static_px.set(side as u32, side as u32, stat);
+
+    let ring_meta: Vec<(f32, f32)> = spec
+        .rings
+        .iter()
+        .take(num_rings)
+        .map(|&r| {
+            let segs = ((TAU * r) / 8.0).round().max(12.0);
+            (r, segs)
+        })
+        .collect();
+    let mut march = vec![0u8; side * side * 4];
+    for y in 0..side {
+        let dy = y as f32 + 0.5 - half;
+        let dy2 = dy * dy;
+        for x in 0..side {
+            let dx = x as f32 + 0.5 - half;
+            let r2 = dx * dx + dy2;
+            if r2 > (r_out + 3.0) * (r_out + 3.0) || r2 < (r_core - 3.0).max(0.0).powi(2) {
+                continue;
+            }
+            let r = r2.sqrt();
+            let mut hit: Option<(f32, f32, f32)> = None;
+            for &(ring_r, segs) in &ring_meta {
+                let dr = (r - ring_r).abs();
+                if dr <= 1.75 {
+                    hit = Some((ring_r, segs, dr));
+                    break;
+                }
+            }
+            let Some((ring_r, segs, dr)) = hit else { continue };
+            let rad_cov = (1.5 - dr).clamp(0.0, 1.0);
+            let theta = dy.atan2(dx).rem_euclid(TAU);
+            let period_arc = (TAU * ring_r) / segs;
+            let local_arc = (theta / TAU * segs).fract() * period_arc;
+            let dash_half = 1.0;
+            let d_dash = (local_arc - dash_half).abs().min(period_arc - local_arc + dash_half);
+            let arc_cov = (dash_half + 0.5 - d_dash).clamp(0.0, 1.0);
+            let cov = rad_cov * arc_cov;
+            if cov > 0.0 {
+                let idx = (y * side + x) * 4;
+                march[idx] = 255;
+                march[idx + 1] = 255;
+                march[idx + 2] = 255;
+                march[idx + 3] = (cov * 255.0).round() as u8;
+            }
+        }
+    }
+    march_px.set(side as u32, side as u32, march);
+}
+
+fn bake_amoeba(spec: &RadialSpec, contours_px: &Pixels, core_px: &Pixels) {
+    let side = AMOEBA_CONTOUR_TEX_SIDE;
+    let box_half_ref = spec.rings[0] * 1.25 + 24.0;
+    let tex_s = side as f32 / (box_half_ref * 2.0);
+    let to_tex = |pt: [f32; 2]| {
         [
-            make(8, 8, &[(0, 0)]),
-            make(8, 8, &[(0, 0), (4, 4)]),
-            make(4, 4, &[(0, 0)]),
-            make(4, 4, &[(0, 0), (2, 2)]),
+            (pt[0] - spec.cx + box_half_ref) * tex_s,
+            (pt[1] - spec.cy + box_half_ref) * tex_s,
         ]
-    })
+    };
+
+    let num_rings = spec.num_rings();
+    let mut contours = vec![0u8; side * side * 4];
+    for ring in 0..num_rings {
+        let pts = spec.ring_contour(ring, 160);
+        let n = pts.len();
+        let dot_r = (if ring == 0 { 1.5 } else { 1.25 }) * tex_s;
+        let step = 9.0f32;
+        let mut seg_lens = Vec::with_capacity(n);
+        let mut total = 0.0f32;
+        for i in 0..n {
+            let p0 = pts[i];
+            let p1 = pts[(i + 1) % n];
+            let l = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
+            seg_lens.push(l);
+            total += l;
+        }
+        let mut cur = 0.0f32;
+        let mut seg_i = 0usize;
+        let mut seg_start = 0.0f32;
+        while cur < total {
+            while seg_i + 1 < n && seg_start + seg_lens[seg_i] < cur {
+                seg_start += seg_lens[seg_i];
+                seg_i += 1;
+            }
+            let sl = seg_lens[seg_i].max(1e-5);
+            let t = ((cur - seg_start) / sl).clamp(0.0, 1.0);
+            let p0 = pts[seg_i];
+            let p1 = pts[(seg_i + 1) % n];
+            let tp = to_tex([p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t]);
+            stamp_aa_dot(&mut contours, side, tp[0], tp[1], dot_r, 1.0);
+            cur += step;
+        }
+    }
+
+    let spoke_r = 0.75 * tex_s;
+    for (a_ref, b_ref) in spec.spokes() {
+        let dx = b_ref[0] - a_ref[0];
+        let dy = b_ref[1] - a_ref[1];
+        let len = dx.hypot(dy);
+        if len <= 1e-3 {
+            continue;
+        }
+        let ux = dx / len;
+        let uy = dy / len;
+        let mut d = 0.0f32;
+        while d <= len {
+            let tp = to_tex([a_ref[0] + ux * d, a_ref[1] + uy * d]);
+            stamp_aa_dot(&mut contours, side, tp[0], tp[1], spoke_r, 0.55);
+            d += 6.0;
+        }
+    }
+    contours_px.set(side as u32, side as u32, contours);
+
+    let core_side = AMOEBA_CORE_TEX_SIDE;
+    let core_half_ref = (spec.rings[num_rings] * 1.35).max(20.0);
+    let core_tex_s = core_side as f32 / (core_half_ref * 2.0);
+    let samples = 256usize;
+    let contour_pts = spec.ring_contour(num_rings, samples);
+    let radii: Vec<f32> = contour_pts
+        .iter()
+        .map(|p| (p[0] - spec.cx).hypot(p[1] - spec.cy) * core_tex_s)
+        .collect();
+    let core_half_px = core_side as f32 * 0.5;
+    let mut core = vec![0u8; core_side * core_side * 4];
+    for y in 0..core_side {
+        let dy = y as f32 + 0.5 - core_half_px;
+        for x in 0..core_side {
+            let dx = x as f32 + 0.5 - core_half_px;
+            let r = dx.hypot(dy);
+            let fidx = dy.atan2(dx).rem_euclid(TAU) / TAU * samples as f32;
+            let i0 = (fidx.floor() as usize) & (samples - 1);
+            let i1 = (i0 + 1) & (samples - 1);
+            let frac = fidx - fidx.floor();
+            let r_bound = radii[i0] + (radii[i1] - radii[i0]) * frac;
+            let cov = (r_bound - r + 0.5).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                let idx = (y * core_side + x) * 4;
+                core[idx] = 255;
+                core[idx + 1] = 255;
+                core[idx + 2] = 255;
+                core[idx + 3] = (cov * 255.0).round() as u8;
+            }
+        }
+    }
+    core_px.set(core_side as u32, core_side as u32, core);
 }
 
 #[derive(Clone, Copy)]
@@ -319,8 +645,8 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         .inert()
         .children(sel_rim);
 
-    let tl_chrome = corner_top_left(rc, doc, model, pal, view_h);
-    let tr_chrome = corner_top_right(rc, model, pal);
+    let tl_chrome = corner_top_left(rc, doc, model, kind, pal, view_h);
+    let tr_chrome = corner_top_right(rc, model, kind, pal);
     let bl_chrome = corner_bottom_left(rc, model, pal);
     let br_chrome = corner_bottom_right(rc, pal, cam);
     let multi_bar = board_multi_bar(rc, model);
@@ -425,113 +751,39 @@ fn dither_backdrop(
     scale: f32,
 ) -> El {
     let s = rc.v.s;
-    let pats = dither_patterns();
-    let num_rings = spec.num_rings();
+    let (static_px, march_px) = radial_backdrop_pixels(RadialKind::Dither, spec);
     let center = ref_to_view([spec.cx, spec.cy], origin, scale);
     let r_out = spec.rings[0] * scale;
+    let half = dither_half_ref(spec) * scale;
+    let box_side = half * 2.0;
 
-    let mut ring_els: Vec<El> = Vec::with_capacity(num_rings + 1);
-    for (ring, &ring_r) in spec.rings.iter().take(num_rings).enumerate() {
-        let rv = ring_r * scale;
-        let pat_idx = dither_pattern_index(ring, num_rings);
-        let tile_side = if pat_idx < 2 {
-            (8.0 * scale).round().max(4.0)
-        } else {
-            (4.0 * scale).round().max(2.0)
-        };
-        let x0 = center[0] - rv;
-        let y0 = center[1] - rv;
-        ring_els.push(
-            el().key(format!("dither-ring:{ring}"))
-                .pin(Some(x0), Some(y0), None, None)
-                .size(rv * 2.0, rv * 2.0)
-                .radius(rv)
-                .clip_rounded(rv)
-                .fill(pal.ground)
-                .pixels_wrap(&pats[pat_idx], [-x0, -y0, tile_side, tile_side], PixelsWrap::Repeat)
-                .pixels_tint(pal.ink)
-                .image_filter(ImageFilter::Nearest)
-                .inert(),
-        );
-    }
+    let static_el = el()
+        .key("dither-static")
+        .pin(Some(center[0] - half), Some(center[1] - half), None, None)
+        .size(box_side, box_side)
+        .pixels(&static_px)
+        .pixels_tint(pal.ink)
+        .image_filter(ImageFilter::Nearest)
+        .inert();
 
-    let r_core = spec.rings[num_rings] * scale;
-    ring_els.push(
-        el().key("dither-core")
-            .pin(Some(center[0] - r_core), Some(center[1] - r_core), None, None)
-            .size(r_core * 2.0, r_core * 2.0)
-            .radius(r_core)
-            .fill(pal.ink)
-            .inert(),
-    );
-
-    let box_side = r_out * 2.0 + 16.0;
-    let half = box_side * 0.5;
-    let dash_w = (2.0 * scale).max(1.25);
-    let dash_len = (2.0 * scale).max(1.5);
-    let gap_len = (6.0 * scale).max(3.5);
-    let period = dash_len + gap_len;
-    let mut march_shape = Shape::new();
-    for &ring_r in spec.rings.iter().take(num_rings) {
-        let rv = ring_r * scale;
-        let circ = TAU * rv;
-        let segs = (circ / period).round().max(12.0) as usize;
-        let frac = dash_len / period;
-        for k in 0..segs {
-            let a0 = (k as f32 / segs as f32) * TAU;
-            let a1 = ((k as f32 + frac) / segs as f32) * TAU;
-            march_shape = march_shape.line(
-                [half + rv * a0.cos(), half + rv * a0.sin()],
-                [half + rv * a1.cos(), half + rv * a1.sin()],
-                dash_w,
-                LineCap::Butt,
-                pal.ink,
-            );
-        }
-    }
-    let march_el = rune::canvas(march_shape)
+    let march_el = el()
         .key("dither-march")
         .pin(Some(center[0] - half), Some(center[1] - half), None, None)
         .size(box_side, box_side)
+        .pixels(&march_px)
+        .pixels_tint(pal.ink)
+        .image_filter(ImageFilter::Linear)
         .origin(0.5, 0.5)
         .live_rotation(&s.board.radial_march_rot)
         .inert();
 
-    let mut spokes_shape = Shape::new();
-    let halo_w = (6.0 * scale).max(3.0);
-    let to_box = |pt: [f32; 2]| {
-        let v = ref_to_view(pt, origin, scale);
-        [v[0] - center[0] + half, v[1] - center[1] + half]
-    };
-    let spokes: Vec<([f32; 2], [f32; 2])> = spec
-        .spokes()
-        .into_iter()
-        .map(|(a, b)| (to_box(a), to_box(b)))
-        .collect();
-    for &(a, b) in &spokes {
-        spokes_shape = spokes_shape.line(a, b, halo_w, LineCap::Butt, pal.ground);
-    }
-    for &(a, b) in &spokes {
-        spokes_shape = dashed_line(spokes_shape, a, b, dash_len, gap_len, dash_w, pal.ink);
-    }
-    let spokes_el = rune::canvas(spokes_shape)
-        .key("dither-spokes")
-        .pin(Some(center[0] - half), Some(center[1] - half), None, None)
-        .size(box_side, box_side)
-        .inert();
-
-    let scan_shape = Shape::new().line(
-        [half, half],
-        [half, half - r_out],
-        (2.0 * scale).max(1.5),
-        LineCap::Butt,
-        pal.ground,
-    );
-    let scan_el = rune::canvas(scan_shape)
+    let scan_w = (2.0 * scale).max(1.5);
+    let scan_el = el()
         .key("dither-scan")
-        .pin(Some(center[0] - half), Some(center[1] - half), None, None)
-        .size(box_side, box_side)
-        .origin(0.5, 0.5)
+        .pin(Some(center[0] - scan_w * 0.5), Some(center[1] - r_out), None, None)
+        .size(scan_w, r_out)
+        .fill(pal.ground)
+        .origin(0.5, 1.0)
         .live_rotation(&s.board.radial_scan_rot)
         .inert();
 
@@ -539,9 +791,8 @@ fn dither_backdrop(
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .paint_order(1)
         .inert()
-        .children(ring_els)
+        .child(static_el)
         .child(march_el)
-        .child(spokes_el)
         .child(scan_el)
 }
 
@@ -554,54 +805,28 @@ fn amoeba_backdrop(
 ) -> El {
     let s = rc.v.s;
     let num_rings = spec.num_rings();
-    let phase = if rc.reduced { 0.0 } else { s.board.radial_amoeba_phase };
-    let dot_step = (9.0 * scale).max(4.5);
-    let spoke_step = (6.0 * scale).max(3.5);
+    let (contours_px, core_px) = radial_backdrop_pixels(RadialKind::Amoeba, spec);
     let center = ref_to_view([spec.cx, spec.cy], origin, scale);
     let box_half = (spec.rings[0] * 1.25 + 24.0) * scale;
     let box_side = box_half * 2.0;
-    let to_box = |pt: [f32; 2]| {
-        let v = ref_to_view(pt, origin, scale);
-        [v[0] - center[0] + box_half, v[1] - center[1] + box_half]
-    };
 
-    let mut strokes = Shape::new();
-    for ring in 0..num_rings {
-        let contour: Vec<[f32; 2]> = spec.ring_contour(ring, 120).into_iter().map(to_box).collect();
-        let width = (if ring == 0 { 3.0 } else { 2.5 } * scale).max(1.5);
-        let offset_px = if ring % 2 == 0 {
-            (phase / 9.0) * 81.0 * scale
-        } else {
-            -(phase / 14.0) * 81.0 * scale
-        };
-        strokes = dotted_closed_polyline(strokes, &contour, dot_step, offset_px, width, pal.ink);
-    }
-
-    let spoke_w = (1.5 * scale).max(1.0);
-    let spoke_col = pal.ink.alpha(0.55);
-    for (a_ref, b_ref) in spec.spokes() {
-        strokes = dotted_segment(strokes, to_box(a_ref), to_box(b_ref), spoke_step, spoke_w, spoke_col);
-    }
-
-    let lines_el = rune::canvas(strokes)
+    let lines_el = el()
         .key("amoeba-contours")
         .pin(Some(center[0] - box_half), Some(center[1] - box_half), None, None)
         .size(box_side, box_side)
+        .pixels(&contours_px)
+        .pixels_tint(pal.ink)
+        .image_filter(ImageFilter::Linear)
         .inert();
 
     let core_half = (spec.rings[num_rings] * 1.35 * scale).max(20.0);
-    let core_pts: Vec<[f32; 2]> = spec
-        .ring_contour(num_rings, 120)
-        .into_iter()
-        .map(|pt| {
-            let v = ref_to_view(pt, origin, scale);
-            [v[0] - center[0] + core_half, v[1] - center[1] + core_half]
-        })
-        .collect();
-    let core_el = rune::canvas(Shape::new().fill(core_pts, pal.accent))
+    let core_el = el()
         .key("amoeba-core")
         .pin(Some(center[0] - core_half), Some(center[1] - core_half), None, None)
         .size(core_half * 2.0, core_half * 2.0)
+        .pixels(&core_px)
+        .pixels_tint(pal.accent)
+        .image_filter(ImageFilter::Linear)
         .origin(0.5, 0.5)
         .live_scale(&s.board.radial_breathe_scale)
         .live_rotation(&s.board.radial_breathe_rot)
@@ -1012,7 +1237,7 @@ fn render_preamble_mono(blocks: &[Block], pal: RadialPalette, inner_w: f32) -> E
             Kind::Paragraph { runs } => {
                 let s = runs_plain(runs);
                 if !s.trim().is_empty() {
-                    out = out.child(text(s).font(body_st).color(pal.muted).w(inner_w).wrap());
+                    out = out.child(text(s).font(body_st).color(pal.ink).w(inner_w).wrap());
                 }
             }
             Kind::Heading { text: h, .. } => {
@@ -1039,7 +1264,7 @@ fn render_preamble_mono(blocks: &[Block], pal: RadialPalette, inner_w: f32) -> E
                         }
                     }
                     let line = format!("{prefix}{}", parts.join(" "));
-                    list_col = list_col.child(text(line).font(body_st).color(pal.muted).w(inner_w).wrap());
+                    list_col = list_col.child(text(line).font(body_st).color(pal.ink).w(inner_w).wrap());
                 }
                 out = out.child(list_col);
             }
@@ -1048,7 +1273,7 @@ fn render_preamble_mono(blocks: &[Block], pal: RadialPalette, inner_w: f32) -> E
                     row()
                         .w(inner_w)
                         .gap(space::PX_8)
-                        .child(el().w(2.0).fill(pal.muted.alpha(0.45)))
+                        .child(el().w(2.0).fill(pal.ink.alpha(0.35)))
                         .child(render_preamble_mono(inner, pal, (inner_w - 10.0).max(80.0))),
                 );
             }
@@ -1061,9 +1286,61 @@ fn render_preamble_mono(blocks: &[Block], pal: RadialPalette, inner_w: f32) -> E
     out
 }
 
-fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialPalette, view_h: f32) -> El {
+fn radial_hud_card(
+    rc: &RenderCtx,
+    kind: RadialKind,
+    pal: RadialPalette,
+    key: &'static str,
+    origin: (f32, f32),
+    expanded: bool,
+    content: El,
+) -> El {
+    let face = match kind {
+        RadialKind::Dither => el()
+            .fill(pal.ground)
+            .radius(0.0)
+            .border(2.0, pal.ink)
+            .border_layout()
+            .child(content),
+        RadialKind::Amoeba => {
+            let corners = if expanded {
+                [18.0, 22.0, 16.0, 22.0]
+            } else {
+                [16.0, 22.0, 14.0, 24.0]
+            };
+            el().fill(pal.ground)
+                .corners(corners)
+                .clip_rounded(16.0)
+                .border(1.5, pal.ink)
+                .border_layout()
+                .border_dash(1.5, 3.0)
+                .child(content)
+        }
+    };
+    let mut wrap = el()
+        .key(key)
+        .origin(origin.0, origin.1)
+        .motion(rc.glide_spring())
+        .child_exit(Transition::none());
+    if kind == RadialKind::Dither {
+        wrap = wrap.child(
+            el().pin(Some(3.0), Some(3.0), Some(-3.0), Some(-3.0))
+                .fill(pal.ink)
+                .inert(),
+        );
+    }
+    wrap.child(face)
+}
+
+fn corner_top_left(
+    rc: &RenderCtx,
+    doc: &Doc,
+    model: &board::Board,
+    kind: RadialKind,
+    pal: RadialPalette,
+    view_h: f32,
+) -> El {
     let s = rc.v.s;
-    let c = &rc.cx.look.c;
     let title_text = model
         .header
         .map(|h| rc.t.nodes[h].label.trim().to_string())
@@ -1077,43 +1354,67 @@ fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialP
         });
     let preamble = board::header_preamble(doc, rc.t, model).map(|(_, p)| p).unwrap_or_default();
     let has_preamble = !preamble.is_empty();
-    let is_expanded = has_preamble && s.board_header_expanded();
+    let title_st = html_header_style();
+    let title_truncated = rune::text::measure(&title_text, &[], title_st, None).0 > 280.0;
+    let expandable = has_preamble || title_truncated;
+    let is_expanded = expandable && s.board_header_expanded();
 
-    let mut head_row = row()
-        .gap(space::PX_6)
-        .center_y()
-        .px(space::PX_8)
-        .py(space::PX_4)
-        .radius(radius::FIELD)
-        .fill(pal.ground);
-    if has_preamble {
+    let pad_x = space::PX_12;
+    let expanded_w = 320.0;
+    let inner_w = expanded_w - pad_x * 2.0 - 4.0;
+
+    let title_el = if is_expanded {
+        text(title_text).key("board-title").font(title_st).color(pal.ink).w(inner_w).wrap()
+    } else {
+        text(title_text).key("board-title").font(title_st).color(pal.ink).max_w(280.0).truncate()
+    };
+
+    let mut head_row = el().px(pad_x).py(space::PX_8).child(title_el);
+    if expandable {
         let fold_lbl = if is_expanded { "Fold board notes" } else { "Unfold board notes" };
-        head_row = head_row.child(
-            IconButton::disclosure(rc.v.p, "board-title-fold", is_expanded, fold_lbl)
-                .zone(Zone::Page)
-                .tint(pal.muted, pal.ink)
-                .cursor_pointer(true)
-                .focus_stop()
-                .on_press(|s: &mut App, tx| s.board_toggle_header_fold(tx)),
-        );
+        head_row = head_row
+            .key("board-title-fold")
+            .label(fold_lbl)
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(|s: &mut App, tx| {
+                s.board_toggle_header_fold(tx);
+                tx.animated();
+            });
     }
-    head_row = head_row.child(
-        text(title_text)
-            .key("board-title")
-            .font(html_header_style())
-            .color(pal.ink)
-            .max_w(260.0)
-            .truncate(),
-    );
+
+    let card_inner = if is_expanded {
+        let mut c = col().w(expanded_w).child(head_row);
+        if has_preamble {
+            let max_body_h = (view_h * 0.44).clamp(140.0, 320.0);
+            let rendered = render_preamble_mono(&preamble, pal, inner_w);
+            c = c
+                .child(el().w_full().h(1.0).fill(pal.ink.alpha(0.18)))
+                .child(
+                    col()
+                        .key("board-title-body")
+                        .w(expanded_w)
+                        .max_h(max_body_h)
+                        .px(pad_x)
+                        .py(space::PX_10)
+                        .clip_soft(0.0)
+                        .scroll(ScrollSpec { stick_bottom: false })
+                        .child(rendered),
+                );
+        }
+        c
+    } else {
+        head_row
+    };
+
+    let card = radial_hud_card(rc, kind, pal, "board-header-card", (0.0, 0.0), is_expanded, card_inner);
 
     let mut stack = col()
         .key("board-radial-tl")
         .pin(Some(20.0), Some(20.0), None, None)
         .gap(space::PX_8)
-        .max_w(300.0)
         .paint_order(32)
         .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
-        .child(head_row);
+        .child(card);
 
     if let Some(tag) = rc.filters.tag_filter {
         let tag_owned = tag.to_string();
@@ -1126,69 +1427,77 @@ fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialP
                 }),
         );
     }
-    if is_expanded {
-        let box_w = 284.0;
-        let inner_w = box_w - space::PX_10 * 2.0 - 4.0;
-        let max_body_h = (view_h * 0.42).clamp(140.0, 280.0);
-        let rendered = render_preamble_mono(&preamble, pal, inner_w);
-        stack = stack.child(
-            col()
-                .key("board-title-body")
-                .w(box_w)
-                .max_h(max_body_h)
-                .padding(space::PX_10)
-                .radius(radius::FIELD)
-                .clip_rounded(radius::FIELD)
-                .fill(c.on_page(c.panel))
-                .border(1.0, c.hairline)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(rendered),
-        );
-    }
     stack
 }
 
-fn corner_top_right(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) -> El {
+fn corner_top_right(
+    rc: &RenderCtx,
+    model: &board::Board,
+    kind: RadialKind,
+    pal: RadialPalette,
+) -> El {
     let t = rc.t;
     let st = legend_row_style();
-    let mut list = col()
-        .key("board-radial-tr")
-        .pin(None, Some(20.0), Some(20.0), None)
-        .items_end()
-        .gap(6.0)
-        .px(space::PX_10)
+    let is_expanded = rc.v.s.board_radial_legend_expanded();
+    let toggle_lbl = if is_expanded { "Collapse columns legend" } else { "Expand columns legend" };
+    let toggle_row = el()
+        .key("board-radial-legend-toggle")
+        .label(toggle_lbl)
+        .cursor(rune::Cursor::Pointer)
+        .px(space::PX_12)
         .py(space::PX_8)
-        .radius(radius::FIELD)
-        .fill(pal.ground)
+        .on_press_tx(|s: &mut App, tx| s.board_toggle_radial_legend(tx))
+        .child(text("Columns").font(st).color(pal.ink));
+
+    let card_inner = if is_expanded {
+        let mut rows = col()
+            .key("board-radial-legend-body")
+            .items_end()
+            .gap(6.0)
+            .px(space::PX_12)
+            .py(space::PX_10);
+        for (ring_idx, col_data) in model.columns.iter().enumerate() {
+            let hid = col_data.key_id(t);
+            let col_name = t.nodes[col_data.heading].label.trim().to_uppercase();
+            let count = col_data.filtered_cards(t, rc.filters).len();
+            let line = format!("{:02} {col_name} · {count}", ring_idx + 1);
+            let fg = if rc.sel == Some(hid) { pal.accent } else { pal.ink };
+            rows = rows.child(
+                el().key(format!("board-radial-count:{hid}"))
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press_tx(move |s: &mut App, tx| s.board_click(hid, true, false, tx))
+                    .on_double_press_tx(move |s: &mut App, tx| s.board_click(hid, true, true, tx))
+                    .child(text(line).font(st).color(fg)),
+            );
+        }
+        let (done, total) = model.stats(t);
+        if total > 0 {
+            rows = rows.child(el().mt(4.0).child(progress_summary(
+                rc.v.p,
+                "board-progress",
+                done,
+                total,
+                pal.ink,
+                ProgressRailSize::Md,
+                format!("{done} of {total} tasks done"),
+            )));
+        }
+        col()
+            .items_end()
+            .child(toggle_row)
+            .child(el().w_full().h(1.0).fill(pal.ink.alpha(0.18)))
+            .child(rows)
+    } else {
+        toggle_row
+    };
+
+    let card = radial_hud_card(rc, kind, pal, "board-legend-card", (1.0, 0.0), is_expanded, card_inner);
+
+    el().key("board-radial-tr")
+        .pin(None, Some(20.0), Some(20.0), None)
         .paint_order(32)
-        .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {});
-    for (ring_idx, col_data) in model.columns.iter().enumerate() {
-        let hid = col_data.key_id(t);
-        let col_name = t.nodes[col_data.heading].label.trim().to_uppercase();
-        let count = col_data.filtered_cards(t, rc.filters).len();
-        let line = format!("{:02} {col_name} · {count}", ring_idx + 1);
-        let fg = if rc.sel == Some(hid) { pal.accent } else { pal.ink };
-        list = list.child(
-            el().key(format!("board-radial-count:{hid}"))
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut App, tx| s.board_click(hid, true, false, tx))
-                .on_double_press_tx(move |s: &mut App, tx| s.board_click(hid, true, true, tx))
-                .child(text(line).font(st).color(fg)),
-        );
-    }
-    let (done, total) = model.stats(t);
-    if total > 0 {
-        list = list.child(el().mt(4.0).child(progress_summary(
-            rc.v.p,
-            "board-progress",
-            done,
-            total,
-            pal.muted,
-            ProgressRailSize::Md,
-            format!("{done} of {total} tasks done"),
-        )));
-    }
-    list
+        .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
+        .child(card)
 }
 
 fn corner_bottom_left(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) -> Option<El> {
@@ -1328,94 +1637,4 @@ fn sector_label_center(base: [f32; 2], center: [f32; 2], size: [f32; 2]) -> [f32
     let extra_x = ux * (size[0] * 0.5 * ux.abs() + 4.0);
     let extra_y = uy * (size[1] * 0.5 * uy.abs() + 2.0);
     [base[0] + extra_x, base[1] + extra_y]
-}
-
-fn dashed_line(mut shape: Shape, a: [f32; 2], b: [f32; 2], dash: f32, gap: f32, width: f32, color: Color) -> Shape {
-    let dx = b[0] - a[0];
-    let dy = b[1] - a[1];
-    let len = dx.hypot(dy);
-    if len <= 1e-3 {
-        return shape;
-    }
-    let ux = dx / len;
-    let uy = dy / len;
-    let step = (dash + gap).max(1.0);
-    let mut d = 0.0;
-    while d < len {
-        let d1 = (d + dash).min(len);
-        shape = shape.line(
-            [a[0] + ux * d, a[1] + uy * d],
-            [a[0] + ux * d1, a[1] + uy * d1],
-            width,
-            LineCap::Butt,
-            color,
-        );
-        d += step;
-    }
-    shape
-}
-
-fn dot_point(shape: Shape, p: [f32; 2], width: f32, color: Color) -> Shape {
-    shape.line(p, [p[0] + 0.01, p[1]], width, LineCap::Round, color)
-}
-
-fn dotted_closed_polyline(
-    mut shape: Shape,
-    pts: &[[f32; 2]],
-    step: f32,
-    offset_px: f32,
-    width: f32,
-    color: Color,
-) -> Shape {
-    let n = pts.len();
-    if n < 2 || step <= 0.5 {
-        return shape;
-    }
-    let mut seg_lens = Vec::with_capacity(n);
-    let mut total = 0.0f32;
-    for i in 0..n {
-        let p0 = pts[i];
-        let p1 = pts[(i + 1) % n];
-        let l = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
-        seg_lens.push(l);
-        total += l;
-    }
-    if total <= 1e-3 {
-        return shape;
-    }
-    let mut cur = offset_px.rem_euclid(step);
-    let mut seg_i = 0usize;
-    let mut seg_start = 0.0f32;
-    while cur < total {
-        while seg_i + 1 < n && seg_start + seg_lens[seg_i] < cur {
-            seg_start += seg_lens[seg_i];
-            seg_i += 1;
-        }
-        let sl = seg_lens[seg_i].max(1e-5);
-        let t = ((cur - seg_start) / sl).clamp(0.0, 1.0);
-        let p0 = pts[seg_i];
-        let p1 = pts[(seg_i + 1) % n];
-        let p = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
-        shape = dot_point(shape, p, width, color);
-        cur += step;
-    }
-    shape
-}
-
-fn dotted_segment(mut shape: Shape, a: [f32; 2], b: [f32; 2], step: f32, width: f32, color: Color) -> Shape {
-    let dx = b[0] - a[0];
-    let dy = b[1] - a[1];
-    let len = dx.hypot(dy);
-    if len <= 1e-3 || step <= 0.5 {
-        return shape;
-    }
-    let ux = dx / len;
-    let uy = dy / len;
-    let mut d = 0.0;
-    while d <= len {
-        let p = [a[0] + ux * d, a[1] + uy * d];
-        shape = dot_point(shape, p, width, color);
-        d += step;
-    }
-    shape
 }

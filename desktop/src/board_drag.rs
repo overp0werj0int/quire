@@ -1250,31 +1250,53 @@ impl App {
                     tx.wake_after(Duration::from_millis(16));
                 }
             }
+            let pause_bg = self.layer().is_some()
+                || self.board.composer.is_some()
+                || self.board.new_column.is_some();
             if crate::motion::reduced() {
-                self.board.radial_scan_rot.set(0.0);
-                self.board.radial_march_rot.set(0.0);
-                self.board.radial_breathe_scale.set(1.0);
-                self.board.radial_breathe_rot.set(0.0);
-                self.board.radial_amoeba_phase = 0.0;
-            } else {
+                if self.board.radial_scan_rot.get() != 0.0 {
+                    self.board.radial_scan_rot.set(0.0);
+                }
+                if self.board.radial_march_rot.get() != 0.0 {
+                    self.board.radial_march_rot.set(0.0);
+                }
+                if (self.board.radial_breathe_scale.get() - 1.0).abs() > 1e-6 {
+                    self.board.radial_breathe_scale.set(1.0);
+                }
+                if self.board.radial_breathe_rot.get() != 0.0 {
+                    self.board.radial_breathe_rot.set(0.0);
+                }
+            } else if !pause_bg {
                 match board_lay {
                     board::Layout::Dither => {
-                        let scan_step = ((now % 30.0) / 30.0 * 150.0).floor();
-                        self.board.radial_scan_rot.set((scan_step / 150.0) as f32 * std::f32::consts::TAU);
-                        let march_step = ((now % 6.0) / 6.0 * 16.0).floor();
-                        self.board.radial_march_rot.set(-((march_step / 16.0) as f32) * (64.0 / 285.0));
-                        tx.wake_after(Duration::from_millis(33));
+                        const SCAN_PERIOD: f64 = 30.0 / 150.0;
+                        const MARCH_PERIOD: f64 = 6.0 / 16.0;
+                        let scan_step = ((now % 30.0) / SCAN_PERIOD).floor();
+                        let next_scan_rot = (scan_step / 150.0) as f32 * std::f32::consts::TAU;
+                        if (self.board.radial_scan_rot.get() - next_scan_rot).abs() > 1e-6 {
+                            self.board.radial_scan_rot.set(next_scan_rot);
+                        }
+                        let march_step = ((now % 6.0) / MARCH_PERIOD).floor();
+                        let next_march_rot = -((march_step / 16.0) as f32) * (64.0 / 285.0);
+                        if (self.board.radial_march_rot.get() - next_march_rot).abs() > 1e-6 {
+                            self.board.radial_march_rot.set(next_march_rot);
+                        }
+                        let wait_scan = SCAN_PERIOD - (now % SCAN_PERIOD);
+                        let wait_march = MARCH_PERIOD - (now % MARCH_PERIOD);
+                        let wait = wait_scan.min(wait_march).clamp(0.05, MARCH_PERIOD);
+                        tx.wake_after(Duration::from_secs_f64(wait));
                     }
                     board::Layout::Amoeba => {
                         let breath = (0.5 - 0.5 * (now * std::f64::consts::TAU / 7.0).cos()) as f32;
-                        self.board.radial_breathe_scale.set(1.0 + 0.012 * breath);
-                        self.board.radial_breathe_rot.set((0.6 * breath).to_radians());
-                        let next_phase = (now % 126.0) as f32;
-                        if (next_phase - self.board.radial_amoeba_phase).abs() >= 0.045 {
-                            self.board.radial_amoeba_phase = next_phase;
-                            changed = true;
+                        let next_scale = 1.0 + 0.012 * breath;
+                        let next_rot = (0.6 * breath).to_radians();
+                        if (self.board.radial_breathe_scale.get() - next_scale).abs() > 1e-4 {
+                            self.board.radial_breathe_scale.set(next_scale);
                         }
-                        tx.wake_after(Duration::from_millis(50));
+                        if (self.board.radial_breathe_rot.get() - next_rot).abs() > 1e-4 {
+                            self.board.radial_breathe_rot.set(next_rot);
+                        }
+                        tx.wake_after(Duration::from_millis(66));
                     }
                     board::Layout::Columns => {}
                 }
