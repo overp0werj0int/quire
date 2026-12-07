@@ -9,7 +9,7 @@ use rune::{
     ScrollSpec, Shape, Spring, Transition, Tx, WheelEvent, col, el, icon, row, text,
 };
 
-use super::column::{board_undo_row_el, composer_el, held_card_host, new_column_el};
+use super::column::{board_undo_row_el, held_card_host};
 use super::{RenderCtx, board_multi_bar, find_marks};
 use crate::app::App;
 use crate::blocks::{Block, Doc, Kind, Run, Task};
@@ -21,16 +21,14 @@ use crate::board_radial::{
 };
 use crate::map::NodeId;
 use crate::roles::Roles;
-use crate::ui::components::{
-    Button, Highlight, IconButton, IconButtonSize, ProgressRailSize, TagBadge, mini_bar,
-    progress_summary,
-};
+use crate::ui::components::{Highlight, Hint, ProgressRailSize, TagBadge, progress_summary};
 use crate::ui::icons;
 use crate::ui::styles;
 use crate::ui::titlebar::BAR_H;
-use crate::ui::tokens::{Zone, motion, radius, space};
+use crate::ui::tokens::{motion, space};
 
 const WORLD_HALF: f32 = 4096.0;
+const AMOEBA_CARD_RADIUS: f32 = 16.0;
 const AMOEBA_CONTOUR_TEX_SIDE: usize = 1024;
 const AMOEBA_CORE_TEX_SIDE: usize = 256;
 
@@ -241,54 +239,7 @@ fn bake_dither(spec: &RadialSpec, static_px: &Pixels, march_px: &Pixels) {
         }
     }
     static_px.set(side as u32, side as u32, stat);
-
-    let ring_meta: Vec<(f32, f32)> = spec
-        .rings
-        .iter()
-        .take(num_rings)
-        .map(|&r| {
-            let segs = ((TAU * r) / 8.0).round().max(12.0);
-            (r, segs)
-        })
-        .collect();
-    let mut march = vec![0u8; side * side * 4];
-    for y in 0..side {
-        let dy = y as f32 + 0.5 - half;
-        let dy2 = dy * dy;
-        for x in 0..side {
-            let dx = x as f32 + 0.5 - half;
-            let r2 = dx * dx + dy2;
-            if r2 > (r_out + 3.0) * (r_out + 3.0) || r2 < (r_core - 3.0).max(0.0).powi(2) {
-                continue;
-            }
-            let r = r2.sqrt();
-            let mut hit: Option<(f32, f32, f32)> = None;
-            for &(ring_r, segs) in &ring_meta {
-                let dr = (r - ring_r).abs();
-                if dr <= 1.75 {
-                    hit = Some((ring_r, segs, dr));
-                    break;
-                }
-            }
-            let Some((ring_r, segs, dr)) = hit else { continue };
-            let rad_cov = (1.5 - dr).clamp(0.0, 1.0);
-            let theta = dy.atan2(dx).rem_euclid(TAU);
-            let period_arc = (TAU * ring_r) / segs;
-            let local_arc = (theta / TAU * segs).fract() * period_arc;
-            let dash_half = 1.0;
-            let d_dash = (local_arc - dash_half).abs().min(period_arc - local_arc + dash_half);
-            let arc_cov = (dash_half + 0.5 - d_dash).clamp(0.0, 1.0);
-            let cov = rad_cov * arc_cov;
-            if cov > 0.0 {
-                let idx = (y * side + x) * 4;
-                march[idx] = 255;
-                march[idx + 1] = 255;
-                march[idx + 2] = 255;
-                march[idx + 3] = (cov * 255.0).round() as u8;
-            }
-        }
-    }
-    march_px.set(side as u32, side as u32, march);
+    march_px.set(1, 1, vec![0, 0, 0, 0]);
 }
 
 fn bake_amoeba(spec: &RadialSpec, contours_px: &Pixels, core_px: &Pixels) {
@@ -647,8 +598,8 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
 
     let tl_chrome = corner_top_left(rc, doc, model, kind, pal, view_h);
     let tr_chrome = corner_top_right(rc, model, kind, pal);
-    let bl_chrome = corner_bottom_left(rc, model, pal);
-    let br_chrome = corner_bottom_right(rc, pal, cam);
+    let bl_chrome = corner_bottom_left(rc, model, kind, pal);
+    let br_chrome = corner_bottom_right(rc, kind, pal, cam);
     let multi_bar = board_multi_bar(rc, model);
     let overlay = radial_hold_overlay(rc, model, kind, pal, k_card, &s.board.hold);
 
@@ -751,7 +702,7 @@ fn dither_backdrop(
     scale: f32,
 ) -> El {
     let s = rc.v.s;
-    let (static_px, march_px) = radial_backdrop_pixels(RadialKind::Dither, spec);
+    let (static_px, _) = radial_backdrop_pixels(RadialKind::Dither, spec);
     let center = ref_to_view([spec.cx, spec.cy], origin, scale);
     let r_out = spec.rings[0] * scale;
     let half = dither_half_ref(spec) * scale;
@@ -764,17 +715,6 @@ fn dither_backdrop(
         .pixels(&static_px)
         .pixels_tint(pal.ink)
         .image_filter(ImageFilter::Nearest)
-        .inert();
-
-    let march_el = el()
-        .key("dither-march")
-        .pin(Some(center[0] - half), Some(center[1] - half), None, None)
-        .size(box_side, box_side)
-        .pixels(&march_px)
-        .pixels_tint(pal.ink)
-        .image_filter(ImageFilter::Linear)
-        .origin(0.5, 0.5)
-        .live_rotation(&s.board.radial_march_rot)
         .inert();
 
     let scan_w = (2.0 * scale).max(1.5);
@@ -792,7 +732,6 @@ fn dither_backdrop(
         .paint_order(1)
         .inert()
         .child(static_el)
-        .child(march_el)
         .child(scan_el)
 }
 
@@ -969,14 +908,8 @@ fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> (El
             chip = chip.radius(0.0).border(2.0, border_col).border_layout().child(content);
         }
         RadialKind::Amoeba => {
-            let corners = if hovered {
-                [20.0; 4]
-            } else if global_idx % 2 == 1 {
-                [22.0, 14.0, 24.0, 16.0]
-            } else {
-                [16.0, 22.0, 14.0, 24.0]
-            };
-            chip = chip.corners(corners).border(1.5, border_col).border_layout();
+            let _ = global_idx;
+            chip = chip.radius(AMOEBA_CARD_RADIUS).border(1.5, border_col).border_layout();
             if !hovered && !multi_selected {
                 chip = chip.border_dash(1.5, 3.0);
             }
@@ -1032,7 +965,7 @@ fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> (El
     let sel_rect = [center[0] - sel_w * 0.5, center[1] - sel_h * 0.5, sel_w, sel_h];
     let sel_rad = match kind {
         RadialKind::Dither => 0.0,
-        RadialKind::Amoeba => ((if hovered { 20.0 } else { 18.0 }) * hover_scale).min(sel_h * 0.5),
+        RadialKind::Amoeba => (AMOEBA_CARD_RADIUS * hover_scale).min(sel_h * 0.5),
     };
     let card_el = if settling {
         host.opacity(0.0).inert()
@@ -1153,7 +1086,7 @@ fn lifted_radial_chip(
             .size(w, h)
             .role("listitem")
             .label(t.nodes[i].label.clone())
-            .corners([16.0, 22.0, 14.0, 24.0])
+            .radius(AMOEBA_CARD_RADIUS)
             .fill(pal.ground)
             .border(1.5, if active_drag { pal.accent } else { pal.ink })
             .border_layout()
@@ -1292,7 +1225,6 @@ fn radial_hud_card(
     pal: RadialPalette,
     key: &'static str,
     origin: (f32, f32),
-    expanded: bool,
     content: El,
 ) -> El {
     let face = match kind {
@@ -1302,20 +1234,14 @@ fn radial_hud_card(
             .border(2.0, pal.ink)
             .border_layout()
             .child(content),
-        RadialKind::Amoeba => {
-            let corners = if expanded {
-                [18.0, 22.0, 16.0, 22.0]
-            } else {
-                [16.0, 22.0, 14.0, 24.0]
-            };
-            el().fill(pal.ground)
-                .corners(corners)
-                .clip_rounded(16.0)
-                .border(1.5, pal.ink)
-                .border_layout()
-                .border_dash(1.5, 3.0)
-                .child(content)
-        }
+        RadialKind::Amoeba => el()
+            .fill(pal.ground)
+            .radius(AMOEBA_CARD_RADIUS)
+            .clip_rounded(AMOEBA_CARD_RADIUS)
+            .border(1.5, pal.ink)
+            .border_layout()
+            .border_dash(1.5, 3.0)
+            .child(content),
     };
     let mut wrap = el()
         .key(key)
@@ -1372,13 +1298,34 @@ fn corner_top_left(
     let mut head_row = el().px(pad_x).py(space::PX_8).child(title_el);
     if expandable {
         let fold_lbl = if is_expanded { "Fold board notes" } else { "Unfold board notes" };
-        head_row = head_row
+        head_row = super::super::focus::stop(head_row)
             .key("board-title-fold")
+            .focusable(true)
+            .no_focus_ring()
             .label(fold_lbl)
             .cursor(rune::Cursor::Pointer)
-            .on_press_tx(|s: &mut App, tx| {
-                s.board_toggle_header_fold(tx);
-                tx.animated();
+            .on_press_tx(|s: &mut App, tx| s.board_radial_toggle_header(tx))
+            .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
+                if ev.mods != rune::Mods::default() {
+                    return false;
+                }
+                match ev.key {
+                    rune::Key::Escape if s.board_header_expanded() => {
+                        s.board_set_header_expanded(false);
+                        s.keys_to_note(tx);
+                        tx.animated();
+                        true
+                    }
+                    rune::Key::Enter => {
+                        s.board_radial_toggle_header(tx);
+                        true
+                    }
+                    rune::Key::Text(ref t) if t == " " => {
+                        s.board_radial_toggle_header(tx);
+                        true
+                    }
+                    _ => false,
+                }
             });
     }
 
@@ -1387,26 +1334,26 @@ fn corner_top_left(
         if has_preamble {
             let max_body_h = (view_h * 0.44).clamp(140.0, 320.0);
             let rendered = render_preamble_mono(&preamble, pal, inner_w);
-            c = c
-                .child(el().w_full().h(1.0).fill(pal.ink.alpha(0.18)))
-                .child(
-                    col()
-                        .key("board-title-body")
-                        .w(expanded_w)
-                        .max_h(max_body_h)
-                        .px(pad_x)
-                        .py(space::PX_10)
-                        .clip_soft(0.0)
-                        .scroll(ScrollSpec { stick_bottom: false })
-                        .child(rendered),
-                );
+            c = c.child(
+                col()
+                    .key("board-title-body")
+                    .w(expanded_w)
+                    .max_h(max_body_h)
+                    .px(pad_x)
+                    .pt(space::PX_2)
+                    .pb(space::PX_12)
+                    .clip_soft(0.0)
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .on_press_tx(|_: &mut App, tx| tx.focus("board-title-fold", false))
+                    .child(rendered),
+            );
         }
         c
     } else {
         head_row
     };
 
-    let card = radial_hud_card(rc, kind, pal, "board-header-card", (0.0, 0.0), is_expanded, card_inner);
+    let card = radial_hud_card(rc, kind, pal, "board-header-card", (0.0, 0.0), card_inner);
 
     let mut stack = col()
         .key("board-radial-tl")
@@ -1440,13 +1387,37 @@ fn corner_top_right(
     let st = legend_row_style();
     let is_expanded = rc.v.s.board_radial_legend_expanded();
     let toggle_lbl = if is_expanded { "Collapse columns legend" } else { "Expand columns legend" };
-    let toggle_row = el()
+    let toggle_row = super::super::focus::stop(el())
         .key("board-radial-legend-toggle")
+        .focusable(true)
+        .no_focus_ring()
         .label(toggle_lbl)
         .cursor(rune::Cursor::Pointer)
         .px(space::PX_12)
         .py(space::PX_8)
         .on_press_tx(|s: &mut App, tx| s.board_toggle_radial_legend(tx))
+        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
+            if ev.mods != rune::Mods::default() {
+                return false;
+            }
+            match ev.key {
+                rune::Key::Escape if s.board_radial_legend_expanded() => {
+                    s.board_set_radial_legend_expanded(false);
+                    s.keys_to_note(tx);
+                    tx.animated();
+                    true
+                }
+                rune::Key::Enter => {
+                    s.board_toggle_radial_legend(tx);
+                    true
+                }
+                rune::Key::Text(ref t) if t == " " => {
+                    s.board_toggle_radial_legend(tx);
+                    true
+                }
+                _ => false,
+            }
+        })
         .child(text("Columns").font(st).color(pal.ink));
 
     let card_inner = if is_expanded {
@@ -1455,7 +1426,9 @@ fn corner_top_right(
             .items_end()
             .gap(6.0)
             .px(space::PX_12)
-            .py(space::PX_10);
+            .pt(space::PX_2)
+            .pb(space::PX_10)
+            .on_press_tx(|_: &mut App, tx| tx.focus("board-radial-legend-toggle", false));
         for (ring_idx, col_data) in model.columns.iter().enumerate() {
             let hid = col_data.key_id(t);
             let col_name = t.nodes[col_data.heading].label.trim().to_uppercase();
@@ -1465,7 +1438,10 @@ fn corner_top_right(
             rows = rows.child(
                 el().key(format!("board-radial-count:{hid}"))
                     .cursor(rune::Cursor::Pointer)
-                    .on_press_tx(move |s: &mut App, tx| s.board_click(hid, true, false, tx))
+                    .on_press_tx(move |s: &mut App, tx| {
+                        s.board_click(hid, true, false, tx);
+                        tx.focus("board-radial-legend-toggle", false);
+                    })
                     .on_double_press_tx(move |s: &mut App, tx| s.board_click(hid, true, true, tx))
                     .child(text(line).font(st).color(fg)),
             );
@@ -1482,16 +1458,12 @@ fn corner_top_right(
                 format!("{done} of {total} tasks done"),
             )));
         }
-        col()
-            .items_end()
-            .child(toggle_row)
-            .child(el().w_full().h(1.0).fill(pal.ink.alpha(0.18)))
-            .child(rows)
+        col().items_end().child(toggle_row).child(rows)
     } else {
         toggle_row
     };
 
-    let card = radial_hud_card(rc, kind, pal, "board-legend-card", (1.0, 0.0), is_expanded, card_inner);
+    let card = radial_hud_card(rc, kind, pal, "board-legend-card", (1.0, 0.0), card_inner);
 
     el().key("board-radial-tr")
         .pin(None, Some(20.0), Some(20.0), None)
@@ -1500,9 +1472,17 @@ fn corner_top_right(
         .child(card)
 }
 
-fn corner_bottom_left(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) -> Option<El> {
+fn corner_bottom_left(
+    rc: &RenderCtx,
+    model: &board::Board,
+    kind: RadialKind,
+    pal: RadialPalette,
+) -> Option<El> {
     let s = rc.v.s;
-    let c = &rc.cx.look.c;
+    let p = rc.v.p;
+    let st = legend_row_style();
+    let input_st = html_subtext_style();
+    let hint_st = styles::radial_mono(10.5, 400.0, 14.0);
     if let Some(comp) = &s.board.composer {
         let col_label = model
             .columns
@@ -1515,32 +1495,75 @@ fn corner_bottom_left(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) 
             (Some(col_s), None) => Some(col_s),
             _ => None,
         };
-        let mut box_col = col()
-            .key("board-radial-bl")
-            .pin(Some(24.0), None, None, Some(20.0))
-            .w(280.0)
-            .gap(space::PX_4)
-            .paint_order(32)
-            .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {});
+        let field = super::super::focus::stop(rune::text_input(&comp.edit, input_st))
+            .key(crate::board_app::COMPOSER_FIELD)
+            .w_full()
+            .wrap_anywhere()
+            .color(pal.ink)
+            .hint("Task title", pal.muted)
+            .caret(pal.ink, p.sel)
+            .label("New task title")
+            .spellcheck(s.settings().spellcheck)
+            .reveal_caret_on_focus(true)
+            .on_edit(|s: &mut App| s.board_composer_edit())
+            .on_input_change(|s: &mut App, _| s.ac_after_edit())
+            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_composer_key(ev, tx));
+        let km = &s.keymap;
+        let hint_line = format!(
+            "{} add · {} open · {} done",
+            km.label("field.submit"),
+            km.label("field.submit-open"),
+            km.label("field.cancel"),
+        );
+        let mut inner = col()
+            .key(crate::board_app::COMPOSER)
+            .w(284.0)
+            .px(space::PX_12)
+            .py(space::PX_10)
+            .gap(space::PX_8);
         if let Some(lbl) = ctx_line {
-            box_col = box_col.child(
-                el().px(space::PX_6)
-                    .py(2.0)
-                    .radius(radius::CONTROL)
-                    .fill(pal.ground)
-                    .child(text(lbl).font(styles::radial_mono(11.0, 600.0, 14.0).tracking(0.66)).color(pal.muted)),
-            );
+            inner = inner.child(text(lbl).font(st).color(pal.ink));
         }
-        return Some(box_col.child(composer_el(rc, &comp.edit)));
-    }
-    if let Some(nc) = &s.board.new_column {
+        inner = inner
+            .child(field)
+            .child(text(hint_line).font(hint_st).color(pal.muted));
+        let card = radial_hud_card(rc, kind, pal, "board-radial-add-card", (0.0, 1.0), inner);
         return Some(
             el().key("board-radial-bl")
-                .pin(Some(24.0), None, None, Some(20.0))
-                .w(260.0)
+                .pin(Some(20.0), None, None, Some(20.0))
                 .paint_order(32)
                 .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
-                .child(new_column_el(rc, model.columns.len(), 260.0, &nc.edit)),
+                .child(card),
+        );
+    }
+    if let Some(nc) = &s.board.new_column {
+        let field = super::super::focus::stop(rune::text_input(&nc.edit, input_st))
+            .key(crate::board_app::NEW_COL_FIELD)
+            .single_line()
+            .w_full()
+            .color(pal.ink)
+            .hint("Column title", pal.muted)
+            .caret(pal.ink, p.sel)
+            .label("New column title")
+            .on_edit(|s: &mut App| s.board_new_column_edit())
+            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_new_column_key(ev, tx));
+        let inner = col()
+            .key("board-new-col")
+            .w(260.0)
+            .px(space::PX_12)
+            .py(space::PX_10)
+            .gap(space::PX_8)
+            .on_layout_tx(|s: &mut App, r, tx| s.board_new_col_laid_out(r, tx))
+            .child(text("New column").font(st).color(pal.ink))
+            .child(field)
+            .child(text("Enter add · Esc cancel").font(hint_st).color(pal.muted));
+        let card = radial_hud_card(rc, kind, pal, "board-radial-add-card", (0.0, 1.0), inner);
+        return Some(
+            el().key("board-radial-bl")
+                .pin(Some(20.0), None, None, Some(20.0))
+                .paint_order(32)
+                .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
+                .child(card),
         );
     }
     if s.board_editable() && !model.columns.is_empty() {
@@ -1554,78 +1577,94 @@ fn corner_bottom_left(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) 
                     .map(|ci| model.columns[ci].key_id(rc.t))
             })
             .unwrap_or_else(|| model.columns[0].key_id(rc.t));
+        let add_row = super::super::focus::stop(row())
+            .key("board-radial-add")
+            .focusable(true)
+            .no_focus_ring()
+            .label("New task")
+            .cursor(rune::Cursor::Pointer)
+            .center_y()
+            .gap(space::PX_6)
+            .px(space::PX_12)
+            .py(space::PX_8)
+            .on_press_tx(move |s: &mut App, tx| s.board_new_card(target_col_id, tx))
+            .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
+                if ev.mods == rune::Mods::default()
+                    && (ev.key == rune::Key::Enter || matches!(&ev.key, rune::Key::Text(t) if t == " "))
+                {
+                    s.board_new_card(target_col_id, tx);
+                    true
+                } else {
+                    false
+                }
+            })
+            .child(icon(&icons::PLUS, 12.0).color(pal.ink))
+            .child(text("New task").font(st).color(pal.ink));
+        let card = radial_hud_card(rc, kind, pal, "board-radial-add-card", (0.0, 1.0), add_row);
         return Some(
             el().key("board-radial-bl")
-                .pin(Some(24.0), None, None, Some(20.0))
-                .radius(radius::CONTROL)
-                .fill(pal.ground)
+                .pin(Some(20.0), None, None, Some(20.0))
                 .paint_order(32)
                 .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
-                .child(
-                    Button::outline(rc.v.p, "board-radial-add", "New task")
-                        .leading(icon(&icons::PLUS, 13.0).color(c.text))
-                        .focus_stop()
-                        .on_press(move |s: &mut App, tx| s.board_new_card(target_col_id, tx)),
-                ),
+                .child(card),
         );
     }
     None
 }
 
-fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, cam: crate::board_app::RadialCamera) -> El {
+fn corner_bottom_right(
+    rc: &RenderCtx,
+    kind: RadialKind,
+    pal: RadialPalette,
+    cam: crate::board_app::RadialCamera,
+) -> El {
     let s = rc.v.s;
     if let Some(undo) = &s.board.inline_undo {
         return el()
             .key("board-radial-br")
-            .pin(None, None, Some(24.0), Some(20.0))
+            .pin(None, None, Some(20.0), Some(20.0))
             .w(280.0)
             .paint_order(32)
             .child(board_undo_row_el(rc, undo, false));
     }
+    let st = legend_row_style();
     let pct = (cam.zoom * 100.0).round() as i32;
     let moved = (cam.zoom - 1.0).abs() > 0.01 || cam.pan[0].abs() > 1.0 || cam.pan[1].abs() > 1.0;
-    let zoom_bar = mini_bar(rc.v.p, "board-radial-zoom")
+    let zoom_row = row()
+        .center_y()
         .child(
-            IconButton::new(rc.v.p, "board-radial-zoom-out", &icons::MINUS, "Zoom out")
-                .size(IconButtonSize::Sm)
-                .zone(Zone::Chrome)
-                .inner_radius()
-                .tint(pal.muted, pal.ink)
-                .cursor_pointer(true)
-                .on_press(|s: &mut App, tx| s.board_radial_zoom_step(0.8, tx)),
+            el().key("board-radial-zoom-out")
+                .label("Zoom out")
+                .cursor(rune::Cursor::Pointer)
+                .px(space::PX_10)
+                .py(space::PX_8)
+                .on_press_tx(|s: &mut App, tx| s.board_radial_zoom_step(0.8, tx))
+                .child(text("−").font(st).color(pal.ink)),
         )
         .child(
-            IconButton::text(
-                rc.v.p,
-                "board-radial-zoom-reset",
-                format!("{pct}%"),
-                if moved { "Reset view (Ctrl+0)" } else { "Default view" },
-            )
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Chrome)
-            .inner_radius()
-            .tint(pal.muted, pal.ink)
-            .cursor_pointer(true)
-            .on_press(|s: &mut App, tx| s.board_radial_zoom_reset(tx))
-            .w(44.0)
-            .px(4.0),
+            el().key("board-radial-zoom-reset")
+                .label(if moved { "Reset view (Ctrl+0)" } else { "Default view" })
+                .cursor(rune::Cursor::Pointer)
+                .px(space::PX_6)
+                .py(space::PX_8)
+                .on_press_tx(|s: &mut App, tx| s.board_radial_zoom_reset(tx))
+                .child(text(format!("{pct}%")).font(st).color(pal.ink)),
         )
         .child(
-            IconButton::new(rc.v.p, "board-radial-zoom-in", &icons::PLUS, "Zoom in")
-                .size(IconButtonSize::Sm)
-                .zone(Zone::Chrome)
-                .inner_radius()
-                .tint(pal.muted, pal.ink)
-                .cursor_pointer(true)
-                .on_press(|s: &mut App, tx| s.board_radial_zoom_step(1.25, tx)),
+            el().key("board-radial-zoom-in")
+                .label("Zoom in")
+                .cursor(rune::Cursor::Pointer)
+                .px(space::PX_10)
+                .py(space::PX_8)
+                .on_press_tx(|s: &mut App, tx| s.board_radial_zoom_step(1.25, tx))
+                .child(text("+").font(st).color(pal.ink)),
         );
+    let card = radial_hud_card(rc, kind, pal, "board-radial-zoom", (1.0, 1.0), zoom_row);
     el().key("board-radial-br")
         .pin(None, None, Some(20.0), Some(20.0))
-        .radius(radius::CONTROL)
-        .fill(pal.ground)
         .paint_order(32)
         .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
-        .child(zoom_bar)
+        .child(card)
 }
 
 fn sector_label_center(base: [f32; 2], center: [f32; 2], size: [f32; 2]) -> [f32; 2] {

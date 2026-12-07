@@ -129,6 +129,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "board-swimlanes",
     "board-tags-btn",
     "board-title-fold",
+    "board-radial-legend-toggle",
     "board-columns",
     "map-fit",
     "map-layout",

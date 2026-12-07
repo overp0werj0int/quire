@@ -1257,9 +1257,6 @@ impl App {
                 if self.board.radial_scan_rot.get() != 0.0 {
                     self.board.radial_scan_rot.set(0.0);
                 }
-                if self.board.radial_march_rot.get() != 0.0 {
-                    self.board.radial_march_rot.set(0.0);
-                }
                 if (self.board.radial_breathe_scale.get() - 1.0).abs() > 1e-6 {
                     self.board.radial_breathe_scale.set(1.0);
                 }
@@ -1270,20 +1267,12 @@ impl App {
                 match board_lay {
                     board::Layout::Dither => {
                         const SCAN_PERIOD: f64 = 30.0 / 150.0;
-                        const MARCH_PERIOD: f64 = 6.0 / 16.0;
                         let scan_step = ((now % 30.0) / SCAN_PERIOD).floor();
                         let next_scan_rot = (scan_step / 150.0) as f32 * std::f32::consts::TAU;
                         if (self.board.radial_scan_rot.get() - next_scan_rot).abs() > 1e-6 {
                             self.board.radial_scan_rot.set(next_scan_rot);
                         }
-                        let march_step = ((now % 6.0) / MARCH_PERIOD).floor();
-                        let next_march_rot = -((march_step / 16.0) as f32) * (64.0 / 285.0);
-                        if (self.board.radial_march_rot.get() - next_march_rot).abs() > 1e-6 {
-                            self.board.radial_march_rot.set(next_march_rot);
-                        }
-                        let wait_scan = SCAN_PERIOD - (now % SCAN_PERIOD);
-                        let wait_march = MARCH_PERIOD - (now % MARCH_PERIOD);
-                        let wait = wait_scan.min(wait_march).clamp(0.05, MARCH_PERIOD);
+                        let wait = (SCAN_PERIOD - (now % SCAN_PERIOD)).clamp(0.05, SCAN_PERIOD);
                         tx.wake_after(Duration::from_secs_f64(wait));
                     }
                     board::Layout::Amoeba => {

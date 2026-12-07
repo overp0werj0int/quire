@@ -282,7 +282,6 @@ pub struct BoardState {
     pub radial_live_pan: Live<[f32; 2]>,
     pub radial_live_zoom: Live<f32>,
     pub radial_scan_rot: Live<f32>,
-    pub radial_march_rot: Live<f32>,
     pub radial_breathe_scale: Live<f32>,
     pub radial_breathe_rot: Live<f32>,
     pub radial_legend_expanded: HashSet<String>,
@@ -337,7 +336,6 @@ impl Default for BoardState {
             radial_live_pan: Live::new([0.0, 0.0]),
             radial_live_zoom: Live::new(1.0),
             radial_scan_rot: Live::new(0.0),
-            radial_march_rot: Live::new(0.0),
             radial_breathe_scale: Live::new(1.0),
             radial_breathe_rot: Live::new(0.0),
             radial_legend_expanded: HashSet::new(),
@@ -602,11 +600,50 @@ impl App {
             .is_some_and(|rel| self.board.radial_legend_expanded.contains(rel))
     }
 
-    /// Toggles the active radial board's top-right Columns legend card.
+    /// Sets the active radial board's top-right Columns legend card expanded state explicitly.
+    pub fn board_set_radial_legend_expanded(&mut self, expanded: bool) {
+        let Some(rel) = self.active.clone() else { return };
+        if expanded {
+            self.board.radial_legend_expanded.insert(rel);
+        } else {
+            self.board.radial_legend_expanded.remove(&rel);
+        }
+    }
+
+    /// Toggles the active radial board's top-right Columns legend card, focusing it while open so
+    /// Esc can dismiss it cleanly.
     pub fn board_toggle_radial_legend(&mut self, tx: &mut Tx) {
         let Some(rel) = self.active.clone() else { return };
-        if !self.board.radial_legend_expanded.remove(&rel) {
+        let opened = if self.board.radial_legend_expanded.remove(&rel) {
+            false
+        } else {
             self.board.radial_legend_expanded.insert(rel);
+            true
+        };
+        if opened {
+            tx.focus("board-radial-legend-toggle", tx.by_keys());
+        } else {
+            self.keys_to_note(tx);
+        }
+        tx.animated();
+    }
+
+    /// Toggles the radial board's top-left Header card, focusing it while open so Esc closes it.
+    pub fn board_radial_toggle_header(&mut self, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let Some(rel) = self.active.clone() else { return };
+        let opened = if self.board.header_expanded.remove(&rel) {
+            false
+        } else {
+            self.board.header_expanded.insert(rel);
+            true
+        };
+        if opened {
+            tx.focus("board-title-fold", tx.by_keys());
+        } else {
+            self.keys_to_note(tx);
         }
         tx.animated();
     }
