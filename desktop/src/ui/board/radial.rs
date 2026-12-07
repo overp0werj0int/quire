@@ -1,10 +1,4 @@
 //! Radial Kanban views for Board mode (`board::Layout::Dither` and `board::Layout::Amoeba`).
-//!
-//! Renders headings as concentric rings (outermost `01` to innermost `0N`) and primary `#tag`s as
-//! radial sectors while preserving full Kanban behavior: selection via `Highlight::spatial`,
-//! keyboard navigation, Card/Column Mini Window (`Layer::Sheet`), Find highlights, right-click
-//! menus, multi-selection, inline card composer / new-column / draining-Undo, and velocity-projected
-//! drag-and-throw across rings and sectors in one undo step.
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -12,7 +6,7 @@ use std::sync::OnceLock;
 
 use rune::{Anim, Color, Drag, El, ImageFilter, LineCap, Pixels, PixelsWrap, Shape, Spring, Transition, Tx, col, el, icon, row, text};
 
-use super::column::{board_undo_row_el, composer_el, new_column_el};
+use super::column::{board_undo_row_el, composer_el, held_card_host, new_column_el};
 use super::{RenderCtx, board_multi_bar, find_marks};
 use crate::app::App;
 use crate::blocks::{Doc, Task};
@@ -27,9 +21,9 @@ use crate::roles::Roles;
 use crate::ui::components::{Button, Highlight, ProgressRailSize, TagBadge, progress_summary};
 use crate::ui::icons;
 use crate::ui::styles::{self, scale, weight};
+use crate::ui::titlebar::BAR_H;
 use crate::ui::tokens::{Zone, motion, radius, space};
 
-/// Four 1-bit alpha-mask dither tiles (`d0` sparsest -> `d3` densest) matching the Dither prototype.
 fn dither_patterns() -> &'static [Pixels; 4] {
     static PATS: OnceLock<[Pixels; 4]> = OnceLock::new();
     PATS.get_or_init(|| {
@@ -61,7 +55,6 @@ fn dither_patterns() -> &'static [Pixels; 4] {
     })
 }
 
-/// Active theme roles for radial rendering (automatically adapts to every light, dark, and Omarchy theme).
 #[derive(Clone, Copy)]
 struct RadialPalette {
     ground: Color,
@@ -81,7 +74,6 @@ impl RadialPalette {
     }
 }
 
-/// Builds the complete radial Board canvas (`Dither` or `Amoeba`).
 pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind: RadialKind) -> El {
     let s = rc.v.s;
     let c = &rc.cx.look.c;
@@ -89,7 +81,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
     let t = rc.t;
     let ordered_tags = s.board_ordered_tags(t, model);
 
-    // Derive radial sectors from primary `#tag`s (or a single untagged sector when none exist).
     let mut sectors = model.swimlanes(t, rc.filters, &ordered_tags);
     if sectors.is_empty() {
         sectors.push(Swimlane { tag: None });
@@ -98,31 +89,27 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
     let num_sectors = sectors.len().max(1);
     let spec = RadialSpec::new(kind, num_rings, num_sectors);
 
-    // Resolve viewport bounds from the last measured `board-canvas` rect (falling back to window estimate).
     let (view_w, view_h, view_origin) = {
         let l = s.board.layout.borrow();
         if l.view[2] > 1.0 && l.view[3] > 1.0 {
             (l.view[2], l.view[3], [l.view[0], l.view[1]])
         } else {
-            (rc.v.vw.max(320.0), (rc.v.vh - 40.0).max(240.0), [0.0, 40.0])
+            (rc.v.vw.max(320.0), (rc.v.vh - BAR_H).max(240.0), [0.0, BAR_H])
         }
     };
     let (local_origin, scale) = viewport_transform(view_w, view_h);
     let win_origin = [view_origin[0] + local_origin[0], view_origin[1] + local_origin[1]];
 
-    // Publish latest radial transform + sectors for `board_drag.rs` hit-testing and throw targeting.
     {
         let mut l = s.board.layout.borrow_mut();
         l.radial_origin = win_origin;
         l.radial_scale = scale;
-        l.radial_rings = num_rings;
         l.radial_sectors = sectors.iter().map(|lane| lane.tag.clone()).collect();
     }
 
     let k_card = scale.clamp(0.75, 1.15);
     let to_local = |pt: [f32; 2]| ref_to_view(pt, local_origin, scale);
 
-    // 1. Background graphic layer (Dither 1-bit rings / Amoeba dotted contours + breathing core + drag wedge).
     let bg_layer = match kind {
         RadialKind::Dither => dither_backdrop(rc, &spec, pal, local_origin, scale, view_w, view_h),
         RadialKind::Amoeba => amoeba_backdrop(rc, &spec, pal, local_origin, scale, view_w, view_h),
@@ -130,7 +117,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
 
     let drag_target_layer = drag_wedge_overlay(rc, &spec, pal, local_origin, scale, view_w, view_h);
 
-    // 2. Sector (tag) labels around the outer perimeter.
     let show_sector_labels = sectors.len() >= 2 || sectors[0].tag.is_some();
     let mut sector_els: Vec<El> = Vec::new();
     if show_sector_labels {
@@ -160,17 +146,7 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             let pad_y = 3.0;
             let w = tw + pad_x * 2.0;
             let h = th + pad_y * 2.0;
-            // Push horizontal words outward along their spoke normal by their projected half-extent
-            // so left/right sector names sit cleanly outside the outer ring and never touch cards.
-            let dx = base_pos[0] - center_view[0];
-            let dy = base_pos[1] - center_view[1];
-            let dist = dx.hypot(dy).max(1.0);
-            let ux = dx / dist;
-            let uy = dy / dist;
-            let extra_x = ux * (w * 0.5 * ux.abs() + 4.0);
-            let extra_y = uy * (h * 0.5 * uy.abs() + 2.0);
-            let cx = (base_pos[0] + extra_x).clamp(w * 0.5 + 12.0, (view_w - w * 0.5 - 12.0).max(w * 0.5 + 12.0));
-            let cy = (base_pos[1] + extra_y).clamp(h * 0.5 + 12.0, (view_h - h * 0.5 - 12.0).max(h * 0.5 + 12.0));
+            let [cx, cy] = sector_label_center(base_pos, center_view, [w, h], [view_w, view_h]);
             let ink = if active_solo { pal.accent } else { pal.ink };
             let mut lbl = el()
                 .key(format!("board-radial-sec:{sec_idx}"))
@@ -192,7 +168,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         }
     }
 
-    // 3. Level (column) badges along the radial axis.
     let mut level_els: Vec<El> = Vec::new();
     for (ring_idx, col_data) in model.columns.iter().enumerate() {
         let hid = col_data.key_id(t);
@@ -226,7 +201,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         level_els.push(badge);
     }
 
-    // 4. Card chips grouped into `(ring, sector)` cells.
     let mut cell_groups: HashMap<(usize, usize), Vec<(&Card, NodeId)>> = HashMap::new();
     let mut card_order: Vec<(usize, usize, &Card, NodeId)> = Vec::new();
     for (ring_idx, col_data) in model.columns.iter().enumerate() {
@@ -241,58 +215,54 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         }
     }
 
-    let hovered_id = if rc.holding { None } else { s.board.hovered_radial_card };
+    let hovered_id = if rc.holding || s.layer().is_some() {
+        None
+    } else {
+        s.board.hovered_radial_card
+    };
     let mut card_els: Vec<El> = Vec::new();
     for (global_idx, (ring_idx, sec_idx, card_data, col_id)) in card_order.into_iter().enumerate() {
         let cid = t.nodes[card_data.node].id;
         if rc.held_card == Some(cid) {
-            // Keep the drag host alive inside the exact same parent (`board-radial-cards`) so
-            // Rune preserves element identity and retains drag capture while the card is lifted.
-            card_els.push(
-                el().key(format!("board-card-host:{cid}"))
-                    .pin(Some(0.0), Some(0.0), None, None)
-                    .size(0.0, 0.0)
-                    .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx)),
-            );
+            card_els.push(held_card_host(cid));
             continue;
         }
-        if s.board.hold.stacked_card(cid) || rc.settling_card == Some(cid) {
+        if s.board.hold.stacked_card(cid) {
             continue;
         }
+        let settling = rc.settling_card == Some(cid);
         let group = &cell_groups[&(ring_idx, sec_idx)];
         let idx_in_cell = group
             .iter()
             .position(|(c_item, _)| c_item.node == card_data.node)
             .unwrap_or(0);
         let center_local = to_local(spec.slot_pos(ring_idx, sec_idx, idx_in_cell, group.len()));
-        let is_hovered = hovered_id == Some(cid);
-        let is_selected = rc.sel == Some(cid);
-        let is_multi = s.board.multi_sel.contains(&cid);
         card_els.push(radial_card_el(
             rc,
-            kind,
-            pal,
             card_data,
-            col_id,
-            global_idx,
-            center_local,
-            k_card,
-            is_hovered,
-            is_selected,
-            is_multi,
+            RadialCardView {
+                kind,
+                pal,
+                col_id,
+                global_idx,
+                center: center_local,
+                k_card,
+                hovered: !settling && hovered_id == Some(cid),
+                selected: rc.sel == Some(cid),
+                multi_selected: !settling && s.board.multi_sel.contains(&cid),
+                settling,
+            },
         ));
     }
 
-    // 5. Unified sliding selection outline (`Highlight::spatial`), matching each radial card/badge's
-    // geometry (crisp square for Dither, organic pill for Amoeba, expanding 1.5x with hover).
+    s.board.sel_scroll_offset.set([0.0, 0.0]);
+    s.board.sel_col_anchor.set(None);
+    s.board.sel_scroll_opacity.set(1.0);
     let sel_rim = if !rc.holding
         && let Some(sid) = rc.sel
         && rc.settling_card != Some(sid)
         && let Some((glass_r, glass_rad)) = radial_selection_rect(s, sid, kind, hovered_id == Some(sid), rc.reduced)
     {
-        s.board.sel_scroll_offset.set([0.0, 0.0]);
-        s.board.sel_col_anchor.set(None);
-        s.board.sel_scroll_opacity.set(1.0);
         let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
         Some(
             Highlight::spatial("board", rc.v.p, c, glass_r)
@@ -303,9 +273,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
                 .live_opacity(&s.board.sel_scroll_opacity),
         )
     } else {
-        s.board.sel_scroll_offset.set([0.0, 0.0]);
-        s.board.sel_col_anchor.set(None);
-        s.board.sel_scroll_opacity.set(1.0);
         None
     };
     let sel_layer = el()
@@ -317,8 +284,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         .inert()
         .children(sel_rim);
 
-    // 6. 4-corner board chrome (top-left title + preamble, top-right column counts + progress,
-    // bottom-left composer / new-column / New task button, bottom-right undo row / hint).
     let tl_chrome = corner_top_left(rc, doc, model, pal);
     let tr_chrome = corner_top_right(rc, model, pal);
     let bl_chrome = corner_bottom_left(rc, model);
@@ -383,8 +348,6 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         .children(super::super::editor::ac_popover_for(rc.v, crate::writer::AcTarget::BoardComposer, None))
 }
 
-/// 01 Dither backdrop: 1-bit concentric dithered rings, solid ink core, marching dashed ring
-/// boundaries, haloed dashed spokes, and 30 s stepped radar scan line.
 fn dither_backdrop(
     rc: &RenderCtx,
     spec: &RadialSpec,
@@ -400,10 +363,9 @@ fn dither_backdrop(
     let center = ref_to_view([spec.cx, spec.cy], origin, scale);
     let r_out = spec.rings[0] * scale;
 
-    // Concentric 1-bit dithered circles from outer to inner, tiled on one shared pixel grid.
     let mut ring_els: Vec<El> = Vec::with_capacity(num_rings + 1);
-    for ring in 0..num_rings {
-        let rv = spec.rings[ring] * scale;
+    for (ring, &ring_r) in spec.rings.iter().take(num_rings).enumerate() {
+        let rv = ring_r * scale;
         let pat_idx = dither_pattern_index(ring, num_rings);
         let tile_side = if pat_idx < 2 {
             (8.0 * scale).round().max(4.0)
@@ -426,7 +388,6 @@ fn dither_backdrop(
         );
     }
 
-    // Solid ink center core.
     let r_core = spec.rings[num_rings] * scale;
     ring_els.push(
         el().key("dither-core")
@@ -437,7 +398,6 @@ fn dither_backdrop(
             .inert(),
     );
 
-    // Marching dashed ring boundaries (2 6 dash pattern, 2px stroke, live-rotated with zero rebuilds).
     let box_side = r_out * 2.0 + 8.0;
     let half = box_side * 0.5;
     let dash_w = (2.0 * scale).max(1.25);
@@ -445,8 +405,8 @@ fn dither_backdrop(
     let gap_len = (6.0 * scale).max(3.5);
     let period = dash_len + gap_len;
     let mut march_shape = Shape::new();
-    for ring in 0..num_rings {
-        let rv = spec.rings[ring] * scale;
+    for &ring_r in spec.rings.iter().take(num_rings) {
+        let rv = ring_r * scale;
         let circ = TAU * rv;
         let segs = (circ / period).round().max(12.0) as usize;
         let frac = dash_len / period;
@@ -470,17 +430,17 @@ fn dither_backdrop(
         .live_rotation(&s.board.radial_march_rot)
         .inert();
 
-    // Radial spokes: 6px ground halo clearing dither dots + 2px dashed ink stroke on top.
     let mut spokes_shape = Shape::new();
     let halo_w = (6.0 * scale).max(3.0);
-    for (a_ref, b_ref) in spec.spokes() {
-        let a = ref_to_view(a_ref, origin, scale);
-        let b = ref_to_view(b_ref, origin, scale);
+    let spokes: Vec<([f32; 2], [f32; 2])> = spec
+        .spokes()
+        .into_iter()
+        .map(|(a, b)| (ref_to_view(a, origin, scale), ref_to_view(b, origin, scale)))
+        .collect();
+    for &(a, b) in &spokes {
         spokes_shape = spokes_shape.line(a, b, halo_w, LineCap::Butt, pal.ground);
     }
-    for (a_ref, b_ref) in spec.spokes() {
-        let a = ref_to_view(a_ref, origin, scale);
-        let b = ref_to_view(b_ref, origin, scale);
+    for &(a, b) in &spokes {
         spokes_shape = dashed_line(spokes_shape, a, b, dash_len, gap_len, dash_w, pal.ink);
     }
     let spokes_el = rune::canvas(spokes_shape)
@@ -489,7 +449,6 @@ fn dither_backdrop(
         .size(view_w, view_h)
         .inert();
 
-    // Rotating 30 s stepped radar scan line from center straight up to outer boundary.
     let scan_shape = Shape::new().line(
         [half, half],
         [half, half - r_out],
@@ -515,8 +474,6 @@ fn dither_backdrop(
         .child(scan_el)
 }
 
-/// 02 Amoeba backdrop: organic wobbly dotted contours with alternating forward/reverse march,
-/// subtle dotted spokes, and a breathing accent organic core.
 fn amoeba_backdrop(
     rc: &RenderCtx,
     spec: &RadialSpec,
@@ -562,7 +519,6 @@ fn amoeba_backdrop(
         .size(view_w, view_h)
         .inert();
 
-    // Breathing organic accent core centered on `(cx, cy)`.
     let center = ref_to_view([spec.cx, spec.cy], origin, scale);
     let core_half = (spec.rings[num_rings] * 1.35 * scale).max(20.0);
     let core_pts: Vec<[f32; 2]> = spec
@@ -590,7 +546,6 @@ fn amoeba_backdrop(
         .child(core_el)
 }
 
-/// Subtle accent highlight over the aimed `(ring, sector)` wedge while dragging a card.
 fn drag_wedge_overlay(
     rc: &RenderCtx,
     spec: &RadialSpec,
@@ -636,13 +591,9 @@ fn drag_wedge_overlay(
     )
 }
 
-/// Renders one resting/hovered radial card chip matching the Dither or Amoeba prototype visual spec.
-#[allow(clippy::too_many_arguments)]
-fn radial_card_el(
-    rc: &RenderCtx,
+struct RadialCardView {
     kind: RadialKind,
     pal: RadialPalette,
-    card_data: &Card,
     col_id: NodeId,
     global_idx: usize,
     center: [f32; 2],
@@ -650,7 +601,11 @@ fn radial_card_el(
     hovered: bool,
     selected: bool,
     multi_selected: bool,
-) -> El {
+    settling: bool,
+}
+
+fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> El {
+    let RadialCardView { kind, pal, col_id, global_idx, center, k_card, hovered, selected, multi_selected, settling } = view;
     let t = rc.t;
     let i = card_data.node;
     let cid = t.nodes[i].id;
@@ -696,13 +651,14 @@ fn radial_card_el(
             .min_w(0.0),
     );
 
+    let chip_key = if settling { format!("board-card-seat:{cid}") } else { card_key(cid) };
     let mut chip = el()
-        .key(card_key(cid))
+        .key(chip_key)
         .size(chip_w, chip_h)
         .fill(bg)
         .role("listitem")
         .label(t.nodes[i].label.clone())
-        .focus_selected(selected)
+        .focus_selected(selected && !settling)
         .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(cid, col_id, r, tx));
 
     match kind {
@@ -725,7 +681,6 @@ fn radial_card_el(
         }
     }
 
-    // Wrap Dither cards with crisp 0-blur offset backing rectangles (zero `Shadow` calls).
     let mut card_wrap = el().size(chip_w, chip_h);
     if kind == RadialKind::Dither {
         if hovered {
@@ -760,23 +715,27 @@ fn radial_card_el(
     };
     let scale_anim = if rc.reduced { Anim::INSTANT } else { motion::hover_fade() };
 
-    el().key(format!("board-card-host:{cid}"))
+    let host = el()
+        .key(format!("board-card-host:{cid}"))
         .pin(Some(center[0] - chip_w * 0.5), Some(center[1] - chip_h * 0.5), None, None)
         .size(chip_w, chip_h)
         .origin(0.5, 0.5)
         .scale(hover_scale)
         .scale_motion(scale_anim)
         .paint_order(paint)
-        .cursor(rune::Cursor::Pointer)
-        .on_hover_change(move |s: &mut App, inside, _| s.board_hover_radial_card(cid, inside))
-        .on_press_tx(move |s: &mut App, tx| s.board_click(cid, false, false, tx))
-        .on_double_press_tx(move |s: &mut App, tx| s.board_click(cid, false, true, tx))
-        .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(cid, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
-        .child(card_wrap)
+        .child(card_wrap);
+    if settling {
+        host.opacity(0.0).inert()
+    } else {
+        host.cursor(rune::Cursor::Pointer)
+            .on_hover_change(move |s: &mut App, inside, _| s.board_hover_radial_card(cid, inside))
+            .on_press_tx(move |s: &mut App, tx| s.board_click(cid, false, false, tx))
+            .on_double_press_tx(move |s: &mut App, tx| s.board_click(cid, false, true, tx))
+            .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(cid, Some((at.x, at.y)), tx))
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
+    }
 }
 
-/// Lifted/settling radial card overlay (`scale(1.25)` + `-3°` Dither / `+4°` Amoeba).
 fn radial_hold_overlay(
     rc: &RenderCtx,
     model: &board::Board,
@@ -923,7 +882,6 @@ fn chip_metrics(kind: RadialKind, raw_title: &str, k_card: f32, hovered: bool) -
     }
 }
 
-/// Top-left corner: H1 board title (with preamble toggle if present) + solo tag chip.
 fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialPalette) -> El {
     let s = rc.v.s;
     let c = &rc.cx.look.c;
@@ -998,7 +956,6 @@ fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialP
     stack
 }
 
-/// Top-right corner: prototype-style column count list (`01 COL · N`) + compact progress summary.
 fn corner_top_right(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) -> El {
     let t = rc.t;
     let st = styles::mono_weight(12.0, weight::MEDIUM, 14.0).tracking(0.72);
@@ -1037,7 +994,6 @@ fn corner_top_right(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) ->
     list
 }
 
-/// Bottom-left corner: active card composer, new-column draft, or quiet `New task` trigger.
 fn corner_bottom_left(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     let s = rc.v.s;
     let c = &rc.cx.look.c;
@@ -1060,7 +1016,6 @@ fn corner_bottom_left(rc: &RenderCtx, model: &board::Board) -> Option<El> {
         );
     }
     if s.board_editable() && !model.columns.is_empty() {
-        // Target the currently selected column (or the card's owning column), defaulting to ring 01.
         let target_col_id = rc
             .sel
             .and_then(|sid| rc.t.find(sid))
@@ -1086,7 +1041,6 @@ fn corner_bottom_left(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     None
 }
 
-/// Bottom-right corner: draining-Undo row when active, else quiet interaction caption.
 fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, kind: RadialKind) -> El {
     let s = rc.v.s;
     if let Some(undo) = &s.board.inline_undo {
@@ -1116,9 +1070,22 @@ fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, kind: RadialKind) -> 
         )
 }
 
-/// Computes the `board-canvas`-local rect and corner radius for `Highlight::spatial` on radial
-/// cards and level badges, matching Dither's square corners, Amoeba's pill corners, and the 1.5×
-/// hover expansion so the selection outline never cuts across expanded card text.
+fn sector_label_center(base: [f32; 2], center: [f32; 2], size: [f32; 2], view: [f32; 2]) -> [f32; 2] {
+    let dx = base[0] - center[0];
+    let dy = base[1] - center[1];
+    let dist = dx.hypot(dy).max(1.0);
+    let ux = dx / dist;
+    let uy = dy / dist;
+    let extra_x = ux * (size[0] * 0.5 * ux.abs() + 4.0);
+    let extra_y = uy * (size[1] * 0.5 * uy.abs() + 2.0);
+    let min_x = size[0] * 0.5 + 12.0;
+    let min_y = size[1] * 0.5 + 12.0;
+    [
+        (base[0] + extra_x).clamp(min_x, (view[0] - min_x).max(min_x)),
+        (base[1] + extra_y).clamp(min_y, (view[1] - min_y).max(min_y)),
+    ]
+}
+
 fn radial_selection_rect(
     s: &App,
     sid: NodeId,
@@ -1155,7 +1122,6 @@ fn radial_selection_rect(
     None
 }
 
-/// Strokes a dashed segment from `a` to `b` with `dash` on, `gap` off, and `LineCap::Butt`.
 fn dashed_line(mut shape: Shape, a: [f32; 2], b: [f32; 2], dash: f32, gap: f32, width: f32, color: Color) -> Shape {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
@@ -1181,7 +1147,10 @@ fn dashed_line(mut shape: Shape, a: [f32; 2], b: [f32; 2], dash: f32, gap: f32, 
     shape
 }
 
-/// Walks a closed polyline by arc length, emitting round dots spaced `step` apart starting at `offset_px`.
+fn dot_point(shape: Shape, p: [f32; 2], width: f32, color: Color) -> Shape {
+    shape.line(p, [p[0] + 0.01, p[1]], width, LineCap::Round, color)
+}
+
 fn dotted_closed_polyline(
     mut shape: Shape,
     pts: &[[f32; 2]],
@@ -1219,13 +1188,12 @@ fn dotted_closed_polyline(
         let p0 = pts[seg_i];
         let p1 = pts[(seg_i + 1) % n];
         let p = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
-        shape = shape.line(p, [p[0] + 0.01, p[1]], width, LineCap::Round, color);
+        shape = dot_point(shape, p, width, color);
         cur += step;
     }
     shape
 }
 
-/// Emits round dots along a straight segment from `a` to `b` spaced `step` apart.
 fn dotted_segment(mut shape: Shape, a: [f32; 2], b: [f32; 2], step: f32, width: f32, color: Color) -> Shape {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
@@ -1238,7 +1206,7 @@ fn dotted_segment(mut shape: Shape, a: [f32; 2], b: [f32; 2], step: f32, width: 
     let mut d = 0.0;
     while d <= len {
         let p = [a[0] + ux * d, a[1] + uy * d];
-        shape = shape.line(p, [p[0] + 0.01, p[1]], width, LineCap::Round, color);
+        shape = dot_point(shape, p, width, color);
         d += step;
     }
     shape

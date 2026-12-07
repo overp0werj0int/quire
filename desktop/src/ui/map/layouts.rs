@@ -1,6 +1,5 @@
 //! Map layout tile schematics (MAP-089): each tile draws the real layout pass on a small sample
-//! tree so it cannot drift from what picking it does. The shared picker shell lives in
-//! `ui::layouts`.
+//! tree so it cannot drift from what picking it does.
 
 use rune::{El, LineCap, Shape};
 
@@ -12,27 +11,20 @@ use crate::map_layout::{Metrics, layout};
 use crate::roles::Roles;
 use crate::ui::layouts::THUMB;
 
-/// A sample's room inside its plate.
 const INSET: f32 = 7.0;
 
-/// The tree a one-sided tile draws: a root, three branches and two leaves on the first.
 const SAMPLE: &str = "# R\n\n## A\n\n- a\n- b\n\n## B\n\n## C\n";
 /// Both sides draws six branches, three a side, so its plate is no wider than the others' and
 /// its drawing is not shrunk to fit.
 const SAMPLE_BOTH: &str = "# R\n\n## A\n\n## B\n\n## C\n\n## D\n\n## E\n\n## F\n";
 
-/// The sample under layout `l`, laid out by the map's own pass with sizes of a label's bar, and
-/// drawn scaled into a plate: branches through the map's curve code in the branch colours,
-/// labels as bars, the root's the strongest.
 pub(in crate::ui) fn schematic(p: &'static crate::theme::Pal, l: Layout) -> El {
-    // A palette is made once and kept (`theme::themed`), so its address stands for its colours.
     let key = (l, std::ptr::from_ref(p) as usize);
     rune::memo(format!("layout-thumb:{}", l.word()), key, move || {
         let c = Roles::new(p);
         let sample = if l == Layout::Both { SAMPLE_BOTH } else { SAMPLE };
         let src = format!("---\nmarkmap:\n  layout: {}\n---\n{sample}", l.word());
         let tree: Tree = crate::map::build(&crate::blocks::build(&src), &src, "");
-        // A bar sits on its underline, and clear of its bracket.
         let pad_b = if matches!(l, Layout::Down | Layout::Up) { 3.0 } else { 0.0 };
         let m = Metrics { sh: 26.0, sv: 7.0, pad_x: 0.0, pad_b, min_h: 0.0, max_w: 1000.0, heading_max_w: 1000.0 };
         let size = |i: usize| match tree.nodes[i].depth {

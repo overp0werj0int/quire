@@ -51,8 +51,6 @@ fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::I
         .el()
 }
 
-/// Shared titlebar Layout chooser toggle used by both Map and Board modes, reporting its right
-/// edge into `App::layout_button_right` so `Layer::Layouts` anchors directly beneath it.
 fn layout_button(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, open: bool) -> El {
     bar_toggle(p, key, glyph, help, open, act(|s, tx| s.open_layouts(tx)))
         .on_layout_tx(|s: &mut App, [x, _, w, _], _| s.layout_button_right = x + w)
@@ -177,8 +175,8 @@ const MODES: [(Mode, &str, &rune::Icon, &str); 4] = [
 const TEXT_ROOM: f32 = 240.0;
 
 /// The width of the title bar's buttons in the widest mode (Board on a tagged kanban note) with
-/// the view switch's icons alone: twelve buttons, two hairline dividers, their gaps and its padding.
-const BAR_ROOM: f32 = 12.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 6.0 + 8.0;
+/// the view switch's icons alone: thirteen buttons, two hairline dividers, their gaps and its padding.
+const BAR_ROOM: f32 = 13.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 6.0 + 8.0;
 
 /// How much wider the view switch is with its names.
 fn labels_w() -> f32 {
@@ -397,8 +395,8 @@ fn actions(v: V, mut r: El) -> El {
 }
 
 /// The width of zen mode's pill in the widest mode (Board on a tagged kanban note) with the view
-/// switch's icons alone: eleven buttons (`actions`), two hairline dividers, their gaps and its padding.
-const PILL_ROOM: f32 = 11.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
+/// switch's icons alone: twelve buttons (`actions`), two hairline dividers, their gaps and its padding.
+const PILL_ROOM: f32 = 12.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
 
 /// What zen mode's bar keeps clear around its hint, beside the pill: the window dots and the
 /// pill's margins, each with 16 pt to spare.

@@ -387,12 +387,15 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-        if kind == Kind::Layouts
-            && (s.keymap.lookup(Ctx::Map, ev).iter().any(|a| a.id == "map.layout")
-                || s.keymap.lookup(Ctx::Board, ev).iter().any(|a| a.id == "board.layout"))
-        {
-            s.close_layer(tx);
-            return true;
+        if kind == Kind::Layouts {
+            let (ctx, id) = match s.mode {
+                crate::app::Mode::Board => (Ctx::Board, "board.layout"),
+                _ => (Ctx::Map, "map.layout"),
+            };
+            if s.keymap.lookup(ctx, ev).iter().any(|a| a.id == id) {
+                s.close_layer(tx);
+                return true;
+            }
         }
         if !crate::focus::chord(ev) {
             return false;

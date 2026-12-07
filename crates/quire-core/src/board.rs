@@ -52,7 +52,6 @@ impl Layout {
         }
     }
 
-    /// Human-readable label shown in the layout picker.
     pub fn name(self) -> &'static str {
         match self {
             Layout::Columns => "Columns",
@@ -718,6 +717,82 @@ pub fn move_cards_to_slot(
         }
     };
     map::move_many_to(src, t, &roots, add)
+}
+
+/// Moves `cards` to `slot` and optionally retags every moved root card to `target_lane` in a single splice.
+pub fn move_cards_to_slot_in_lane(
+    src: &str,
+    t: &Tree,
+    board: &Board,
+    cards: &[usize],
+    slot: Slot,
+    target_lane: Option<&Option<String>>,
+) -> Result<map::Splice, Refused> {
+    let Some(want_tag) = target_lane else {
+        return move_cards_to_slot(src, t, board, cards, slot);
+    };
+    let roots = map::top_level_selection(t, cards);
+    if roots.is_empty() {
+        return Err(Refused::None);
+    }
+    let orig_lines: Vec<String> = src.lines().map(String::from).collect();
+    let mut retagged_lines = orig_lines.clone();
+    let mut any_retagged = false;
+    let mut root_start_lines: Vec<usize> = Vec::with_capacity(roots.len());
+    for &r in &roots {
+        let line_idx = t.nodes[r].own.start;
+        root_start_lines.push(line_idx);
+        let old_tag = board.card(r).and_then(|c| c.primary_tag(t));
+        if let Some(orig) = retagged_lines.get_mut(line_idx) {
+            let next = retag_line(orig, old_tag.as_deref(), want_tag.as_deref());
+            if next != *orig {
+                *orig = next;
+                any_retagged = true;
+            }
+        }
+    }
+    if !any_retagged {
+        return move_cards_to_slot(src, t, board, cards, slot);
+    }
+    let eol = if src.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing_nl = src.ends_with('\n');
+    let mut retagged_src = retagged_lines.join(eol);
+    if trailing_nl && !retagged_src.is_empty() {
+        retagged_src.push_str(eol);
+    }
+    let t2 = map::build(&crate::blocks::build(&retagged_src), &retagged_src, "");
+    let b2 = build(&t2);
+    let roots2: Vec<usize> = root_start_lines
+        .iter()
+        .filter_map(|&li| t2.nodes.iter().position(|n| n.own.start == li))
+        .collect();
+    let (final_lines, focus) = match move_cards_to_slot(&retagged_src, &t2, &b2, &roots2, slot) {
+        Ok(s2) => {
+            let applied = s2.apply(&retagged_src);
+            (applied.lines().map(String::from).collect::<Vec<_>>(), s2.focus)
+        }
+        Err(Refused::None) => (retagged_lines, root_start_lines.first().copied()),
+        Err(err) => return Err(err),
+    };
+    let mut start = 0usize;
+    while start < orig_lines.len() && start < final_lines.len() && orig_lines[start] == final_lines[start] {
+        start += 1;
+    }
+    let mut end_orig = orig_lines.len();
+    let mut end_final = final_lines.len();
+    while end_orig > start && end_final > start && orig_lines[end_orig - 1] == final_lines[end_final - 1] {
+        end_orig -= 1;
+        end_final -= 1;
+    }
+    if start == end_orig && start == end_final {
+        return Err(Refused::None);
+    }
+    Ok(map::Splice {
+        lines: start..end_orig,
+        with: final_lines[start..end_final].to_vec(),
+        focus,
+        moved: None,
+    })
 }
 
 /// Computes a single atomic `Splice` moving multiple selected columns together to `target_slot`
@@ -1660,11 +1735,9 @@ mod tests {
         );
         assert_eq!(layout_of(&to_amoeba), Layout::Amoeba);
 
-        // Switching back to Columns removes kanban-layout and restores original bytes.
         let back = layout_splice(&to_amoeba, Layout::Columns).unwrap().apply(&to_amoeba);
         assert_eq!(back, base);
 
-        // Case-insensitive parsing and duplicate cleanup.
         let dup = "---\nkanban-plugin: board\nKanban-Layout: DITHER\ntitle: X\nkanban-layout: amoeba\n---\n\n## Todo\n";
         assert_eq!(layout_of(dup), Layout::Dither);
         let dedup = layout_splice(dup, Layout::Amoeba).unwrap().apply(dup);
@@ -1672,7 +1745,6 @@ mod tests {
         let cleared = layout_splice(dup, Layout::Columns).unwrap().apply(dup);
         assert_eq!(cleared, "---\nkanban-plugin: board\ntitle: X\n---\n\n## Todo\n");
 
-        // UTF-8 BOM + CRLF preservation.
         let crlf = "\u{feff}---\r\nkanban-plugin: board\r\n---\r\n\r\n## Todo\r\n";
         let crlf_dither = layout_splice(crlf, Layout::Dither).unwrap().apply(crlf);
         assert_eq!(crlf_dither, "\u{feff}---\r\nkanban-plugin: board\r\nkanban-layout: dither\r\n---\r\n\r\n## Todo\r\n");
@@ -1680,7 +1752,6 @@ mod tests {
         let crlf_back = layout_splice(&crlf_dither, Layout::Columns).unwrap().apply(&crlf_dither);
         assert_eq!(crlf_back, crlf);
 
-        // Bare front matter round-trip and single-key fencing safety.
         let bare = "kanban-plugin: board\ntitle: Bare\n\n## Todo\n";
         let bare_dither = layout_splice(bare, Layout::Dither).unwrap().apply(bare);
         assert_eq!(bare_dither, "kanban-plugin: board\nkanban-layout: dither\ntitle: Bare\n\n## Todo\n");
@@ -1693,5 +1764,25 @@ mod tests {
         assert_eq!(bare_fenced, "---\nkanban-plugin: board\n---\n\n## Todo\n");
         assert!(is_kanban_text(&bare_fenced));
         assert_eq!(layout_of(&bare_fenced), Layout::Columns);
+    }
+
+    #[test]
+    fn move_cards_to_slot_in_lane_retags_across_and_within_columns() {
+        let src = "---\nkanban-plugin: board\n---\n\n## Raw\n\n- [ ] Alpha #Product\n- [ ] Beta #Product\n\n## Shaped\n\n- [ ] Gamma #Process\n";
+        let t = map::build(&crate::blocks::build(src), src, "");
+        let b = build(&t);
+        let cards = vec![b.columns[0].cards[0].node, b.columns[0].cards[1].node];
+
+        let want = Some("Process".to_string());
+        let cross = move_cards_to_slot_in_lane(src, &t, &b, &cards, Slot { parent: SlotParent::Column(1), index: 1 }, Some(&want))
+            .unwrap()
+            .apply(src);
+        assert!(cross.contains("- [ ] Alpha #Process\n- [ ] Beta #Process\n"));
+        assert!(!cross.contains("#Product"));
+
+        let same_col = move_cards_to_slot_in_lane(src, &t, &b, &cards, Slot { parent: SlotParent::Column(0), index: 0 }, Some(&want))
+            .unwrap()
+            .apply(src);
+        assert!(same_col.contains("## Raw\n\n- [ ] Alpha #Process\n- [ ] Beta #Process\n"));
     }
 }

@@ -1,8 +1,4 @@
 //! Shared layout picker (`Layer::Layouts`) used by both Map and Board modes.
-//!
-//! Renders one popover card anchored directly beneath the active titlebar Layout button
-//! (`App::layout_button_right`), with selectable vector schematic tiles (`choice_card`),
-//! `1..=N` digit hotkeys, and a mode-specific persistence footer.
 
 use rune::{El, Tx, col, el, icon, row, text};
 
@@ -24,16 +20,17 @@ const GAP: f32 = 8.0;
 const TILE_W: f32 = 112.0;
 const TILE_H: f32 = 99.0;
 pub(in crate::ui) const THUMB: [f32; 2] = [100.0, 66.0];
-/// A tile's room round its schematic, and the card's from the window's edge.
 const TILE_PAD: f32 = 5.0;
 const EDGE: f32 = 8.0;
+
+type PickFn = Box<dyn Fn(&mut App, &mut Tx) + 'static>;
 
 struct LayoutTile {
     key: String,
     name: &'static str,
     current: bool,
     plate: El,
-    pick: Box<dyn Fn(&mut App, &mut Tx) + 'static>,
+    pick: PickFn,
 }
 
 pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
@@ -127,7 +124,7 @@ pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
                 return false;
             }
             let Ok(n) = t.parse::<usize>() else { return false };
-            let idx = n.wrapping_sub(1);
+            let Some(idx) = n.checked_sub(1) else { return false };
             match mode {
                 Mode::Board => {
                     let Some(&l) = BoardLayout::ALL.get(idx) else { return false };

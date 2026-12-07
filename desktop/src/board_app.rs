@@ -121,10 +121,7 @@ pub struct BoardLayout {
     pub new_col: Option<[f32; 4]>,
     /// Window-space origin `[x, y]` of the `900×900` radial reference frame when a radial layout is active.
     pub radial_origin: [f32; 2],
-    /// Scale mapping radial reference units to window points when a radial layout is active.
     pub radial_scale: f32,
-    /// Number of rings (columns) rendered in the radial layout.
-    pub radial_rings: usize,
     /// Ordered sector tag slots (`Some("ui")` or `None` for untagged) rendered in the radial layout.
     pub radial_sectors: Vec<Option<String>>,
 }
@@ -260,17 +257,11 @@ pub struct BoardState {
     pub composer_spare: rune::TextEdit,
     /// Active `4 s` inline draining-Undo row for a recently deleted Board card (`P-MOT-05`).
     pub inline_undo: Option<BoardInlineUndo>,
-    /// Card currently hovered in a radial layout (triggers the prototype 1.5× inverted chip expansion).
     pub hovered_radial_card: Option<NodeId>,
-    /// Live rotation (radians) of Dither's 30 s stepped radar scan line.
     pub radial_scan_rot: Live<f32>,
-    /// Live rotation (radians) of Dither's 6 s stepped marching ring boundaries.
     pub radial_march_rot: Live<f32>,
-    /// Live uniform scale of Amoeba's 7 s breathing organic core.
     pub radial_breathe_scale: Live<f32>,
-    /// Live rotation (radians) of Amoeba's 7 s breathing organic core.
     pub radial_breathe_rot: Live<f32>,
-    /// Marching dot phase (seconds) for Amoeba's dotted contours.
     pub radial_amoeba_phase: f32,
 }
 
@@ -340,13 +331,14 @@ impl App {
         self.mode == Mode::Board && self.active_is_kanban()
     }
 
-    /// Active visual layout for the current Kanban note (`kanban-layout` front matter).
     pub fn board_layout(&self) -> board::Layout {
         board::layout_of(self.active_text())
     }
 
-    /// Switches the active Kanban note's layout by splicing `kanban-layout` in front matter as one
-    /// undo step, matching `App::map_set_layout`.
+    pub fn board_is_radial(&self) -> bool {
+        self.board_layout().is_radial()
+    }
+
     pub fn board_set_layout(&mut self, layout: board::Layout, tx: &mut Tx) {
         self.close_layers(tx);
         self.keys_to_note(tx);
@@ -364,7 +356,6 @@ impl App {
         }
     }
 
-    /// Updates which card chip is hovered in a radial layout.
     pub fn board_hover_radial_card(&mut self, id: NodeId, inside: bool) {
         if inside {
             self.board.hovered_radial_card = Some(id);
@@ -501,8 +492,9 @@ impl App {
         self.board_clear_multi();
         let t = self.map_tree();
         let model = board::build(&t);
-        let expanded = self.board_expanded();
-        let folded = self.board_folded_cols();
+        let radial = self.board_is_radial();
+        let expanded = if radial { HashSet::new() } else { self.board_expanded() };
+        let folded = if radial { HashSet::new() } else { self.board_folded_cols() };
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(&t, &model);
         let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
@@ -742,7 +734,7 @@ impl App {
 
     /// Open (non-folded) swimlanes for keyboard navigation when swimlanes are enabled.
     fn board_open_lanes(&self, t: &map::Tree, model: &board::Board, filters: board::BoardFilters<'_>, tag_order: &[String]) -> Option<Vec<board::Swimlane>> {
-        if !self.board_swimlanes() {
+        if self.board_is_radial() || !self.board_swimlanes() {
             return None;
         }
         let folded_lanes = self.board_folded_lanes_ref();
@@ -1356,8 +1348,9 @@ impl App {
     /// back to the first visible item.
     pub fn board_selected_index(&self, t: &map::Tree) -> Option<usize> {
         let b = board::build(t);
-        let expanded = self.board_expanded();
-        let folded = self.board_folded_cols();
+        let radial = self.board_is_radial();
+        let expanded = if radial { HashSet::new() } else { self.board_expanded() };
+        let folded = if radial { HashSet::new() } else { self.board_folded_cols() };
         let filters = self.board_filters();
         let is_open_col = |ci: usize| !folded.contains(&b.columns[ci].key_id(t));
         if let Some(v) = self.map_view()
@@ -1450,7 +1443,7 @@ impl App {
     /// `f` (`board.toggle-fold`): toggles subtask folding on the selected task card(s), or
     /// folds/unfolds the selected column header(s).
     pub fn board_toggle_selected_fold(&mut self, tx: &mut Tx) {
-        if !self.board_editable() {
+        if !self.board_editable() || self.board_is_radial() {
             return;
         }
         let (t, model) = self.board_model();
@@ -1486,7 +1479,7 @@ impl App {
     /// `[` (`board.fold`) / `]` (`board.unfold`): explicitly folds (`fold = true`) or unfolds
     /// (`fold = false`) the selected column header(s) or task card(s)' subtasks.
     pub fn board_set_selected_fold(&mut self, fold: bool, tx: &mut Tx) {
-        if !self.board_editable() {
+        if !self.board_editable() || self.board_is_radial() {
             return;
         }
         let (t, model) = self.board_model();
@@ -1910,14 +1903,15 @@ impl App {
         self.board_clear_multi();
         self.board.composer = None;
         let origin = self.active_text_key().to_owned();
+        let scroll_pending = !self.board_is_radial();
         if let Some(nc) = self.board.new_column.as_mut() {
             nc.origin = origin;
             nc.edit.focused = true;
-            nc.scroll_pending = true;
+            nc.scroll_pending = scroll_pending;
         } else {
             let mut edit = rune::TextEdit::new("");
             edit.focused = true;
-            self.board.new_column = Some(NewColumn { origin, edit, scroll_pending: true });
+            self.board.new_column = Some(NewColumn { origin, edit, scroll_pending });
         }
         self.board.layout.borrow_mut().new_col = None;
         tx.focus(NEW_COL_FIELD, false);
@@ -2651,7 +2645,7 @@ impl App {
         cur: usize,
         next_ci: usize,
     ) -> Option<usize> {
-        let expanded = self.board_expanded();
+        let expanded = if self.board_is_radial() { HashSet::new() } else { self.board_expanded() };
         let filters = self.board_filters();
         let next_col = &model.columns[next_ci];
         let tag_order = self.board_ordered_tags(t, model);
@@ -2709,7 +2703,7 @@ impl App {
         };
         let Some(next_ci) = ci.checked_add_signed(dir).filter(|&k| k < model.columns.len()) else { return };
         let next_col = &model.columns[next_ci];
-        let target = if is_card && !self.board_is_col_folded(next_col.key_id(&t)) {
+        let target = if is_card && (self.board_is_radial() || !self.board_is_col_folded(next_col.key_id(&t))) {
             self.board_adjacent_card_target(&t, &model, ci, cur, next_ci)
                 .unwrap_or(next_col.heading)
         } else {
@@ -2876,7 +2870,7 @@ impl App {
         moved: &[usize],
     ) -> Option<NodeId> {
         let col = model.columns.get(src_ci)?;
-        let expanded = self.board_expanded();
+        let expanded = if self.board_is_radial() { HashSet::new() } else { self.board_expanded() };
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(t, model);
         let lanes = self.board_open_lanes(t, model, filters, &tag_order);
@@ -3777,7 +3771,7 @@ impl App {
         } else {
             self.board.multi_sel.clear();
         }
-        let expanded = self.board_expanded();
+        let expanded = if self.board_is_radial() { HashSet::new() } else { self.board_expanded() };
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(&t, &model);
         let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
@@ -3839,7 +3833,7 @@ impl App {
         let (t, model) = self.board_model();
         let Some(cur) = self.board_selected_index(&t) else { return };
         let Some(ci) = model.find_card_column(cur) else { return };
-        let expanded = self.board_expanded();
+        let expanded = if self.board_is_radial() { HashSet::new() } else { self.board_expanded() };
         let filters = self.board_filters();
         let tag_order = self.board_ordered_tags(&t, &model);
         let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
@@ -4390,10 +4384,10 @@ mod tests {
             let sx = start_rect[0] + start_rect[2] * 0.5;
             let sy = start_rect[1] + start_rect[3] * 0.5;
 
-            // Compute exact viewport point for ring 2 (`## Tested`), sector 1 (`#play`).
-            let (r_origin, r_scale, num_rings, num_sectors) = {
+            let num_rings = model.columns.len();
+            let (r_origin, r_scale, num_sectors) = {
                 let l = rt.state.board.layout.borrow();
-                (l.radial_origin, l.radial_scale, l.radial_rings, l.radial_sectors.len())
+                (l.radial_origin, l.radial_scale, l.radial_sectors.len())
             };
             assert_eq!(num_rings, 4);
             assert_eq!(num_sectors, 2);

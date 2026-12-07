@@ -539,7 +539,7 @@ pub(super) fn sel_card_alpha(vis_top: f32, card_h: f32, col_h: f32) -> f32 {
 
 /// Computes the `board-canvas`-local rect, corner radius, scroll anchor, and current opacity for
 /// the single persistent sliding selection glass around the selected card, header or rail `sid`.
-pub(super) fn selection_glass_rect(
+fn selection_glass_rect(
     s: &App,
     sid: NodeId,
     folded_cols: &std::collections::HashSet<NodeId>,
@@ -548,25 +548,6 @@ pub(super) fn selection_glass_rect(
     let layout = s.board.layout.borrow();
     let view = layout.view;
     if view[2] <= 0.0 {
-        return None;
-    }
-    if let Some(kind) = crate::board_radial::RadialKind::from_layout(s.board_layout()) {
-        if let Some(&r) = layout.cards.get(&sid) {
-            let (rect, k) = Highlight::scaled_rect([r[0] - view[0], r[1] - view[1], r[2], r[3]], reduced);
-            let corner = match kind {
-                crate::board_radial::RadialKind::Dither => 0.0,
-                crate::board_radial::RadialKind::Amoeba => (18.0 * k).min(rect[3] * 0.5),
-            };
-            return Some((rect, corner, None, 1.0));
-        }
-        if let Some(&r) = layout.heads.get(&sid) {
-            let (rect, k) = Highlight::scaled_rect([r[0] - view[0], r[1] - view[1], r[2], r[3]], reduced);
-            let corner = match kind {
-                crate::board_radial::RadialKind::Dither => 0.0,
-                crate::board_radial::RadialKind::Amoeba => (10.0 * k).min(rect[3] * 0.5),
-            };
-            return Some((rect, corner, None, 1.0));
-        }
         return None;
     }
     let [off_x, off_y] = s.board.sel_scroll_offset.get();
@@ -693,7 +674,6 @@ pub(super) fn bind_col_scroll(e: El, rc: &RenderCtx, scroll_id: u64) -> El {
     })
 }
 
-/// Vector preview schematic (`100 × 66`) for a Board layout tile inside the shared layout picker.
 pub(in crate::ui) fn layout_schematic(p: &'static crate::theme::Pal, l: board::Layout) -> El {
     let key = (l, std::ptr::from_ref(p) as usize);
     rune::memo(format!("board-layout-thumb:{}", l.word()), key, move || {
@@ -728,7 +708,6 @@ pub(in crate::ui) fn layout_schematic(p: &'static crate::theme::Pal, l: board::L
                 let spec = crate::board_radial::RadialSpec::new(crate::board_radial::RadialKind::Dither, 4, 5);
                 let scale = (ph - 12.0) / (spec.rings[0] * 2.0);
                 let map_pt = |[x, y]: [f32; 2]| [pw * 0.5 + (x - spec.cx) * scale, ph * 0.5 + (y - spec.cy) * scale];
-                // Subtle concentric rings (dashed segments) + radial spokes + solid core + square card chips.
                 for (r_idx, &r) in spec.rings.iter().take(4).enumerate() {
                     let rv = r * scale;
                     let segs = (24 - r_idx * 4).max(10);
