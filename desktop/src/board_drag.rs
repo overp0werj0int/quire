@@ -1246,7 +1246,6 @@ impl App {
                 cam.pan[0] += dx;
                 cam.pan[1] += dy;
                 self.board_radial_set_camera(cam);
-                changed = true;
                 if running {
                     tx.wake_after(Duration::from_millis(16));
                 }

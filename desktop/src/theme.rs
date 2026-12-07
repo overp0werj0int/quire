@@ -44,6 +44,7 @@ const FONT_FILES: &[&[u8]] = &[
     include_bytes!("../../assets/fonts/CourierPrime-BoldItalic.ttf"),
     include_bytes!("../../assets/fonts/SplineSansMono-VF.ttf"),
     include_bytes!("../../assets/fonts/SplineSansMono-Italic-VF.ttf"),
+    include_bytes!("../../assets/fonts/SpaceGrotesk-VF.ttf"),
 ];
 
 /// The fonts to register. iA Writer Quattro S Bold and Bold Italic declare weight 400 in

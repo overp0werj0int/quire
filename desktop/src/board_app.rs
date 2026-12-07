@@ -122,6 +122,7 @@ pub struct BoardLayout {
     /// Window-space origin `[x, y]` of the `900×900` radial reference frame when a radial layout is active.
     pub radial_origin: [f32; 2],
     pub radial_scale: f32,
+    pub radial_base_origin: [f32; 2],
     pub radial_base_center: [f32; 2],
     pub radial_base_scale: f32,
     /// Ordered sector tag slots (`Some("ui")` or `None` for untagged) rendered in the radial layout.
@@ -278,6 +279,8 @@ pub struct BoardState {
     pub radial_cam: HashMap<String, RadialCamera>,
     pub radial_pan_drag: Option<[f32; 2]>,
     pub radial_throw: crate::map_throw::Throw,
+    pub radial_live_pan: Live<[f32; 2]>,
+    pub radial_live_zoom: Live<f32>,
     pub radial_scan_rot: Live<f32>,
     pub radial_march_rot: Live<f32>,
     pub radial_breathe_scale: Live<f32>,
@@ -331,6 +334,8 @@ impl Default for BoardState {
             radial_cam: HashMap::new(),
             radial_pan_drag: None,
             radial_throw: crate::map_throw::Throw::default(),
+            radial_live_pan: Live::new([0.0, 0.0]),
+            radial_live_zoom: Live::new(1.0),
             radial_scan_rot: Live::new(0.0),
             radial_march_rot: Live::new(0.0),
             radial_breathe_scale: Live::new(1.0),
@@ -373,6 +378,8 @@ impl App {
         self.board.hovered_radial_card = None;
         self.board.radial_throw.stop();
         self.board.radial_pan_drag = None;
+        self.board.radial_live_pan.set([0.0, 0.0]);
+        self.board.radial_live_zoom.set(1.0);
         if let Some(rel) = self.active.as_deref() {
             self.board.radial_cam.remove(rel);
         }
@@ -401,21 +408,29 @@ impl App {
 
     pub fn board_radial_set_camera(&mut self, mut cam: RadialCamera) {
         cam.zoom = cam.zoom.clamp(RADIAL_ZOOM_MIN, RADIAL_ZOOM_MAX);
-        let (view, base_scale) = {
-            let l = self.board.layout.borrow();
-            (l.view, l.radial_base_scale.max(0.5))
-        };
-        let r_bound = 450.0 * base_scale * cam.zoom;
-        let max_x = (view[2] * 0.45 + r_bound).max(400.0);
-        let max_y = (view[3] * 0.45 + r_bound).max(320.0);
-        cam.pan[0] = cam.pan[0].clamp(-max_x, max_x);
-        cam.pan[1] = cam.pan[1].clamp(-max_y, max_y);
+        {
+            let mut l = self.board.layout.borrow_mut();
+            let view = l.view;
+            let base_scale = l.radial_base_scale.max(0.5);
+            let base_center = l.radial_base_center;
+            let r_bound = 450.0 * base_scale * cam.zoom;
+            let cx_screen = (base_center[0] * cam.zoom + cam.pan[0]).clamp(-r_bound, view[2].max(320.0) + r_bound);
+            let cy_screen = (base_center[1] * cam.zoom + cam.pan[1]).clamp(-r_bound, view[3].max(240.0) + r_bound);
+            cam.pan = [cx_screen - base_center[0] * cam.zoom, cy_screen - base_center[1] * cam.zoom];
+            l.radial_origin = [
+                view[0] + cam.pan[0] + l.radial_base_origin[0] * cam.zoom,
+                view[1] + cam.pan[1] + l.radial_base_origin[1] * cam.zoom,
+            ];
+            l.radial_scale = base_scale * cam.zoom;
+        }
+        self.board.radial_live_pan.set(cam.pan);
+        self.board.radial_live_zoom.set(cam.zoom);
         if let Some(rel) = self.active.clone() {
             self.board.radial_cam.insert(rel, cam);
         }
     }
 
-    pub fn board_radial_zoom_about(&mut self, canvas_x: f32, canvas_y: f32, factor: f32, _tx: &mut Tx) {
+    pub fn board_radial_zoom_about(&mut self, canvas_x: f32, canvas_y: f32, factor: f32, tx: &mut Tx) {
         if !self.board_editable() || !self.board_is_radial() || !factor.is_finite() || factor <= 0.0 {
             return;
         }
@@ -423,18 +438,21 @@ impl App {
         let cam = self.board_radial_camera();
         let nz = (cam.zoom * factor).clamp(RADIAL_ZOOM_MIN, RADIAL_ZOOM_MAX);
         if (nz - cam.zoom).abs() < 1e-5 {
+            tx.live_only();
             return;
         }
-        let base_center = self.board.layout.borrow().radial_base_center;
-        let ratio = 1.0 - nz / cam.zoom;
+        let wx = (canvas_x - cam.pan[0]) / cam.zoom;
+        let wy = (canvas_y - cam.pan[1]) / cam.zoom;
         let next = RadialCamera {
-            pan: [
-                cam.pan[0] + (canvas_x - (base_center[0] + cam.pan[0])) * ratio,
-                cam.pan[1] + (canvas_y - (base_center[1] + cam.pan[1])) * ratio,
-            ],
+            pan: [canvas_x - wx * nz, canvas_y - wy * nz],
             zoom: nz,
         };
+        let old_pct = (cam.zoom * 100.0).round() as i32;
+        let new_pct = (nz * 100.0).round() as i32;
         self.board_radial_set_camera(next);
+        if old_pct == new_pct {
+            tx.live_only();
+        }
     }
 
     pub fn board_radial_zoom_step(&mut self, factor: f32, tx: &mut Tx) {
@@ -447,6 +465,7 @@ impl App {
     pub fn board_radial_zoom_reset(&mut self, _tx: &mut Tx) {
         self.board.radial_throw.stop();
         self.board.radial_pan_drag = None;
+        self.board_radial_set_camera(RadialCamera::default());
         if let Some(rel) = self.active.as_deref() {
             self.board.radial_cam.remove(rel);
         }
@@ -468,6 +487,7 @@ impl App {
             if self.board.radial_throw.released(t, tx.clock(), extent, e.mods) {
                 tx.wake_after(std::time::Duration::ZERO);
             }
+            tx.live_only();
             return;
         }
         if e.precise {
@@ -479,13 +499,14 @@ impl App {
         cam.pan[0] += dx;
         cam.pan[1] += dy;
         self.board_radial_set_camera(cam);
+        tx.live_only();
     }
 
     pub fn board_radial_magnify(&mut self, e: &rune::MagnifyEvent, tx: &mut Tx) {
         self.board_radial_zoom_about(e.x, e.y, 1.0 + e.delta, tx);
     }
 
-    pub fn board_radial_pan_drag(&mut self, d: &rune::Drag, _tx: &mut Tx) {
+    pub fn board_radial_pan_drag(&mut self, d: &rune::Drag, tx: &mut Tx) {
         if !self.board_editable() || !self.board_is_radial() || !self.layers.is_empty() {
             self.board.radial_pan_drag = None;
             return;
@@ -494,17 +515,54 @@ impl App {
             rune::Phase::Down => {
                 self.board.radial_throw.stop();
                 self.board.radial_pan_drag = Some(self.board_radial_camera().pan);
+                tx.live_only();
             }
             rune::Phase::Move => {
                 let Some(start) = self.board.radial_pan_drag else { return };
                 let mut cam = self.board_radial_camera();
                 cam.pan = [start[0] + d.dx, start[1] + d.dy];
                 self.board_radial_set_camera(cam);
+                tx.live_only();
             }
             rune::Phase::Up => {
                 self.board.radial_pan_drag = None;
+                tx.live_only();
             }
         }
+    }
+
+    pub fn board_radial_double_click(&mut self, tx: &mut Tx) {
+        if !self.board_editable() || !self.layers.is_empty() {
+            return;
+        }
+        let Some(kind) = crate::board_radial::RadialKind::from_layout(self.board_layout()) else {
+            return;
+        };
+        let Some(pt) = tx.press_point() else { return };
+        let (r_origin, r_scale, sectors) = {
+            let l = self.board.layout.borrow();
+            (l.radial_origin, l.radial_scale, l.radial_sectors.clone())
+        };
+        if r_scale <= 1e-4 {
+            return;
+        }
+        let (t, model) = self.board_model();
+        if model.columns.is_empty() {
+            return;
+        }
+        let spec = crate::board_radial::RadialSpec::new(kind, model.columns.len(), sectors.len().max(1));
+        let rp = crate::board_radial::view_to_ref([pt.window_x, pt.window_y], r_origin, r_scale);
+        let dx = rp[0] - spec.cx;
+        let dy = rp[1] - spec.cy;
+        let a = dy.atan2(dx);
+        let dist = dx.hypot(dy) / spec.wobble(a);
+        if dist > spec.rings[0] * 1.08 {
+            return;
+        }
+        let (ring, sector) = spec.cell_at(rp[0], rp[1]);
+        let col_heading = model.columns[ring.min(model.columns.len() - 1)].key_id(&t);
+        let lane = sectors.get(sector).cloned().flatten();
+        self.board_new_card_in_lane(col_heading, lane, tx);
     }
 
     pub fn board_touchpad_hold(&mut self) {

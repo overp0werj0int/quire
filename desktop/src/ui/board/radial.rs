@@ -26,9 +26,11 @@ use crate::ui::components::{
     progress_summary,
 };
 use crate::ui::icons;
-use crate::ui::styles::{self, weight};
+use crate::ui::styles;
 use crate::ui::titlebar::BAR_H;
 use crate::ui::tokens::{Zone, motion, radius, space};
+
+const WORLD_HALF: f32 = 4096.0;
 
 fn dither_patterns() -> &'static [Pixels; 4] {
     static PATS: OnceLock<[Pixels; 4]> = OnceLock::new();
@@ -106,38 +108,41 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
     let (base_origin, base_scale) = spec.default_transform(view_w, view_h, 260.0, 220.0);
     let base_center = ref_to_view([spec.cx, spec.cy], base_origin, base_scale);
     let cam = s.board_radial_camera();
-    let scale = base_scale * cam.zoom;
-    let local_origin = [
-        base_center[0] + cam.pan[0] - spec.cx * scale,
-        base_center[1] + cam.pan[1] - spec.cy * scale,
+    s.board.radial_live_pan.set(cam.pan);
+    s.board.radial_live_zoom.set(cam.zoom);
+    let scale = base_scale;
+    let world_origin = [WORLD_HALF + base_origin[0], WORLD_HALF + base_origin[1]];
+    let win_origin = [
+        view_origin[0] + cam.pan[0] + base_origin[0] * cam.zoom,
+        view_origin[1] + cam.pan[1] + base_origin[1] * cam.zoom,
     ];
-    let win_origin = [view_origin[0] + local_origin[0], view_origin[1] + local_origin[1]];
 
     {
         let mut l = s.board.layout.borrow_mut();
         l.radial_origin = win_origin;
-        l.radial_scale = scale;
+        l.radial_scale = base_scale * cam.zoom;
+        l.radial_base_origin = base_origin;
         l.radial_base_center = base_center;
         l.radial_base_scale = base_scale;
         l.radial_sectors = sectors.iter().map(|lane| lane.tag.clone()).collect();
     }
 
-    let k_card = scale.clamp(0.55, 2.2);
-    let to_local = |pt: [f32; 2]| ref_to_view(pt, local_origin, scale);
+    let k_card = base_scale.clamp(0.75, 1.15);
+    let to_world = |pt: [f32; 2]| ref_to_view(pt, world_origin, scale);
 
     let bg_layer = match kind {
-        RadialKind::Dither => dither_backdrop(rc, &spec, pal, local_origin, scale, view_w, view_h),
-        RadialKind::Amoeba => amoeba_backdrop(rc, &spec, pal, local_origin, scale, view_w, view_h),
+        RadialKind::Dither => dither_backdrop(rc, &spec, pal, world_origin, scale),
+        RadialKind::Amoeba => amoeba_backdrop(rc, &spec, pal, world_origin, scale),
     };
 
-    let drag_target_layer = drag_wedge_overlay(rc, &spec, pal, local_origin, scale, view_w, view_h);
+    let drag_target_layer = drag_wedge_overlay(rc, &spec, pal, world_origin, scale);
 
     let show_sector_labels = sectors.len() >= 2 || sectors[0].tag.is_some();
     let mut sector_els: Vec<El> = Vec::new();
     if show_sector_labels {
-        let center_view = to_local([spec.cx, spec.cy]);
+        let center_world = to_world([spec.cx, spec.cy]);
         for (sec_idx, lane) in sectors.iter().enumerate() {
-            let base_pos = to_local(spec.sector_label_pos(sec_idx));
+            let base_pos = to_world(spec.sector_label_pos(sec_idx));
             let active_solo = lane.tag.as_deref().is_some_and(|tg| {
                 rc.filters.tag_filter.is_some_and(|f| f.eq_ignore_ascii_case(tg))
             });
@@ -148,12 +153,11 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             let (label_text, style) = match kind {
                 RadialKind::Dither => (
                     raw_name.to_uppercase(),
-                    styles::mono_weight((11.5 * k_card).clamp(9.5, 16.0), weight::SEMIBOLD, (13.0 * k_card).clamp(11.0, 18.0))
-                        .tracking(1.4 * k_card.min(1.3)),
+                    styles::radial_mono(12.0, 600.0, 13.0).tracking(1.68),
                 ),
                 RadialKind::Amoeba => (
                     raw_name,
-                    styles::sans((13.0 * k_card).clamp(10.5, 18.0), weight::MEDIUM).tracking(0.28),
+                    styles::radial_display(14.0, 500.0, 15.0).tracking(0.28),
                 ),
             };
             let tw = rune::text::measure(&label_text, &[], style, None).0;
@@ -162,7 +166,7 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             let pad_y = 3.0;
             let w = tw + pad_x * 2.0;
             let h = th + pad_y * 2.0;
-            let [cx, cy] = sector_label_center(base_pos, center_view, [w, h]);
+            let [cx, cy] = sector_label_center(base_pos, center_world, [w, h]);
             let ink = if active_solo { pal.accent } else { pal.ink };
             let mut lbl = el()
                 .key(format!("board-radial-sec:{sec_idx}"))
@@ -184,26 +188,29 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         }
     }
 
+    let mut world_sel_rects: HashMap<NodeId, ([f32; 4], f32)> = HashMap::new();
     let mut level_els: Vec<El> = Vec::new();
     for (ring_idx, col_data) in model.columns.iter().enumerate() {
         let hid = col_data.key_id(t);
         let col_title = t.nodes[col_data.heading].label.trim();
         let badge_text = format!("{:02} {}", ring_idx + 1, col_title.to_uppercase());
         let style = match kind {
-            RadialKind::Dither => styles::mono_weight(11.0, weight::SEMIBOLD, 12.0).tracking(0.88),
-            RadialKind::Amoeba => styles::mono_weight(11.0, weight::SEMIBOLD, 12.0).tracking(0.66),
+            RadialKind::Dither => styles::radial_mono(11.0, 600.0, 12.0).tracking(0.88),
+            RadialKind::Amoeba => styles::radial_mono(11.0, 600.0, 12.0).tracking(0.66),
         };
-        let (px_pad, py_pad, corner, bg, fg) = match kind {
+        let (px_pad, py_pad, corner, bg, fg): (f32, f32, f32, Color, Color) = match kind {
             RadialKind::Dither => (7.0, 4.0, 0.0, pal.ink, pal.ground),
             RadialKind::Amoeba => (7.0, 3.0, 10.0, pal.ground, pal.ink),
         };
         let tw = rune::text::measure(&badge_text, &[], style, None).0;
         let w = tw + px_pad * 2.0;
         let h = style.line_height + py_pad * 2.0;
-        let pos = to_local(spec.level_label_pos(ring_idx));
+        let pos = to_world(spec.level_label_pos(ring_idx));
+        let rect = [pos[0] - w * 0.5, pos[1] - h * 0.5, w, h];
+        world_sel_rects.insert(hid, (rect, corner.min(h * 0.5)));
         let badge = el()
             .key(head_key(hid))
-            .pin(Some(pos[0] - w * 0.5), Some(pos[1] - h * 0.5), None, None)
+            .pin(Some(rect[0]), Some(rect[1]), None, None)
             .px(px_pad)
             .py(py_pad)
             .radius(corner)
@@ -259,8 +266,9 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         let zone_max_w = (slot_arc_px - 16.0).clamp(min_w, max_w);
         let max_h = (34.0 * k_card).max(22.0);
         let zone_max_h = (band_ref * scale - 16.0).clamp(22.0, max_h);
-        let center_local = to_local(spec.slot_pos(ring_idx, sec_idx, idx_in_cell, group.len()));
-        card_els.push(radial_card_el(
+        let center_world = to_world(spec.slot_pos(ring_idx, sec_idx, idx_in_cell, group.len()));
+        let is_hovered = !settling && hovered_id == Some(cid);
+        let (card_el, sel_rect, sel_rad) = radial_card_el(
             rc,
             card_data,
             RadialCardView {
@@ -268,16 +276,18 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
                 pal,
                 col_id,
                 global_idx,
-                center: center_local,
+                center: center_world,
                 k_card,
                 zone_max_w,
                 zone_max_h,
-                hovered: !settling && hovered_id == Some(cid),
+                hovered: is_hovered,
                 selected: rc.sel == Some(cid),
                 multi_selected: !settling && s.board.multi_sel.contains(&cid),
                 settling,
             },
-        ));
+        );
+        world_sel_rects.insert(cid, (sel_rect, sel_rad));
+        card_els.push(card_el);
     }
 
     s.board.sel_scroll_offset.set([0.0, 0.0]);
@@ -286,7 +296,7 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
     let sel_rim = if !rc.holding
         && let Some(sid) = rc.sel
         && rc.settling_card != Some(sid)
-        && let Some((glass_r, glass_rad)) = radial_selection_rect(s, sid, kind, hovered_id == Some(sid), rc.reduced)
+        && let Some(&(glass_r, glass_rad)) = world_sel_rects.get(&sid)
     {
         let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
         Some(
@@ -312,9 +322,30 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
     let tl_chrome = corner_top_left(rc, doc, model, pal, view_h);
     let tr_chrome = corner_top_right(rc, model, pal);
     let bl_chrome = corner_bottom_left(rc, model, pal);
-    let br_chrome = corner_bottom_right(rc, pal, kind, cam);
+    let br_chrome = corner_bottom_right(rc, pal, cam);
     let multi_bar = board_multi_bar(rc, model);
     let overlay = radial_hold_overlay(rc, model, kind, pal, k_card, &s.board.hold);
+
+    let plane = el()
+        .key("board-radial-plane")
+        .pin(Some(-WORLD_HALF), Some(-WORLD_HALF), None, None)
+        .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+        .live_offset(&s.board.radial_live_pan)
+        .live_scale(&s.board.radial_live_zoom)
+        .child_exit(Transition::none())
+        .child(bg_layer)
+        .children(drag_target_layer)
+        .children(sector_els)
+        .children(level_els)
+        .child(
+            el().key("board-radial-cards")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .motion(rc.glide_spring())
+                .child_exit(Transition::none())
+                .paint_order(14)
+                .children(card_els),
+        )
+        .child(sel_layer);
 
     let world = el()
         .key("board-radial-world")
@@ -338,20 +369,8 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             }
             s.board_radial_pan_drag(d, tx);
         })
-        .on_double_press_tx(|s: &mut App, tx| s.board_radial_zoom_reset(tx))
-        .child(bg_layer)
-        .children(drag_target_layer)
-        .children(sector_els)
-        .children(level_els)
-        .child(
-            el().key("board-radial-cards")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .motion(rc.glide_spring())
-                .child_exit(Transition::none())
-                .paint_order(14)
-                .children(card_els),
-        )
-        .child(sel_layer);
+        .on_double_press_tx(|s: &mut App, tx| s.board_radial_double_click(tx))
+        .child(plane);
 
     let stage = super::super::focus::stop(el())
         .key("board-columns")
@@ -404,8 +423,6 @@ fn dither_backdrop(
     pal: RadialPalette,
     origin: [f32; 2],
     scale: f32,
-    view_w: f32,
-    view_h: f32,
 ) -> El {
     let s = rc.v.s;
     let pats = dither_patterns();
@@ -448,7 +465,7 @@ fn dither_backdrop(
             .inert(),
     );
 
-    let box_side = r_out * 2.0 + 8.0;
+    let box_side = r_out * 2.0 + 16.0;
     let half = box_side * 0.5;
     let dash_w = (2.0 * scale).max(1.25);
     let dash_len = (2.0 * scale).max(1.5);
@@ -482,10 +499,14 @@ fn dither_backdrop(
 
     let mut spokes_shape = Shape::new();
     let halo_w = (6.0 * scale).max(3.0);
+    let to_box = |pt: [f32; 2]| {
+        let v = ref_to_view(pt, origin, scale);
+        [v[0] - center[0] + half, v[1] - center[1] + half]
+    };
     let spokes: Vec<([f32; 2], [f32; 2])> = spec
         .spokes()
         .into_iter()
-        .map(|(a, b)| (ref_to_view(a, origin, scale), ref_to_view(b, origin, scale)))
+        .map(|(a, b)| (to_box(a), to_box(b)))
         .collect();
     for &(a, b) in &spokes {
         spokes_shape = spokes_shape.line(a, b, halo_w, LineCap::Butt, pal.ground);
@@ -495,8 +516,8 @@ fn dither_backdrop(
     }
     let spokes_el = rune::canvas(spokes_shape)
         .key("dither-spokes")
-        .pin(Some(0.0), Some(0.0), None, None)
-        .size(view_w, view_h)
+        .pin(Some(center[0] - half), Some(center[1] - half), None, None)
+        .size(box_side, box_side)
         .inert();
 
     let scan_shape = Shape::new().line(
@@ -530,22 +551,23 @@ fn amoeba_backdrop(
     pal: RadialPalette,
     origin: [f32; 2],
     scale: f32,
-    view_w: f32,
-    view_h: f32,
 ) -> El {
     let s = rc.v.s;
     let num_rings = spec.num_rings();
     let phase = if rc.reduced { 0.0 } else { s.board.radial_amoeba_phase };
     let dot_step = (9.0 * scale).max(4.5);
     let spoke_step = (6.0 * scale).max(3.5);
+    let center = ref_to_view([spec.cx, spec.cy], origin, scale);
+    let box_half = (spec.rings[0] * 1.25 + 24.0) * scale;
+    let box_side = box_half * 2.0;
+    let to_box = |pt: [f32; 2]| {
+        let v = ref_to_view(pt, origin, scale);
+        [v[0] - center[0] + box_half, v[1] - center[1] + box_half]
+    };
 
     let mut strokes = Shape::new();
     for ring in 0..num_rings {
-        let contour: Vec<[f32; 2]> = spec
-            .ring_contour(ring, 120)
-            .into_iter()
-            .map(|pt| ref_to_view(pt, origin, scale))
-            .collect();
+        let contour: Vec<[f32; 2]> = spec.ring_contour(ring, 120).into_iter().map(to_box).collect();
         let width = (if ring == 0 { 3.0 } else { 2.5 } * scale).max(1.5);
         let offset_px = if ring % 2 == 0 {
             (phase / 9.0) * 81.0 * scale
@@ -558,18 +580,15 @@ fn amoeba_backdrop(
     let spoke_w = (1.5 * scale).max(1.0);
     let spoke_col = pal.ink.alpha(0.55);
     for (a_ref, b_ref) in spec.spokes() {
-        let a = ref_to_view(a_ref, origin, scale);
-        let b = ref_to_view(b_ref, origin, scale);
-        strokes = dotted_segment(strokes, a, b, spoke_step, spoke_w, spoke_col);
+        strokes = dotted_segment(strokes, to_box(a_ref), to_box(b_ref), spoke_step, spoke_w, spoke_col);
     }
 
     let lines_el = rune::canvas(strokes)
         .key("amoeba-contours")
-        .pin(Some(0.0), Some(0.0), None, None)
-        .size(view_w, view_h)
+        .pin(Some(center[0] - box_half), Some(center[1] - box_half), None, None)
+        .size(box_side, box_side)
         .inert();
 
-    let center = ref_to_view([spec.cx, spec.cy], origin, scale);
     let core_half = (spec.rings[num_rings] * 1.35 * scale).max(20.0);
     let core_pts: Vec<[f32; 2]> = spec
         .ring_contour(num_rings, 120)
@@ -602,31 +621,24 @@ fn drag_wedge_overlay(
     pal: RadialPalette,
     origin: [f32; 2],
     scale: f32,
-    view_w: f32,
-    view_h: f32,
 ) -> Option<El> {
     let (tr, ts) = rc.v.s.board.hold.radial_cell()?;
+    let center = ref_to_view([spec.cx, spec.cy], origin, scale);
+    let box_half = (spec.rings[0] * 1.25 + 24.0) * scale;
+    let box_side = box_half * 2.0;
+    let to_box = |pt: [f32; 2]| {
+        let v = ref_to_view(pt, origin, scale);
+        [v[0] - center[0] + box_half, v[1] - center[1] + box_half]
+    };
     let mut shape = Shape::new();
     if spec.num_sectors() >= 2 {
-        let poly: Vec<[f32; 2]> = spec
-            .wedge_polygon(tr, ts, 24)
-            .into_iter()
-            .map(|pt| ref_to_view(pt, origin, scale))
-            .collect();
+        let poly: Vec<[f32; 2]> = spec.wedge_polygon(tr, ts, 24).into_iter().map(to_box).collect();
         shape = shape
             .fill(poly.clone(), pal.accent.alpha(0.10))
             .stroke_with(poly, true, 1.5, LineCap::Round, pal.accent.alpha(0.55));
     } else {
-        let outer: Vec<[f32; 2]> = spec
-            .ring_contour(tr, 96)
-            .into_iter()
-            .map(|pt| ref_to_view(pt, origin, scale))
-            .collect();
-        let inner: Vec<[f32; 2]> = spec
-            .ring_contour(tr + 1, 96)
-            .into_iter()
-            .map(|pt| ref_to_view(pt, origin, scale))
-            .collect();
+        let outer: Vec<[f32; 2]> = spec.ring_contour(tr, 96).into_iter().map(to_box).collect();
+        let inner: Vec<[f32; 2]> = spec.ring_contour(tr + 1, 96).into_iter().map(to_box).collect();
         shape = shape
             .stroke_with(outer, true, 2.0, LineCap::Round, pal.accent.alpha(0.60))
             .stroke_with(inner, true, 2.0, LineCap::Round, pal.accent.alpha(0.60));
@@ -634,8 +646,8 @@ fn drag_wedge_overlay(
     Some(
         rune::canvas(shape)
             .key("board-radial-drop-target")
-            .pin(Some(0.0), Some(0.0), None, None)
-            .size(view_w, view_h)
+            .pin(Some(center[0] - box_half), Some(center[1] - box_half), None, None)
+            .size(box_side, box_side)
             .paint_order(5)
             .inert(),
     )
@@ -656,7 +668,7 @@ struct RadialCardView {
     settling: bool,
 }
 
-fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> El {
+fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> (El, [f32; 4], f32) {
     let RadialCardView {
         kind,
         pal,
@@ -790,7 +802,14 @@ fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> El 
         .scale_motion(scale_anim)
         .paint_order(paint)
         .child(card_wrap);
-    if settling {
+    let sel_w = chip_w * hover_scale;
+    let sel_h = chip_h * hover_scale;
+    let sel_rect = [center[0] - sel_w * 0.5, center[1] - sel_h * 0.5, sel_w, sel_h];
+    let sel_rad = match kind {
+        RadialKind::Dither => 0.0,
+        RadialKind::Amoeba => ((if hovered { 20.0 } else { 18.0 }) * hover_scale).min(sel_h * 0.5),
+    };
+    let card_el = if settling {
         host.opacity(0.0).inert()
     } else {
         host.cursor(rune::Cursor::Pointer)
@@ -799,7 +818,8 @@ fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> El 
             .on_double_press_tx(move |s: &mut App, tx| s.board_click(cid, false, true, tx))
             .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(cid, Some((at.x, at.y)), tx))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
-    }
+    };
+    (card_el, sel_rect, sel_rad)
 }
 
 fn radial_hold_overlay(
@@ -941,7 +961,7 @@ fn chip_metrics(
     } else {
         (98.0 * k_card).max(74.0)
     };
-    let base_h = (27.0 * k_card).clamp(22.0, 36.0);
+    let base_h = (27.0 * k_card).clamp(22.0, 32.0);
     let min_h = if hovered {
         base_h
     } else if let Some((_, zh)) = zone_cap {
@@ -949,37 +969,34 @@ fn chip_metrics(
     } else {
         base_h
     };
-    let font_sz = (11.0 * k_card).clamp(9.5, 16.0);
-    let lh = (font_sz + 2.0).max(12.0);
-    let pad_x = (8.0 * k_card).clamp(6.0, 14.0);
     match kind {
         RadialKind::Dither => (
             raw_title.to_uppercase(),
-            styles::mono_weight(font_sz, weight::SEMIBOLD, lh).tracking(0.24),
-            pad_x,
+            styles::radial_mono(11.5, 600.0, 13.0).tracking(0.24),
+            8.0,
             min_h,
             base_max_w,
         ),
         RadialKind::Amoeba => (
             raw_title.to_string(),
-            styles::mono_weight(font_sz, weight::MEDIUM, lh),
-            pad_x + 2.0,
+            styles::radial_mono(12.0, 500.0, 14.0),
+            10.0,
             min_h,
             base_max_w,
         ),
     }
 }
 
-fn legend_title_style() -> rune::TextStyle {
-    styles::mono_weight(12.0, weight::SEMIBOLD, 16.0).tracking(0.72)
+fn html_header_style() -> rune::TextStyle {
+    styles::radial_display(26.0, 700.0, 28.0).tracking(-0.26)
 }
 
 fn legend_row_style() -> rune::TextStyle {
-    styles::mono_weight(12.0, weight::MEDIUM, 14.0).tracking(0.72)
+    styles::radial_mono(12.0, 500.0, 14.0).tracking(0.72)
 }
 
-fn legend_body_style() -> rune::TextStyle {
-    styles::mono_weight(11.5, weight::REGULAR, 17.0)
+fn html_subtext_style() -> rune::TextStyle {
+    styles::radial_mono(12.0, 400.0, 16.8)
 }
 
 fn runs_plain(runs: &[Run]) -> String {
@@ -987,8 +1004,8 @@ fn runs_plain(runs: &[Run]) -> String {
 }
 
 fn render_preamble_mono(blocks: &[Block], pal: RadialPalette, inner_w: f32) -> El {
-    let body_st = legend_body_style();
-    let head_st = styles::mono_weight(11.5, weight::SEMIBOLD, 17.0);
+    let body_st = html_subtext_style();
+    let head_st = styles::radial_mono(12.0, 600.0, 16.8);
     let mut out = col().w(inner_w).gap(space::PX_8);
     for bl in blocks {
         match &bl.kind {
@@ -1081,11 +1098,11 @@ fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialP
         );
     }
     head_row = head_row.child(
-        text(title_text.to_uppercase())
+        text(title_text)
             .key("board-title")
-            .font(legend_title_style())
+            .font(html_header_style())
             .color(pal.ink)
-            .max_w(240.0)
+            .max_w(260.0)
             .truncate(),
     );
 
@@ -1093,7 +1110,7 @@ fn corner_top_left(rc: &RenderCtx, doc: &Doc, model: &board::Board, pal: RadialP
         .key("board-radial-tl")
         .pin(Some(20.0), Some(20.0), None, None)
         .gap(space::PX_8)
-        .max_w(292.0)
+        .max_w(300.0)
         .paint_order(32)
         .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
         .child(head_row);
@@ -1178,14 +1195,34 @@ fn corner_bottom_left(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) 
     let s = rc.v.s;
     let c = &rc.cx.look.c;
     if let Some(comp) = &s.board.composer {
-        return Some(
-            el().key("board-radial-bl")
-                .pin(Some(24.0), None, None, Some(20.0))
-                .w(280.0)
-                .paint_order(32)
-                .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
-                .child(composer_el(rc, &comp.edit)),
-        );
+        let col_label = model
+            .columns
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.key_id(rc.t) == comp.col)
+            .map(|(idx, c)| format!("{:02} {}", idx + 1, rc.t.nodes[c.heading].label.trim().to_uppercase()));
+        let ctx_line = match (col_label, comp.lane.as_ref().and_then(|l| l.as_deref())) {
+            (Some(col_s), Some(tag)) => Some(format!("{col_s} · #{tag}")),
+            (Some(col_s), None) => Some(col_s),
+            _ => None,
+        };
+        let mut box_col = col()
+            .key("board-radial-bl")
+            .pin(Some(24.0), None, None, Some(20.0))
+            .w(280.0)
+            .gap(space::PX_4)
+            .paint_order(32)
+            .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {});
+        if let Some(lbl) = ctx_line {
+            box_col = box_col.child(
+                el().px(space::PX_6)
+                    .py(2.0)
+                    .radius(radius::CONTROL)
+                    .fill(pal.ground)
+                    .child(text(lbl).font(styles::radial_mono(11.0, 600.0, 14.0).tracking(0.66)).color(pal.muted)),
+            );
+        }
+        return Some(box_col.child(composer_el(rc, &comp.edit)));
     }
     if let Some(nc) = &s.board.new_column {
         return Some(
@@ -1226,7 +1263,7 @@ fn corner_bottom_left(rc: &RenderCtx, model: &board::Board, pal: RadialPalette) 
     None
 }
 
-fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, kind: RadialKind, cam: crate::board_app::RadialCamera) -> El {
+fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, cam: crate::board_app::RadialCamera) -> El {
     let s = rc.v.s;
     if let Some(undo) = &s.board.inline_undo {
         return el()
@@ -1273,31 +1310,13 @@ fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, kind: RadialKind, cam
                 .cursor_pointer(true)
                 .on_press(|s: &mut App, tx| s.board_radial_zoom_step(1.25, tx)),
         );
-    let hint = match kind {
-        RadialKind::Dither => "Drag and throw across rings. Scroll or pinch to navigate.",
-        RadialKind::Amoeba => "Drag and throw across contours. Scroll or pinch to navigate.",
-    };
-    col()
-        .key("board-radial-br")
-        .pin(None, None, Some(20.0), Some(18.0))
-        .items_end()
-        .gap(space::PX_6)
-        .px(space::PX_8)
-        .py(space::PX_6)
-        .radius(radius::FIELD)
+    el().key("board-radial-br")
+        .pin(None, None, Some(20.0), Some(20.0))
+        .radius(radius::CONTROL)
         .fill(pal.ground)
         .paint_order(32)
         .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
         .child(zoom_bar)
-        .child(
-            text(hint)
-                .font(styles::mono_weight(11.0, weight::REGULAR, 15.0))
-                .color(pal.muted)
-                .align(rune::Align::End)
-                .w(210.0)
-                .wrap()
-                .inert(),
-        )
 }
 
 fn sector_label_center(base: [f32; 2], center: [f32; 2], size: [f32; 2]) -> [f32; 2] {
@@ -1309,42 +1328,6 @@ fn sector_label_center(base: [f32; 2], center: [f32; 2], size: [f32; 2]) -> [f32
     let extra_x = ux * (size[0] * 0.5 * ux.abs() + 4.0);
     let extra_y = uy * (size[1] * 0.5 * uy.abs() + 2.0);
     [base[0] + extra_x, base[1] + extra_y]
-}
-
-fn radial_selection_rect(
-    s: &App,
-    sid: NodeId,
-    kind: RadialKind,
-    is_hovered: bool,
-    reduced: bool,
-) -> Option<([f32; 4], f32)> {
-    let layout = s.board.layout.borrow();
-    let view = layout.view;
-    if view[2] <= 0.0 {
-        return None;
-    }
-    if let Some(&r) = layout.cards.get(&sid) {
-        let scale = if is_hovered && !reduced { 1.5 } else { 1.0 };
-        let cx = r[0] - view[0] + r[2] * 0.5;
-        let cy = r[1] - view[1] + r[3] * 0.5;
-        let w = r[2] * scale;
-        let h = r[3] * scale;
-        let rect = [cx - w * 0.5, cy - h * 0.5, w, h];
-        let rad = match kind {
-            RadialKind::Dither => 0.0,
-            RadialKind::Amoeba => ((if is_hovered { 20.0 } else { 18.0 }) * scale).min(h * 0.5),
-        };
-        return Some((rect, rad));
-    }
-    if let Some(&r) = layout.heads.get(&sid) {
-        let rect = [r[0] - view[0], r[1] - view[1], r[2], r[3]];
-        let rad = match kind {
-            RadialKind::Dither => 0.0,
-            RadialKind::Amoeba => 10.0_f32.min(rect[3] * 0.5),
-        };
-        return Some((rect, rad));
-    }
-    None
 }
 
 fn dashed_line(mut shape: Shape, a: [f32; 2], b: [f32; 2], dash: f32, gap: f32, width: f32, color: Color) -> Shape {
