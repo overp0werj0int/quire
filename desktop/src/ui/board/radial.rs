@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use rune::{Anim, Color, Drag, El, ImageFilter, LineCap, Pixels, PixelsWrap, Shape, Spring, Transition, Tx, col, el, icon, row, text};
 
 use super::column::{board_undo_row_el, composer_el, new_column_el};
-use super::{RenderCtx, board_multi_bar, find_marks, selection_glass_rect};
+use super::{RenderCtx, board_multi_bar, find_marks};
 use crate::app::App;
 use crate::blocks::{Doc, Task};
 use crate::board::{self, Card, Swimlane};
@@ -134,8 +134,9 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
     let show_sector_labels = sectors.len() >= 2 || sectors[0].tag.is_some();
     let mut sector_els: Vec<El> = Vec::new();
     if show_sector_labels {
+        let center_view = to_local([spec.cx, spec.cy]);
         for (sec_idx, lane) in sectors.iter().enumerate() {
-            let pos = to_local(spec.sector_label_pos(sec_idx));
+            let base_pos = to_local(spec.sector_label_pos(sec_idx));
             let active_solo = lane.tag.as_deref().is_some_and(|tg| {
                 rc.filters.tag_filter.is_some_and(|f| f.eq_ignore_ascii_case(tg))
             });
@@ -159,10 +160,21 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             let pad_y = 3.0;
             let w = tw + pad_x * 2.0;
             let h = th + pad_y * 2.0;
+            // Push horizontal words outward along their spoke normal by their projected half-extent
+            // so left/right sector names sit cleanly outside the outer ring and never touch cards.
+            let dx = base_pos[0] - center_view[0];
+            let dy = base_pos[1] - center_view[1];
+            let dist = dx.hypot(dy).max(1.0);
+            let ux = dx / dist;
+            let uy = dy / dist;
+            let extra_x = ux * (w * 0.5 * ux.abs() + 4.0);
+            let extra_y = uy * (h * 0.5 * uy.abs() + 2.0);
+            let cx = (base_pos[0] + extra_x).clamp(w * 0.5 + 12.0, (view_w - w * 0.5 - 12.0).max(w * 0.5 + 12.0));
+            let cy = (base_pos[1] + extra_y).clamp(h * 0.5 + 12.0, (view_h - h * 0.5 - 12.0).max(h * 0.5 + 12.0));
             let ink = if active_solo { pal.accent } else { pal.ink };
             let mut lbl = el()
                 .key(format!("board-radial-sec:{sec_idx}"))
-                .pin(Some(pos[0] - w * 0.5), Some(pos[1] - h * 0.5), None, None)
+                .pin(Some(cx - w * 0.5), Some(cy - h * 0.5), None, None)
                 .size(w, h)
                 .px(pad_x)
                 .py(pad_y)
@@ -271,16 +283,16 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
         ));
     }
 
-    // 5. Unified sliding selection outline (`Highlight::spatial`), zero hand-rolled focus rings.
-    let folded_cols = s.board_folded_cols_ref();
+    // 5. Unified sliding selection outline (`Highlight::spatial`), matching each radial card/badge's
+    // geometry (crisp square for Dither, organic pill for Amoeba, expanding 1.5x with hover).
     let sel_rim = if !rc.holding
         && let Some(sid) = rc.sel
         && rc.settling_card != Some(sid)
-        && let Some((glass_r, glass_rad, _, alpha)) = selection_glass_rect(s, sid, folded_cols, rc.reduced)
+        && let Some((glass_r, glass_rad)) = radial_selection_rect(s, sid, kind, hovered_id == Some(sid), rc.reduced)
     {
         s.board.sel_scroll_offset.set([0.0, 0.0]);
         s.board.sel_col_anchor.set(None);
-        s.board.sel_scroll_opacity.set(alpha);
+        s.board.sel_scroll_opacity.set(1.0);
         let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
         Some(
             Highlight::spatial("board", rc.v.p, c, glass_r)
@@ -1091,7 +1103,7 @@ fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, kind: RadialKind) -> 
     };
     el().key("board-radial-br")
         .pin(None, None, Some(28.0), Some(24.0))
-        .max_w(210.0)
+        .w(210.0)
         .paint_order(16)
         .inert()
         .child(
@@ -1099,8 +1111,48 @@ fn corner_bottom_right(rc: &RenderCtx, pal: RadialPalette, kind: RadialKind) -> 
                 .font(styles::mono_weight(11.0, weight::REGULAR, 15.0))
                 .color(pal.muted)
                 .align(rune::Align::End)
-                .wrap_anywhere(),
+                .w(210.0)
+                .wrap(),
         )
+}
+
+/// Computes the `board-canvas`-local rect and corner radius for `Highlight::spatial` on radial
+/// cards and level badges, matching Dither's square corners, Amoeba's pill corners, and the 1.5×
+/// hover expansion so the selection outline never cuts across expanded card text.
+fn radial_selection_rect(
+    s: &App,
+    sid: NodeId,
+    kind: RadialKind,
+    is_hovered: bool,
+    reduced: bool,
+) -> Option<([f32; 4], f32)> {
+    let layout = s.board.layout.borrow();
+    let view = layout.view;
+    if view[2] <= 0.0 {
+        return None;
+    }
+    if let Some(&r) = layout.cards.get(&sid) {
+        let scale = if is_hovered && !reduced { 1.5 } else { 1.0 };
+        let cx = r[0] - view[0] + r[2] * 0.5;
+        let cy = r[1] - view[1] + r[3] * 0.5;
+        let w = r[2] * scale;
+        let h = r[3] * scale;
+        let rect = [cx - w * 0.5, cy - h * 0.5, w, h];
+        let rad = match kind {
+            RadialKind::Dither => 0.0,
+            RadialKind::Amoeba => ((if is_hovered { 20.0 } else { 18.0 }) * scale).min(h * 0.5),
+        };
+        return Some((rect, rad));
+    }
+    if let Some(&r) = layout.heads.get(&sid) {
+        let rect = [r[0] - view[0], r[1] - view[1], r[2], r[3]];
+        let rad = match kind {
+            RadialKind::Dither => 0.0,
+            RadialKind::Amoeba => 10.0_f32.min(rect[3] * 0.5),
+        };
+        return Some((rect, rad));
+    }
+    None
 }
 
 /// Strokes a dashed segment from `a` to `b` with `dash` on, `gap` off, and `LineCap::Butt`.
