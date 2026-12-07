@@ -245,6 +245,50 @@ impl RadialSpec {
         }
         pts
     }
+
+    pub fn cell_arc_metrics(&self, ring: usize, sector: usize) -> (f32, f32) {
+        let l = ring.min(self.num_rings().saturating_sub(1));
+        let s = sector.min(self.num_sectors().saturating_sub(1));
+        let band = (self.rings[l] - self.rings[l + 1]).max(1.0);
+        let mid_r = (self.rings[l] + self.rings[l + 1]) * 0.5;
+        let span_rad = (self.sector_edges_deg[s + 1] - self.sector_edges_deg[s]).abs().to_radians();
+        let mid_a = ((self.sector_edges_deg[s] + self.sector_edges_deg[s + 1]) * 0.5).to_radians();
+        let w = self.wobble(mid_a);
+        (mid_r * w * span_rad, band * w)
+    }
+
+    pub fn default_transform(&self, view_w: f32, view_h: f32, safe_left: f32, safe_right: f32) -> ([f32; 2], f32) {
+        let (zone_x0, zone_x1) = if view_w - safe_left - safe_right >= 460.0 {
+            (safe_left, view_w - safe_right)
+        } else {
+            (VIEWPORT_PAD, (view_w - VIEWPORT_PAD).max(VIEWPORT_PAD + 120.0))
+        };
+        let avail_w = (zone_x1 - zone_x0).max(160.0);
+        let avail_h = (view_h - VIEWPORT_PAD * 2.0).max(160.0);
+        let outer_r = self.rings[0] * if self.kind == RadialKind::Amoeba { 1.12 } else { 1.0 } + 44.0;
+        let fit_scale = (avail_w / (2.0 * outer_r)).min(avail_h / (2.0 * outer_r)).max(0.35);
+
+        let min_band = self
+            .rings
+            .windows(2)
+            .map(|w| (w[0] - w[1]).max(1.0))
+            .fold(f32::INFINITY, f32::min);
+        let need_r = 46.0 / min_band;
+        let inner = self.num_rings().saturating_sub(1);
+        let inner_mid_r = (self.rings[inner] + self.rings[inner + 1]) * 0.5;
+        let avg_span = TAU / (self.num_sectors().max(1) as f32);
+        let need_a = if self.num_sectors() <= 1 {
+            0.0
+        } else {
+            104.0 / (inner_mid_r * avg_span).max(1.0)
+        };
+        let badge_scale = need_r.max(need_a).min(1.30);
+        let scale = fit_scale.max(badge_scale);
+        let center_x = (zone_x0 + zone_x1) * 0.5;
+        let center_y = view_h * 0.5;
+        let origin = [center_x - self.cx * scale, center_y - self.cy * scale];
+        (origin, scale)
+    }
 }
 
 fn ring_radii(num_rings: usize, r_outer: f32, r_core: f32) -> Vec<f32> {
@@ -384,5 +428,14 @@ mod tests {
         let back = view_to_ref(center_view, origin, scale);
         assert!((back[0] - 450.0).abs() < 1e-3);
         assert!((back[1] - 450.0).abs() < 1e-3);
+
+        let spec = RadialSpec::new(RadialKind::Dither, 4, 5);
+        let (arc, band) = spec.cell_arc_metrics(3, 0);
+        assert!(arc > 100.0 && band > 60.0);
+        let (def_origin, def_scale) = spec.default_transform(1440.0, 860.0, 260.0, 210.0);
+        assert!(def_scale >= 0.9);
+        let c = ref_to_view([spec.cx, spec.cy], def_origin, def_scale);
+        assert!((c[0] - (260.0 + (1440.0 - 210.0)) * 0.5).abs() < 1e-2);
+        assert!((c[1] - 430.0).abs() < 1e-2);
     }
 }

@@ -1241,6 +1241,16 @@ impl App {
         let board_lay = self.board_layout();
 
         if board_lay.is_radial() && self.board_editable() && self.board.layout.borrow().radial_scale > 0.0 {
+            if let Some(([dx, dy], running)) = self.board.radial_throw.step(now) {
+                let mut cam = self.board_radial_camera();
+                cam.pan[0] += dx;
+                cam.pan[1] += dy;
+                self.board_radial_set_camera(cam);
+                changed = true;
+                if running {
+                    tx.wake_after(Duration::from_millis(16));
+                }
+            }
             if crate::motion::reduced() {
                 self.board.radial_scan_rot.set(0.0);
                 self.board.radial_march_rot.set(0.0);

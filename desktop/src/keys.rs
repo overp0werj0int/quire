@@ -521,6 +521,8 @@ pub fn handler(id: &str) -> Option<Run> {
         "app.zoom-in" => |s, tx| {
             if s.mode == Mode::Map {
                 s.map_zoom_step(1.25, tx);
+            } else if s.mode == Mode::Board && s.board_is_radial() {
+                s.board_radial_zoom_step(1.25, tx);
             } else {
                 s.zoom(Some(true), tx);
             }
@@ -528,6 +530,8 @@ pub fn handler(id: &str) -> Option<Run> {
         "app.zoom-out" => |s, tx| {
             if s.mode == Mode::Map {
                 s.map_zoom_step(0.8, tx);
+            } else if s.mode == Mode::Board && s.board_is_radial() {
+                s.board_radial_zoom_step(0.8, tx);
             } else {
                 s.zoom(Some(false), tx);
             }
@@ -535,6 +539,8 @@ pub fn handler(id: &str) -> Option<Run> {
         "app.zoom-reset" => |s, tx| {
             if s.mode == Mode::Map {
                 s.map_zoom_reset(tx);
+            } else if s.mode == Mode::Board && s.board_is_radial() {
+                s.board_radial_zoom_reset(tx);
             } else {
                 s.zoom(None, tx);
             }

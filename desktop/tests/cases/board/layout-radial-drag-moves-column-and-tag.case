@@ -1,6 +1,6 @@
 Dragging a card across rings and sectors in Dither layout moves it to the target column and updates its primary #tag on disk in one step.
 state: {"mode": "board", "right_open": false}
-events: drag:board-card:3478294249247542016>-240,0,0.4@0.3 key:s+cmd@1.0
+events: drag:board-card:3478294249247542016>-190,0,0.4@0.3 key:s+cmd@1.0
 --- before
 ---
 kanban-plugin: board
