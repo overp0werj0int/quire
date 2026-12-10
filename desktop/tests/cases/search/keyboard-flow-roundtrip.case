@@ -9,7 +9,7 @@ expect: focus: editor (no ring)
 expect: rect:sidebar: None
 expect: rect:find-bar: None
 expect: rect:search-spinner: None
-expect: text:crumb-file: 'Alpha .md'
+expect: text:crumb-file: 'Alpha'
 --- before
 # Home
 

@@ -37,7 +37,7 @@ The file and wire contracts are:
 The desktop app uses one state struct and a view function, in the style of the Elm
 architecture.
 
-- `App` in `desktop/src/app.rs` holds all state: the open folder, the open notes (`tabs`, listed under Open in the sidebar), editors, settings,
+- `App` in `desktop/src/app.rs` holds all state: the open folder, the open notes (`tabs`, listed in the top bar's `tabs-menu-btn` dropdown in Folder mode, on the Open shelf in Note mode, and on the floating left-edge card in Zen mode), editors, settings,
   dialogs and sync status. The actions that change state are methods on `App`.
 - `ui::view` in `desktop/src/ui/mod.rs` turns `&App` into a Rune element tree. It runs again
   for every frame. The builders in `desktop/src/ui/` only read state. They get it wrapped in
@@ -75,16 +75,9 @@ whose single keyed child (`tab-page:{tab_gen}`) slides horizontally from the tra
 edge on a critically damped 180 ms ease-out spring (`ui::tab_transition`) whenever the active
 tab changes (`App::tab_gen`, `App::tab_slide`), keeping incoming content at full opacity and
 placing new Map tabs synchronously (`App::place_due`) so tab switches never flash a blank screen
-or double-expose text. In-tab mode switches (`Source`, `Preview`, `Map`, `Board`) keep the same
-`tab-page` key and play the `WR-109` 160 ms fade (`ui::swap`), while recording their input
-modality (`App::mode_source`, `P-MOT-04`) so the titlebar's segmented mode switcher
-(`ui::components::segmented_toolbar`) sits flush on the bar (no sunken track), names each view
-beside its icon where the bar has room for the names and falls back to icons alone where it
-has not (`ui::titlebar::labels_fit`), and glides its
-raised active indicator and clipped active-ink sweep on
-`motion::TAB_SLIDE_SPRING` for pointer clicks, snaps instantaneously for keyboard mode switches
-(`P-MOT-01`) and reduced motion, and disables inactive modes on locked notes with a
-`disabled_reason` tooltip.
+or double-expose text. In-tab mode switches (`Source`, `Edit`, `Preview`, `Map`, `Board`) keep the same `tab-page` key and play the `WR-109` 160 ms fade (`ui::swap`), while recording their input modality (`App::mode_source`, `P-MOT-04`) so the titlebar's segmented mode switcher (`ui::components::segmented_toolbar`) sits flush on the bar (no sunken track), names each view beside its icon where the bar has room for the names and falls back to icons alone where it has not (`ui::titlebar::labels_fit`), and glides its raised active indicator and clipped active-ink sweep on `motion::TAB_SLIDE_SPRING` for pointer clicks, snaps instantaneously for keyboard mode switches (`P-MOT-01`) and reduced motion, and disables inactive modes on locked notes with a `disabled_reason` tooltip.
+
+Edit mode (`Mode::Edit`, named `edit` in `state.json`, `Ctrl+Shift+E` / `KEY-261`, topbar `mode-edit` button) is a Typora-style live WYSIWYM editor (`wysiwym.rs` and `ui/wysiwym.rs`). Non-active Markdown blocks render through the real Preview renderer (`ui::preview::Cx::wysiwym`) with all raw syntax concealed (headings, inline formatting, clickable task checkboxes, syntax-highlighted code blocks, tables, quotes, callouts, images, horizontal rules, and Mermaid diagrams), while the single active block renders in-place as a prose-styled live `text_input` (`"editor"`, using `PROSE_FONTS` and Preview-matched heading scales with hanging syntax marks and a quiet left gutter rail). Keystrokes write through immediately to the vault for live autosave, word count, Outline sync, Find & Replace, and autocomplete, while consolidating into `App.edits[rel]`'s shared `TextEdit` undo history as one `undo_group` step on block transitions and mode switches so `Ctrl+Z` / `Ctrl+Y` stay byte-exact across blocks and modes. Clicking any rendered block activates it in place, `Up`/`Down`/`Left`/`Right` and `Backspace` at block boundaries flow seamlessly across blocks, `Enter` splits headings/paragraphs cleanly, and toggling `Paragraph focus` dims inactive blocks like Typora Focus Mode.
 
 Map mode is the third value of `App::mode`, beside Source and Preview. A note's front matter
 says how its map grows (`markmap: layout`, `map::Layout`: both sides, right, left, down or up,
@@ -115,7 +108,7 @@ glow in `map-selection` over the frame when `Settings::outline_blur` is on (off 
 gap between nodes wider than the selection frame's reach (`map_layout::GLASS_PAD`), so a node's
 selection never covers its neighbour. A branch is drawn
 as short strokes, shorter where it bends, each widening from the taper's width where it starts
-to its width where it ends (`ui::map::tapered`, Rune's `Shape::taper`), and the node's underline
+to its width where it ends (`ui::map::tapered_with_tail`, a triangulated ribbon via `Shape::triangles`), and the node's underline
 is the branch's last stroke. The root has no line. Where the map grows down or up a node has a
 curly bracket in the underline's place (`ui::map::brace`, in the room `Place::line_room` gives
 it), and its branch lands on the bracket's point. Rune cuts strokes that continue one another
@@ -306,7 +299,7 @@ subcommand, such as `quire mcp`, `cli::run_subcommand` runs it and no window ope
 Everything that opens over the page goes through one model, in `desktop/src/layer.rs`. That
 covers the palette and the quick switcher, Settings, the lock dialog, the Trash recovery modal (`Layer::Trash`), help, the edit sheet,
 the sidebar and outline drawers, the map's image lightbox, the expanded Preview table modal (`Layer::Table`), the expanded zoomable Mermaid modal (`Layer::Mermaid`), the map's layout picker, and every menu: the folder's, the
-tree's, the sidebar sort picker (`MenuOf::NoteSort`), the editor's, the block menu, the table copy menu (`MenuOf::TableCopy`), the map's node menu, the board's card menu (`MenuOf::BoardCard`) and the board's Tags menu (`MenuOf::BoardTags`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
+tree's, the sidebar sort picker (`MenuOf::NoteSort`), the top bar's open tabs dropdown (`MenuOf::OpenTabs`), the editor's, the block menu, the table copy menu (`MenuOf::TableCopy`), the map's node menu, the board's card menu (`MenuOf::BoardCard`) and the board's Tags menu (`MenuOf::BoardTags`). `App.layers` holds the open ones, bottom first. Each `layer::Open` holds a
 `Layer` (which overlay, with its own state), its opening `motion::InputSource` (`Pointer` or
 `Keyboard`, `P-MOT-01`), the element focus goes back to, and what the page showed when it opened.
 Overlay transitions pass that `InputSource` to `ui::tokens::motion` helpers (`modal_fade`,
@@ -576,10 +569,10 @@ flowchart LR
    the edit sheet's) is laid out per line with Rune's `dir_by_paragraph`, so a keystroke
    reshapes only its own line, and each line takes the direction of its first strong
    character. Quire pins branch `quire/dev` of the fork `overp0werj0int/rune` in
-   `desktop/Cargo.toml` for the patches upstream does not carry (per-paragraph styles, field
+   `desktop/Cargo.toml` for the 6 patches upstream does not carry (per-paragraph styles, field
    right-click caret placement and keyboard menu placement, kept long-field layout, `El::modal_keeps`,
-   superscript/bisector/tapered strokes, `Cx::focus_glass`, Wayland touchpad fling /
-   `App::on_touchpad_hold`, and preferring non-conformant hardware GPUs over lavapipe).
+   Wayland touchpad fling / hold / wheel timestamps / `App::on_touchpad_hold`, and preferring
+   non-conformant hardware GPUs over lavapipe).
 2. `App::after_edit` puts the new text into the vault (`Vault::put`) and calls `mark_dirty`.
 3. `mark_dirty` adds the note to `dirty`. It sets the save time to 0.5 s from now, unless a
    save is already pending. So a note saves 0.5 s after the first change, even while you
@@ -742,6 +735,7 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `search.rs` | Search of every note for the sidebar (`docs/reader-writer/behavior/sidebar.md`, SB-57 to SB-77): `Index` keeps each note's name and text in lower case and its tags, and lowers a note again only when the vault's `ver` for it moved; `Results` holds the titles in the tree's order (`tree_cmp`), the text hits most first, the tags and a whole tag's notes; `Cache` gives the last results back while the query and the vault's `writes` are unchanged; a query that adds letters searches only the last results' notes, and the same query after an edit searches only the notes written since and keeps the rest's last results. `md::search` stays for the MCP server. |
 | `sheet.rs` | The edit sheet (`docs/reader-writer/behavior/edit-sheet.md`, phase 8): which block `e` and `E` pick, the block and section ranges, splicing the edited lines back, the refusal when the note changed or went away underneath, and the Esc order with its armed discard. While the sheet is open the writer's editing keys act on its editor (`App::target_edit`), and the window's other keys stop (`keys::on_key`). |
 | `writer_app.rs` | The writer on `App`: the span cache (with per-line indices, line count, word count, and heading cache patched incrementally on single-line edits via `App::on_single_line_edit`, and memoized in `ui::editor::source`), the editing keys, paragraph focus, typewriter scrolling, the font cycle, find in the source, and the mode switch that keeps the place. `App::poll_writer` runs typewriter scrolling before each frame, and `App::poll_prepare` schedules `Tx::prepare_text(ui::prepare_cold)` 250 ms after opening a note so the first Preview- or Map-to-Source switch and first Command Palette open hit warm text layout caches. Scrolls find their target through keyed transparent highlights in the field (`CARET`, `LINE_AT`). Find marks every match with a highlight in the reader's colours, and the current one is keyed `FIND_CUR`. |
+| `wysiwym.rs` | Typora-style WYSIWYM `Mode::Edit` controller (`WysiwymState`, `ActiveBlock`): manages the active live-edited Markdown block, immediate vault write-through for autosave/outline/word-count/Find, UTF-8-safe minimal diff consolidation into `App.edits[rel]`'s shared undo stack on commit, cross-block `Up`/`Down`/`Left`/`Right`/`Enter`/`Backspace` navigation and splitting/merging, and unified cross-block/cross-mode `Ctrl+Z`/`Ctrl+Y` undo/redo. |
 | `highlight.rs` | Code colours: the `limn-hl` zero-dependency lexers, with omarky's language aliases, mapped to the theme's syntax roles and cached per block. |
 | `format.rs` | Toolbar and template edits (bold, lists, links, 3×2 GFM table template...) as plain text changes. |
 | `folders.rs` | The folder tree, moving notes by drag, and what the tree menu opens on (`MenuOn`). `Folder` is the vault's tree in the tree's order (SB-54) with each folder's note count, its subfolders' included (SB-52); `Tree` keeps it on `App::tree` and builds it again only when the vault's `paths` count (a note added or taken out) or its folders change, never for an edit to a note's text. |

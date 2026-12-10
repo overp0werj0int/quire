@@ -243,24 +243,19 @@ shot(g, "menu-export", "Export submenu", "rtap:file:Board.md@0.3 hover:menu-expo
 shot(g, "menu-tree-folder", "Folder row menu", "rtap:dir:Archive@0.3", "menu-rename-folder")
 shot(g, "confirm-delete-folder", "Confirm deleting a folder", "rtap:dir:Archive@0.3 tap:200,216@0.8", "tm-delete", at=1.6)
 shot(g, "new-folder", "Naming a new folder", "rtap:dir:Archive@0.3 tap:200,134@0.8", "new-folder-box", at=1.6)
-shot(g, "menu-tab", "Open note menu", SECOND + " rtap:tab:Board.md@0.8", "menu-tab-close", at=1.8)
+shot(g, "menu-open-tabs", "Top bar open tabs dropdown", SECOND + " tap:tabs-menu-btn@0.8", "tabs-menu", at=1.8)
 shot(g, "menu-sort", "Note sort menu", "tap:notes-sort@0.3", "menu-sort-modified")
 shot(g, "pinned", "A pinned note", "rtap:file:Roadmap.md@0.3 tap:menu-pin-note@0.8", "pinned-section", at=1.6)
 shot(g, "sidebar-tree-open", "Tree with folders open", "tap:dir:Notes@0.3 tap:dir:Journal@0.8", "file:Journal|2026-12-01.md", at=1.6)
 shot(g, "sidebar-drag", "Dragging a note", "drag:file:Roadmap.md>0,-110,1.5@0.4", "drag-ghost", at=1.5)
-shot(g, "sidebar-section-folded", "Open shelf folded", SECOND + " tap:label-shelf@0.8", "label-shelf", at=1.8)
 shot(g, "note-deleted-toast", "Deleted note toast with Undo", "rtap:file:Roadmap.md@0.3 tap:menu-delete-note@0.8", "toast-undo", at=1.8)
 shot(g, "trash-with-items", "Trash holding a note", "rtap:file:Roadmap.md@0.3 tap:menu-delete-note@0.8 tap:foot-trash@1.6", "trash-dialog", at=2.6)
 shot(g, "drawer-sidebar", "Narrow window, sidebar drawer", "key:b+cmd@0.4", "sidebar-over", left=False, size="640x820", at=1.5)
 shot(g, "drawer-outline", "Narrow window, outline drawer", "tap:toggle-right@0.4 hover:300,700@1.0", "outline-over", mode="preview", size="1000x820", at=1.8)
 shot(g, "menu-note-move", "Move to submenu", "rtap:file:Roadmap.md@0.3 hover:menu-move-folder@0.8", "menu-move-folder-sub", at=1.8)
 shot(g, "outline-filtered", "Outline filtered", "tap:outline-filter@0.3 type:Next@0.7", "outline-filter-box", mode="preview", right=True, at=1.8)
-
-shot(g, "menu-tab-move", "Open note menu: Move to submenu", "tap:file:Board.md@0.4 rtap:tab:Roadmap.md@0.9 hover:menu-tab-move@1.4", "menu-tab-move-sub", open="Roadmap.md", mode="preview", at=2.4)
-shot(g, "menu-tab-export", "Open note menu: Export submenu", SECOND + " rtap:tab:Board.md@0.8 hover:menu-tab-export@1.3", "menu-tab-export-sub", at=2.2)
-shot(g, "sidebar-vault-folded", "Folder section folded", SECOND + " tap:label-vault@0.8 hover:900,860@1.2", "label-vault", at=1.9)
-shot(g, "sidebar-one-note", "One note open: no Open shelf, the tree labelled Notes", expect="label-vault !shelf !label-shelf")
-shot(g, "sidebar-two-notes", "Two notes open: the Open shelf shows", SECOND, "shelf tab:Board.md tab:Roadmap.md", at=1.2)
+shot(g, "sidebar-one-note", "Folder sidebar: no Open shelf, tree labelled Notes", expect="label-vault !shelf !label-shelf")
+shot(g, "sidebar-two-notes", "Two notes open: still no sidebar Open shelf, top-bar button shows", SECOND, "label-vault tabs-menu-btn !shelf !label-shelf", at=1.2)
 
 # ---- Settings ----
 g = "09-settings"

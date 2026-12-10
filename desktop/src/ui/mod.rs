@@ -29,6 +29,7 @@ pub(crate) mod titlebar;
 pub mod tokens;
 mod trash;
 mod welcome;
+mod wysiwym;
 
 pub(crate) use map::Sizer as MapSizer;
 pub(crate) const OUTLINE_W: f32 = outline::PANEL_W;
@@ -473,9 +474,12 @@ pub(crate) fn boarding(s: &App) -> bool {
     s.screen == Screen::Vault && s.mode == crate::app::Mode::Board && s.has_active_note() && !s.active_locked()
 }
 
-/// The writer is on screen: a note open in source mode, not locked.
+/// The writer is on screen: a note open in Source or Edit mode, not locked.
 pub(crate) fn writing(s: &App) -> bool {
-    s.screen == Screen::Vault && s.mode == crate::app::Mode::Source && s.has_active_note() && !s.active_locked()
+    s.screen == Screen::Vault
+        && matches!(s.mode, crate::app::Mode::Source | crate::app::Mode::Edit)
+        && s.has_active_note()
+        && !s.active_locked()
 }
 
 /// What the page map (`reader::PageMap`) takes from the view: whether the page shows, each
@@ -485,7 +489,7 @@ pub(crate) fn writing(s: &App) -> bool {
 fn map_page(s: &App, outline_shown: bool) {
     let mut map = s.reader.map.borrow_mut();
     let was = (map.reading, map.writing);
-    map.reading = reading(s);
+    map.reading = reading(s) || (s.screen == Screen::Vault && s.mode == crate::app::Mode::Edit && s.has_active_note() && !s.active_locked());
     map.writing = writing(s);
     map.shelf.clear();
     if !outline_shown || (!map.reading && !map.writing) || was != (map.reading, map.writing) {

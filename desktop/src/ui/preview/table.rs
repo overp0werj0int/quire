@@ -428,7 +428,7 @@ pub(in crate::ui) fn expanded_card(v: V, et: &ExpandedTable) -> Card {
         .px(PAD_X)
         .py(space::PX_12)
         .center_y()
-        .child(key_hint(v.p, esc_lbl, "closes", c.faint));
+        .child(key_hint(v.p, esc_lbl, "Closes", c.faint));
 
     let focus_anchor = el()
         .key("table-modal-focus")

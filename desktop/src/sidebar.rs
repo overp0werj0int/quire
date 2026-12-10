@@ -51,6 +51,7 @@ pub struct Layout {
 
 impl Layout {
     /// Folds `s`, or unfolds it when it is folded. Folding one unfolds the other (SB-39, SB-40).
+    #[allow(dead_code)]
     pub fn toggle(&mut self, s: Section) {
         self.folded = if self.folded == Some(s) { None } else { Some(s) };
     }
@@ -68,6 +69,7 @@ impl Layout {
 /// shelf keeps `min_shelf` and the vault `min_vault` (SB-36). A room too short for both gives
 /// the shelf what the vault leaves, down to nothing, so the vault's label stays (SB-132). The
 /// stored height is never written back: a taller window puts the handle back.
+#[allow(dead_code)]
 pub fn split(stored: Option<f32>, room: f32, fit: f32, min_shelf: f32, min_vault: f32) -> f32 {
     stored.unwrap_or(fit.min(room / 2.0)).max(min_shelf).min((room - min_vault).max(0.0))
 }

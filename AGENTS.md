@@ -7,6 +7,7 @@ the desktop app and how a keystroke becomes a saved and synced file.
   test values.
 - [`desktop/README.md`](desktop/README.md) has the build, test and run commands.
 - Desktop: work with `cd desktop && ./dev check` after each edit, and `./dev test <filter>` for what you changed. Run the full `./dev test` and `./dev app` only for the last pass. Do not use `cargo build` or `cargo test` between edits: they take minutes where `./dev check` takes seconds. See "Develop" in `desktop/README.md`.
+- Rune fork: always check and test `/home/p0werj0int/Projects/rune-quire` through `tools/rune-test.py` (never raw parallel `cargo test -p rune --tests`). It enforces `-j 1`, `--test-threads=1`, low priority, and a memory cap, and runs tests sequentially one file/module per process with peak RSS reporting (`tools/rune-test.py check`, `file`, `integration`, `unit`).
 - Desktop: to see what the app does, use `desktop/tests/probe.py`. It replays clicks and keys
   in a headless Quire and prints where focus is, where an element sits, how far the page has
   scrolled, or what was saved. Use it before a change, to see the behaviour you are about to

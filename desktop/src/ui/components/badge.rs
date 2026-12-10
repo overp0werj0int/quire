@@ -292,7 +292,7 @@ impl<'a> TagBadge<'a> {
                     .label(rm_aria.into())
                     .child(icon(&CLOSE, 10.0 * k).color(ink)),
             )
-            .on_press_tx(on_remove);
+            .on_press(on_remove);
         let mut r = row()
             .pl(space::PX_6 * k)
             .pr(space::PX_2 * k)

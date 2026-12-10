@@ -205,6 +205,12 @@ fn render_visual(
     }
 }
 
+/// Horizontal padding inside labelled `segmented_toolbar` items (`6 pt`, paired with `2 pt`
+/// gap so adjacent unselected labels sit `14 pt` apart, matching `IconButton` icon-to-icon spacing).
+const TOOLBAR_LABEL_PAD_X: f32 = space::PX_6;
+/// Gap between labelled `segmented_toolbar` items (`2 pt`, matching `RadioGroup` track spacing).
+const TOOLBAR_LABEL_GAP: f32 = space::PAD_TRACK;
+
 #[allow(clippy::too_many_arguments)]
 fn build_segmented(
     p: &Pal,
@@ -219,9 +225,10 @@ fn build_segmented(
     source: motion::InputSource,
 ) -> El {
     let h = sz.height();
+    let has_labels = segs.iter().any(|sg| !sg.label.is_empty());
     let (track_pad, gap) = match behavior {
         SegBehavior::RadioGroup => (space::PAD_TRACK, space::PAD_TRACK),
-        SegBehavior::ToolbarGroup => (0.0, space::GAP_TIGHT),
+        SegBehavior::ToolbarGroup => (0.0, if has_labels { TOOLBAR_LABEL_GAP } else { space::GAP_TIGHT }),
     };
 
     let widths: Vec<f32> = segs.iter().map(|sg| seg_width(sg.icon.is_some(), &sg.label, sz, pad_x, style)).collect();
@@ -326,7 +333,7 @@ fn build_segmented(
                         .checked(on)
                         .focusable(true)
                         .focus_selected(on)
-                        .on_press_tx(move |s: &mut App, tx| {
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
                             s.touch_activity();
                             if tx.by_keys() {
                                 tx.instant();
@@ -496,7 +503,7 @@ pub fn segmented_toolbar(
         Some(aria_label),
         segs,
         SegmentedSize::Sm,
-        SegmentedSize::Sm.default_pad_x(),
+        TOOLBAR_LABEL_PAD_X,
         styles::small(),
         p.bg,
         SegBehavior::ToolbarGroup,
@@ -508,8 +515,9 @@ pub fn segmented_toolbar(
 /// beside its icon or with the icons alone, so a bar can tell whether the names fit.
 pub fn segmented_toolbar_width(names: &[&str], labels: bool) -> f32 {
     let sz = SegmentedSize::Sm;
-    let segs = names.iter().map(|name| seg_width(true, if labels { name } else { "" }, sz, sz.default_pad_x(), styles::small()));
-    segs.sum::<f32>() + names.len().saturating_sub(1) as f32 * space::GAP_TIGHT
+    let gap = if labels { TOOLBAR_LABEL_GAP } else { space::GAP_TIGHT };
+    let segs = names.iter().map(|name| seg_width(true, if labels { name } else { "" }, sz, TOOLBAR_LABEL_PAD_X, styles::small()));
+    segs.sum::<f32>() + names.len().saturating_sub(1) as f32 * gap
 }
 
 /// Settings segmented control (28 pt tall, `SegmentedSize::Md`, 12 pt Inter Variable).

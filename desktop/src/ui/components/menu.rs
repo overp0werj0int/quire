@@ -405,7 +405,7 @@ fn render_menu_surface(
                                         tx.live_only();
                                     }
                                 })
-                                .on_press_tx(move |s: &mut App, tx| {
+                                .on_press(move |s: &mut App, tx: &mut Tx| {
                                     let src = motion::InputSource::from_tx(tx);
                                     s.open_submenu(press_key.clone(), fallback_rect, &press_sub_key, src, tx);
                                 })
@@ -433,7 +433,7 @@ fn render_menu_surface(
                     let mut interactive = r
                         .cursor(Cursor::Pointer)
                         .focusable(true)
-                        .on_press_tx(move |s: &mut App, tx| {
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
                             if direct {
                                 run(s, tx);
                             } else {

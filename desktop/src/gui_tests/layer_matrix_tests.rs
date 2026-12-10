@@ -851,15 +851,23 @@ fn the_sidebar_lists_work_from_the_keyboard() {
     assert_eq!((active.as_str(), mode), ("c.md", Mode::Preview), "Enter opens the note");
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "and the reader has the keyboard: {:?}", focused(&rt));
 
-    // The Open list: Tab lands on the open note, Down and Enter open the next.
-    assert_eq!(tab_to(&mut rt, |k| k.starts_with("tab:")), "tab:c.md", "Tab enters the Open list at the open note");
+    // The top bar's open tabs dropdown: focusing `tabs-menu-btn` and pressing Enter opens
+    // `tabs-menu` on the active tab, Up and Enter switch to the other note, and Esc closes it.
+    rt.update(|_, tx| tx.focus("tabs-menu-btn", true));
+    settle(&mut rt);
+    down(&mut rt, Key::Enter);
+    assert_eq!(focused(&rt).as_deref(), Some("tabs-item:tab:c.md"), "Enter opens tabs-menu on the active tab");
     down(&mut rt, Key::Up);
     down(&mut rt, Key::Enter);
     assert_eq!(state(&mut rt).0, "note.md", "Up and Enter open the other note");
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "and the reader has the keyboard: {:?}", focused(&rt));
 
-    // Esc from a row gives the keyboard back to the reader.
-    tab_to(&mut rt, |k| k.starts_with("tab:"));
+    // Esc from the tabs dropdown closes it and returns focus.
+    rt.update(|_, tx| tx.focus("tabs-menu-btn", true));
+    settle(&mut rt);
+    down(&mut rt, Key::Enter);
+    down(&mut rt, Key::Escape);
+    assert_eq!(focused(&rt).as_deref(), Some("tabs-menu-btn"), "Esc closes tabs-menu and returns focus to the button");
     down(&mut rt, Key::Escape);
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "Esc gives the keyboard back to the reader: {:?}", focused(&rt));
 
@@ -898,29 +906,22 @@ fn the_sidebar_lists_work_from_the_keyboard() {
     assert_eq!((active.as_str(), mode), ("c.md", Mode::Preview), "a result opens in the current mode");
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "with the keyboard in the reader: {:?}", focused(&rt));
 
-    // Shift+F10 on an Open row opens its tab menu (not the preview's block menu), and Esc
-    // closes it. The shelf shows again once the search is cleared.
+    // Clearing search returns to the vault tree (no Folder-mode Open shelf).
     rt.update(|s, _| {
         s.mode = Mode::Preview;
         s.query = rune::TextEdit::new("");
     });
     settle(&mut rt);
-    tab_to(&mut rt, |k| k.starts_with("tab:"));
-    key(&mut rt, Key::Function(10), Mods { shift: true, ..Mods::default() });
-    assert!(rt.presented("tab-menu").is_some(), "Shift+F10 on an Open row opens its tab menu");
-    down(&mut rt, Key::Escape);
-    assert_eq!(state(&mut rt).4, 0, "Esc closes the tab menu");
+    assert!(rt.presented("shelf").is_none(), "Folder mode has no sidebar Open shelf");
 
     // A click on a row leaves the keyboard where it was: with the editor in the writer,
     // with the reader in preview.
     for mode in [Mode::Source, Mode::Preview] {
         let mut rt = garden(mode);
-        // A second open note, so the Open shelf shows (SB-125).
         rt.update(|s, tx| s.open_file("Box/b.md", None, tx));
         settle(&mut rt);
         press_key(&mut rt, "file:c.md", false);
         press_key(&mut rt, "dir:Box", false);
-        press_key(&mut rt, "tab:note.md", false);
         let want = if mode == Mode::Source { "editor" } else { crate::focus::NOTE };
         assert!(focused(&rt).is_none_or(|k| k == want) && (mode == Mode::Preview || focused(&rt).is_some()), "{mode:?}: a click on a row keeps the keyboard with the note: {:?}", focused(&rt));
     }
@@ -1193,7 +1194,7 @@ fn esc_dismisses_the_notice_first() {
         ("the note's name", |rt| rt.update(|s, tx| s.start_rename(tx))),
         ("a new folder's name", |rt| rt.update(|s, tx| s.start_new_folder("", tx))),
         ("a tree row", |rt| rt.update(|_, tx| tx.focus("file:note.md", true))),
-        ("a section label", |rt| rt.update(|_, tx| tx.focus("label-shelf", true))),
+        ("a sidebar button", |rt| rt.update(|_, tx| tx.focus("notes-sort", true))),
     ];
     for (place, go) in places {
         let mut rt = garden_shelf(&dir, Mode::Source);
@@ -1335,8 +1336,8 @@ fn esc_with_a_modifier_is_esc_everywhere() {
             rt.update(|s, tx| tx.focus(s.sidebar_stop(), true));
             settle(rt);
         }),
-        ("a section label", Mode::Preview, |rt| {
-            rt.update(|_, tx| tx.focus("label-shelf", true));
+        ("a sidebar button", Mode::Preview, |rt| {
+            rt.update(|_, tx| tx.focus("notes-sort", true));
             settle(rt);
         }),
         ("the tags button in the drawer", Mode::Preview, |rt| {
@@ -1412,7 +1413,7 @@ fn in_a_drawer_esc_takes_the_message_first() {
     let places: [(&str, Drawer, Option<&str>); 6] = [
         ("a row", Drawer::Sidebar, Some("file:note.md")),
         ("a button", Drawer::Sidebar, Some("foot-settings")),
-        ("a section label", Drawer::Sidebar, Some("label-vault")),
+        ("a sidebar sort button", Drawer::Sidebar, Some("notes-sort")),
         ("the Search field", Drawer::Sidebar, Some("search")),
         ("the drawer itself", Drawer::Sidebar, None),
         ("the outline's drawer", Drawer::Outline, Some("ol-1")),
@@ -1518,9 +1519,9 @@ fn a_long_name_stays_in_the_title_bar() {
             settle(&mut rt);
             let (title, field) = (el(&rt, "title").rect, el(&rt, "rename"));
             let room = title[0] + title[2];
-            let ext = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(".md") && e.rect[1] < 40.0).expect("the .md after the name").rect;
+            assert!(rt.elements().into_iter().all(|e| e.text.as_deref() != Some(".md") || e.rect[1] >= 40.0), "rename crumb omits .md");
             assert_eq!(field.text.as_deref(), Some(long), "{mode:?} {w}: the name was typed");
-            assert!(el(&rt, "rename-box").rect[0] + el(&rt, "rename-box").rect[2] <= room && ext[0] + ext[2] <= room, "{mode:?} {w}: the field and .md {ext:?} stay in the title's room, to x {room}");
+            assert!(el(&rt, "rename-box").rect[0] + el(&rt, "rename-box").rect[2] <= room, "{mode:?} {w}: the field stays in the title's room, to x {room}");
             let caret = field.caret.expect("the field's caret");
             assert!(caret[0] >= field.rect[0] && caret[0] + caret[2] <= field.rect[0] + field.rect[2], "{mode:?} {w}: the caret {caret:?} shows in the field {:?}", field.rect);
             assert!((short[2] - (56.0 + 18.0)).abs() < 0.1, "{mode:?} {w}: a one-letter name keeps the field's least width: {short:?}");
@@ -1529,121 +1530,41 @@ fn a_long_name_stays_in_the_title_bar() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SB-39, SB-41: a section label is a button that says whether its section shows. Enter or
-/// Space folds and unfolds its section with the keyboard staying on it, a click does the
-/// same and leaves the keyboard where it was, and a layer that closes gives the label its
-/// focus back.
+/// In Folder mode the Open shelf and resize handle are omitted from the sidebar, and `label-vault`
+/// is a plain non-folding caption row while `tabs-menu-btn` lives beside the top-bar file name.
 #[test]
-fn a_label_folds_on_enter() {
-    use crate::sidebar::Section;
+fn folder_mode_sidebar_omits_shelf_fold_and_handle() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-label-fold-{}", std::process::id()));
-    let folded = |rt: &mut Runtime<App>| {
-        let mut f = None;
-        rt.update_if(|s, _| {
-            f = Some(s.persist.sidebar.folded);
-            false
-        });
-        f.unwrap()
-    };
     let expanded = |rt: &Runtime<App>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).and_then(|e| e.expanded);
     let mut rt = garden_shelf(&dir, Mode::Preview);
-    assert_eq!((expanded(&rt, "label-shelf"), expanded(&rt, "label-vault")), (Some(true), Some(true)), "both sections show");
-    rt.update(|_, tx| tx.focus("label-vault", true));
+    assert!(rt.find("shelf").is_none(), "Folder mode omits the Open shelf");
+    assert!(rt.find("label-shelf").is_none(), "Folder mode omits label-shelf");
+    assert!(rt.find("handle").is_none(), "Folder mode omits the split handle");
+    assert_eq!(expanded(&rt, "label-vault"), None, "label-vault does not fold in Folder mode");
+    assert!(rt.find("tabs-menu-btn").is_some(), "top bar mounts tabs-menu-btn");
+    // Even if state.json had a stored fold, Folder mode never collapses the vault tree.
+    rt.update(|s, _| s.persist.sidebar.folded = Some(crate::sidebar::Section::Vault));
     settle(&mut rt);
-    key(&mut rt, Key::Enter, Mods::default());
-    settle(&mut rt);
-    assert_eq!(folded(&mut rt), Some(Section::Vault), "Enter folds the vault");
-    assert_eq!(expanded(&rt, "label-vault"), Some(false));
-    assert_eq!(focused(&rt).as_deref(), Some("label-vault"), "the keyboard stays on the label");
-    assert!(rt.find("tree").is_none(), "the folded vault hides its tree");
-    key(&mut rt, Key::Text(" ".into()), Mods::default());
-    settle(&mut rt);
-    assert_eq!(folded(&mut rt), None, "Space unfolds it");
-    assert_eq!(focused(&rt).as_deref(), Some("label-vault"));
-    // A click folds the shelf and leaves the keyboard on the vault's label.
-    let (x, y) = rt.find("label-shelf").expect("the Open label");
-    rt.pointer_move(x, y);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    settle(&mut rt);
-    assert_eq!(folded(&mut rt), Some(Section::Shelf), "a click folds the shelf");
-    assert_eq!(focused(&rt).as_deref(), Some("label-vault"), "a click leaves the keyboard where it was");
-    // A layer that closes gives the label its focus back.
-    rt.update(|_, tx| tx.focus("label-shelf", true));
-    settle(&mut rt);
-    key(&mut rt, Key::Command('k'), ctrl(false));
-    settle(&mut rt);
-    assert!(rt.find("pal-input").is_some(), "the palette opened");
-    key(&mut rt, Key::Escape, Mods::default());
-    settle(&mut rt);
-    assert_eq!(focused(&rt).as_deref(), Some("label-shelf"), "closing the palette gives the label its focus back");
+    assert!(rt.find("tree").is_some(), "vault tree stays visible in Folder mode");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SB-33, SB-34, SB-36, SB-38: dragging the handle moves the split, a drag stops at the
-/// limits, and the place is kept for the app. The handle hides while a section is folded.
-#[test]
-fn the_handle_moves_the_split() {
-    use crate::sidebar::Section;
-    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("quire-handle-{}", std::process::id()));
-    let mut rt = garden_shelf(&dir, Mode::Preview);
-    // The sample folder's tabs leave the shelf first.
-    for _ in 0..60 {
-        rt.frame(DT);
-    }
-    let rect = |rt: &Runtime<App>, k: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).map(|e| e.rect);
-    let handle = rect(&rt, "handle").expect("the handle");
-    let shelf = rect(&rt, "shelf").expect("the shelf");
-    assert_eq!(handle[3], 10.0, "the handle is 10 pt tall");
-    assert!((handle[1] - (shelf[1] + shelf[3])).abs() < 0.5, "the handle sits under the shelf: {handle:?} {shelf:?}");
-    let drag = |rt: &mut Runtime<App>, dy: f32| {
-        let h = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("handle")).unwrap().rect;
-        let (x, y) = (h[0] + h[2] / 2.0, h[1] + h[3] / 2.0);
-        rt.pointer_move(x, y);
-        rt.pointer_down(x, y);
-        for i in 1..=4 {
-            rt.pointer_move(x, y + dy * i as f32 / 4.0);
-            rt.frame(DT);
-        }
-        rt.pointer_up(x, y + dy);
-        settle(rt);
-    };
-    drag(&mut rt, 80.0);
-    let moved = rect(&rt, "shelf").unwrap();
-    assert!((moved[3] - (shelf[3] + 80.0)).abs() < 0.5, "the shelf grows by the drag: {} to {}", shelf[3], moved[3]);
-    let mut kept = None;
-    rt.update_if(|s, _| {
-        kept = Some(s.persist.sidebar.shelf_h);
-        false
-    });
-    assert_eq!(kept.flatten(), Some(moved[3]), "state.json keeps the place");
-    // Far down, the vault keeps its label and two rows; far up, the shelf its label and a tab.
-    drag(&mut rt, 2000.0);
-    let vault = rect(&rt, "vault").unwrap();
-    assert!(vault[3] >= 24.0 + 2.0 * crate::ui::tokens::size::CONTROL_PANEL, "the vault keeps its least height: {vault:?}");
-    drag(&mut rt, -2000.0);
-    let up = rect(&rt, "shelf").unwrap();
-    assert!(up[3] >= 24.0 + 35.0 && up[3] <= 84.0, "the shelf keeps its label and a tab: {up:?}");
-    rt.update(|s, _| s.persist.sidebar.folded = Some(Section::Shelf));
-    settle(&mut rt);
-    assert!(rect(&rt, "handle").is_none(), "no handle while a section is folded");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// The tabs from top to bottom as drawn, once the ones that moved have glided to their
-/// places.
+/// The shelf tabs from top to bottom as drawn (Note mode), once the ones that moved have glided to their places.
 fn tab_order(rt: &mut Runtime<App>) -> Vec<String> {
     for _ in 0..40 {
         rt.frame(DT);
     }
-    let mut tabs: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("tab:"))).collect();
+    let mut tabs: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("tab:") || k.starts_with("note:")))
+        .collect();
     tabs.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
     tabs.into_iter().filter_map(|e| e.key).collect()
 }
 
-/// `garden` with three tabs, note.md, Box/a.md and Box/b.md, and `active` shown.
+/// `garden` with three Folder-mode tabs (`note.md`, `Box/a.md`, `Box/b.md`) and `active` shown.
 fn three_tabs(dir: &std::path::Path, active: &'static str) -> Runtime<App> {
     let mut rt = garden(dir, Mode::Preview);
     rt.update(move |s, tx| {
@@ -1653,6 +1574,79 @@ fn three_tabs(dir: &std::path::Path, active: &'static str) -> Runtime<App> {
     });
     settle(&mut rt);
     rt
+}
+
+/// Note-mode runtime with the Open shelf visible in the sidebar, opening `files` (`(rel_path, body)`)
+/// in order and activating index `active`. Returns `(rt, row_keys, canonical_paths)`.
+fn note_shelf(
+    dir: &std::path::Path,
+    files: &[(&str, &str)],
+    active: usize,
+    mode: Mode,
+) -> (Runtime<App>, Vec<String>, Vec<std::path::PathBuf>) {
+    let _ = std::fs::remove_dir_all(dir);
+    let loose = dir.join("loose");
+    std::fs::create_dir_all(&loose).unwrap();
+    let mut paths = Vec::new();
+    for (rel, body) in files {
+        let p = loose.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+        paths.push(p.canonicalize().unwrap());
+    }
+    // SAFETY: callers hold `crate::scroll_tests::ENV`.
+    unsafe {
+        std::env::set_var("HOME", dir);
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+    }
+    let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
+    rt.on_key = Some(crate::keys::on_key);
+    rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+    let ps = paths.clone();
+    rt.update(move |s, tx| {
+        assert!(s.start_note(&ps[0]));
+        for p in &ps[1..] {
+            s.open_note(p);
+        }
+        s.open_note(&ps[active]);
+        s.mode = mode;
+        s.toggle_focus(tx);
+        s.toggle_left(tx);
+    });
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let keys = paths.iter().map(|p| crate::folders::row_key("note", &p.to_string_lossy())).collect();
+    (rt, keys, paths)
+}
+
+fn note_shelf_three(dir: &std::path::Path, active: usize) -> (Runtime<App>, Vec<String>, Vec<std::path::PathBuf>) {
+    note_shelf(
+        dir,
+        &[("note.md", "# Note\n"), ("Box/a.md", "# A\n"), ("Box/b.md", "# B\n")],
+        active,
+        Mode::Preview,
+    )
+}
+
+fn note_sectioned(dir: &std::path::Path, mode: Mode, active: usize) -> (Runtime<App>, Vec<String>, Vec<std::path::PathBuf>) {
+    note_shelf(
+        dir,
+        &[("note.md", "# Head\n\nBody.\n"), ("Box/many.md", SECTIONS), ("Box/none.md", "## Only an H2\n\nText.\n")],
+        active,
+        mode,
+    )
+}
+
+fn notes_and_active(rt: &mut Runtime<App>) -> (Vec<std::path::PathBuf>, Option<std::path::PathBuf>) {
+    let mut out = None;
+    rt.update_if(|s, _| {
+        out = Some((s.notes.clone(), s.note_path()));
+        false
+    });
+    out.unwrap()
 }
 
 fn rect_of(rt: &Runtime<App>, k: &str) -> [f32; 4] {
@@ -1688,36 +1682,26 @@ fn tabs_and_active(rt: &mut Runtime<App>) -> (Vec<String>, Option<String>) {
     out.unwrap()
 }
 
-/// SB-21: a tab dragged down two places, or up past the top, lands there, and the active
-/// tab and the keyboard stay as they were. Nothing moves on disk, and the tree's own drag
-/// never starts. A press that does not move is a click.
+/// SB-21: in Note mode, a tab dragged down two places, or up past the top, lands there, and the
+/// active tab and the keyboard stay as they were. A press that does not move is a click.
 #[test]
 fn a_dragged_tab_moves() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tab-drag-{}", std::process::id()));
-    let mut rt = three_tabs(&dir, "Box/a.md");
-    assert_eq!(tab_order(&mut rt), ["tab:note.md", "tab:Box|a.md", "tab:Box|b.md"]);
+    let (mut rt, k, p) = note_shelf_three(&dir, 1);
+    assert_eq!(tab_order(&mut rt), [k[0].clone(), k[1].clone(), k[2].clone()]);
     rt.update(|_, tx| tx.focus(crate::focus::NOTE, false));
     settle(&mut rt);
     let before = focused(&rt);
-    drag_tab(&mut rt, "tab:note.md", 0.0, 74.0, false);
-    assert_eq!(tab_order(&mut rt), ["tab:Box|a.md", "tab:Box|b.md", "tab:note.md"], "down two places");
-    assert_eq!(tabs_and_active(&mut rt), (vec!["Box/a.md".into(), "Box/b.md".into(), "note.md".into()], Some("Box/a.md".into())), "the order is the session's, and the active tab stays");
+    drag_tab(&mut rt, &k[0], 0.0, 82.0, false);
+    assert_eq!(tab_order(&mut rt), [k[1].clone(), k[2].clone(), k[0].clone()], "down two places");
+    assert_eq!(notes_and_active(&mut rt), (vec![p[1].clone(), p[2].clone(), p[0].clone()], Some(p[1].clone())), "order updated, active stays");
     assert_eq!(focused(&rt), before, "the keyboard stays where it was");
-    drag_tab(&mut rt, "tab:Box|b.md", 0.0, -500.0, false);
-    assert_eq!(tab_order(&mut rt), ["tab:Box|b.md", "tab:Box|a.md", "tab:note.md"], "up past the top: first");
-    // Over the tree's folder, the drop moves the tab and no note.
-    let target = rect_of(&rt, "dir:Box");
-    let from = rect_of(&rt, "tab:note.md");
-    drag_tab(&mut rt, "tab:note.md", 0.0, target[1] - from[1], false);
-    assert!(dir.join("notes/note.md").is_file() && !dir.join("notes/Box/note.md").exists(), "no note moved");
-    rt.update_if(|s, _| {
-        assert!(s.dragging.is_none(), "the tree's drag never started");
-        false
-    });
-    drag_tab(&mut rt, "tab:note.md", 0.0, 2.0, false);
-    assert_eq!(tab_order(&mut rt), ["tab:Box|b.md", "tab:Box|a.md", "tab:note.md"], "a press that does not move moves nothing");
-    assert_eq!(tabs_and_active(&mut rt).1.as_deref(), Some("note.md"), "it is a click: the tab is shown");
+    drag_tab(&mut rt, &k[2], 0.0, -500.0, false);
+    assert_eq!(tab_order(&mut rt), [k[2].clone(), k[1].clone(), k[0].clone()], "up past the top: first");
+    drag_tab(&mut rt, &k[0], 0.0, 2.0, false);
+    assert_eq!(tab_order(&mut rt), [k[2].clone(), k[1].clone(), k[0].clone()], "a press that does not move moves nothing");
+    assert_eq!(notes_and_active(&mut rt).1, Some(p[0].clone()), "it is a click: the tab is shown");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1727,8 +1711,8 @@ fn a_dragged_tab_moves() {
 fn esc_puts_a_lifted_tab_back() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tab-esc-{}", std::process::id()));
-    let mut rt = three_tabs(&dir, "note.md");
-    let (a, b) = (rect_of(&rt, "tab:Box|a.md"), rect_of(&rt, "tab:note.md"));
+    let (mut rt, k, _) = note_shelf_three(&dir, 0);
+    let (a, b) = (rect_of(&rt, &k[1]), rect_of(&rt, &k[0]));
     let (x, y) = (b[0] + 40.0, b[1] + b[3] / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -1739,15 +1723,15 @@ fn esc_puts_a_lifted_tab_back() {
     for _ in 0..30 {
         rt.frame(DT);
     }
-    assert!((rect_of(&rt, "tab:note.md")[1] - (b[1] + 45.0)).abs() < 0.5, "the lifted tab follows the pointer");
-    assert!((rect_of(&rt, "tab:Box|a.md")[1] - b[1]).abs() < 0.5, "the tab it passed stepped up into its place: {:?} from {a:?}", rect_of(&rt, "tab:Box|a.md"));
+    assert!((rect_of(&rt, &k[0])[1] - (b[1] + 45.0)).abs() < 0.5, "the lifted tab follows the pointer");
+    assert!((rect_of(&rt, &k[1])[1] - b[1]).abs() < 0.5, "the tab it passed stepped up into its place: {:?} from {a:?}", rect_of(&rt, &k[1]));
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.pointer_up(x, y + 45.0);
     for _ in 0..30 {
         rt.frame(DT);
     }
-    assert_eq!(tab_order(&mut rt), ["tab:note.md", "tab:Box|a.md", "tab:Box|b.md"], "Esc put it back");
-    assert_eq!((rect_of(&rt, "tab:note.md"), rect_of(&rt, "tab:Box|a.md")), (b, a), "both in their places");
+    assert_eq!(tab_order(&mut rt), [k[0].clone(), k[1].clone(), k[2].clone()], "Esc put it back");
+    assert_eq!((rect_of(&rt, &k[0]), rect_of(&rt, &k[1])), (b, a), "both in their places");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1757,90 +1741,88 @@ fn esc_puts_a_lifted_tab_back() {
 fn alt_arrows_move_a_tab() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tab-alt-{}", std::process::id()));
-    let mut rt = three_tabs(&dir, "Box/b.md");
+    let (mut rt, k, p) = note_shelf_three(&dir, 2);
     let alt = Mods { alt: true, ..Mods::default() };
-    rt.update(|_, tx| tx.focus("tab:note.md", true));
+    let k0 = k[0].clone();
+    rt.update(move |_, tx| tx.focus(k0, true));
     settle(&mut rt);
     key(&mut rt, Key::Down, alt);
-    assert_eq!(tab_order(&mut rt), ["tab:Box|a.md", "tab:note.md", "tab:Box|b.md"], "Alt+Down moves it down a place");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:note.md"), "the keyboard stays on it");
+    assert_eq!(tab_order(&mut rt), [k[1].clone(), k[0].clone(), k[2].clone()], "Alt+Down moves it down a place");
+    assert_eq!(focused(&rt).as_deref(), Some(k[0].as_str()), "the keyboard stays on it");
     key(&mut rt, Key::Up, alt);
     key(&mut rt, Key::Up, alt);
-    assert_eq!(tab_order(&mut rt), ["tab:note.md", "tab:Box|a.md", "tab:Box|b.md"], "Alt+Up moves it back, and stops at the top");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:note.md"));
-    assert_eq!(tabs_and_active(&mut rt).1.as_deref(), Some("Box/b.md"), "the active tab stays");
+    assert_eq!(tab_order(&mut rt), [k[0].clone(), k[1].clone(), k[2].clone()], "Alt+Up moves it back, and stops at the top");
+    assert_eq!(focused(&rt).as_deref(), Some(k[0].as_str()));
+    assert_eq!(notes_and_active(&mut rt).1, Some(p[2].clone()), "the active tab stays");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// SB-86, SB-20: Delete or Backspace on a focused tab closes it, and the keyboard goes to the
 /// tab that takes its place: the one above, or below for the first. Closing the active tab
-/// shows the one above. With no tab left, the note has the keyboard.
+/// shows the one above.
 #[test]
 fn delete_closes_the_focused_tab() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tab-delete-{}", std::process::id()));
-    let mut rt = three_tabs(&dir, "Box/b.md");
-    rt.update(|_, tx| tx.focus("tab:Box|a.md", true));
+    let (mut rt, k, p) = note_shelf_three(&dir, 2);
+    let k1 = k[1].clone();
+    rt.update(move |_, tx| tx.focus(k1, true));
     settle(&mut rt);
     key(&mut rt, Key::Delete, Mods::default());
-    assert_eq!(tab_order(&mut rt), ["tab:note.md", "tab:Box|b.md"]);
-    assert_eq!(focused(&rt).as_deref(), Some("tab:note.md"), "the keyboard goes to the tab above");
-    assert_eq!(tabs_and_active(&mut rt).1.as_deref(), Some("Box/b.md"), "closing another tab leaves the active one");
-    rt.update(|_, tx| tx.focus("tab:Box|b.md", true));
+    assert_eq!(tab_order(&mut rt), [k[0].clone(), k[2].clone()]);
+    assert_eq!(focused(&rt).as_deref(), Some(k[0].as_str()), "the keyboard goes to the tab above");
+    assert_eq!(notes_and_active(&mut rt).1, Some(p[2].clone()), "closing another tab leaves the active one");
+    let k2 = k[2].clone();
+    rt.update(move |_, tx| tx.focus(k2, true));
     settle(&mut rt);
     key(&mut rt, Key::Backspace, Mods::default());
-    assert_eq!(tabs_and_active(&mut rt), (vec!["note.md".into()], Some("note.md".into())), "the active tab closed: the one above shows");
-    assert_eq!(focused(&rt).as_deref(), Some(crate::focus::NOTE), "one tab left: the shelf goes, and the note has the keyboard (SB-125)");
+    assert_eq!(notes_and_active(&mut rt), (vec![p[0].clone()], Some(p[0].clone())), "the active tab closed: the one above shows");
+    assert_eq!(focused(&rt).as_deref(), Some(k[0].as_str()), "Note-mode shelf stays open with focus on remaining tab");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// SB-20: closing the active tab by its "×" or a middle click shows the tab above it, or the
-/// one below when it was first. Today's rule showed the one below. A keyboard that was in
-/// the closed note goes to the note shown; one elsewhere stays.
+/// one below when it was first.
 #[test]
 fn a_closed_tab_hands_over_to_the_one_above() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tab-close-{}", std::process::id()));
-    let mut rt = three_tabs(&dir, "Box/a.md");
+    let (mut rt, k, p) = note_shelf_three(&dir, 1);
     let close = |rt: &mut Runtime<App>, tab: &str| {
         let x = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("x") && e.path.split('/').any(|s| s == tab)).expect("its close button").rect;
         press(rt, (x[0] + x[2] / 2.0, x[1] + x[3] / 2.0), false);
     };
     rt.update(|_, tx| tx.focus(crate::focus::NOTE, false));
     settle(&mut rt);
-    close(&mut rt, "tab:Box|a.md");
-    assert_eq!(tabs_and_active(&mut rt), (vec!["note.md".into(), "Box/b.md".into()], Some("note.md".into())), "the tab above shows");
+    close(&mut rt, &k[1]);
+    assert_eq!(notes_and_active(&mut rt), (vec![p[0].clone(), p[2].clone()], Some(p[0].clone())), "the tab above shows");
     assert_eq!(focused(&rt).as_deref(), Some(crate::focus::NOTE), "the keyboard in the closed note goes to the one shown");
-    rt.update(|_, tx| tx.focus("tab:Box|b.md", false));
+    let k2 = k[2].clone();
+    rt.update(move |_, tx| tx.focus(k2, false));
     settle(&mut rt);
-    let t = rect_of(&rt, "tab:note.md");
+    let t = rect_of(&rt, &k[0]);
     rt.pointer_move(t[0] + 40.0, t[1] + 10.0);
     rt.button_down(t[0] + 40.0, t[1] + 10.0, rune::PointerButton::Middle);
     rt.button_up(t[0] + 40.0, t[1] + 10.0, rune::PointerButton::Middle);
     settle(&mut rt);
-    assert_eq!(tabs_and_active(&mut rt), (vec!["Box/b.md".into()], Some("Box/b.md".into())), "the first closed by a middle click: the one below shows");
-    assert_eq!(focused(&rt).as_deref(), Some(crate::focus::NOTE), "one tab left: the shelf goes, and the keyboard on it goes to the note (SB-99, SB-125)");
+    assert_eq!(notes_and_active(&mut rt), (vec![p[2].clone()], Some(p[2].clone())), "the first closed by a middle click: the one below shows");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SB-24: when the active tab changes, the shelf scrolls just far enough to show it.
+/// SB-24: when the active tab changes in Note mode, the shelf scrolls just far enough to show it.
 #[test]
 fn the_shelf_scrolls_to_the_active_tab() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-tab-scroll-{}", std::process::id()));
-    let mut rt = garden(&dir, Mode::Preview);
-    let names: Vec<String> = (1..=8).map(|i| format!("n{i}.md")).collect();
-    for n in &names {
-        std::fs::write(dir.join("notes").join(n), "# N\n").unwrap();
+    let mut specs: Vec<(String, &'static str)> = vec![("note.md".into(), "# N\n")];
+    for i in 1..=14 {
+        specs.push((format!("n{i}.md"), "# N\n"));
     }
-    rt.set_viewport((1280.0, 560.0), 1.0);
-    let all = names.clone();
-    rt.update(move |s, tx| {
-        s.open_vault(dir_root(s), tx);
-        for n in &all {
-            s.open_file(n, None, tx);
-        }
-    });
+    let refs: Vec<(&str, &str)> = specs.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let (mut rt, k, p) = note_shelf(&dir, &refs, 0, Mode::Preview);
+    rt.set_viewport((1280.0, 420.0), 1.0);
+    let last = p[specs.len() - 1].clone();
+    rt.update(move |s, _| { s.open_note(&last); });
     for _ in 0..40 {
         rt.frame(DT);
     }
@@ -1848,18 +1830,20 @@ fn the_shelf_scrolls_to_the_active_tab() {
         let (scroll, r) = (rect_of(rt, "shelf-scroll"), rect_of(rt, tab));
         r[1] >= scroll[1] - 0.5 && r[1] + r[3] <= scroll[1] + scroll[3] + 0.5
     };
-    assert!(!shows(&rt, "tab:note.md"), "more tabs than fit: the first is out of view");
-    assert!(shows(&rt, "tab:n8.md"), "the last opened shows");
-    rt.update(|s, tx| s.open_file("note.md", None, tx));
+    assert!(!shows(&rt, &k[0]), "more tabs than fit: the first is out of view");
+    assert!(shows(&rt, &k[specs.len() - 1]), "the last opened shows");
+    let p0 = p[0].clone();
+    rt.update(move |s, _| { s.open_note(&p0); });
     for _ in 0..40 {
         rt.frame(DT);
     }
-    assert!(shows(&rt, "tab:note.md"), "the shelf scrolled up to it");
-    rt.update(|s, tx| s.open_file("n5.md", None, tx));
+    assert!(shows(&rt, &k[0]), "the shelf scrolled up to it");
+    let p8 = p[8].clone();
+    rt.update(move |s, _| { s.open_note(&p8); });
     for _ in 0..40 {
         rt.frame(DT);
     }
-    assert!(shows(&rt, "tab:n5.md"), "and down to a tab below");
+    assert!(shows(&rt, &k[8]), "and down to a tab below");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1883,13 +1867,11 @@ fn undo_puts_a_tab_back_at_its_place() {
     settle(&mut rt);
     rt.update(|s, _| s.writer.wait(std::time::Duration::from_secs(5)));
     assert_eq!(tabs_and_active(&mut rt), (vec!["note.md".into(), "Box/a.md".into(), "Box/b.md".into()], Some("Box/a.md".into())), "back in its place and shown");
-    assert_eq!(tab_order(&mut rt), ["tab:note.md", "tab:Box|a.md", "tab:Box|b.md"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SB-15, SB-127, SB-128: a tab is the note's name over its folder, the vault's name for a
-/// note at the root; two notes of one name are told apart by their folders, and a long
-/// name and a long folder stay in the tab.
+/// In Folder mode the top-bar open tabs dropdown formats each tab like the breadcrumb (`dir / name.md`),
+/// disambiguating same-named notes by their folder and keeping long names cleanly left of the close button.
 #[test]
 fn a_tab_shows_its_name_over_its_folder() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -1908,50 +1890,37 @@ fn a_tab_shows_its_name_over_its_folder() {
         s.open_file("note.md", None, tx);
         s.open_file("Box/note.md", None, tx);
         s.open_file(&open, None, tx);
+        s.open_menu(crate::layer::MenuOf::OpenTabs, (120.0, 44.0), tx);
     });
     settle(&mut rt);
-    let texts = |rt: &Runtime<App>, tab: &str| -> Vec<(String, [f32; 4])> {
-        rt.elements().into_iter().filter(|e| !e.exiting && e.path.split('/').any(|s| s == tab)).filter_map(|e| e.text.map(|t| (t, e.rect))).collect()
+    let texts = |rt: &Runtime<App>, item: &str| -> Vec<(String, [f32; 4])> {
+        let mut out: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.split('/').any(|s| s == item))
+            .filter_map(|e| e.text.map(|t| (t, e.rect)))
+            .collect();
+        out.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+        out
     };
-    let words = |rt: &Runtime<App>, tab: &str| texts(rt, tab).into_iter().map(|(t, _)| t).collect::<Vec<_>>();
-    assert_eq!(words(&rt, "tab:note.md"), ["note", "notes"], "a note at the root: the vault's name");
-    assert_eq!(words(&rt, "tab:Box|note.md"), ["note", "Box"], "one name, told apart by the folder");
-    let key = crate::folders::row_key("tab", &format!("{deep}/{long}.md"));
-    let tab = rect_of(&rt, &key);
-    let x = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("x") && e.path.split('/').any(|s| s == key)).expect("its close button").rect;
-    let parts = texts(&rt, &key);
-    assert_eq!(parts.len(), 4, "a name, a folder, separator dot, and the active tab's count: {parts:?}");
-    assert_eq!(parts[2].0, "·");
-    assert_eq!(parts[3].0, "1 section");
+    let words = |rt: &Runtime<App>, item: &str| texts(rt, item).into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+    assert_eq!(words(&rt, "tabs-item:tab:note.md"), ["note"], "root note formatted like top bar without .md");
+    assert_eq!(words(&rt, "tabs-item:tab:Box|note.md"), ["Box", "/", "note"], "nested note disambiguated by folder without .md");
+    let raw_key = crate::folders::row_key("tab", &format!("{deep}/{long}.md"));
+    let item_key = format!("tabs-item:{raw_key}");
+    let close_key = format!("tabs-close:{raw_key}");
+    let tab = rect_of(&rt, &item_key);
+    let x = rect_of(&rt, &close_key);
+    let parts = texts(&rt, &item_key);
+    assert_eq!(parts.len(), 3, "folder, slash, name: {parts:?}");
     for (t, r) in &parts {
         assert!(r[0] >= tab[0] && r[0] + r[2] <= x[0] + 0.5, "'{t}' {r:?} stays left of the close button {x:?}");
     }
-    assert!(parts[1].1[1] > parts[0].1[1], "the folder is under the name");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A note with three H1s, a Setext heading and an H1 in a code block, which neither counts.
 const SECTIONS: &str = "# One\n\nText.\n\n```\n# Not a heading\n```\n\nSetext\n======\n\n# Two\n\n## Under two\n\nText.\n\n# Three\n\nEnd.\n";
-
-/// `garden` with Box/many.md (`SECTIONS`) and Box/none.md (no H1) on the shelf after
-/// note.md (one H1), `active` shown.
-fn sectioned(dir: &std::path::Path, mode: Mode, active: &'static str) -> Runtime<App> {
-    let mut rt = garden(dir, mode);
-    std::fs::write(dir.join("notes/Box/many.md"), SECTIONS).unwrap();
-    std::fs::write(dir.join("notes/Box/none.md"), "## Only an H2\n\nText.\n").unwrap();
-    rt.update(move |s, tx| {
-        s.open_vault(dir_root(s), tx);
-        s.open_file("note.md", None, tx);
-        s.open_file("Box/many.md", None, tx);
-        s.open_file("Box/none.md", None, tx);
-        s.open_file(active, None, tx);
-        s.mode = mode;
-    });
-    for _ in 0..30 {
-        rt.frame(DT);
-    }
-    rt
-}
 
 /// The count a tab's caption ends with, if any.
 fn sections_of(rt: &Runtime<App>, tab: &str) -> Option<String> {
@@ -1965,23 +1934,25 @@ fn sections_of(rt: &Runtime<App>, tab: &str) -> Option<String> {
     Some(parts.into_iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>().join(" "))
 }
 
-/// SB-17, SB-27: the active tab's caption counts its note's H1s, "1 section" for one and
-/// nothing for none. A Setext heading and an H1 in a code block do not count, and no other
+/// SB-17, SB-27: in Note mode the active tab's caption counts its note's H1s, "1 section" for one
+/// and nothing for none. A Setext heading and an H1 in a code block do not count, and no other
 /// tab has the count.
 #[test]
 fn the_active_tab_counts_its_sections() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-count-{}", std::process::id()));
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/many.md");
-    assert_eq!(sections_of(&rt, "tab:Box|many.md").as_deref(), Some("· 3 sections"));
-    assert_eq!((sections_of(&rt, "tab:note.md"), sections_of(&rt, "tab:Box|none.md")), (None, None), "no other tab has a count");
-    rt.update(|s, tx| s.open_file("note.md", None, tx));
+    let (mut rt, k, p) = note_sectioned(&dir, Mode::Preview, 1);
+    assert_eq!(sections_of(&rt, &k[1]).as_deref(), Some("· 3 sections"));
+    assert_eq!((sections_of(&rt, &k[0]), sections_of(&rt, &k[2])), (None, None), "no other tab has a count");
+    let p0 = p[0].clone();
+    rt.update(move |s, _| { s.open_note(&p0); });
     settle(&mut rt);
-    assert_eq!(sections_of(&rt, "tab:note.md").as_deref(), Some("1 section"));
-    assert_eq!(sections_of(&rt, "tab:Box|many.md"), None);
-    rt.update(|s, tx| s.open_file("Box/none.md", None, tx));
+    assert_eq!(sections_of(&rt, &k[0]).as_deref(), Some("· 1 section"));
+    assert_eq!(sections_of(&rt, &k[1]), None);
+    let p2 = p[2].clone();
+    rt.update(move |s, _| { s.open_note(&p2); });
     settle(&mut rt);
-    assert_eq!(sections_of(&rt, "tab:Box|none.md"), None, "a note with no H1 has no count");
+    assert_eq!(sections_of(&rt, &k[2]), None, "a note with no H1 has no count");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1999,28 +1970,27 @@ fn click(rt: &mut Runtime<App>, k: &str) {
     press(rt, (r[0] + 30.0, r[1] + r[3] / 2.0), false);
 }
 
-/// SB-25, SB-26, SB-27, SB-30: every tab starts folded; a click on the active tab folds its
-/// H1s out under it, indented beside a guide line, and the next folds them back. The keyboard
-/// stays where it was.
+/// SB-25, SB-26, SB-27, SB-30: in Note mode every tab starts folded; a click on the active tab
+/// folds its H1s out under it, indented beside a guide line, and the next folds them back.
 #[test]
 fn the_active_tab_folds_its_outline_out() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-fold-{}", std::process::id()));
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/many.md");
+    let (mut rt, k, _) = note_sectioned(&dir, Mode::Preview, 1);
     assert!(entries(&rt).is_empty(), "the outline starts folded");
     let before = focused(&rt);
-    click(&mut rt, "tab:Box|many.md");
+    click(&mut rt, &k[1]);
     assert_eq!(entries(&rt), ["One", "Two", "Three"], "its H1s, in order");
     assert_eq!(focused(&rt), before, "the keyboard stays where it was");
-    let (tab, toc, first) = (rect_of(&rt, "tab:Box|many.md"), rect_of(&rt, "toc"), rect_of(&rt, "toc:0"));
+    let (tab, toc, first) = (rect_of(&rt, &k[1]), rect_of(&rt, "toc"), rect_of(&rt, "toc:0"));
     assert!(toc[1] >= tab[1] + tab[3] && toc[1] - (tab[1] + tab[3]) <= 5.0, "right under its tab: {toc:?} under {tab:?}");
     assert!((toc[0] + 0.5 - 20.0).abs() < 0.5, "its guide on the icon axis, 20 pt from the sidebar's edge: {toc:?}, tab {tab:?}");
     assert!(first[0] - 5.0 > toc[0] + 1.0, "the entry's 5 pt focus ring clears the 1 pt guide line: entry {first:?}, toc {toc:?}");
     assert!(first[3] >= 24.0, "an entry is a pointer target: {first:?}");
     assert!(rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("toc:"))).all(|e| e.fill.a == 0.0), "no entry is filled");
-    let next = rect_of(&rt, "tab:Box|none.md");
+    let next = rect_of(&rt, &k[2]);
     assert!(next[1] >= toc[1] + toc[3], "the next tab moved down under it");
-    click(&mut rt, "tab:Box|many.md");
+    click(&mut rt, &k[1]);
     assert!(entries(&rt).is_empty(), "the next click folds it back");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2031,18 +2001,20 @@ fn the_active_tab_folds_its_outline_out() {
 fn switching_tabs_folds_the_outline() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-switch-{}", std::process::id()));
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/many.md");
-    click(&mut rt, "tab:Box|many.md");
+    let (mut rt, k, p) = note_sectioned(&dir, Mode::Preview, 1);
+    click(&mut rt, &k[1]);
     assert_eq!(entries(&rt).len(), 3);
-    click(&mut rt, "tab:note.md");
+    click(&mut rt, &k[0]);
     assert!(entries(&rt).is_empty(), "the other tab shows, its outline folded");
-    click(&mut rt, "tab:Box|many.md");
+    click(&mut rt, &k[1]);
     assert!(entries(&rt).is_empty(), "a click back only switches: the outline stays folded");
-    click(&mut rt, "tab:Box|many.md");
+    click(&mut rt, &k[1]);
     assert_eq!(entries(&rt).len(), 3);
-    rt.update(|s, _| s.close_tab("Box/many.md"));
+    let p1 = p[1].clone();
+    let p1b = p[1].clone();
+    rt.update(move |s, _| s.close_note(&p1));
     settle(&mut rt);
-    rt.update(|s, tx| s.open_file("Box/many.md", None, tx));
+    rt.update(move |s, _| { s.open_note(&p1b); });
     settle(&mut rt);
     assert!(entries(&rt).is_empty(), "closed and opened again: folded");
     let _ = std::fs::remove_dir_all(&dir);
@@ -2054,10 +2026,10 @@ fn switching_tabs_folds_the_outline() {
 fn a_lift_folds_the_outline() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-lift-{}", std::process::id()));
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/many.md");
-    click(&mut rt, "tab:Box|many.md");
+    let (mut rt, k, _) = note_sectioned(&dir, Mode::Preview, 1);
+    click(&mut rt, &k[1]);
     assert_eq!(entries(&rt).len(), 3);
-    let b = rect_of(&rt, "tab:Box|none.md");
+    let b = rect_of(&rt, &k[2]);
     let (x, y) = (b[0] + 40.0, b[1] + b[3] / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -2069,13 +2041,13 @@ fn a_lift_folds_the_outline() {
         rt.frame(DT);
     }
     assert!(entries(&rt).is_empty(), "the lift folded the outline");
-    let held = rect_of(&rt, "tab:Box|none.md");
+    let held = rect_of(&rt, &k[2]);
     assert!((held[1] - (b[1] - 30.0)).abs() < 0.5, "the lifted tab stays under the pointer: at {} for {}", held[1], b[1] - 30.0);
     rt.pointer_up(x, y - 30.0);
     for _ in 0..30 {
         rt.frame(DT);
     }
-    assert_eq!(tab_order(&mut rt), ["tab:note.md", "tab:Box|many.md", "tab:Box|none.md"], "30 points up over the folded shelf: its own place");
+    assert_eq!(tab_order(&mut rt), [k[0].clone(), k[1].clone(), k[2].clone()], "30 points up over the folded shelf: its own place");
     assert!(entries(&rt).is_empty(), "the drop leaves the outline folded");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2087,13 +2059,8 @@ fn the_current_entry_follows_the_scroll() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-follow-{}", std::process::id()));
     let long = format!("Before.\n\n# One\n\n{}# Two\n\n{}# Three\n\n{}", "Text to scroll by.\n\n".repeat(30), "More.\n\n".repeat(30), "End.\n\n".repeat(30));
-    let mut rt = garden(&dir, Mode::Preview);
-    std::fs::write(dir.join("notes/Box/long.md"), &long).unwrap();
-    rt.update(|s, tx| {
-        s.open_vault(dir_root(s), tx);
-        s.open_file("Box/long.md", None, tx);
-        s.persist.right_open = false;
-    });
+    let (mut rt, k, _) = note_shelf(&dir, &[("Box/long.md", &long)], 0, Mode::Preview);
+    rt.update(|s, _| s.persist.right_open = false);
     glide(&mut rt);
     let lit = |rt: &mut Runtime<App>| {
         let mut out = (None, vec![]);
@@ -2104,9 +2071,9 @@ fn the_current_entry_follows_the_scroll() {
         });
         out
     };
-    click(&mut rt, "tab:Box|long.md");
+    click(&mut rt, &k[0]);
     assert_eq!(lit(&mut rt), (None, vec![false, false, false]), "above the first H1 no entry is marked");
-    click(&mut rt, "tab:Box|long.md");
+    click(&mut rt, &k[0]);
     let (x, y) = rt.find(crate::reader::SCROLL).expect("the page");
     rt.pointer_move(x, y);
     rt.frame(DT);
@@ -2114,7 +2081,7 @@ fn the_current_entry_follows_the_scroll() {
         rt.wheel(x, y, -120.0);
         rt.frame(DT);
     }
-    click(&mut rt, "tab:Box|long.md");
+    click(&mut rt, &k[0]);
     rt.pointer_move(x, y);
     glide(&mut rt);
     assert_eq!(lit(&mut rt), (Some(0), vec![true, false, false]), "in the first section, its entry is in the accent");
@@ -2143,13 +2110,13 @@ fn the_current_entry_follows_the_scroll() {
 fn a_note_with_no_h1_has_no_outline() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-none-{}", std::process::id()));
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/none.md");
+    let (mut rt, k, _) = note_sectioned(&dir, Mode::Preview, 2);
     let before = state(&mut rt);
-    click(&mut rt, "tab:Box|none.md");
+    click(&mut rt, &k[2]);
     assert!(entries(&rt).is_empty(), "no outline");
     assert_eq!(state(&mut rt), before, "the click changed nothing");
-    click(&mut rt, "tab:note.md");
-    click(&mut rt, "tab:note.md");
+    click(&mut rt, &k[0]);
+    click(&mut rt, &k[0]);
     assert_eq!(entries(&rt), ["Head"], "a note with one H1 has a one-line outline");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2159,82 +2126,27 @@ fn a_note_with_no_h1_has_no_outline() {
 fn a_locked_note_has_no_outline() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-locked-{}", std::process::id()));
-    let mut rt = garden(&dir, Mode::Preview);
-    std::fs::write(dir.join("notes/Box/sealed.md"), crate::lock::seal(&crate::lock::new_key("pw"), SECTIONS)).unwrap();
-    rt.update(|s, tx| {
-        s.open_vault(dir_root(s), tx);
-        s.open_file("Box/sealed.md", None, tx);
-    });
-    glide(&mut rt);
-    assert_eq!(sections_of(&rt, "tab:Box|sealed.md"), None, "no count");
-    click(&mut rt, "tab:Box|sealed.md");
+    let sealed = crate::lock::seal(&crate::lock::new_key("pw"), SECTIONS);
+    let (mut rt, k, _) = note_shelf(&dir, &[("Box/sealed.md", &sealed)], 0, Mode::Preview);
+    assert_eq!(sections_of(&rt, &k[0]), None, "no count");
+    click(&mut rt, &k[0]);
     assert!(entries(&rt).is_empty(), "and a click folds nothing out");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// SB-120: in Note mode the active tab counts its sections, and a click folds its outline out
-/// and back, as in Folder mode.
+/// and back.
 #[test]
 fn note_mode_folds_the_outline_out() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-note-mode-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let loose = dir.join("loose");
-    std::fs::create_dir_all(&loose).unwrap();
-    std::fs::write(loose.join("many.md"), SECTIONS).unwrap();
-    let file = loose.canonicalize().unwrap().join("many.md");
-    // SAFETY: the ENV lock keeps other tests that read these variables out.
-    unsafe {
-        std::env::set_var("HOME", &dir);
-        std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
-        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
-        std::env::set_var("XDG_STATE_HOME", dir.join("state"));
-    }
-    let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
-    rt.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
-    let f = file.clone();
-    rt.update(move |s, tx| {
-        assert!(s.start_note(&f));
-        s.toggle_focus(tx);
-        s.toggle_left(tx);
-    });
-    glide(&mut rt);
-    let tab = crate::folders::row_key("note", &file.to_string_lossy());
-    assert_eq!(sections_of(&rt, &tab).as_deref(), Some("· 3 sections"), "its caption counts the H1s");
+    let (mut rt, k, _) = note_shelf(&dir, &[("many.md", SECTIONS)], 0, Mode::Preview);
+    assert_eq!(sections_of(&rt, &k[0]).as_deref(), Some("· 3 sections"), "its caption counts the H1s");
     assert!(entries(&rt).is_empty(), "the outline starts folded");
-    click(&mut rt, &tab);
+    click(&mut rt, &k[0]);
     assert_eq!(entries(&rt), ["One", "Two", "Three"], "a click on the tab folds its outline out");
-    click(&mut rt, &tab);
+    click(&mut rt, &k[0]);
     assert!(entries(&rt).is_empty(), "and the next folds it back");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// SB-44: while the Open shelf is folded to its label and the active tab, clicking the active
-/// tab still folds its outline out under it and clicking again folds it back, with the vault
-/// moving down cleanly beneath the shelf.
-#[test]
-fn the_folded_shelf_folds_its_outline_out() {
-    let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("quire-toc-folded-shelf-{}", std::process::id()));
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/many.md");
-    click(&mut rt, "label-shelf");
-    glide(&mut rt);
-    assert_eq!(tab_order(&mut rt), ["tab:Box|many.md"], "folded shelf shows only the active tab");
-    assert!(entries(&rt).is_empty(), "its outline starts folded");
-    let shelf_closed = rect_of(&rt, "shelf");
-    click(&mut rt, "tab:Box|many.md");
-    glide(&mut rt);
-    assert_eq!(entries(&rt), ["One", "Two", "Three"], "clicking the active tab folds its outline out");
-    let shelf_open = rect_of(&rt, "shelf");
-    let vault_open = rect_of(&rt, "vault");
-    assert!(shelf_open[3] > shelf_closed[3] + 70.0, "the folded shelf grows for the three entries: {shelf_closed:?} -> {shelf_open:?}");
-    assert!((vault_open[1] - (shelf_open[1] + shelf_open[3] + crate::ui::tokens::space::PX_8)).abs() < 0.5, "the vault sits 8 pt under the elevated folded card: {vault_open:?} under {shelf_open:?}");
-    assert_eq!(tab_order(&mut rt), ["tab:Box|many.md"], "the shelf stays folded");
-    click(&mut rt, "tab:Box|many.md");
-    glide(&mut rt);
-    assert!(entries(&rt).is_empty(), "clicking again folds the outline back");
-    let shelf_back = rect_of(&rt, "shelf");
-    assert!((shelf_back[3] - shelf_closed[3]).abs() < 0.5, "and the shelf returns to its folded height: {shelf_back:?} vs {shelf_closed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2248,37 +2160,38 @@ fn keys_walk_and_fold_the_outline() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-keys-{}", std::process::id()));
     let none = Mods::default();
-    let mut rt = sectioned(&dir, Mode::Preview, "Box/many.md");
-    rt.update(|_, tx| tx.focus("tab:note.md", true));
+    let (mut rt, k, _) = note_sectioned(&dir, Mode::Preview, 1);
+    let k0 = k[0].clone();
+    rt.update(move |_, tx| tx.focus(k0, true));
     settle(&mut rt);
     key(&mut rt, Key::Right, none);
     assert!(entries(&rt).is_empty(), "Right on another tab folds nothing out");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:note.md"));
+    assert_eq!(focused(&rt).as_deref(), Some(k[0].as_str()));
     key(&mut rt, Key::Down, none);
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|many.md"));
+    assert_eq!(focused(&rt).as_deref(), Some(k[1].as_str()));
     key(&mut rt, Key::Right, none);
     assert_eq!(entries(&rt), ["One", "Two", "Three"], "Right folds the outline out");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|many.md"), "and the keyboard stays on the tab");
+    assert_eq!(focused(&rt).as_deref(), Some(k[1].as_str()), "and the keyboard stays on the tab");
     let mut walk = vec![];
     for _ in 0..4 {
         key(&mut rt, Key::Down, none);
         walk.push(focused(&rt).unwrap_or_default());
     }
-    assert_eq!(walk, ["toc:0", "toc:1", "toc:2", "tab:Box|none.md"], "Down walks the entries, then the next tab");
+    assert_eq!(walk, ["toc:0", "toc:1", "toc:2", k[2].as_str()], "Down walks the entries, then the next tab");
     key(&mut rt, Key::Up, none);
     assert_eq!(focused(&rt).as_deref(), Some("toc:2"), "Up walks back into them");
     key(&mut rt, Key::Left, none);
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|many.md"), "Left on an entry goes to its tab");
+    assert_eq!(focused(&rt).as_deref(), Some(k[1].as_str()), "Left on an entry goes to its tab");
     assert_eq!(entries(&rt).len(), 3, "and leaves the outline out");
     key(&mut rt, Key::Left, none);
     assert!(entries(&rt).is_empty(), "Left on the tab folds it back");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|many.md"));
+    assert_eq!(focused(&rt).as_deref(), Some(k[1].as_str()));
     key(&mut rt, Key::Down, none);
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|none.md"), "folded, Down skips to the next tab");
+    assert_eq!(focused(&rt).as_deref(), Some(k[2].as_str()), "folded, Down skips to the next tab");
     key(&mut rt, Key::Up, none);
     key(&mut rt, Key::Enter, none);
     assert_eq!(entries(&rt).len(), 3, "Enter on the active tab folds out");
-    assert_eq!(focused(&rt).as_deref(), Some("tab:Box|many.md"), "and the keyboard stays");
+    assert_eq!(focused(&rt).as_deref(), Some(k[1].as_str()), "and the keyboard stays");
     key(&mut rt, Key::Text(" ".into()), none);
     assert!(entries(&rt).is_empty(), "Space folds back");
     key(&mut rt, Key::Right, none);
@@ -2286,8 +2199,8 @@ fn keys_walk_and_fold_the_outline() {
     key(&mut rt, Key::Escape, none);
     assert!(matches!(focused(&rt).as_deref(), None | Some(crate::focus::NOTE)), "Esc on an entry gives the note the keyboard: {:?}", focused(&rt));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut rt = sectioned(&dir, Mode::Source, "Box/many.md");
-    click(&mut rt, "tab:Box|many.md");
+    let (mut rt, k, _) = note_sectioned(&dir, Mode::Source, 1);
+    click(&mut rt, &k[1]);
     rt.update(|_, tx| tx.focus("toc:2", true));
     settle(&mut rt);
     key(&mut rt, Key::Enter, none);
@@ -2309,14 +2222,9 @@ fn an_entry_jumps_to_its_heading() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-toc-jump-{}", std::process::id()));
     let long = format!("# One\n\n{}# Two\n\n{}# Three\n\n{}", "Text to scroll by.\n\n".repeat(60), "More.\n\n".repeat(60), "End.\n\n".repeat(60));
-    let mut rt = garden(&dir, Mode::Preview);
-    std::fs::write(dir.join("notes/Box/long.md"), &long).unwrap();
-    rt.update(|s, tx| {
-        s.open_vault(dir_root(s), tx);
-        s.open_file("Box/long.md", None, tx);
-    });
+    let (mut rt, k, _) = note_shelf(&dir, &[("Box/long.md", &long)], 0, Mode::Preview);
     glide(&mut rt);
-    click(&mut rt, "tab:Box|long.md");
+    click(&mut rt, &k[0]);
     let line = |t: &str| long.split('\n').position(|l| l == t).unwrap();
     let offset = |rt: &mut Runtime<App>| {
         for _ in 0..120 {
@@ -2697,19 +2605,12 @@ fn sidebar_polish_tag_alignment_dot_gap_and_crumb_target() {
         s.set_text("Box/a.md", "# Section\n\nText #alpha\n".into());
     });
     settle(&mut rt);
-    // 1. crumb-file height >= 24pt
+    // 1. crumb-file & tabs-menu-btn height >= 24pt
     let cf = rect_of(&rt, "crumb-file");
     assert!(cf[3] >= 24.0, "crumb-file height >= 24pt: {cf:?}");
-    // 2. Shelf caption dot gap >= 4pt and symmetric around the middle dot
-    let sec = rect_of(&rt, "sections");
-    let dot = rect_of(&rt, "sections-dot");
-    let cnt = rect_of(&rt, "sections-count");
-    let folder = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Box") && e.rect[0] < 248.0 && (e.rect[1] - sec[1]).abs() < 4.0).expect("shelf folder");
-    let left_gap = dot[0] - (folder.rect[0] + folder.rect[2]);
-    let right_gap = cnt[0] - (dot[0] + dot[2]);
-    assert!(left_gap >= 4.0 && right_gap >= 4.0, "shelf dot gaps >= 4pt: left={left_gap:.2}, right={right_gap:.2}");
-    assert!((left_gap - right_gap).abs() <= 1.0, "shelf dot gaps symmetric: left={left_gap:.2}, right={right_gap:.2}");
-    // 3. Tag row counts align vertically on right edge (selected vs unselected)
+    let tmb = rect_of(&rt, "tabs-menu-btn");
+    assert!(tmb[2] >= 24.0 && tmb[3] >= 24.0, "tabs-menu-btn >= 24x24: {tmb:?}");
+    // 2. Tag row counts align vertically on right edge (selected vs unselected)
     rt.update(|s, tx| s.toggle_tags(tx));
     settle(&mut rt);
     let counts: Vec<f32> = rt
@@ -2721,6 +2622,18 @@ fn sidebar_polish_tag_alignment_dot_gap_and_crumb_target() {
     assert!(counts.len() >= 2, "at least two tag count labels: {counts:?}");
     let spread = counts.iter().copied().fold(f32::NEG_INFINITY, f32::max) - counts.iter().copied().fold(f32::INFINITY, f32::min);
     assert!(spread <= 2.0, "tag count right edges align: spread={spread:.2}, rights={counts:?}");
+    // 3. Note-mode shelf caption dot gap >= 4pt and symmetric around the middle dot
+    let dir_n = std::env::temp_dir().join(format!("quire-sbpolish-note-{}", std::process::id()));
+    let (rt_n, _, _) = note_shelf(&dir_n, &[("Box/a.md", "# Section\n\nText.\n")], 0, Mode::Source);
+    let sec = rect_of(&rt_n, "sections");
+    let dot = rect_of(&rt_n, "sections-dot");
+    let cnt = rect_of(&rt_n, "sections-count");
+    let folder = rt_n.elements().into_iter().find(|e| e.text.is_some() && e.rect[0] < 248.0 && (e.rect[1] - sec[1]).abs() < 4.0 && e.rect[0] + e.rect[2] < dot[0]).expect("shelf folder");
+    let left_gap = dot[0] - (folder.rect[0] + folder.rect[2]);
+    let right_gap = cnt[0] - (dot[0] + dot[2]);
+    assert!(left_gap >= 4.0 && right_gap >= 4.0, "shelf dot gaps >= 4pt: left={left_gap:.2}, right={right_gap:.2}");
+    assert!((left_gap - right_gap).abs() <= 1.0, "shelf dot gaps symmetric: left={left_gap:.2}, right={right_gap:.2}");
+    let _ = std::fs::remove_dir_all(&dir_n);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2810,11 +2723,10 @@ fn the_active_note_is_bold_not_filled() {
     }
     let els = rt.elements();
     let name = |row: &str| els.iter().find(|e| !e.exiting && e.text.is_some() && e.key.is_none() && e.path.split('/').any(|s| s == row)).unwrap_or_else(|| panic!("no name in {row}")).clone();
-    let filled: Vec<&str> = els.iter().filter(|e| !e.exiting && e.fill.a > 0.0 && e.key.as_deref().is_some_and(|k| k.starts_with("tab:") || k.starts_with("file:") || k.starts_with("dir:"))).filter_map(|e| e.key.as_deref()).collect();
-    assert_eq!(filled, ["tab:note.md"], "the active tab is the one filled row");
-    let (on, off, title) = (name("file:note.md"), name("file:Box|a.md"), name("tab:note.md"));
-    assert_eq!(on.text_color, title.text_color, "the active note in strong, as the active tab's title");
-    assert_ne!(on.text_color, off.text_color, "another note in Text");
+    let filled: Vec<&str> = els.iter().filter(|e| !e.exiting && e.fill.a > 0.0 && e.key.as_deref().is_some_and(|k| k.starts_with("file:") || k.starts_with("dir:"))).filter_map(|e| e.key.as_deref()).collect();
+    assert!(filled.is_empty(), "tree rows are not filled at rest: {filled:?}");
+    let (on, off) = (name("file:note.md"), name("file:Box|a.md"));
+    assert_ne!(on.text_color, off.text_color, "active note uses strong text vs regular tree row");
     let width = |t: &str, bold: bool| rune::text::measure(t, &[], crate::ui::styles::nav(crate::ui::styles::scale::CONTROL, bold), None).0;
     assert!((on.rect[2] - width("note", true)).abs() < 0.5, "bold: {} for {}", on.rect[2], width("note", true));
     assert!((off.rect[2] - width("a", false)).abs() < 0.5, "another note regular: {} for {}", off.rect[2], width("a", false));
@@ -2878,9 +2790,6 @@ fn a_note_dropped_on_the_label_goes_to_the_root() {
 
     rt.update(|s, tx| s.move_note("b.md", "Box", tx));
     settle(&mut rt);
-    let tab = rect_of(&rt, "tab:note.md");
-    drag_row(&mut rt, "file:Box|b.md", (tab[0] + 60.0, tab[1] + 10.0), true);
-    assert!(dir.join("notes/Box/b.md").is_file(), "the shelf takes no drop");
 
     let b = rect_of(&rt, "file:Box|b.md");
     drag_row(&mut rt, "file:a.md", (b[0] + 120.0, b[1] + b[3] / 2.0), false);
@@ -2899,7 +2808,6 @@ fn a_note_dropped_on_the_label_goes_to_the_root() {
 /// folded vault unfolds it and opens the name field in the tree.
 #[test]
 fn the_vault_menu_opens_from_its_label() {
-    use crate::sidebar::Section;
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("quire-vault-menu-{}", std::process::id()));
     let mut rt = garden_shelf(&dir, Mode::Preview);
@@ -2914,13 +2822,11 @@ fn the_vault_menu_opens_from_its_label() {
     assert_eq!(items, ["menu-vault-0", "menu-vault-1", "menu-more"], "recent vaults and More…, no New folder or Settings");
     key(&mut rt, Key::Escape, Mods::default());
     settle(&mut rt);
-    rt.update(|s, _| s.persist.sidebar.folded = Some(Section::Vault));
+    rt.update(|_, tx| tx.focus("vault-switcher", true));
     settle(&mut rt);
-    rt.update(|_, tx| tx.focus("label-vault", true));
+    key(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
-    key(&mut rt, Key::Function(10), Mods { shift: true, ..Mods::default() });
-    settle(&mut rt);
-    assert!(rt.presented("vault-menu").is_some(), "Shift+F10 opens it too");
+    assert!(rt.presented("vault-menu").is_some(), "Enter on vault-switcher opens it too");
     rt.update(|_, tx| tx.focus("menu-more", true));
     key(&mut rt, Key::Enter, Mods::default());
     settle(&mut rt);
@@ -4118,7 +4024,7 @@ fn every_stop_follows_the_focus_rule() {
     // each composite group.
     let mut rt = garden_shelf(&dir, Mode::Preview);
     // The sidebar header is one stop (SB-80): Tab reaches the toggle, arrows the rest.
-    let wants = ["toggle-left", "tab:", "file:", "foot-tags", "copy-path", "copy-all", "preview-sec:", "outline-filter-btn", "ol-", "bl-"];
+    let wants = ["toggle-left", "file:", "foot-tags", "copy-path", "copy-all", "preview-sec:", "outline-filter-btn", "ol-", "bl-"];
     let mut reached = Vec::new();
     for _ in 0..120 {
         key(&mut rt, Key::Tab, Mods::default());
@@ -4206,7 +4112,7 @@ fn every_stop_follows_the_focus_rule() {
     // Every shortcut with Ctrl or Alt acts from a stop as it does with the keyboard on the
     // note (CHORD), in both modes. Quit and Insert an image are left out: they reach the
     // platform, not the app's state.
-    for (mode, stops) in [(Mode::Preview, ["file:Box|a.md", "label-vault", "ol-0"]), (Mode::Source, ["file:Box|a.md", "label-vault", "fmt-bold"])] {
+    for (mode, stops) in [(Mode::Preview, ["file:Box|a.md", "notes-sort", "ol-0"]), (Mode::Source, ["file:Box|a.md", "notes-sort", "fmt-bold"])] {
         let mut rt = garden_shelf(&dir, mode);
         let mut now = None;
         rt.update_if(|s, _| {
@@ -4381,11 +4287,10 @@ fn every_stop_follows_the_focus_rule() {
     type Away = (&'static str, fn(&mut Runtime<App>));
     let side: Vec<Away> = vec![("Ctrl+Shift+B", ctrl_shift_b), ("zen", zen), ("Esc", esc)];
     let outline: Vec<Away> = vec![("o", outline_key), ("zen", zen), ("Esc", esc)];
-    let stops: [(&str, &Vec<Away>); 11] = [
-        ("tab:note.md", &side),
+    let stops: [(&str, &Vec<Away>); 10] = [
+        ("vault-switcher", &side),
         ("new-note", &side),
-        ("label-shelf", &side),
-        ("label-vault", &side),
+        ("notes-sort", &side),
         ("dir:Box", &side),
         ("file:Box|a.md", &side),
         ("foot-tags", &side),

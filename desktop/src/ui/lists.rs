@@ -49,7 +49,7 @@ pub(super) fn item(el: El, p: &Pal, current: bool, run: impl Fn(&mut App, &mut T
         .focus_selected(current)
         .keeps_text_selection()
         .selection(p, super::tokens::Zone::Panel)
-        .on_press_tx(move |s: &mut App, tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             s.touch_activity();
             run(s, tx);
         })

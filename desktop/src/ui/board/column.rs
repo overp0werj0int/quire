@@ -335,9 +335,9 @@ pub(super) fn composer_el(rc: &RenderCtx, edit: &rune::TextEdit) -> El {
         .w_full()
         .gap(space::PX_10)
         .center_y()
-        .child(key_hint(p, km.label("field.submit"), "add", c.faint))
-        .child(key_hint(p, km.label("field.submit-open"), "add and open", c.faint))
-        .child(key_hint(p, km.label("field.cancel"), "done", c.faint));
+        .child(key_hint(p, km.label("field.submit"), "Add", c.faint))
+        .child(key_hint(p, km.label("field.submit-open"), "Add and open", c.faint))
+        .child(key_hint(p, km.label("field.cancel"), "Done", c.faint));
     input_focus_ring(
         col()
             .key(crate::board_app::COMPOSER)
@@ -454,7 +454,7 @@ pub(super) fn rail_el(rc: &RenderCtx, ci: usize, col_data: &Column, settling: bo
         .w(crate::page::BOARD_RAIL_W)
         .cursor(rune::Cursor::Pointer)
         .help(format!("Unfold {}", n.label))
-        .on_press_tx(move |s: &mut App, tx| s.board_click_rail(id, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click_rail(id, tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
         .child(bounds_marker)
         .child(rail)
@@ -643,23 +643,26 @@ fn subtask_row_el(rc: &RenderCtx, sub: &Card, col_id: u64, col_branch: usize, de
     }
     if settling {
         row_el = row_el.opacity(0.0);
-    } else if !rc.holding {
-        let hover_anim = rc.hover_anim();
-        row_el = row_el.hover_group().hover_motion(hover_anim, hover_anim);
-        if selected {
-            let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
-            let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
-            row_el = Highlight::lift(row_el.scale(grow), rc.v.p, true);
-        } else {
-            row_el = row_el.hover(c.hover);
+    } else {
+        row_el = row_el.on_hover_change(move |s: &mut App, inside, tx| s.board_hover_subtask(id, inside, tx));
+        if !rc.holding {
+            let hover_anim = rc.hover_anim();
+            row_el = row_el.hover_group().hover_motion(hover_anim, hover_anim);
+            if selected {
+                let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
+                let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
+                row_el = Highlight::lift(row_el.scale(grow), rc.v.p, true);
+            } else {
+                row_el = row_el.hover(c.hover);
+            }
         }
     }
     let host = el()
         .key(format!("board-subtask-host:{id}"))
         .w_full()
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
-        .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, false, true, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, false, tx))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
         .child(row_el.paint_order(if selected { 10 } else { 5 }));
@@ -776,16 +779,16 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     let can_add = rc.v.s.board_editable() && !rc.holding;
     let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
         .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_open_column(id, true, tx));
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_open_column(id, true, tx));
     let fold_btn = mini_button(rc.v.p, &format!("board-fold-col:{id}"), &icons::CHEVRON_DOWN, "Fold column", None)
         .disabled(rc.holding)
-        .on_press_tx(move |s: &mut App, tx| s.board_toggle_fold_column(id, tx));
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_toggle_fold_column(id, tx));
     let del_btn = mini_button(rc.v.p, &format!("board-del-col:{id}"), &icons::TRASH, "Delete column", None)
         .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_delete_columns(&[id], tx));
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_delete_columns(&[id], tx));
     let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
         .disabled(!can_add)
-        .on_press_tx(move |s: &mut App, tx| s.board_new_card(id, tx));
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_new_card(id, tx));
     let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
         .child(edit_btn)
         .child(fold_btn)
@@ -842,8 +845,8 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     el().key(format!("board-head-host:{id}"))
         .w_full()
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut App, tx| s.board_click(id, true, false, tx))
-        .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, true, true, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, true, false, tx))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, true, true, tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
         .child(head_row)
 }
@@ -910,6 +913,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
     if settling {
         card = card.opacity(0.0);
     } else {
+        card = card.on_hover_change(move |s: &mut App, inside, tx| s.board_hover_card(id, inside, tx));
         if !rc.holding {
             card = card.hover_group().hover_motion(hover_anim, hover_anim);
             if !selected {
@@ -964,8 +968,8 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
         .w_full()
         .px(space::PX_4)
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut App, tx| s.board_click(id, false, false, tx))
-        .on_double_press_tx(move |s: &mut App, tx| s.board_click(id, false, true, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, false, tx))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
         .child(card)

@@ -121,6 +121,7 @@ fn core_controllers_and_sync_have_no_ui_inversions() {
         "commands.rs",
         "focus.rs",
         "writer_app.rs",
+        "wysiwym.rs",
         "reader.rs",
         "board_app.rs",
         "board_drag.rs",

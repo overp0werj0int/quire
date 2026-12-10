@@ -188,7 +188,7 @@ fn bar_scale(chip_compact: Option<f32>, n: usize, w: f32, max_h: f32) -> f32 {
 fn edit_bar(cx: &Cx, i: usize, tail: &str, k: f32) -> El {
     let edit_btn = mini_button_at(cx.v.p, &format!("map-edit:{tail}"), &icons::PENCIL, "Edit block", None, k)
         .label("Edit the Markdown")
-        .on_press_tx(move |s: &mut App, tx| s.map_click(i, true, tx));
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_click(i, true, tx));
     mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(edit_btn)
 }
 
@@ -205,10 +205,10 @@ fn chips(cx: &Cx, code: &str, at: usize, i: usize, tail: &str, wrap: Option<bool
     };
     let edit_btn = mini_button_at(cx.v.p, &format!("map-edit:{tail}"), &icons::PENCIL, "Edit block", None, k)
         .label("Edit the Markdown")
-        .on_press_tx(move |s: &mut App, tx| s.map_click(i, true, tx));
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_click(i, true, tx));
     let copy_str = code.to_string();
     let copy_btn = mini_button_at(cx.v.p, &format!("map-copy:{tail}"), glyph, tip, tint, k)
-        .on_press_tx(move |s: &mut App, tx| s.copy_code(&copy_str, at, tx));
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.copy_code(&copy_str, at, tx));
     let mut bar = mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(edit_btn);
     if let Some(wrapped) = wrap {
         let wrap_tip = if wrapped { "Unwrap lines" } else { "Wrap lines" };
@@ -563,7 +563,7 @@ fn thumb(cx: &Cx, img: &Img, [max_w, max_h]: [f32; 2]) -> (El, [f32; 2]) {
 fn expand_bar(cx: &Cx, i: usize, tail: &str, k: f32) -> El {
     let btn = mini_button_at(cx.v.p, &format!("map-expand:{tail}"), &icons::EXPAND, "Expand image", None, k)
         .label("Expand the image")
-        .on_press_tx(move |s: &mut App, tx| s.map_lightbox(i, 0, tx));
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_lightbox(i, 0, tx));
     mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(btn)
 }
 
@@ -619,7 +619,7 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
                 .center()
                 .child(t)
                 .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut App, tx| s.map_lightbox(i, k, tx));
+                .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_lightbox(i, k, tx));
             if !tip.is_empty() {
                 tile = tile.help(tip.clone());
             }

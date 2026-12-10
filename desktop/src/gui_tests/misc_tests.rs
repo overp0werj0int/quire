@@ -666,13 +666,13 @@ mod edit_menu_tests {
         for _ in 0..3 {
             rt.frame(DT);
         }
-        rt.update(|_, tx| tx.focus("label-vault", true));
+        rt.update(|_, tx| tx.focus("vault-switcher", true));
         rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Function(10), mods: Mods { shift: true, ..Mods::default() } });
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
         for _ in 0..3 {
             rt.frame(DT);
         }
-        assert_eq!(marked(&rt), Some(("menu-vault-0".into(), true)), "Shift+F10 opened the vault's menu, first item marked");
+        assert_eq!(marked(&rt), Some(("menu-vault-0".into(), true)), "Enter on vault-switcher opened the vault's menu, first item marked");
         key(&mut rt, Key::Down);
         assert_eq!(marked(&rt), Some(("menu-vault-1".into(), true)));
         key(&mut rt, Key::Down);
@@ -686,7 +686,7 @@ mod edit_menu_tests {
             false
         });
         assert!(!open, "Esc closed it");
-        assert_eq!(marked(&rt).map(|m| m.0), Some("label-vault".into()), "and the vault's label has the keyboard");
+        assert_eq!(marked(&rt).map(|m| m.0), Some("vault-switcher".into()), "and the vault switcher has the keyboard");
 
         // Shift+F10 in the editor opens its menu below the caret, on Paste: with nothing
         // selected Cut and Copy are off. Esc gives the editor the keyboard back.

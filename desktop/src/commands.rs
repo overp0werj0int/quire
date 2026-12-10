@@ -89,6 +89,7 @@ fn cmd_destructive(
 pub fn show_name(m: Mode) -> &'static str {
     match m {
         Mode::Source => "Show source",
+        Mode::Edit => "Show edit",
         Mode::Preview => "Show preview",
         Mode::Map => "Show map",
         Mode::Board => "Switch to Board",
@@ -99,6 +100,7 @@ pub fn show_name(m: Mode) -> &'static str {
 pub fn mode_action(m: Mode) -> &'static str {
     match m {
         Mode::Source => "app.mode-source",
+        Mode::Edit => "app.mode-edit",
         Mode::Preview => "app.mode-preview",
         Mode::Map => "app.mode-map",
         Mode::Board => "app.mode-board",
@@ -108,6 +110,7 @@ pub fn mode_action(m: Mode) -> &'static str {
 pub fn show(m: Mode) -> Run {
     match m {
         Mode::Source => |s, tx| s.show_mode(Mode::Source, tx),
+        Mode::Edit => |s, tx| s.show_mode(Mode::Edit, tx),
         Mode::Preview => |s, tx| s.show_mode(Mode::Preview, tx),
         Mode::Map => |s, tx| s.show_mode(Mode::Map, tx),
         Mode::Board => |s, tx| s.show_mode(Mode::Board, tx),
@@ -160,13 +163,14 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         ));
     }
     if has {
-        for m in [Mode::Source, Mode::Preview, Mode::Map, Mode::Board] {
+        for m in [Mode::Source, Mode::Edit, Mode::Preview, Mode::Map, Mode::Board] {
             if m == Mode::Board && !s.active_is_kanban() {
                 continue;
             }
             if m != s.mode {
                 let (ic, kw): (CmdIcon, &'static [&'static str]) = match m {
                     Mode::Source => (CmdIcon::Code, &["edit", "editor", "markdown", "raw", "write", "writer"]),
+                    Mode::Edit => (CmdIcon::Pencil, &["wysiwym", "wysiwyg", "typora", "live", "edit", "rich", "write"]),
                     Mode::Preview => (CmdIcon::Eye, &["read", "reader", "render", "view"]),
                     Mode::Map => (CmdIcon::Map, &["mindmap", "mind map", "markmap", "graph", "tree"]),
                     Mode::Board => (CmdIcon::Kanban, &["kanban", "columns", "cards", "trello"]),
@@ -182,11 +186,11 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         && let Some(find_action) = layout.find_action()
     {
         let find_run: Run = match layout {
-            crate::layout::Layout::File(Mode::Source) => |s, tx| s.writer_find(tx),
+            crate::layout::Layout::File(Mode::Source | Mode::Edit) => |s, tx| s.writer_find(tx),
             _ => |s, tx| s.open_find(tx),
         };
         v.push(cmd(layout.spec().find_label, find_action, CmdIcon::Search, &["search", "ctrl+f"], find_run));
-        if layout == crate::layout::Layout::File(Mode::Source) {
+        if matches!(layout, crate::layout::Layout::File(Mode::Source | Mode::Edit)) {
             v.push(cmd("Find and replace", "writer.replace", CmdIcon::Search, &["substitute", "search and replace"], |s, tx| s.writer_replace(tx)));
         }
     }
@@ -333,7 +337,7 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
         Mode::Preview => "reader.help",
         Mode::Map => "map.help",
         Mode::Board => "board.help",
-        Mode::Source => "app.help",
+        Mode::Source | Mode::Edit => "app.help",
     };
     v.push(cmd("Keyboard shortcuts", help_action, CmdIcon::Help, &["hotkeys", "keybindings", "cheatsheet", "help"], |s, tx| s.toggle_help(tx)));
     v.push(cmd("Open trash…", "", CmdIcon::Trash, &["bin", "deleted", "recover", "restore"], |s, tx| s.open_trash(tx)));

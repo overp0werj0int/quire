@@ -118,10 +118,10 @@ pub(super) fn tag_picker(v: V, tp: &TagPicker) -> Card {
     )
     .max_list_h(list_max_h)
     .footer_hints(vec![
-        key_hint(p, "Tab", "complete", p.mute),
-        key_hint(p, "Space", "toggle", p.mute),
-        key_hint(p, "Enter", "add / apply", p.mute),
-        key_hint(p, "Esc", "cancel", p.mute),
+        key_hint(p, "Tab", "Complete", p.mute),
+        key_hint(p, "Space", "Toggle", p.mute),
+        key_hint(p, "Enter", "Add / apply", p.mute),
+        key_hint(p, "Esc", "Cancel", p.mute),
     ])
     .footer_right(
         Button::primary(p, "tag-picker-apply", "Apply")
@@ -191,7 +191,7 @@ fn tag_row(
                         tp.idx = i;
                     }
                 })
-                .on_press_tx(move |s: &mut App, tx| {
+                .on_press(move |s: &mut App, tx: &mut Tx| {
                     s.tag_picker_toggle(&tg_click, true);
                     tx.focus("tag-picker-input", false);
                 }),

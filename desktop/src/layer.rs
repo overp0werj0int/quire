@@ -268,6 +268,8 @@ pub enum MenuOf {
     /// Right-click context menu on an attachment tile (`Preview`, `Open linking note`,
     /// `Copy link`, `Show in folder`, `Move to trash`).
     Attachment(String),
+    /// Top-bar open tabs dropdown under `tabs-menu-btn`.
+    OpenTabs,
 }
 
 impl MenuOf {
@@ -290,6 +292,7 @@ impl MenuOf {
             Self::AttachmentFilter => "att-filter-menu",
             Self::AttachmentSort => "att-sort-menu",
             Self::Attachment(_) => "att-menu",
+            Self::OpenTabs => "tabs-menu",
         }
     }
 }
@@ -861,10 +864,17 @@ impl App {
     /// (`RecentVault`) show visible focus on their item right away (`REVEALWEL`).
     pub fn open_menu(&mut self, of: MenuOf, at: (f32, f32), tx: &mut Tx) {
         let mark = tx.by_keys() || matches!(of, MenuOf::RecentVault(_));
-        let key = of.key();
+        let focus_target = if matches!(of, MenuOf::OpenTabs) {
+            self.shelved()
+                .or_else(|| self.shelf().into_iter().next())
+                .map(|t| format!("tabs-item:{}", t.key()))
+                .unwrap_or_else(|| of.key().to_string())
+        } else {
+            of.key().to_string()
+        };
         self.open_layer(Layer::Menu(Menu::new(at, of)), tx);
         if mark {
-            tx.focus(key, true);
+            tx.focus(focus_target, true);
         }
     }
 
@@ -891,9 +901,12 @@ impl App {
         if tx.by_keys() { tx.focused().map(str::to_string).or(note) } else { note.or_else(|| tx.focused().map(str::to_string)) }
     }
 
-    /// The note is open in the writer.
+    /// The note is open in the writer (`Source` or `Edit` live WYSIWYM mode).
     pub(crate) fn writing_note(&self) -> bool {
-        self.screen == Screen::Vault && self.mode == Mode::Source && self.has_active_note() && !self.active_locked()
+        self.screen == Screen::Vault
+            && matches!(self.mode, Mode::Source | Mode::Edit)
+            && self.has_active_note()
+            && !self.active_locked()
     }
 
     /// The keyboard goes back to the note: to the editor in the writer, else to the reader's
@@ -969,6 +982,17 @@ impl App {
         let now = self.context();
         for open in &mut self.layers {
             if matches!(open.layer, Layer::Drawer(Drawer::Sidebar)) {
+                open.over = now.clone();
+            }
+        }
+    }
+
+    /// Refreshes the page-context snapshot of any open `MenuOf::OpenTabs` dropdown so closing
+    /// the active tab inside it keeps the dropdown open while other tabs remain.
+    pub(crate) fn refresh_open_tabs_menu_context(&mut self) {
+        let now = self.context();
+        for open in &mut self.layers {
+            if matches!(open.layer, Layer::Menu(Menu { of: MenuOf::OpenTabs, .. })) {
                 open.over = now.clone();
             }
         }

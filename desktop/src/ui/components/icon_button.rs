@@ -429,7 +429,7 @@ impl<'a> IconButton<'a> {
     /// and folder `+`).
     pub fn on_press_pointer(self, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
         let (e, interactive) = self.build_shell();
-        if interactive { e.on_press_tx(run) } else { e }
+        if interactive { e.on_press(run) } else { e }
     }
 
     pub fn el(self) -> El {

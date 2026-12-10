@@ -513,28 +513,34 @@ def fsm_welcome_action_card_and_inputs(tmp, fast, bin_path):
 
 
 def fsm_diff_view_and_panel_card(tmp, fast, bin_path):
-    """Verify DiffView (Preview diff block), PanelCard (Sidebar shelf + active_bar), and Checkbox(Sm)."""
+    """Verify DiffView (Preview diff block), PanelCard (Zen/Note shelf + active_bar), and top-bar tabs dropdown."""
     note = write_temp_note(tmp, "diff.md", DIFF_NOTE)
+    # 1. DiffView (Preview) + top-bar tabs dropdown in Folder mode (no sidebar Open shelf).
     r, _ = run_probe(
-        "hover:shelf@0.2",
-        ["rect:shelf", "rect:active-tab-bar", "rect:diff-0", "rect:label-shelf"],
-        ["--note", note, "--at", "0.6"],
+        "tap:tabs-menu-btn@0.3",
+        ["rect:added", "rect:removed", "rect:shelf", "rect:tabs-menu-btn", "rect:tabs-menu", "rect:tabs-active-bar"],
+        ["--note", note, "--state", '{"mode":"preview"}', "--at", "0.7"],
         fast=fast,
         bin_path=bin_path,
     )
-    shelf_r = parse_rect(r.get("rect:shelf"))
-    bar_r = parse_rect(r.get("rect:active-tab-bar"))
-    check(shelf_r is not None and shelf_r[3] > 30.0, f"panel_card shelf expected visible, got {shelf_r}")
-    check(bar_r is not None and approx(bar_r[2], 2.0), f"active_bar width expected 2.0, got {bar_r}")
-    # Fold shelf via label-shelf and verify panel_card stays valid
+    check(parse_rect(r.get("rect:added")) is not None and parse_rect(r.get("rect:removed")) is not None, f"diff_view expected visible, got {r}")
+    check(parse_rect(r.get("rect:shelf")) is None, f"Folder-mode sidebar must not mount shelf: {r}")
+    check(parse_rect(r.get("rect:tabs-menu")) is not None, f"tabs-menu dropdown expected visible: {r}")
+    tbar_r = parse_rect(r.get("rect:tabs-active-bar"))
+    check(tbar_r is not None and approx(tbar_r[2], 2.0), f"tabs active_bar width expected 2.0, got {tbar_r}")
+
+    # 2. PanelCard (`zen-tabs-card`) + `active-tab-bar` in Zen mode left-edge hover.
     r2, _ = run_probe(
-        "tap:label-shelf@0.3",
-        ["rect:shelf"],
-        ["--note", note, "--at", "0.7"],
+        "tap:focus@0.2 hover:4,160@0.6",
+        ["rect:zen-tabs-card", "rect:active-tab-bar"],
+        ["--note", note, "--at", "1.1"],
         fast=fast,
         bin_path=bin_path,
     )
-    check(parse_rect(r2.get("rect:shelf")) is not None, f"folded shelf panel_card must render: {r2}")
+    card_r = parse_rect(r2.get("rect:zen-tabs-card"))
+    bar_r = parse_rect(r2.get("rect:active-tab-bar"))
+    check(card_r is not None and card_r[3] > 30.0, f"panel_card zen-tabs-card expected visible, got {card_r}")
+    check(bar_r is not None and approx(bar_r[2], 2.0), f"active_bar width expected 2.0, got {bar_r}")
 
 
 def fsm_inline_draining_undo_row(tmp, fast, bin_path):

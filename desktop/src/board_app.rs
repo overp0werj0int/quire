@@ -275,6 +275,10 @@ pub struct BoardState {
     pub composer_spare: rune::TextEdit,
     /// Active `4 s` inline draining-Undo row for a recently deleted Board card (`P-MOT-05`).
     pub inline_undo: Option<BoardInlineUndo>,
+    /// Top-level card currently hovered by the pointer in Column Kanban layout (`live_only`).
+    pub hovered_card: Option<NodeId>,
+    /// Unfolded subtask row currently hovered by the pointer in Column Kanban layout (`live_only`).
+    pub hovered_subtask: Option<NodeId>,
     pub hovered_radial_card: Option<NodeId>,
     pub radial_cam: HashMap<String, RadialCamera>,
     pub radial_pan_drag: Option<[f32; 2]>,
@@ -329,6 +333,8 @@ impl Default for BoardState {
             composer: None,
             composer_spare: rune::TextEdit::new(""),
             inline_undo: None,
+            hovered_card: None,
+            hovered_subtask: None,
             hovered_radial_card: None,
             radial_cam: HashMap::new(),
             radial_pan_drag: None,
@@ -373,6 +379,7 @@ impl App {
         }
         self.board_clear_drafts();
         self.board_cancel_hold();
+        self.board_clear_hover();
         self.board.hovered_radial_card = None;
         self.board.radial_throw.stop();
         self.board.radial_pan_drag = None;
@@ -395,6 +402,37 @@ impl App {
         } else if self.board.hovered_radial_card == Some(id) {
             self.board.hovered_radial_card = None;
         }
+    }
+
+    /// Updates the hovered top-level card in Column Kanban layout without triggering a view rebuild.
+    pub fn board_hover_card(&mut self, id: NodeId, inside: bool, tx: &mut Tx) {
+        if inside {
+            self.board.hovered_card = Some(id);
+        } else if self.board.hovered_card == Some(id) {
+            self.board.hovered_card = None;
+        }
+        tx.live_only();
+    }
+
+    /// Updates the hovered unfolded subtask row in Column Kanban layout without triggering a view rebuild.
+    pub fn board_hover_subtask(&mut self, id: NodeId, inside: bool, tx: &mut Tx) {
+        if inside {
+            self.board.hovered_subtask = Some(id);
+        } else if self.board.hovered_subtask == Some(id) {
+            self.board.hovered_subtask = None;
+        }
+        tx.live_only();
+    }
+
+    /// Clears tracked pointer hover on Column Kanban cards and subtasks.
+    pub fn board_clear_hover(&mut self) {
+        self.board.hovered_card = None;
+        self.board.hovered_subtask = None;
+    }
+
+    /// Deepest currently hovered card/subtask in Column Kanban layout (subtask row wins over its parent card).
+    pub fn board_hovered_card(&self) -> Option<NodeId> {
+        self.board.hovered_subtask.or(self.board.hovered_card)
     }
 
     pub fn board_radial_camera(&self) -> RadialCamera {
@@ -1302,6 +1340,7 @@ impl App {
             return;
         }
         self.board_clear_drafts();
+        self.board_clear_hover();
         let Some(rel) = self.active.clone() else { return };
         if !self.board.swimlanes.remove(&rel) {
             self.board.swimlanes.insert(rel);
@@ -1340,6 +1379,7 @@ impl App {
             return;
         }
         self.board_clear_drafts();
+        self.board_clear_hover();
         let Some(rel) = self.active.clone() else { return };
         if !self.board.hide_done.remove(&rel) {
             self.board.hide_done.insert(rel);
@@ -1427,6 +1467,7 @@ impl App {
         if self.mode == Mode::Board && !self.active_is_kanban() {
             self.board_cancel_hold();
             self.board_clear_drafts();
+            self.board_clear_hover();
             self.board.pan_drag = None;
             self.board_clear_tag_drag();
             let back = match self.board.back {
@@ -1451,6 +1492,7 @@ impl App {
     /// - Kanban notes with no saved mode state automatically enter Board mode.
     /// - Kanban notes with an explicit mode state restore that mode.
     pub(crate) fn sync_mode_for_active_note(&mut self, force_source: bool, has_explicit_state: bool, tx: Option<&mut Tx>) {
+        self.board_clear_hover();
         let Some(rel) = self.active.clone() else { return };
         if force_source {
             self.board.note_modes.insert(rel, Mode::Source);
@@ -1501,14 +1543,15 @@ impl App {
         tx.clear_text_selection();
         let from = self.mode;
         self.board.back = match from {
-            Mode::Source | Mode::Preview => from,
+            Mode::Source | Mode::Edit | Mode::Preview => from,
             Mode::Map => match self.map.back {
                 Mode::Preview => Mode::Preview,
+                Mode::Edit => Mode::Edit,
                 _ => Mode::Source,
             },
             Mode::Board => self.board.back,
         };
-        let line = if !self.active_locked() && matches!(from, Mode::Source | Mode::Preview) {
+        let line = if !self.active_locked() && matches!(from, Mode::Source | Mode::Edit | Mode::Preview) {
             Some(self.current_source_line())
         } else {
             None
@@ -1517,6 +1560,7 @@ impl App {
         self.mode = Mode::Board;
         self.board_cancel_hold();
         self.board_clear_drafts();
+        self.board_clear_hover();
         self.board.pan_drag = None;
         self.close_find(tx);
         self.keys_to_note(tx);
@@ -1541,6 +1585,7 @@ impl App {
         }
         self.board_cancel_hold();
         self.board_clear_drafts();
+        self.board_clear_hover();
         self.board.pan_drag = None;
         self.board_clear_tag_drag();
         let line = if self.active_locked() {
@@ -1559,6 +1604,8 @@ impl App {
         self.mode = to;
         if to == Mode::Source {
             self.source_jump(line, tx);
+        } else if to == Mode::Edit {
+            self.wysiwym_enter_at(line, None, tx);
         } else {
             self.land_preview_at_line(line, tx);
         }
@@ -1882,6 +1929,12 @@ impl App {
         if let Some(a) = self.board.multi_anchor {
             self.board.multi_anchor = map::follow(old, new, s, a);
         }
+        if let Some(h) = self.board.hovered_card {
+            self.board.hovered_card = map::follow(old, new, s, h);
+        }
+        if let Some(h) = self.board.hovered_subtask {
+            self.board.hovered_subtask = map::follow(old, new, s, h);
+        }
     }
 
     /// Carries expanded parent card `NodeId`s and folded columns across an outside reload.
@@ -1895,6 +1948,12 @@ impl App {
         self.board.multi_sel.retain(|&id| new.find(id).is_some());
         if self.board.multi_anchor.is_some_and(|a| new.find(a).is_none()) {
             self.board.multi_anchor = None;
+        }
+        if self.board.hovered_card.is_some_and(|h| new.find(h).is_none()) {
+            self.board.hovered_card = None;
+        }
+        if self.board.hovered_subtask.is_some_and(|h| new.find(h).is_none()) {
+            self.board.hovered_subtask = None;
         }
     }
 
@@ -4183,6 +4242,61 @@ impl App {
         self.board_select_and_show(target, &t, tx);
     }
 
+    /// `Ctrl+A` (`board.select-column-down`): in Column Kanban layout, selects all visible items
+    /// from the mouse-hovered card/subtask in the active column (moving keyboard focus to it) or
+    /// from the currently selected item down to the end of the column.
+    pub fn board_select_column_down(&mut self, tx: &mut Tx) {
+        if !self.board_editable() || self.board_is_radial() {
+            return;
+        }
+        let (t, model) = self.board_model();
+        let cur = self.board_selected_index(&t);
+        let hovered = self.board_hovered_card();
+        let ci = cur
+            .and_then(|i| model.find_column(i).or_else(|| model.find_card_column(i)))
+            .or_else(|| {
+                hovered
+                    .and_then(|id| t.find(id))
+                    .and_then(|i| model.find_card_column(i))
+            });
+        let Some(ci) = ci else { return };
+        if self.board_is_col_folded(model.columns[ci].key_id(&t)) {
+            return;
+        }
+        let expanded = self.board_expanded();
+        let filters = self.board_filters();
+        let tag_order = self.board_ordered_tags(&t, &model);
+        let lanes = self.board_open_lanes(&t, &model, filters, &tag_order);
+        let vis: Vec<usize> = match &lanes {
+            Some(ls) => model.columns[ci].visible_cards_in_lanes(&t, &expanded, None, filters, ls),
+            None => model.columns[ci].visible_cards_filtered(&t, &expanded, None, filters),
+        }
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+        if vis.is_empty() {
+            return;
+        }
+        let hovered_pos = hovered.and_then(|hid| vis.iter().position(|&n| t.nodes[n].id == hid));
+        let start_pos = hovered_pos.or_else(|| {
+            cur.and_then(|c| {
+                if model.find_column(c) == Some(ci) {
+                    Some(0)
+                } else {
+                    vis.iter().position(|&n| n == c)
+                }
+            })
+        });
+        let Some(start_pos) = start_pos else { return };
+        let top_node = vis[start_pos];
+        self.board.multi_sel.clear();
+        for &n in &vis[start_pos..] {
+            self.board.multi_sel.insert(t.nodes[n].id);
+        }
+        self.board.multi_anchor = vis.last().map(|&n| t.nodes[n].id);
+        self.board_select_and_show(top_node, &t, tx);
+    }
+
     /// Toggles `tag` in the open Tag Picker's multiselect set (case-insensitive).
     pub fn tag_picker_toggle(&mut self, tag: &str, clear_query: bool) {
         let Some(tp) = self.tag_picker_mut() else { return };
@@ -4697,5 +4811,284 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn board_ctrl_a_selects_from_selected_or_same_column_hover_down_to_column_end() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let src = concat!(
+            "---\nkanban-plugin: board\n---\n# Sprint\n\n",
+            "## Todo\n\n",
+            "- [ ] Card A\n",
+            "  - [ ] Sub A1\n",
+            "  - [ ] Sub A2\n",
+            "- [ ] Card B\n",
+            "- [ ] Card C\n",
+            "- [ ] Card D\n\n",
+            "## Doing\n\n",
+            "- [ ] Other 1\n",
+            "- [ ] Other 2\n",
+        );
+        let (dir, mut rt) = setup_board_runtime("ctrl-a-col-down", src);
+        assert_eq!(rt.state.mode, Mode::Board);
+        assert_eq!(rt.state.board_layout(), board::Layout::Columns);
+
+        let cmd = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() };
+        let ctrl_a = |rt: &mut rune::Runtime<App>| {
+            rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+            rt.frame(1.0 / 60.0);
+        };
+        let hover_key = |rt: &mut rune::Runtime<App>, key: &str| {
+            let r = rect_of(rt, key).unwrap_or_else(|| panic!("expected element {key} to be mounted"));
+            rt.pointer_move(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+            rt.frame(1.0 / 60.0);
+        };
+
+        let (t, model) = rt.state.board_model();
+        let todo_head = model.columns[0].key_id(&t);
+        let card_a = t.nodes[model.columns[0].cards[0].node].id;
+        let sub_a1 = t.nodes[model.columns[0].cards[0].subtasks[0].node].id;
+        let sub_a2 = t.nodes[model.columns[0].cards[0].subtasks[1].node].id;
+        let card_b = t.nodes[model.columns[0].cards[1].node].id;
+        let card_c = t.nodes[model.columns[0].cards[2].node].id;
+        let card_d = t.nodes[model.columns[0].cards[3].node].id;
+        let other_1 = t.nodes[model.columns[1].cards[0].node].id;
+        let other_2 = t.nodes[model.columns[1].cards[1].node].id;
+
+        // 1. With Card B selected and no hovered card, Ctrl+A selects B..=D (leaving A and Doing unselected).
+        rt.update(|s, _| s.board_select(card_b));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.board_hovered_card(), None);
+        ctrl_a(&mut rt);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_b));
+        assert!(rect_of(&rt, &format!("board-multi-sel:{card_b}")).is_some());
+        assert!(rect_of(&rt, &format!("board-multi-sel:{card_c}")).is_some());
+        assert!(rect_of(&rt, &format!("board-multi-sel:{card_d}")).is_some());
+        assert!(rect_of(&rt, &format!("board-multi-sel:{card_a}")).is_none());
+        assert!(rect_of(&rt, &format!("board-multi-sel:{other_1}")).is_none());
+        assert!(rect_of(&rt, "board-multi-bar").is_some());
+
+        // Shift+Up extends upward to Card A; Shift+Down contracts back to Card B..=D.
+        rt.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods { shift: true, ..Default::default() } });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_a, card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_a));
+        rt.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods { shift: true, ..Default::default() } });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_b));
+
+        // Batch `x` toggles all selected cards (B, C, D) in one undo step, leaving A and Doing untouched.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+        let toggled = rt.state.active_text().to_string();
+        assert!(toggled.contains("- [ ] Card A"), "Card A stays unchecked");
+        assert!(toggled.contains("- [x] Card B"), "Card B toggled");
+        assert!(toggled.contains("- [x] Card C"), "Card C toggled");
+        assert!(toggled.contains("- [x] Card D"), "Card D toggled");
+        assert!(toggled.contains("- [ ] Other 1"), "Doing cards stay unchecked");
+        rt.key(rune::KeyEvent { key: rune::Key::Command('z'), mods: cmd });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.active_text(), src, "Ctrl+Z restores all toggled cards in one step");
+
+        // Esc clears multi-selection and keeps keyboard focus on Card B.
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.board.multi_sel.is_empty());
+        assert!(rect_of(&rt, "board-multi-bar").is_none());
+
+        // 2. Hovering a different card in the SAME column selects from hovered down AND moves focus to top selected.
+        rt.update(|s, _| s.board_select(card_c));
+        rt.frame(1.0 / 60.0);
+        hover_key(&mut rt, &card_key(card_a));
+        assert_eq!(rt.state.board_hovered_card(), Some(card_a));
+        ctrl_a(&mut rt);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_a, card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_a), "focus moves to hovered top selected element");
+
+        // Hovering a lower card in the SAME column also anchors there and moves focus down to it.
+        hover_key(&mut rt, &card_key(card_c));
+        assert_eq!(rt.state.board_hovered_card(), Some(card_c));
+        ctrl_a(&mut rt);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_c), "focus moves to hovered lower card");
+
+        // 3. Hovering a card in a DIFFERENT column ignores the other column's hover and uses active column's selection.
+        rt.update(|s, _| {
+            s.board_clear_multi();
+            s.board_select(card_b);
+        });
+        rt.frame(1.0 / 60.0);
+        hover_key(&mut rt, &card_key(other_1));
+        assert_eq!(rt.state.board_hovered_card(), Some(other_1));
+        ctrl_a(&mut rt);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_b), "other column hover is ignored");
+        assert!(!rt.state.board.multi_sel.contains(&other_1));
+        assert!(!rt.state.board.multi_sel.contains(&other_2));
+
+        // 4. With column header selected (and no hover in that column), Ctrl+A selects all visible cards in the column
+        //    and moves focus to the top selected card.
+        rt.pointer_move(4.0, 4.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.board_hovered_card(), None);
+        rt.update(|s, _| {
+            s.board_clear_multi();
+            s.board_select(todo_head);
+        });
+        rt.frame(1.0 / 60.0);
+        ctrl_a(&mut rt);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([card_a, card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(card_a), "header Ctrl+A moves focus to first card");
+
+        // 5. Expanded subtasks: hovering an unfolded subtask row selects from that subtask down to column end.
+        rt.update(|s, tx| {
+            s.board_clear_multi();
+            s.board_toggle_fold(card_a, tx);
+            s.board_select(card_d);
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        hover_key(&mut rt, &format!("board-subtask:{sub_a2}"));
+        assert_eq!(rt.state.board_hovered_card(), Some(sub_a2));
+        ctrl_a(&mut rt);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([sub_a2, card_b, card_c, card_d]));
+        assert_eq!(rt.state.board_selected(), Some(sub_a2));
+        assert!(!rt.state.board.multi_sel.contains(&sub_a1));
+        assert!(!rt.state.board.multi_sel.contains(&card_a));
+
+        // Moving pointer off subtask back onto parent card title keeps parent card hovered.
+        hover_key(&mut rt, &format!("board-card-title:{card_a}"));
+        assert_eq!(rt.state.board_hovered_card(), Some(card_a));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn board_ctrl_a_respects_text_inputs_and_skips_radial_layouts() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let src = concat!(
+            "---\nkanban-plugin: board\n---\n# Sprint\n\n",
+            "## Todo\n\n",
+            "- [ ] Task 1 #a\n",
+            "- [ ] Task 2 #b\n\n",
+            "## Done\n\n",
+            "- [x] Task 3 #a\n",
+        );
+        let (dir, mut rt) = setup_board_runtime("ctrl-a-guards", src);
+        let cmd = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() };
+
+        // 1. Inside card composer (`board-composer-input`), Ctrl+A selects composer text, never board cards.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("c".into()), mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_of(&mut rt).as_deref(), Some(COMPOSER_FIELD));
+        for ch in "Draft".chars() {
+            rt.key(rune::KeyEvent { key: rune::Key::Text(ch.to_string()), mods: rune::Mods::default() });
+        }
+        rt.frame(1.0 / 60.0);
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.board.multi_sel.is_empty(), "Ctrl+A in card composer does not select board cards");
+        let cm = rt.state.board.composer.as_ref().expect("composer open");
+        assert_eq!((cm.edit.anchor.min(cm.edit.focus), cm.edit.anchor.max(cm.edit.focus)), (0, 5), "Ctrl+A selected composer text");
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+
+        // 2. Inside new-column field (`board-new-col-input`), Ctrl+A selects field text, never board cards.
+        rt.update(|s, tx| s.board_start_add_column(tx));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_of(&mut rt).as_deref(), Some(NEW_COL_FIELD));
+        for ch in "Backlog".chars() {
+            rt.key(rune::KeyEvent { key: rune::Key::Text(ch.to_string()), mods: rune::Mods::default() });
+        }
+        rt.frame(1.0 / 60.0);
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.board.multi_sel.is_empty(), "Ctrl+A in new-column field does not select board cards");
+        let nc = rt.state.board.new_column.as_ref().expect("new-column draft open");
+        assert_eq!((nc.edit.anchor.min(nc.edit.focus), nc.edit.anchor.max(nc.edit.focus)), (0, 7), "Ctrl+A selected new-column text");
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+
+        // 3. Inside Find bar (`find-input`), Ctrl+A does not select board cards.
+        rt.key(rune::KeyEvent { key: rune::Key::Command('f'), mods: cmd });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_of(&mut rt).as_deref(), Some("find-input"));
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.board.multi_sel.is_empty(), "Ctrl+A in Find input does not select board cards");
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+
+        // 4. Non-Column radial layouts (Dither, Amoeba): Ctrl+A does nothing.
+        for layout in [board::Layout::Dither, board::Layout::Amoeba] {
+            rt.update(|s, tx| s.board_set_layout(layout, tx));
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.state.board_layout(), layout);
+            rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.board.multi_sel.is_empty(), "Ctrl+A is a no-op in {layout:?} layout");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn board_ctrl_a_swimlanes_order_columns_stop_and_tab_switch_clears_hover() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let src = concat!(
+            "---\nkanban-plugin: board\n---\n# Sprint\n\n",
+            "## Todo\n\n",
+            "- [ ] First B #b\n",
+            "- [ ] Second A #a\n",
+            "- [ ] Third B #b\n",
+            "- [ ] Fourth untagged\n\n",
+            "## Done\n\n",
+            "- [x] Shipped #a\n",
+        );
+        let (dir, mut rt) = setup_board_runtime("ctrl-a-swimlanes", src);
+        let cmd = rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() };
+
+        // Enable swimlanes: tag order is [#b, #a, untagged], so Todo visual order is:
+        // [First B (#b), Third B (#b), Second A (#a), Fourth untagged].
+        rt.update(|s, tx| s.board_toggle_swimlanes(tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (t, model) = rt.state.board_model();
+        let first_b = t.nodes[model.columns[0].cards[0].node].id;
+        let second_a = t.nodes[model.columns[0].cards[1].node].id;
+        let third_b = t.nodes[model.columns[0].cards[2].node].id;
+        let fourth_untagged = t.nodes[model.columns[0].cards[3].node].id;
+
+        // Focus the `board-columns` Tab stop, select Third B, and press Ctrl+A:
+        // visual order from Third B down is [Third B, Second A, Fourth untagged] (First B is above).
+        rt.update(|s, tx| {
+            tx.focus("board-columns", true);
+            s.board_select(third_b);
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(focused_of(&mut rt).as_deref(), Some("board-columns"));
+        rt.key(rune::KeyEvent { key: rune::Key::Command('a'), mods: cmd });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.board.multi_sel, HashSet::from([third_b, second_a, fourth_untagged]));
+        assert!(!rt.state.board.multi_sel.contains(&first_b));
+        assert_eq!(rt.state.board_selected(), Some(third_b));
+
+        // Hovering a card and switching tabs clears tracked hover cleanly.
+        let r = rect_of(&rt, &card_key(first_b)).expect("first_b mounted");
+        rt.pointer_move(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.board_hovered_card(), Some(first_b));
+        rt.update(|s, tx| s.new_note(None, tx));
+        rt.frame(1.0 / 60.0);
+        assert_ne!(rt.state.active.as_deref(), Some("Board.md"));
+        assert_eq!(rt.state.board_hovered_card(), None, "switching notes clears hovered card");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

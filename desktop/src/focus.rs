@@ -109,6 +109,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "copy-path",
     "crumb-folder",
     "crumb-file",
+    "tabs-menu-btn",
     "note-mode-pill",
     "crumb-lock",
     "find",
@@ -119,6 +120,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "typewriter",
     "next-font",
     "mode-source",
+    "mode-edit",
     "mode-preview",
     "mode-map",
     "mode-board",
@@ -447,8 +449,12 @@ impl App {
             .marked
             .filter(|&n| n < rows.len())
             .or_else(|| match self.mode {
-                Mode::Source => {
-                    let caret = self.active.as_ref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+                Mode::Source | Mode::Edit => {
+                    let caret = if self.mode == Mode::Edit {
+                        self.wysiwym_caret_global().map_or(0, |(_, f)| f.min(doc.len()))
+                    } else {
+                        self.active.as_ref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()))
+                    };
                     let (line, _) = crate::md::line_col(doc, caret);
                     if filtering {
                         let owner = (0..heads.len()).rfind(|&i| heads[i].level <= 4 && heads[i].line <= line)?;

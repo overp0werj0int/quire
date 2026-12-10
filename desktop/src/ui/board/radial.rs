@@ -457,7 +457,7 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             if let Some(tag_name) = lane.tag.clone() {
                 lbl = lbl
                     .cursor(rune::Cursor::Pointer)
-                    .on_press_tx(move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_name, tx));
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.board_toggle_tag_filter(&tag_name, tx));
             } else {
                 lbl = lbl.inert();
             }
@@ -495,8 +495,8 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             .paint_order(10)
             .cursor(rune::Cursor::Pointer)
             .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(hid, r, tx))
-            .on_press_tx(move |s: &mut App, tx| s.board_click(hid, true, false, tx))
-            .on_double_press_tx(move |s: &mut App, tx| s.board_click(hid, true, true, tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(hid, true, false, tx))
+            .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(hid, true, true, tx))
             .child(text(badge_text).font(style).color(fg));
         level_els.push(badge);
     }
@@ -646,7 +646,7 @@ pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind
             }
             s.board_radial_pan_drag(d, tx);
         })
-        .on_double_press_tx(|s: &mut App, tx| s.board_radial_double_click(tx))
+        .on_double_press(|s: &mut App, tx: &mut Tx| s.board_radial_double_click(tx))
         .child(plane);
 
     let stage = super::super::focus::stop(el())
@@ -972,8 +972,8 @@ fn radial_card_el(rc: &RenderCtx, card_data: &Card, view: RadialCardView) -> (El
     } else {
         host.cursor(rune::Cursor::Pointer)
             .on_hover_change(move |s: &mut App, inside, _| s.board_hover_radial_card(cid, inside))
-            .on_press_tx(move |s: &mut App, tx| s.board_click(cid, false, false, tx))
-            .on_double_press_tx(move |s: &mut App, tx| s.board_click(cid, false, true, tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(cid, false, false, tx))
+            .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(cid, false, true, tx))
             .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(cid, Some((at.x, at.y)), tx))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
     };
@@ -1304,7 +1304,7 @@ fn corner_top_left(
             .no_focus_ring()
             .label(fold_lbl)
             .cursor(rune::Cursor::Pointer)
-            .on_press_tx(|s: &mut App, tx| s.board_radial_toggle_header(tx))
+            .on_press(|s: &mut App, tx: &mut Tx| s.board_radial_toggle_header(tx))
             .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
                 if ev.mods != rune::Mods::default() {
                     return false;
@@ -1344,7 +1344,7 @@ fn corner_top_left(
                     .pb(space::PX_12)
                     .clip_soft(0.0)
                     .scroll(ScrollSpec { stick_bottom: false })
-                    .on_press_tx(|_: &mut App, tx| tx.focus("board-title-fold", false))
+                    .on_press(|_: &mut App, tx: &mut Tx| tx.focus("board-title-fold", false))
                     .child(rendered),
             );
         }
@@ -1395,7 +1395,7 @@ fn corner_top_right(
         .cursor(rune::Cursor::Pointer)
         .px(space::PX_12)
         .py(space::PX_8)
-        .on_press_tx(|s: &mut App, tx| s.board_toggle_radial_legend(tx))
+        .on_press(|s: &mut App, tx: &mut Tx| s.board_toggle_radial_legend(tx))
         .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| {
             if ev.mods != rune::Mods::default() {
                 return false;
@@ -1428,7 +1428,7 @@ fn corner_top_right(
             .px(space::PX_12)
             .pt(space::PX_2)
             .pb(space::PX_10)
-            .on_press_tx(|_: &mut App, tx| tx.focus("board-radial-legend-toggle", false));
+            .on_press(|_: &mut App, tx: &mut Tx| tx.focus("board-radial-legend-toggle", false));
         for (ring_idx, col_data) in model.columns.iter().enumerate() {
             let hid = col_data.key_id(t);
             let col_name = t.nodes[col_data.heading].label.trim().to_uppercase();
@@ -1438,11 +1438,11 @@ fn corner_top_right(
             rows = rows.child(
                 el().key(format!("board-radial-count:{hid}"))
                     .cursor(rune::Cursor::Pointer)
-                    .on_press_tx(move |s: &mut App, tx| {
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
                         s.board_click(hid, true, false, tx);
                         tx.focus("board-radial-legend-toggle", false);
                     })
-                    .on_double_press_tx(move |s: &mut App, tx| s.board_click(hid, true, true, tx))
+                    .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(hid, true, true, tx))
                     .child(text(line).font(st).color(fg)),
             );
         }
@@ -1587,7 +1587,7 @@ fn corner_bottom_left(
             .gap(space::PX_6)
             .px(space::PX_12)
             .py(space::PX_8)
-            .on_press_tx(move |s: &mut App, tx| s.board_new_card(target_col_id, tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.board_new_card(target_col_id, tx))
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| {
                 if ev.mods == rune::Mods::default()
                     && (ev.key == rune::Key::Enter || matches!(&ev.key, rune::Key::Text(t) if t == " "))
@@ -1638,7 +1638,7 @@ fn corner_bottom_right(
                 .cursor(rune::Cursor::Pointer)
                 .px(space::PX_10)
                 .py(space::PX_8)
-                .on_press_tx(|s: &mut App, tx| s.board_radial_zoom_step(0.8, tx))
+                .on_press(|s: &mut App, tx: &mut Tx| s.board_radial_zoom_step(0.8, tx))
                 .child(text("−").font(st).color(pal.ink)),
         )
         .child(
@@ -1647,7 +1647,7 @@ fn corner_bottom_right(
                 .cursor(rune::Cursor::Pointer)
                 .px(space::PX_6)
                 .py(space::PX_8)
-                .on_press_tx(|s: &mut App, tx| s.board_radial_zoom_reset(tx))
+                .on_press(|s: &mut App, tx: &mut Tx| s.board_radial_zoom_reset(tx))
                 .child(text(format!("{pct}%")).font(st).color(pal.ink)),
         )
         .child(
@@ -1656,7 +1656,7 @@ fn corner_bottom_right(
                 .cursor(rune::Cursor::Pointer)
                 .px(space::PX_10)
                 .py(space::PX_8)
-                .on_press_tx(|s: &mut App, tx| s.board_radial_zoom_step(1.25, tx))
+                .on_press(|s: &mut App, tx: &mut Tx| s.board_radial_zoom_step(1.25, tx))
                 .child(text("+").font(st).color(pal.ink)),
         );
     let card = radial_hud_card(rc, kind, pal, "board-radial-zoom", (1.0, 1.0), zoom_row);

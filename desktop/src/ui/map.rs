@@ -630,10 +630,7 @@ fn link(t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El 
     let shape = rune::memo(format!("map-link-s:{tail}"), b.hash(end, color_bits(color)), move || {
         let rel = |[x, y]: [f32; 2]| [x - x0, y - y0];
         let segs: Vec<_> = b.segments().into_iter().map(|s| s.map(rel)).collect();
-        let mut shape = tapered_on(Shape::new(), &segs, b.lw, color);
-        if let Some(e) = end {
-            shape = shape.line(rel(b.to), rel(e), b.lw, LineCap::Butt, color);
-        }
+        let shape = tapered_with_tail(Shape::new(), &segs, end.map(rel), b.lw, color);
         rune::canvas(shape).size(w, h).inert()
     });
     el().key(format!("map-link:{tail}"))
@@ -653,9 +650,22 @@ const TAPER_MAX_LEN: f32 = 28.0;
 
 /// After what `shape` already holds, a branch along piecewise segments `segs`, from its parent's
 /// fold ring to its node: 1 point wide at the ring and widening smoothly to `lw`, so branches
-/// fanning out of one ring don't merge into a blot. Drawn as strokes, shorter where a bend turns
-/// (`BRANCH_TURN`), each starting where the last ended so Rune joins them on their bisector.
+/// fanning out of one ring don't merge into a blot. Drawn as one seam-free triangulated ribbon
+/// (`Shape::triangles`), shorter where a bend turns (`BRANCH_TURN`), with bisector joins and round
+/// end caps.
 fn tapered_on(shape: Shape, segs: &[crate::map_geom::BranchSeg], lw: f32, color: Color) -> Shape {
+    tapered_with_tail(shape, segs, None, lw, color)
+}
+
+/// Like [`tapered_on`], optionally extending straight to `tail` (the node's underline end) at full
+/// width `lw` with a butt end so the curve runs into the underline with no join seam.
+fn tapered_with_tail(
+    shape: Shape,
+    segs: &[crate::map_geom::BranchSeg],
+    tail: Option<[f32; 2]>,
+    lw: f32,
+    color: Color,
+) -> Shape {
     let mut pts: Vec<[f32; 2]> = Vec::new();
     let push_pt = |pts: &mut Vec<[f32; 2]>, p: [f32; 2]| {
         if pts.last().is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > 1e-3) {
@@ -711,24 +721,94 @@ fn tapered_on(shape: Shape, segs: &[crate::map_geom::BranchSeg], lw: f32, color:
     if pts.len() < 2 {
         return shape;
     }
+    let branch_len = pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f32>();
+    let has_tail = tail.is_some_and(|e| {
+        let before = pts.len();
+        push_pt(&mut pts, e);
+        pts.len() > before
+    });
     let mut dists = Vec::with_capacity(pts.len());
     dists.push(0.0f32);
     for w in pts.windows(2) {
         let prev = *dists.last().unwrap_or(&0.0);
         dists.push(prev + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
     }
-    let total = *dists.last().unwrap_or(&1.0);
     // Single-cubic horizontal Béziers keep the classic gradual taper over the full first half;
     // multi-segment vertical branches cap taper length so wide crossbars reach full stroke weight
     // near the fold ring.
-    let taper_len = if segs.len() == 1 { (total * 0.5).max(1e-3) } else { (total * 0.5).clamp(1e-3, TAPER_MAX_LEN) };
-    let width = |s: f32| {
+    let taper_len = if segs.len() == 1 { (branch_len * 0.5).max(1e-3) } else { (branch_len * 0.5).clamp(1e-3, TAPER_MAX_LEN) };
+    let half_w = |s: f32| {
         let e = (s / taper_len).min(1.0);
-        1.0 + (lw - 1.0).max(0.0) * e * e * (3.0 - 2.0 * e)
+        0.5 * (1.0 + (lw - 1.0).max(0.0) * e * e * (3.0 - 2.0 * e))
     };
-    (0..pts.len() - 1).fold(shape, |shape, i| {
-        shape.taper([pts[i], pts[i + 1]], width(dists[i]), width(dists[i + 1]), LineCap::Round, color)
-    })
+    let n = pts.len();
+    let mut seg_n: Vec<[f32; 2]> = Vec::with_capacity(n - 1);
+    let mut seg_t: Vec<[f32; 2]> = Vec::with_capacity(n - 1);
+    for w in pts.windows(2) {
+        let dx = w[1][0] - w[0][0];
+        let dy = w[1][1] - w[0][1];
+        let len = dx.hypot(dy).max(1e-6);
+        let t = [dx / len, dy / len];
+        seg_t.push(t);
+        seg_n.push([-t[1], t[0]]);
+    }
+    let mut left = Vec::with_capacity(n);
+    let mut right = Vec::with_capacity(n);
+    for i in 0..n {
+        let hw = half_w(dists[i]);
+        let off = if i == 0 {
+            [seg_n[0][0] * hw, seg_n[0][1] * hw]
+        } else if i + 1 == n {
+            let last = seg_n[n - 2];
+            [last[0] * hw, last[1] * hw]
+        } else {
+            let (n0, n1) = (seg_n[i - 1], seg_n[i]);
+            let bx = n0[0] + n1[0];
+            let by = n0[1] + n1[1];
+            let bl = bx.hypot(by);
+            if bl > 1e-4 {
+                let ux = bx / bl;
+                let uy = by / bl;
+                let scale = hw / (ux * n1[0] + uy * n1[1]).max(0.5);
+                [ux * scale, uy * scale]
+            } else {
+                [n1[0] * hw, n1[1] * hw]
+            }
+        };
+        left.push([pts[i][0] + off[0], pts[i][1] + off[1]]);
+        right.push([pts[i][0] - off[0], pts[i][1] - off[1]]);
+    }
+    const CAP_STEPS: usize = 6;
+    let mut tris: Vec<[f32; 2]> = Vec::with_capacity(((n - 1) * 2 + CAP_STEPS * 2) * 3);
+    for i in 0..n - 1 {
+        tris.extend_from_slice(&[left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]]);
+    }
+    // Semicircular round cap triangulated as a fan from `a` onto chord `(a, b)`, so `(a, b)` is
+    // shared directly with the ribbon's end quad and `Shape::triangles` cuts every interior edge
+    // hard with no T-junction or hairline seam.
+    let push_cap = |tris: &mut Vec<[f32; 2]>, center: [f32; 2], a: [f32; 2], b: [f32; 2], outward: [f32; 2], r: f32| {
+        let normal = [(a[0] - center[0]) / r.max(1e-6), (a[1] - center[1]) / r.max(1e-6)];
+        let arc_pt = |k: usize| {
+            if k == CAP_STEPS {
+                b
+            } else {
+                let ang = std::f32::consts::PI * (k as f32 / CAP_STEPS as f32);
+                let (c, s) = (ang.cos(), ang.sin());
+                [center[0] + (normal[0] * c + outward[0] * s) * r, center[1] + (normal[1] * c + outward[1] * s) * r]
+            }
+        };
+        let mut prev = arc_pt(1);
+        for k in 2..=CAP_STEPS {
+            let next = arc_pt(k);
+            tris.extend_from_slice(&[a, prev, next]);
+            prev = next;
+        }
+    };
+    push_cap(&mut tris, pts[0], left[0], right[0], [-seg_t[0][0], -seg_t[0][1]], half_w(0.0));
+    if !has_tail {
+        push_cap(&mut tris, pts[n - 1], right[n - 1], left[n - 1], seg_t[n - 2], half_w(dists[n - 1]));
+    }
+    shape.triangles(tris, [color])
 }
 
 /// A wide curly bracket filling the box `[w, h]` at `[x, y]`: its point in the middle of the
@@ -944,8 +1024,8 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         }
         return e
             .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(cx.v.p, n, i, b, box_x, target, room_at, c, true, true))))
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
-            .on_double_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
+            .on_double_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
             .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx));
     }
@@ -1034,8 +1114,8 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
     }
     e = e
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
-        .on_double_press_tx(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx));
     if show_hover {
@@ -1124,7 +1204,7 @@ fn task_box(
         .checked(done)
         .label(if done { "Done" } else { "To do" })
         .cursor(rune::Cursor::Pointer)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.map_task_click(i, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.map_task_click(i, tx))
         .pin(Some(x0), Some(y0), None, None);
     if !lite {
         let accent = Roles::readable_on(c.accent, c.bg, GRAPHIC);

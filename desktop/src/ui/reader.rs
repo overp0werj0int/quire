@@ -101,7 +101,7 @@ pub fn find_bar(v: V) -> El {
     let top = super::editor::find_top(v);
     let h = super::editor::find_h(v);
     let row_h = if narrow { super::editor::FIND_NARROW_H } else { FIND_H };
-    let is_source = v.layout() == Some(crate::layout::Layout::File(crate::app::Mode::Source)) && !s.active_locked();
+    let is_source = matches!(v.layout(), Some(crate::layout::Layout::File(crate::app::Mode::Source | crate::app::Mode::Edit))) && !s.active_locked();
     let show_replace = s.show_replace_row();
     let has_matches = matches!(state, crate::reader::FindState::Matches(_));
     let mut bar = input_focus_ring_when(bar_edge(popup_frame(el(), v.p).radius(radius::CONTROL), &c), v.p, f.q.focused || (show_replace && f.replace.focused))
@@ -306,6 +306,7 @@ pub(super) fn help_sheet(v: V) -> Card {
         "Shortcut layout",
         vec![
             layout_item(Layout::File(crate::app::Mode::Source), "help-mode-source", "Source"),
+            layout_item(Layout::File(crate::app::Mode::Edit), "help-mode-edit", "Edit"),
             layout_item(Layout::File(crate::app::Mode::Preview), "help-mode-preview", "Preview"),
             layout_item(Layout::File(crate::app::Mode::Map), "help-mode-map", "Map"),
             layout_item(Layout::File(crate::app::Mode::Board), "help-mode-board", "Board"),
@@ -367,7 +368,7 @@ pub(super) fn help_sheet(v: V) -> Card {
             }
         })
         // Left and Right pick across the columns only with no query; with one they move the caret.
-        .trailing(hint(if cols == 2 && !query { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "select"))
+        .trailing(hint(if cols == 2 && !query { "\u{2191} \u{2193} \u{2190} \u{2192}" } else { "\u{2191} \u{2193}" }, "Select"))
         .build(
             text_input(&search.q, menu_label)
                 .key(crate::reader::HELP_SEARCH)
@@ -429,7 +430,7 @@ pub(super) fn help_sheet(v: V) -> Card {
                     line.key(crate::help::row_key(at))
                         .role("option")
                         .cursor(rune::Cursor::Pointer)
-                        .on_press_tx(move |s: &mut App, tx| s.help_run(row_ref, tx)),
+                        .on_press(move |s: &mut App, tx: &mut Tx| s.help_run(row_ref, tx)),
                 );
             }
             g = g.child(line);

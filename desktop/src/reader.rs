@@ -1559,7 +1559,7 @@ impl App {
     pub(crate) fn poll_reveal(&mut self, tx: &mut Tx) -> bool {
         let foot = self.foot_shows();
         let now = self.now.get();
-        let base = crate::page::end_room(self.mode == Mode::Source, self.view_h.get(), 0.0);
+        let base = crate::page::end_room(matches!(self.mode, Mode::Source | Mode::Edit), self.view_h.get(), 0.0);
         let scroll_offset = self.reader.scroll.get()[0];
         let reduced = crate::motion::reduced();
         let (action, rebuild, wake) = self.reader.reveal.poll(foot, now, base, scroll_offset, reduced);
@@ -2040,7 +2040,7 @@ impl App {
         if layout.is_file() && self.active_locked() {
             return false;
         }
-        let shows_toolbar = !self.focus && layout == crate::layout::Layout::File(Mode::Source) && self.settings().toolbar;
+        let shows_toolbar = !self.focus && matches!(layout, crate::layout::Layout::File(Mode::Source | Mode::Edit)) && self.settings().toolbar;
         !shows_toolbar
     }
 
@@ -2126,7 +2126,7 @@ impl App {
             && layout.spec().supports_find
             && !(layout.is_file() && self.active_locked())
         {
-            if layout == crate::layout::Layout::File(Mode::Source) {
+            if matches!(layout, crate::layout::Layout::File(Mode::Source | Mode::Edit)) {
                 self.writer_find(tx);
             } else {
                 self.open_find(tx);
@@ -2152,9 +2152,16 @@ impl App {
             return false;
         }
         let h = self.find_slot_h();
-        if self.active_layout() == Some(crate::layout::Layout::File(crate::app::Mode::Source)) {
+        if matches!(self.active_layout(), Some(crate::layout::Layout::File(Mode::Source | Mode::Edit))) {
             let cur = self.source_matches().get(self.reader.find.cur).cloned();
-            if let (Some(r), Some(e)) = (cur, self.cur_edit_opt())
+            if self.mode == Mode::Edit {
+                if let Some(ab) = self.wysiwym.active.as_mut()
+                    && ab.edit.anchor != ab.edit.focus
+                {
+                    let lo = ab.edit.anchor.min(ab.edit.focus);
+                    ab.edit.set_selection(lo, lo);
+                }
+            } else if let (Some(r), Some(e)) = (cur, self.cur_edit_opt())
                 && (e.anchor.min(e.focus), e.anchor.max(e.focus)) == (r.start, r.end)
             {
                 e.set_selection(r.start, r.start);
@@ -2188,7 +2195,7 @@ impl App {
     pub fn show_replace_row(&self) -> bool {
         self.reader.find.open
             && self.reader.find.replace_open
-            && self.active_layout() == Some(crate::layout::Layout::File(Mode::Source))
+            && matches!(self.active_layout(), Some(crate::layout::Layout::File(Mode::Source | Mode::Edit)))
             && !self.active_locked()
     }
 
@@ -2251,7 +2258,7 @@ impl App {
     pub fn find_count(&self) -> usize {
         match self.active_layout() {
             Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments)) => self.attachments_hits().len(),
-            Some(crate::layout::Layout::File(Mode::Source)) => self.source_matches().len(),
+            Some(crate::layout::Layout::File(Mode::Source | Mode::Edit)) => self.source_matches().len(),
             Some(crate::layout::Layout::File(Mode::Map)) => self.map_hits().len(),
             Some(crate::layout::Layout::File(Mode::Board)) => self.board_hits().len(),
             Some(crate::layout::Layout::File(Mode::Preview)) => self.find_matches().len(),
@@ -2310,7 +2317,7 @@ impl App {
         if self.find_query().is_none() {
             return;
         }
-        if self.active_layout() == Some(crate::layout::Layout::File(Mode::Source)) {
+        if matches!(self.active_layout(), Some(crate::layout::Layout::File(Mode::Source | Mode::Edit))) {
             self.source_found();
         } else {
             self.reader.find.cur = self.find_start().1;
@@ -2341,7 +2348,7 @@ impl App {
     pub fn find_changed(&mut self, tx: &mut Tx) {
         let had_err = self.find_error().is_some();
         let layout = self.active_layout();
-        if layout == Some(crate::layout::Layout::File(crate::app::Mode::Source)) {
+        if matches!(layout, Some(crate::layout::Layout::File(Mode::Source | Mode::Edit))) {
             self.reader.find.searched = self.reader.find.q.text.clone();
             self.reader.find.due = None;
             self.sync_find_err_slot(had_err, tx);
@@ -2392,7 +2399,7 @@ impl App {
     /// Enter / n and Shift+Enter / N (RD-58). Flushes any pending Preview debounce immediately
     /// before stepping (`FINDSTATE`).
     pub fn find_step(&mut self, forward: bool, tx: &mut Tx) {
-        if self.active_layout() == Some(crate::layout::Layout::File(crate::app::Mode::Source)) {
+        if matches!(self.active_layout(), Some(crate::layout::Layout::File(Mode::Source | Mode::Edit))) {
             return self.source_step(forward, tx);
         }
         if self.reader.find.q.text.is_empty() {
@@ -2494,7 +2501,7 @@ impl App {
     /// focused `"editor"` with no IME preedit).
     fn source_selection_sig(&self) -> Option<(String, usize, usize, u64)> {
         if self.screen != crate::app::Screen::Vault
-            || self.mode != Mode::Source
+            || !matches!(self.mode, Mode::Source | Mode::Edit)
             || !self.focus
             || !self.has_active_note()
             || self.active_locked()
@@ -2502,7 +2509,11 @@ impl App {
             return None;
         }
         let active = self.active.as_ref()?;
-        let edit = self.edits.get(active)?;
+        let edit = if self.mode == Mode::Edit {
+            self.wysiwym_active_edit()?
+        } else {
+            self.edits.get(active)?
+        };
         if !self.reader.sel_bar.editor_focused || !edit.focused || edit.preedit().is_some() {
             return None;
         }
@@ -2537,7 +2548,7 @@ impl App {
                     None
                 }
             }
-            Mode::Source if self.focus => {
+            Mode::Source | Mode::Edit if self.focus => {
                 let sig = self.source_selection_sig()?;
                 if self.reader.sel_bar.dismissed_source.as_ref() == Some(&sig) {
                     None
@@ -2591,7 +2602,7 @@ impl App {
         let editor_focused = tx.focused() == Some("editor");
         if self.reader.sel_bar.editor_focused != editor_focused {
             self.reader.sel_bar.editor_focused = editor_focused;
-            if self.mode == Mode::Source && self.focus {
+            if matches!(self.mode, Mode::Source | Mode::Edit) && self.focus {
                 changed = true;
             }
         }
@@ -3144,6 +3155,7 @@ impl App {
         };
         match self.mode {
             Mode::Source => self.source_jump(line.unwrap_or(doc.blocks[i].lines.start), tx),
+            Mode::Edit => self.wysiwym_jump(line.unwrap_or(doc.blocks[i].lines.start), tx),
             Mode::Preview => self.land(i, true, tx),
             Mode::Map => self.map_go_line(line.unwrap_or(doc.blocks[i].lines.start), tx),
             Mode::Board => self.board_jump(line.unwrap_or(doc.blocks[i].lines.start), tx),

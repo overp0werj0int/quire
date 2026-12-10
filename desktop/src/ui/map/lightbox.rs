@@ -111,9 +111,9 @@ pub(in crate::ui) fn lightbox(v: V, lb: &Lightbox) -> Card {
         .min_w(0.0);
     let mut hints = row().gap(space::PX_8).center_y();
     if multi {
-        hints = hints.child(crate::ui::components::key_hint(v.p, "← →", "navigate", c.faint));
+        hints = hints.child(crate::ui::components::key_hint(v.p, "← →", "Navigate", c.faint));
     }
-    hints = hints.child(crate::ui::components::key_hint(v.p, esc_lbl.clone(), "closes", c.faint));
+    hints = hints.child(crate::ui::components::key_hint(v.p, esc_lbl.clone(), "Closes", c.faint));
     let footer = row()
         .key("lightbox-bar")
         .w_full()

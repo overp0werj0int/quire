@@ -1,9 +1,11 @@
-The Open shelf shows once a second note opens, and Shift+Tab from the search field goes through the tree row to the active tab (SB-80, SB-125).
+Opening a second note in Folder mode keeps the sidebar free of the Open shelf and lists both tabs in the top bar's tabs dropdown.
 state: {"mode": "source", "left_open": true, "right_open": false}
-events: tap:file:Other.md@0.3 tap:search@0.9 key:Tab+shift@1.2 key:Tab+shift@1.4
-expect: focus: tab:Other.md (ring shown)
-expect: text:label-shelf: 'Open 2 open'
+events: tap:file:Other.md@0.3 tap:tabs-menu-btn@0.9
+expect: rect:shelf: None
+expect: rect:label-shelf: None
 expect: text:label-vault: 'NOTES 2'
+expect: text:tabs-item:tab:Note.md: 'Note'
+expect: text:tabs-item:tab:Other.md: 'Other'
 --- before
 # Note
 

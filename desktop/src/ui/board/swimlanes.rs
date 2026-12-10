@@ -245,7 +245,7 @@ pub(super) fn swimlanes_board_row(
                             .cursor(rune::Cursor::Pointer)
                             .hover(c.hover)
                             .hover_motion(hover_anim, hover_anim)
-                            .on_press_tx(move |s: &mut App, tx| s.board_toggle_lane_fold(&lk_row, tx))
+                            .on_press(move |s: &mut App, tx: &mut Tx| s.board_toggle_lane_fold(&lk_row, tx))
                             .child(fold_btn)
                             .child(lane_badge)
                             .child(text("·").font(lane_font).color(c.faint))

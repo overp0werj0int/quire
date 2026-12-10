@@ -170,9 +170,8 @@ fn new_notes_follow_the_open_note() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// SB-05, SB-14, SB-48, SB-125: the elevated Open card has a sentence-case "Open" header with
-/// an inline count ("2 open") and fold chevron; the vault label below is "NOTES" with its note
-/// count and chevron. With one note open the Open card and its handle disappear.
+/// SB-05, SB-48: in Folder mode the Open shelf is absent even with two notes open; the vault
+/// label is "NOTES" with its note count and no fold chevron, and there is no resize handle.
 #[test]
 fn section_labels_share_one_style() {
     use crate::bench::DT;
@@ -189,26 +188,16 @@ fn section_labels_share_one_style() {
     }
     let els = rt.elements();
     let under = |key: &str| -> Vec<rune::ElementInfo> { els.iter().filter(|e| !e.exiting && e.path.split('/').any(|seg| seg == key)).cloned().collect() };
-    // Open card header: sentence-case "Open" + inline "2 open" + chevron.
-    let shelf_parts = under("label-shelf");
-    let shelf_texts: Vec<&rune::ElementInfo> = shelf_parts.iter().filter(|e| e.text.is_some()).collect();
-    assert_eq!(shelf_texts.len(), 2, "label-shelf: title and inline count: {:?}", shelf_texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
-    assert_eq!(shelf_texts[0].text.as_deref(), Some("Open"));
-    assert_eq!(shelf_texts[1].text.as_deref(), Some("2 open"));
-    assert!(shelf_parts.iter().any(|e| e.role == "icon"), "label-shelf has a chevron");
-    // Vault section header: "NOTES" + count + chevron; the header's switcher names the folder.
+    assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("label-shelf")), "Folder mode has no sidebar Open card header");
+    assert!(!els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("shelf")), "Folder mode has no sidebar Open card");
+    assert!(rt.find("handle").is_none(), "Folder mode has no split handle");
+    // Vault section header: "NOTES" + count, no fold chevron.
     let vault_parts = under("label-vault");
     let vault_texts: Vec<&rune::ElementInfo> = vault_parts.iter().filter(|e| e.text.is_some()).collect();
     assert_eq!(vault_texts.len(), 2, "label-vault: a name and a count: {:?}", vault_texts.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
     assert_eq!(vault_texts[0].text.as_deref(), Some("NOTES"), "label-vault: what the tree lists, in capitals");
     assert_eq!(vault_texts[1].text.as_deref(), Some("2"), "label-vault's count");
-    assert!(vault_parts.iter().any(|e| e.role == "icon"), "label-vault has a chevron");
-    rt.update(|s, _| s.close_tab("note.md"));
-    for _ in 0..20 {
-        rt.frame(DT);
-    }
-    assert!(!rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("label-shelf")), "no Open card header over a shelf of one");
-    assert!(rt.find("handle").is_none(), "nor a handle");
+    assert!(!vault_parts.iter().any(|e| e.role == "icon"), "label-vault has no fold chevron in Folder mode");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -265,9 +254,7 @@ fn tooltips_name_the_key_in_the_panel_family() {
 
 /// ELGAP: a name or folder cut to the title bar's room ends where its ink does, so "/" sits
 /// as close after a cut folder as after one shown whole, at every width and scale; the cut
-/// name keeps its whole text for the tooltip and the screen reader. DOTS: ".md" sits a thin
-/// gap after a cut name's ellipsis, so the two never read as four dots, and right after a
-/// name shown whole.
+/// name keeps its whole text for the tooltip and the screen reader, without any ".md" suffix.
 #[test]
 fn a_cut_name_keeps_a_thin_gap_before_its_extension() {
     use crate::bench::DT;
@@ -288,28 +275,25 @@ fn a_cut_name_keeps_a_thin_gap_before_its_extension() {
                 rt.frame(DT);
             }
             let els = bar(&rt);
-            let after = |sep: &str| els.iter().position(|e| e.text.as_deref() == Some(sep)).map(|i| (&els[i - 1], &els[i])).unwrap_or_else(|| panic!("{note} at {w}: no {sep}"));
-            for sep in ["/", ".md"] {
-                let (cut, next) = after(sep);
-                let t = cut.text.clone().unwrap_or_default();
-                let ink = rune::text::measure(&t, &[], style, None).0;
-                assert!((cut.rect[2] - ink).abs() <= 1.0, "{note} at {w} x{scale}: '{t}' before '{sep}' is {} wide for {ink} of text", cut.rect[2]);
-                let gap = next.rect[0] - (cut.rect[0] + cut.rect[2]);
-                let want = match sep {
-                    "/" => 6.0,
-                    _ if t.ends_with('…') => crate::ui::editor::CUT_GAP,
-                    _ => 0.0,
-                };
-                assert!((gap - want).abs() < 0.5, "{note} at {w} x{scale}: '{sep}' sits {gap} pt after '{t}', not {want}");
-            }
-            let (shown, _) = after(".md");
+            assert!(els.iter().all(|e| e.text.as_deref() != Some(".md")), "{note} at {w}: crumb must omit .md");
+            let slash_i = els.iter().position(|e| e.text.as_deref() == Some("/")).unwrap_or_else(|| panic!("{note} at {w}: no /"));
+            let (cut, next) = (&els[slash_i - 1], &els[slash_i]);
+            let t = cut.text.clone().unwrap_or_default();
+            let ink = rune::text::measure(&t, &[], style, None).0;
+            assert!((cut.rect[2] - ink).abs() <= 1.0, "{note} at {w} x{scale}: '{t}' before '/' is {} wide for {ink} of text", cut.rect[2]);
+            let gap = next.rect[0] - (cut.rect[0] + cut.rect[2]);
+            assert!((gap - 6.0).abs() < 0.5, "{note} at {w} x{scale}: '/' sits {gap} pt after '{t}', not 6.0");
+            let shown = &els[slash_i + 1];
+            let shown_t = shown.text.clone().unwrap_or_default();
+            let shown_ink = rune::text::measure(&shown_t, &[], style, None).0;
+            assert!((shown.rect[2] - shown_ink).abs() <= 1.0, "{note} at {w} x{scale}: '{shown_t}' is {} wide for {shown_ink} of text", shown.rect[2]);
             if shown.text.as_deref() != Some(note) {
                 assert!(shown.text.as_deref().is_some_and(|t| t.ends_with('…')), "{note} at {w}: a cut name ends in an ellipsis: {:?}", shown.text);
                 assert_eq!(shown.label.as_deref(), Some(note), "{note} at {w}: a cut name keeps its whole text");
                 assert!(shown.help.is_some(), "{note} at {w}: a cut name has its tooltip");
             }
             if w == 520.0 {
-                assert_ne!(after("/").0.text.as_deref(), Some(folder), "{note}: the case cuts the folder");
+                assert_ne!(cut.text.as_deref(), Some(folder), "{note}: the case cuts the folder");
                 assert!(note == "Short" || shown.text.as_deref() != Some(note), "the case cuts the long name");
             }
         }
@@ -354,8 +338,8 @@ fn long_names_stay_in_their_room() {
     assert!((field[0] + field[2] - (new[0] + new[2])).abs() <= 0.5, "full-width search {field:?} aligns with \"+\" right edge {new:?}");
     assert!(rect(&rt, "search")[2] >= 80.0, "the field keeps room to type: {:?}", rect(&rt, "search"));
     let side = rect(&rt, "sidebar-over");
-    for (t, r) in texts(&rt, "open-notes") {
-        assert!(r[0] + r[2] <= side[0] + side[2] - 12.0, "the tab's '{t}' ends at {} in the sidebar at {}", r[0] + r[2], side[0] + side[2]);
+    for (t, r) in texts(&rt, "tree") {
+        assert!(r[0] + r[2] <= side[0] + side[2] - 8.0, "the tree's '{t}' ends at {} in the sidebar at {}", r[0] + r[2], side[0] + side[2]);
     }
     rt.update(|s, tx| s.close_layers(tx));
     rt.set_viewport((1280.0, 800.0), 1.0);
@@ -386,18 +370,15 @@ fn sidebar_targets_are_large_enough() {
     let mut seen = std::collections::BTreeSet::new();
     for e in &els {
         let Some(k) = e.key.as_deref() else { continue };
-        if matches!(k, "x" | "add" | "new-note" | "label-shelf" | "label-vault" | "foot-tags" | "foot-settings") {
+        if matches!(k, "add" | "new-note" | "label-vault" | "foot-tags" | "foot-settings" | "tabs-menu-btn") {
             assert!(e.rect[2] >= 24.0 && e.rect[3] >= 24.0, "{k} is {:?}", e.rect);
             seen.insert(k.to_string());
         }
         if k.starts_with("dir:") {
             assert_eq!(e.rect[3], crate::ui::tokens::size::CONTROL_PANEL, "{k} keeps its height");
         }
-        if k.starts_with("tab:") {
-            assert!(e.rect[3] == 34.0 || e.rect[3] == 38.0, "{k} keeps its single-line (34) or two-line (38) height: {:?}", e.rect);
-        }
     }
-    assert_eq!(seen.len(), 7, "every kind was measured: {seen:?}");
+    assert_eq!(seen.len(), 6, "every kind was measured: {seen:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -585,10 +566,10 @@ fn a_name_tooltip_shows_only_when_the_name_is_cut() {
             .filter_map(|e| e.help)
             .collect()
     };
-    for row in ["file:short.md", "tab:short.md"] {
+    for row in ["file:short.md"] {
         assert!(tips(&rt, row).is_empty(), "{row} shows its whole name, so no tooltip");
     }
-    for row in [format!("file:{long}"), format!("tab:{long}")] {
+    for row in [format!("file:{long}")] {
         assert_eq!(tips(&rt, &row), [long.trim_end_matches(".md")], "{row} is cut, so it offers the whole name");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -639,6 +620,7 @@ fn tooltips_and_palette_names_agree() {
         // The shown mode's button names that mode; it runs nothing.
         let shown = match mode {
             crate::app::Mode::Source => "mode-source",
+            crate::app::Mode::Edit => "mode-edit",
             crate::app::Mode::Preview => "mode-preview",
             crate::app::Mode::Map => "mode-map",
             crate::app::Mode::Board => "mode-board",
@@ -694,7 +676,7 @@ fn rd_34_35_preview_buttons() {
             .filter_map(|e| Some((e.key?, e.help?)))
             .collect()
     };
-    let keyed = ["toggle-left", "mode-source", "mode-preview", "mode-map", "focus", "find", "copy-all", "wide", "toggle-right", "help", "paragraph-focus", "typewriter", "next-font"];
+    let keyed = ["toggle-left", "mode-source", "mode-edit", "mode-preview", "mode-map", "focus", "find", "copy-all", "wide", "toggle-right", "help", "paragraph-focus", "typewriter", "next-font"];
     // The shown mode's button names that mode and has no action.
     let check = |tips: Vec<(String, String)>, want: usize, shown: &str| {
         let named: Vec<_> = tips.iter().filter(|(k, _)| keyed.contains(&k.as_str()) && k != shown).collect();
@@ -704,7 +686,7 @@ fn rd_34_35_preview_buttons() {
         }
     };
     // The view switch shows its names, so its buttons have no tooltips to say them again.
-    for key in ["mode-source", "mode-preview", "mode-map"] {
+    for key in ["mode-source", "mode-edit", "mode-preview", "mode-map"] {
         assert!(tips(&rt).iter().all(|(k, _)| k != key), "{key} shows its name and has no tooltip");
     }
     check(tips(&rt), 7, "mode-preview");
@@ -725,10 +707,7 @@ fn rd_34_35_preview_buttons() {
     assert!(left_btn.role == "switch" && left_btn.fill.a > 0.0, "the sidebar button shows as on in source mode");
     let button = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toggle-right") && !e.exiting).expect("the outline button");
     assert!(button.role == "switch" && button.fill.a > 0.0, "the outline button shows as on in source mode");
-    // A collapsible section label's chevron is centred on the icon axis, 4 pt past the text edge
-    // of the rows it labels, with the label name in the name column, 20 pt past that edge. It
-    // folds once the Open
-    // shelf shows, with a second note open (SB-125).
+    // In Folder mode the vault label does not fold (no chevron) and its name aligns cleanly with the tree.
     rt.update(|s, tx| {
         s.open_file("b.md", None, tx);
         s.open_file("note.md", None, tx);
@@ -737,11 +716,10 @@ fn rd_34_35_preview_buttons() {
         rt.frame(DT);
     }
     let els = rt.elements();
-    let chevron = els.iter().find(|e| e.text.is_none() && e.path.contains("/label-vault/") && (e.rect[2] - 10.0).abs() < 0.1).expect("the vault's chevron");
-    let label = els.iter().find(|e| e.text.is_some() && e.path.contains("/label-vault/")).expect("the vault's name");
+    assert!(els.iter().all(|e| !e.path.contains("/label-vault/") || e.role != "icon"), "vault label has no fold chevron");
+    let label = els.iter().find(|e| e.text.as_deref() == Some("NOTES") && e.path.contains("/label-vault/")).expect("the vault's name");
     let row = els.iter().find(|e| e.text.as_deref() == Some("note") && e.path.contains("file:note.md")).expect("the note's row");
-    assert_eq!(chevron.rect[0] + chevron.rect[2] / 2.0, row.rect[0] + 4.0, "the vault's label chevron sits on the icon axis");
-    assert_eq!(label.rect[0], row.rect[0] + 20.0, "the vault's label name sits in the name column");
+    assert_eq!(label.rect[0], row.rect[0], "the vault's label aligns with the tree's text edge");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -857,7 +835,7 @@ fn help_sheet_scrolls_by_keyboard_and_lists_primary_chords() {
         .join(" ");
     // One chord per action, the primary: `p` for Preview, `?` for this sheet (Ctrl+P and F1 are
     // alternates the search finds, RD-90).
-    assert!(all_text.contains("P P / M M / K K Source / preview / map / board"), "lists the mode keys: {all_text}");
+    assert!(all_text.contains("P P / M M / K K Source / edit / preview / map / board"), "lists the mode keys: {all_text}");
     assert!(all_text.contains("? ? This sheet"), "lists ? for this sheet: {all_text}");
     for _ in 0..3 {
         rt.key(KeyEvent { key: Key::PageDown, mods: Mods::default() });

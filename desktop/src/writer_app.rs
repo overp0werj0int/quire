@@ -240,6 +240,8 @@ impl App {
             self.sheet().map(|s| &s.edit)
         } else if *field == crate::map_app::FIELD {
             self.map.inline.as_ref().map(|e| &e.edit)
+        } else if self.mode == Mode::Edit {
+            self.wysiwym_active_edit()
         } else {
             self.active.as_ref().and_then(|a| self.edits.get(a))
         };
@@ -250,8 +252,19 @@ impl App {
 impl App {
     /// Follows a `[[wiki]]` link, Markdown link, bare URL, or `#anchor` under the editor's caret.
     pub fn follow_link_at_caret(&mut self, tx: &mut Tx) {
-        let text = self.active_text().to_string();
-        let caret = self.cur_edit().focus.min(text.len());
+        let (text, caret) = if self.mode == Mode::Edit {
+            if let Some(e) = self.wysiwym_active_edit() {
+                (e.text.clone(), e.focus.min(e.text.len()))
+            } else {
+                let text = self.active_text().to_string();
+                let caret = self.cur_edit().focus.min(text.len());
+                (text, caret)
+            }
+        } else {
+            let text = self.active_text().to_string();
+            let caret = self.cur_edit().focus.min(text.len());
+            (text, caret)
+        };
         match crate::writer::link_at_caret(&text, caret) {
             Some(crate::writer::CaretLink::Wiki(t)) => self.open_link(&t, tx),
             Some(crate::writer::CaretLink::Url(u)) => self.follow(&u, tx),
@@ -543,16 +556,20 @@ impl App {
         self.sheet().is_some_and(|sh| sh.card.is_none_or(|c| c.editing))
     }
 
-    /// The writer's editing keys act: in the edit sheet, or on an open note in source mode.
+    /// The writer's editing keys act: in the edit sheet, or on an open note in Source or Edit mode.
     pub(crate) fn writing(&self) -> bool {
-        self.sheet_editing() || (self.mode == Mode::Source && self.has_active_note() && !self.active_locked())
+        self.sheet_editing()
+            || (matches!(self.mode, Mode::Source | Mode::Edit) && self.has_active_note() && !self.active_locked())
     }
 
-    /// The editor the editing keys change: the edit sheet's while it is open (SHEET-035), else
-    /// the open note's.
+    /// The editor the editing keys change: the edit sheet's while it is open (SHEET-035), the
+    /// active WYSIWYM block in `Mode::Edit`, else the open note's Source editor.
     pub(crate) fn target_edit(&mut self) -> &mut TextEdit {
         if self.sheet_editing() {
             return self.sheet_edit().expect("the sheet is open");
+        }
+        if self.mode == Mode::Edit {
+            return self.wysiwym_cur_edit();
         }
         self.cur_edit()
     }
@@ -562,6 +579,9 @@ impl App {
     pub(crate) fn target_changed(&mut self, tx: &mut Tx) {
         if self.sheet_editing() {
             tx.focus(crate::sheet::EDITOR, false);
+        } else if self.mode == Mode::Edit {
+            self.wysiwym_sync_from_edit(tx);
+            self.focus_editor(tx);
         } else {
             self.after_edit();
             self.focus_editor(tx);
@@ -606,6 +626,8 @@ impl App {
     pub fn target_in_table(&self) -> bool {
         let edit = if self.sheet_editing() {
             self.sheet().map(|sh| &sh.edit)
+        } else if self.mode == Mode::Edit && self.has_active_note() && !self.active_locked() {
+            self.wysiwym_active_edit()
         } else if self.mode == Mode::Source && self.has_active_note() && !self.active_locked() {
             self.active.as_deref().and_then(|a| self.edits.get(a))
         } else {
@@ -800,12 +822,22 @@ impl App {
         }
         let in_find = self.reader.find.open
             && tx.focused().is_some_and(|k| k == "find-input" || k == "replace-input" || k.starts_with("find-"));
-        if !in_find
-            && let Some(e) = self.cur_edit_opt()
-        {
-            let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
-            let sel = e.text[a..b].to_string();
-            if !sel.is_empty() && !sel.contains('\n') {
+        if !in_find {
+            let sel = if self.mode == Mode::Edit {
+                self.wysiwym_active_edit().map(|e| {
+                    let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
+                    e.text[a..b].to_string()
+                })
+            } else {
+                self.cur_edit_opt().map(|e| {
+                    let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
+                    e.text[a..b].to_string()
+                })
+            };
+            if let Some(sel) = sel
+                && !sel.is_empty()
+                && !sel.contains('\n')
+            {
                 self.reader.find.q = rune::TextEdit::new(sel);
             }
         }
@@ -819,7 +851,11 @@ impl App {
     /// The query changed: the first match at or after the editor's selection (WR-117).
     pub fn source_found(&mut self) {
         let m = self.source_matches();
-        let from = self.cur_edit_opt().map_or(0, |e| e.anchor.min(e.focus));
+        let from = if self.mode == Mode::Edit {
+            self.wysiwym_caret_global().map_or(0, |(a, f)| a.min(f))
+        } else {
+            self.cur_edit_opt().map_or(0, |e| e.anchor.min(e.focus))
+        };
         self.reader.find.cur = m.iter().position(|r| r.start >= from).unwrap_or(0);
         self.select_match(&m, false);
     }
@@ -847,28 +883,63 @@ impl App {
     /// toast's band while one shows (RD-104): a step glides, a search as you type jumps.
     fn select_match(&mut self, m: &[Range<usize>], glide: bool) {
         let Some(r) = m.get(self.reader.find.cur).cloned() else { return };
-        if let Some(e) = self.cur_edit_opt() {
+        if self.mode == Mode::Edit {
+            self.wysiwym_commit_active();
+            if let Some(rel) = self.active.clone() {
+                let text = self.active_text().to_string();
+                let line = md::line_col(&text, r.start).0;
+                let doc = self.doc();
+                let lines = doc
+                    .blocks
+                    .iter()
+                    .find(|b| b.lines.start <= line && line < b.lines.end)
+                    .or_else(|| doc.blocks.iter().rfind(|b| b.lines.start <= line))
+                    .map_or(0..1, |b| b.lines.clone());
+                let block_r = crate::sheet::line_bytes(&text, &lines);
+                let slice = text.get(block_r.clone()).unwrap_or("").to_string();
+                let mut edit = TextEdit::new(slice);
+                let lo = r.start.saturating_sub(block_r.start).min(edit.text.len());
+                let hi = r.end.saturating_sub(block_r.start).min(edit.text.len());
+                edit.set_selection(lo, hi);
+                self.wysiwym.remembered_line.insert(rel.clone(), lines.start);
+                self.wysiwym.active = Some(crate::wysiwym::ActiveBlock {
+                    rel,
+                    lines,
+                    edit,
+                    synced_text: text.clone(),
+                    base_text: text,
+                    dirty_in_block: false,
+                });
+            }
+        } else if let Some(e) = self.cur_edit_opt() {
             e.set_selection(r.start, r.end);
             e.break_history_group();
         }
         self.reveal_match(glide);
     }
 
-    // ---------- Find & Replace in Source (`Ctrl+H`) ----------
+    // ---------- Find & Replace in Source & Edit (`Ctrl+H`) ----------
 
-    /// `Ctrl+H` in Source mode: opens the Find bar with the Replace row expanded, focusing
+    /// `Ctrl+H` in Source or Edit mode: opens the Find bar with the Replace row expanded, focusing
     /// `replace-input` directly when `find-input` already has a non-empty query (or was seeded from
     /// a single-line selection), and `find-input` otherwise.
     pub fn writer_replace(&mut self, tx: &mut Tx) {
-        if self.mode != Mode::Source || self.active.is_none() || self.active_locked() {
+        if !matches!(self.mode, Mode::Source | Mode::Edit) || self.active.is_none() || self.active_locked() {
             return;
         }
         let was_open = self.reader.find.open;
         let had_replace = self.reader.find.replace_open;
-        let seeded = self.cur_edit_opt().is_some_and(|e| {
-            let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
-            a < b && !e.text[a..b].contains('\n')
-        });
+        let seeded = if self.mode == Mode::Edit {
+            self.wysiwym_active_edit().is_some_and(|e| {
+                let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
+                a < b && !e.text[a..b].contains('\n')
+            })
+        } else {
+            self.cur_edit_opt().is_some_and(|e| {
+                let (a, b) = (e.anchor.min(e.focus), e.anchor.max(e.focus));
+                a < b && !e.text[a..b].contains('\n')
+            })
+        };
         self.reader.find.replace_open = true;
         self.writer_find(tx);
         if was_open && !had_replace {
@@ -883,9 +954,9 @@ impl App {
         }
     }
 
-    /// Toggles the Source-mode Replace row inside an open Find bar.
+    /// Toggles the Source/Edit-mode Replace row inside an open Find bar.
     pub fn toggle_replace(&mut self, tx: &mut Tx) {
-        if self.mode != Mode::Source || self.active.is_none() || self.active_locked() {
+        if !matches!(self.mode, Mode::Source | Mode::Edit) || self.active.is_none() || self.active_locked() {
             return;
         }
         let next = !self.reader.find.replace_open;
@@ -903,11 +974,14 @@ impl App {
         }
     }
 
-    /// Replaces the current Find match in Source mode as one undo step and advances to the next.
+    /// Replaces the current Find match in Source/Edit mode as one undo step and advances to the next.
     /// In Regex (`.*`) mode, expands `$0`/`$1`/`${name}`/`$$` capture templates.
     pub fn replace_one(&mut self, tx: &mut Tx) {
-        if self.mode != Mode::Source || self.active.is_none() || self.active_locked() {
+        if !matches!(self.mode, Mode::Source | Mode::Edit) || self.active.is_none() || self.active_locked() {
             return;
+        }
+        if self.mode == Mode::Edit {
+            self.wysiwym_commit_active();
         }
         let Ok(Some(matcher)) = self.find_matcher() else {
             return;
@@ -931,6 +1005,10 @@ impl App {
             });
         }
         self.after_edit();
+        if self.mode == Mode::Edit {
+            self.wysiwym.active = None;
+            self.wysiwym_ensure_active();
+        }
         let after = if r.is_empty() && rep.is_empty() { r.start + 1 } else { r.start + rep.len() };
         let m2 = self.source_matches();
         if m2.is_empty() {
@@ -942,11 +1020,14 @@ impl App {
         let _ = tx;
     }
 
-    /// Replaces every Find match in the active Source note in a single undo group.
+    /// Replaces every Find match in the active Source/Edit note in a single undo group.
     /// In Regex (`.*`) mode, expands `$0`/`$1`/`${name}`/`$$` capture templates per match.
     pub fn replace_all(&mut self, tx: &mut Tx) {
-        if self.mode != Mode::Source || self.active.is_none() || self.active_locked() {
+        if !matches!(self.mode, Mode::Source | Mode::Edit) || self.active.is_none() || self.active_locked() {
             return;
+        }
+        if self.mode == Mode::Edit {
+            self.wysiwym_commit_active();
         }
         let Ok(Some(matcher)) = self.find_matcher() else {
             return;
@@ -970,6 +1051,10 @@ impl App {
             });
         }
         self.after_edit();
+        if self.mode == Mode::Edit {
+            self.wysiwym.active = None;
+            self.wysiwym_ensure_active();
+        }
         self.reader.find.cur = 0;
         self.reader.find.replace.focused = false;
         self.reader.find.q.focused = false;
@@ -1000,7 +1085,7 @@ impl App {
         if self.mode == Mode::Board && self.board_composer_col().is_some() {
             return Some(writer::AcTarget::BoardComposer);
         }
-        if self.mode == Mode::Source && self.active.is_some() {
+        if matches!(self.mode, Mode::Source | Mode::Edit) && self.active.is_some() {
             return Some(writer::AcTarget::Source);
         }
         None
@@ -1021,8 +1106,17 @@ impl App {
         let (rel, edit, base_extra): (&str, &TextEdit, Option<(&str, Option<Range<usize>>)>) = match target {
             writer::AcTarget::Source => {
                 let active = self.active.as_deref()?;
-                let edit = self.edits.get(active)?;
-                (active, edit, None)
+                if self.mode == Mode::Edit {
+                    let ab = self.wysiwym.active.as_ref()?;
+                    if ab.rel != active {
+                        return None;
+                    }
+                    let r = crate::sheet::line_bytes(self.active_text(), &ab.lines);
+                    (active, &ab.edit, Some((self.active_text(), Some(r))))
+                } else {
+                    let edit = self.edits.get(active)?;
+                    (active, edit, None)
+                }
             }
             writer::AcTarget::Sheet => {
                 let sh = self.sheet()?;
@@ -1389,6 +1483,10 @@ impl App {
         let Some((trig, items, cur, _)) = self.ac_state_for(target) else { return false };
         let item = &items[index.unwrap_or(cur).min(items.len() - 1)];
         let (rel, text) = match target {
+            writer::AcTarget::Source if self.mode == Mode::Edit => (
+                self.active.clone(),
+                self.wysiwym_active_edit().map_or_else(String::new, |e| e.text.clone()),
+            ),
             writer::AcTarget::Source => (self.active.clone(), self.active_text().to_string()),
             writer::AcTarget::Sheet => (self.sheet().map(|sh| sh.rel.clone()), self.sheet().map_or_else(String::new, |sh| sh.edit.text.clone())),
             writer::AcTarget::MapInline => (
@@ -1412,6 +1510,7 @@ impl App {
         }
         let caret = trig.start + insert.len();
         let edit_opt = match target {
+            writer::AcTarget::Source if self.mode == Mode::Edit => Some(self.wysiwym_cur_edit()),
             writer::AcTarget::Source => self.cur_edit_opt(),
             writer::AcTarget::Sheet => self.sheet_edit(),
             writer::AcTarget::MapInline => self.map.inline.as_mut().map(|e| &mut e.edit),
@@ -1431,6 +1530,10 @@ impl App {
             None
         };
         match target {
+            writer::AcTarget::Source if self.mode == Mode::Edit => {
+                self.wysiwym_sync_from_edit(tx);
+                self.focus_editor(tx);
+            }
             writer::AcTarget::Source => {
                 self.after_edit();
                 self.focus_editor(tx);
@@ -1553,7 +1656,12 @@ impl App {
     pub(crate) fn poll_writer(&mut self, t: f64, tx: &mut Tx) {
         let follow = std::mem::take(&mut self.wstate.follow);
         if self.writing() {
-            let at = self.active.clone().zip(self.cur_edit_opt().map(|e| e.focus));
+            let focus_pos = if self.mode == Mode::Edit {
+                self.wysiwym_caret_global().map(|(_, f)| f)
+            } else {
+                self.cur_edit_opt().map(|e| e.focus)
+            };
+            let at = self.active.clone().zip(focus_pos);
             if self.wstate.center || (self.settings().typewriter_scroll && follow && at != self.wstate.caret) {
                 tx.scroll_center(CARET);
             }

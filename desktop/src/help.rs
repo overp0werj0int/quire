@@ -77,7 +77,7 @@ const READER: &[Group] = &[
             h("Readable / full width", &["reader.toggle-wide"]),
             h("Fold / unfold section", &["reader.toggle-fold"]),
             h("Zoom text", &["app.zoom-in", "app.zoom-out", "app.zoom-reset"]),
-            h("Source / preview / map / board", &["app.mode-source", "reader.mode-preview", "app.mode-preview", "reader.mode-map", "app.mode-map", "reader.mode-board"]),
+            h("Source / edit / preview / map / board", &["app.mode-source", "app.mode-edit", "reader.mode-preview", "app.mode-preview", "reader.mode-map", "app.mode-map", "reader.mode-board"]),
             h("Zen / settings / image", &["reader.focus-mode", "reader.settings", "reader.insert-image"]),
         ],
     ),
@@ -144,7 +144,7 @@ const WRITER: &[Group] = &[
     (
         "View",
         &[
-            h("Source / preview / map", &["app.mode-source", "app.mode-preview", "app.mode-map"]),
+            h("Source / edit / preview / map", &["app.mode-source", "app.mode-edit", "app.mode-preview", "app.mode-map"]),
             h("Find", &["writer.find"]),
             h("Find and replace", &["writer.replace"]),
             h("Next / previous match", &["writer.find-next", "writer.find-previous"]),
@@ -242,7 +242,7 @@ const MAP: &[Group] = &[
             h("Close find or cancel drag", &["map.escape", "app.escape"]),
             h("Sidebar", &["map.toggle-sidebar"]),
             h("Outline", &["map.toggle-outline", "app.toggle-outline"]),
-            h("Source / preview / map / board", &["app.mode-source", "map.mode-preview", "app.mode-preview", "map.mode-map", "app.mode-map", "map.mode-board"]),
+            h("Source / edit / preview / map / board", &["app.mode-source", "app.mode-edit", "map.mode-preview", "app.mode-preview", "map.mode-map", "app.mode-map", "map.mode-board"]),
             h("Zen / settings / image", &["map.focus-mode", "map.settings", "map.insert-image"]),
             h("This sheet", &["map.help", "app.help"]),
         ],
@@ -271,6 +271,7 @@ const BOARD: &[Group] = &[
             h("Select left / right", &["board.left", "board.right"]),
             h("Select up / down", &["board.up", "board.down"]),
             h("Multi-select", &["board.select-left", "board.select-right", "board.select-up", "board.select-down", "board.toggle-select"]),
+            h("Select down to column end", &["board.select-column-down"]),
             h("First / last column", &["board.home", "board.end"]),
             h("Page down / up", &["board.page-down", "board.page-up"]),
             h("Follow the card's link", &["board.follow-link"]),
@@ -305,7 +306,7 @@ const BOARD: &[Group] = &[
             h("Close find or cancel drag", &["board.escape", "app.escape"]),
             h("Sidebar", &["board.toggle-sidebar"]),
             h("Outline", &["board.toggle-outline", "app.toggle-outline"]),
-            h("Source / preview / map / board", &["app.mode-source", "board.mode-preview", "app.mode-preview", "board.mode-map", "app.mode-map", "board.mode-board"]),
+            h("Source / edit / preview / map / board", &["app.mode-source", "app.mode-edit", "board.mode-preview", "app.mode-preview", "board.mode-map", "app.mode-map", "board.mode-board"]),
             h("Zen / settings / image", &["board.focus-mode", "board.settings", "board.insert-image"]),
             h("Zoom text", &["app.zoom-in", "app.zoom-out", "app.zoom-reset"]),
             h("This sheet", &["board.help", "app.help"]),
@@ -363,7 +364,7 @@ const ATTACHMENTS: &[Group] = &[
 pub fn groups_for(layout: Layout) -> (&'static [Group], usize) {
     match layout {
         Layout::File(Mode::Preview) => (READER, 3),
-        Layout::File(Mode::Source) => (WRITER, 2),
+        Layout::File(Mode::Source | Mode::Edit) => (WRITER, 2),
         Layout::File(Mode::Map) => (MAP, 3),
         Layout::File(Mode::Board) => (BOARD, 2),
         Layout::Folder(FolderLayout::Attachments) => (ATTACHMENTS, 2),
@@ -580,10 +581,11 @@ impl Search {
         }
         let order = |l: Layout| match l {
             Layout::File(Mode::Source) => 0u8,
-            Layout::File(Mode::Preview) => 1,
-            Layout::File(Mode::Map) => 2,
-            Layout::File(Mode::Board) => 3,
-            Layout::Folder(FolderLayout::Attachments) => 4,
+            Layout::File(Mode::Edit) => 1,
+            Layout::File(Mode::Preview) => 2,
+            Layout::File(Mode::Map) => 3,
+            Layout::File(Mode::Board) => 4,
+            Layout::Folder(FolderLayout::Attachments) => 5,
         };
         self.slide_dir = if order(layout) > order(self.layout) { 1 } else { -1 };
         self.slide_gen += 1;
@@ -814,9 +816,10 @@ mod tests {
     /// Every key bound in a mode shows in that mode's help sheet.
     #[test]
     fn every_bound_key_shows_in_its_modes_help() {
-        let modes: [(Mode, &[Ctx]); 4] = [
+        let modes: [(Mode, &[Ctx]); 5] = [
             (Mode::Preview, &[Ctx::Global, Ctx::Reader]),
             (Mode::Source, &[Ctx::Global, Ctx::Writer]),
+            (Mode::Edit, &[Ctx::Global, Ctx::Writer]),
             (Mode::Map, &[Ctx::Global, Ctx::Map, Ctx::MapEdit]),
             (Mode::Board, &[Ctx::Global, Ctx::Board]),
         ];
@@ -839,9 +842,10 @@ mod tests {
     /// contexts the mode's keys go through (the preview's edit sheet is opened from it).
     #[test]
     fn every_key_shown_acts_in_its_mode() {
-        let modes: [(Mode, &[Ctx]); 4] = [
+        let modes: [(Mode, &[Ctx]); 5] = [
             (Mode::Preview, &[Ctx::Global, Ctx::Reader, Ctx::Sheet]),
             (Mode::Source, &[Ctx::Global, Ctx::Writer]),
+            (Mode::Edit, &[Ctx::Global, Ctx::Writer]),
             (Mode::Map, &[Ctx::Global, Ctx::Map, Ctx::MapEdit]),
             (Mode::Board, &[Ctx::Global, Ctx::Board]),
         ];
@@ -861,7 +865,7 @@ mod tests {
     /// Every id a row names is an action, and a row that runs has one that does something.
     #[test]
     fn every_row_names_real_actions() {
-        for mode in [Mode::Preview, Mode::Source, Mode::Map, Mode::Board] {
+        for mode in [Mode::Preview, Mode::Source, Mode::Edit, Mode::Map, Mode::Board] {
             for (_, rows) in groups(mode).0 {
                 for r in rows.iter() {
                     for id in r.ids {
@@ -939,7 +943,7 @@ mod tests {
         assert_eq!(row_tokens(&km, find_row(preview, "Page down / up"), ""), vec![kbd("␣"), slash.clone(), kbd("⇧ ␣")]);
         assert_eq!(row_tokens(&km, find_row(preview, "Next / previous match"), ""), vec![kbd("N"), slash.clone(), kbd("⇧ N")]);
         assert_eq!(row_tokens(&km, find_row(preview, "Next / previous match"), "f3"), vec![kbd("F3"), slash.clone(), kbd("⇧ N")]);
-        assert_eq!(row_tokens(&km, find_row(preview, "Source / preview / map / board"), ""), vec![ctrl("E"), slash.clone(), kbd("P"), slash.clone(), kbd("M"), slash.clone(), kbd("K")]);
+        assert_eq!(row_tokens(&km, find_row(preview, "Source / edit / preview / map / board"), ""), vec![ctrl("E"), slash.clone(), ctrl("⇧ E"), slash.clone(), kbd("P"), slash.clone(), kbd("M"), slash.clone(), kbd("K")]);
         assert_eq!(row_tokens(&km, find_row(preview, "Next / previous tab"), ""), vec![ctrl("⇥"), slash.clone(), ctrl("⇧ ⇥")]);
         assert_eq!(row_tokens(&km, find_row(preview, "Switch tab 1 to 9"), ""), vec![ctrl("1"), KeyToken::Sep("\u{2013}"), ctrl("9")]);
         // Esc from reader.escape and app.escape shows once.

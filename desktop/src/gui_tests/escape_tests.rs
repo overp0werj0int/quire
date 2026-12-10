@@ -603,8 +603,8 @@ fn help_enter_modal_slides_and_minizoom_edit() {
         }
         false
     });
-    assert_eq!(h_state, (crate::layout::Layout::File(Mode::Preview), 1, 1), "Right arrow slides Help forward to Preview");
-    assert_eq!(focused_key(&mut rt).as_deref(), Some("help-mode-preview"), "Right arrow keeps focus on mode pill");
+    assert_eq!(h_state, (crate::layout::Layout::File(Mode::Edit), 1, 1), "Right arrow slides Help forward to Edit");
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("help-mode-edit"), "Right arrow keeps focus on mode pill");
     rt.key(KeyEvent { key: Key::Left, mods: Mods::default() });
     for _ in 0..6 {
         rt.frame(DT);

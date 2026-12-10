@@ -58,7 +58,7 @@ impl Control for El {
         let run = std::rc::Rc::new(run);
         let on_return = run.clone();
         self.focusable(true)
-            .on_press_tx(move |s: &mut App, tx| {
+            .on_press(move |s: &mut App, tx: &mut Tx| {
                 s.touch_activity();
                 run(s, tx);
             })
@@ -131,7 +131,7 @@ pub fn dots(p: &Pal) -> El {
         return el().key("dots");
     }
     let dot = |key: &str, help: &str, run: fn(&mut App, &mut Tx)| {
-        el().key(key).size(12.0, 12.0).radius(6.0).fill(p.mark).label(help).help(help).role("button").on_press_tx(move |s: &mut App, tx| run(s, tx))
+        el().key(key).size(12.0, 12.0).radius(6.0).fill(p.mark).label(help).help(help).role("button").on_press(move |s: &mut App, tx: &mut Tx| run(s, tx))
     };
     row()
         .key("dots")

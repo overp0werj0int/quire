@@ -380,6 +380,7 @@ impl App {
                         } else {
                             (BASE_DEG.to_radians(), 1.0, [0.0, 0.0])
                         };
+                        self.board_clear_hover();
                         self.board.hovered_radial_card = None;
                         self.board.hold = Hold::Held {
                             what: Held::Card(id),
@@ -999,6 +1000,7 @@ impl App {
                             }
                         };
                         let (lean, sign) = ((BASE_DEG * 0.5).to_radians(), 1.0);
+                        self.board_clear_hover();
                         self.board.hold = Hold::Held {
                             what: Held::Column(id),
                             stack,

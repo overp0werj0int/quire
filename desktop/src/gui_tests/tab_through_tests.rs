@@ -91,67 +91,59 @@ fn tab_through_preview_full_cycle_and_arrows() {
     send_key(&mut rt, Key::Left, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("toggle-left"));
 
-    // 2. Open tabs (1 Tab stop; Down/Up navigate inside).
-    send_key(&mut rt, Key::Tab, Mods::default());
-    let shelf_first = focused(&rt).unwrap_or_default();
-    assert!(shelf_first.starts_with("tab:"), "Tab leaves the header for Open tabs, got {shelf_first:?}");
-    send_key(&mut rt, Key::Down, Mods::default());
-    let shelf_moved = focused(&rt).unwrap_or_default();
-    assert_ne!(shelf_moved, shelf_first, "Down arrow moves inside Open tabs group");
-
-    // 3. Vault tree (1 Tab stop; Up/Down navigate inside).
+    // 2. Vault tree (1 Tab stop; Up/Down navigate inside; Folder mode has no sidebar Open shelf).
     send_key(&mut rt, Key::Tab, Mods::default());
     let tree_first = focused(&rt).unwrap_or_default();
     assert!(
         tree_first.starts_with("file:") || tree_first.starts_with("dir:"),
-        "Tab 4: lands directly in Vault tree, got {tree_first:?}"
+        "Tab leaves the header directly for Vault tree, got {tree_first:?}"
     );
     send_key(&mut rt, Key::Down, Mods::default());
     let tree_moved = focused(&rt).unwrap_or_default();
     assert_ne!(tree_moved, tree_first, "Down arrow moves inside Vault tree group");
 
-    // 4. Sidebar footer (search starts collapsed under side-search-btn; Right arrow moves across Tags -> Trash -> Settings).
+    // 3. Sidebar footer (search starts collapsed under side-search-btn; Right arrow moves across Tags -> Trash -> Settings).
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("foot-tags"), "Tab 5: sidebar footer");
+    assert_eq!(focused(&rt).as_deref(), Some("foot-tags"), "Tab 3: sidebar footer");
     send_key(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("foot-trash"), "Right arrow in footer reaches trash");
     send_key(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("foot-settings"), "Right arrow in footer reaches settings");
 
-    // 6. Top bar file path (`crumb` is 1 Tab stop; Right arrow moves between copy, folder, rename).
+    // 4. Top bar file path (`crumb` is 1 Tab stop; Right arrow moves between copy, folder, rename),
+    // followed directly in Tab order by `tabs-menu-btn`.
     send_key(&mut rt, Key::Tab, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("copy-path"), "Tab 7: file path copy button");
+    assert_eq!(focused(&rt).as_deref(), Some("copy-path"), "Tab 4: file path copy button");
     send_key(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("crumb-folder"), "Right arrow moves to crumb folder");
     send_key(&mut rt, Key::Right, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("crumb-file"), "Right arrow moves to crumb rename");
 
-    // Opening inline rename on `crumb-file` and pressing Tab commits rename and moves directly
-    // to topbar (`right-zone`), never leaving rename open or skipping to Preview.
+    // Opening inline rename on `crumb-file` and pressing Tab commits rename and moves to the
+    // next Tab stop (`tabs-menu-btn`), never leaving rename open or skipping to Preview.
     send_key(&mut rt, Key::Enter, Mods::default());
     assert_eq!(focused(&rt).as_deref(), Some("rename"), "Enter on crumb-file starts inline rename");
     send_key(&mut rt, Key::Tab, Mods::default());
     assert!(rt.state.renaming.is_none(), "Tab from rename closes rename cleanly");
-    assert_eq!(focused(&rt).as_deref(), Some("copy-all"), "Tab from rename lands on topbar right-zone, not Preview");
+    assert_eq!(focused(&rt).as_deref(), Some("tabs-menu-btn"), "Tab from rename lands on tabs-menu-btn in Tab order");
 
-    // Shift+Tab back to crumb, Right to crumb-file, Tab straight to topbar.
+    // Shift+Tab back to crumb, Tab directly to tabs-menu-btn, then Tab to topbar right-zone.
     send_key(&mut rt, Key::Tab, Mods { shift: true, ..Mods::default() });
     assert_eq!(focused(&rt).as_deref(), Some("copy-path"));
-    send_key(&mut rt, Key::Right, Mods::default());
-    send_key(&mut rt, Key::Right, Mods::default());
-    assert_eq!(focused(&rt).as_deref(), Some("crumb-file"));
+    send_key(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(focused(&rt).as_deref(), Some("tabs-menu-btn"), "Tab from crumb lands on tabs-menu-btn");
 
     // 7. Top bar right-zone (1 big composite Tab stop; Right/Left arrows move across ALL buttons
     // including mode switches without activating any mode — Enter is for activation).
     send_key(&mut rt, Key::Tab, Mods::default());
     let bar_first = focused(&rt).unwrap_or_default();
     assert_eq!(bar_first, "copy-all", "Tab 8: topbar actions starts at first visible button");
-    for expected in ["wide", "mode-source", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"] {
+    for expected in ["wide", "mode-source", "mode-edit", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"] {
         send_key(&mut rt, Key::Right, Mods::default());
         assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow steps to {expected}");
         assert_eq!(rt.state.mode, Mode::Preview, "Arrow onto {expected} must never switch mode");
     }
-    for expected in ["focus", "help", "find", "mode-map", "mode-preview", "mode-source"] {
+    for expected in ["focus", "help", "find", "mode-map", "mode-preview", "mode-edit", "mode-source"] {
         send_key(&mut rt, Key::Left, Mods::default());
         assert_eq!(focused(&rt).as_deref(), Some(expected), "Left arrow steps back to {expected}");
         assert_eq!(rt.state.mode, Mode::Preview, "Left arrow onto {expected} must never switch mode");
@@ -662,7 +654,7 @@ kanban-plugin: board
     rt.update(|_, tx| tx.focus("copy-all", true));
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("copy-all"));
-    for expected in ["wide", "mode-source", "mode-preview", "mode-map"] {
+    for expected in ["wide", "mode-source", "mode-edit", "mode-preview", "mode-map"] {
         send_key(&mut rt, Key::Right, Mods::default());
         assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow steps inside zen-actions to {expected}");
         assert_eq!(rt.state.mode, Mode::Preview, "arrow in zen-actions must not switch mode");

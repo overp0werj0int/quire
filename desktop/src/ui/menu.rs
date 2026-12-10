@@ -116,6 +116,7 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::AttachmentFilter => list(v, key, m.at, 188.0, None, 0.0, attachment_filter_menu(v)),
         MenuOf::AttachmentSort => list(v, key, m.at, 160.0, None, 0.0, attachment_sort_menu(v)),
         MenuOf::Attachment(rel) => list(v, key, m.at, 212.0, None, 0.0, attachment_tile_menu(v, rel)),
+        MenuOf::OpenTabs => open_tabs_menu(v, key, m.at),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -1091,6 +1092,263 @@ fn confirm_delete_folder(v: V, key: &str, folder: &str, at: (f32, f32)) -> El {
     })
 }
 
+/// Top-bar open tabs dropdown (`MenuOf::OpenTabs`) anchored beneath `tabs-menu-btn`.
+/// Formats each open tab just like the top bar's breadcrumb (`folder / filename`), with
+/// active indicator, hover-revealed close button, top-right "Close other tabs" icon button,
+/// `Alt+Up`/`Alt+Down` reorder, `Delete`/`Backspace` close, and `1..9` direct tab switching.
+fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
+    use rune::{Cursor, Key, KeyEvent, Mods, PointerButton, col, icon, row, text};
+
+    use super::components::{
+        Highlight, IconButton, IconButtonSize, MENU_PAD, active_bar, label, menu_pos, name_tip, note_status_icons,
+        popup_frame, popup_max_h, popup_scroll,
+    };
+    use super::styles;
+    use super::tokens::{radius, size, space};
+    use crate::app::Shelved;
+    use crate::roles::Roles;
+
+    let p = v.p;
+    let s = v.s;
+    let quiet = Roles::panel(p);
+    let shelf = s.shelf();
+    let active = s.shelved();
+    let style = styles::control();
+    let active_style = styles::sans(styles::scale::CONTROL, styles::weight::SEMIBOLD);
+    let slash_w = rune::text::measure("/", &[], style, None).0;
+
+    let mut natural_w: f32 = 220.0;
+    let head = if shelf.len() > 1
+        && let Some(keep) = active.clone()
+    {
+        let close_others = IconButton::new(p, "tabs-close-others", &icons::X_CIRCLE, "Close other tabs")
+            .size(IconButtonSize::Sm)
+            .inner_radius()
+            .aria_label("Close other tabs")
+            .on_press(move |s: &mut App, tx| {
+                s.close_other_shelved(&keep, tx);
+                s.close_layer(tx);
+            });
+        Some(
+            row()
+                .key("tabs-menu-head")
+                .w_full()
+                .h(size::CONTROL_BAR)
+                .justify_end()
+                .center_y()
+                .child(close_others),
+        )
+    } else {
+        None
+    };
+    let head_h = if head.is_some() { size::CONTROL_BAR } else { 0.0 };
+
+    let mut items_col = col().w_full().gap(space::GAP_MICRO);
+    for (i, t) in shelf.iter().enumerate() {
+        let is_active = active.as_ref() == Some(t);
+        let name_style = if is_active { active_style } else { style };
+        let name_ink = if is_active { p.ink } else { p.ink2 };
+
+        let lock_state = match t {
+            Shelved::Tab(path) if s.is_locked(path) => Some((path.clone(), s.note_unlocked(path))),
+            Shelved::File(_) if is_active => {
+                s.active.as_deref().filter(|a| s.is_locked(a)).map(|a| (a.to_string(), s.note_unlocked(a)))
+            }
+            _ => None,
+        };
+        let conflict_path = match t {
+            Shelved::Tab(path) if md::conflict_origin(path).is_some() => Some(path.clone()),
+            Shelved::File(_) if is_active => {
+                s.active.as_deref().filter(|a| md::conflict_origin(a).is_some()).map(str::to_string)
+            }
+            _ => None,
+        };
+        let status_path = conflict_path.as_deref().or_else(|| lock_state.as_ref().map(|(path, _)| path.as_str()));
+        let status_count = usize::from(conflict_path.is_some()) + usize::from(lock_state.is_some());
+        let status_w = if status_count > 0 { status_count as f32 * 16.0 + space::PX_4 } else { 0.0 };
+
+        let (content, row_label, content_w) = match t {
+            Shelved::Tab(_) | Shelved::File(_) => {
+                let (dir, name, tip) = match t {
+                    Shelved::Tab(p) => (md::dir(p).to_string(), md::base(p).to_string(), p.clone()),
+                    Shelved::File(f) => {
+                        let fname = f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                        (
+                            f.parent().map_or_else(String::new, crate::store::tilde),
+                            md::base(&fname).to_string(),
+                            crate::store::tilde(f),
+                        )
+                    }
+                    Shelved::Attachments => unreachable!(),
+                };
+                let mut c = row().grow(1.0).shrink().min_w(0.0).gap(space::PX_6).center_y();
+                let mut w = 0.0;
+                if !dir.is_empty() {
+                    w += rune::text::measure(&dir, &[], style, None).0 + space::PX_6 + slash_w + space::PX_6;
+                    c = c
+                        .child(text(dir.clone()).font(style).color(quiet.faint).truncate_head().shrink().min_w(0.0))
+                        .child(label("/", style, quiet.faint));
+                }
+                w += rune::text::measure(&name, &[], name_style, None).0 + status_w;
+                let file_el = text(name.clone())
+                    .font(name_style)
+                    .color(name_ink)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .help_when_truncated(name_tip(&tip));
+                c = c.child(file_el);
+                if let Some(sp) = status_path {
+                    c = c.children(note_status_icons(p, "tabs", sp, conflict_path.is_some(), lock_state.as_ref().map(|(_, u)| *u)));
+                }
+                let lbl = if dir.is_empty() { name } else { format!("{dir} / {name}") };
+                (c, lbl, w)
+            }
+            Shelved::Attachments => {
+                let w = 14.0 + space::PX_6 + rune::text::measure("attachments/", &[], name_style, None).0;
+                let c = row()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(space::PX_6)
+                    .center_y()
+                    .child(icon(&icons::IMAGE, 14.0).color(name_ink))
+                    .child(text("attachments/").font(name_style).color(name_ink).truncate().shrink().min_w(0.0));
+                (c, "attachments/".to_string(), w)
+            }
+        };
+
+        let row_need = 2.0 * MENU_PAD + 2.0 * space::PX_8 + content_w + space::PX_6 + 24.0 + 4.0;
+        natural_w = natural_w.max(row_need);
+
+        let close_t = t.clone();
+        let close_btn = IconButton::new(p, format!("tabs-close:{}", t.key()), &icons::CLOSE, "Close tab")
+            .size(IconButtonSize::Sm)
+            .inner_radius()
+            .group_opacity(0.0, 1.0)
+            .on_press_pointer(move |s: &mut App, tx| s.close_tab_in_dropdown(&close_t, false, tx));
+
+        let (press_t, key_t) = (t.clone(), t.clone());
+        let mut r = row()
+            .key(format!("tabs-item:{}", t.key()))
+            .w_full()
+            .h(size::MENU_ROW)
+            .px(space::PX_8)
+            .gap(space::PX_6)
+            .center_y()
+            .radius(radius::CONTROL)
+            .role("listitem")
+            .checked(is_active)
+            .label(row_label)
+            .focusable(true)
+            .focus_selected(is_active || (active.is_none() && i == 0))
+            .hover_group()
+            .cursor(Cursor::Pointer)
+            .pointer_buttons([PointerButton::Primary, PointerButton::Middle])
+            .on_press(move |s: &mut App, tx: &mut rune::Tx| {
+                if tx.button() == PointerButton::Middle {
+                    s.close_tab_in_dropdown(&press_t, false, tx);
+                    return;
+                }
+                s.close_layer(tx);
+                s.activate_shelved(&press_t, tx);
+            })
+            .on_key(move |s: &mut App, ev: &KeyEvent, tx| {
+                let alt = Mods { alt: true, ..Mods::default() };
+                match (&ev.key, ev.mods) {
+                    (Key::Enter, m) if m == Mods::default() => {
+                        s.close_layer(tx);
+                        s.activate_shelved(&key_t, tx);
+                        true
+                    }
+                    (Key::Text(ch), m) if m == Mods::default() && ch == " " => {
+                        s.close_layer(tx);
+                        s.activate_shelved(&key_t, tx);
+                        true
+                    }
+                    (Key::Delete | Key::Backspace, m) if m == Mods::default() => {
+                        s.close_tab_in_dropdown(&key_t, true, tx);
+                        true
+                    }
+                    (Key::Up | Key::Down, m) if m == alt => {
+                        let cur = s.shelf();
+                        if let Some(cur_i) = cur.iter().position(|x| x == &key_t) {
+                            let to = if ev.key == Key::Up {
+                                cur_i.checked_sub(1)
+                            } else {
+                                Some(cur_i + 1).filter(|&n| n < cur.len())
+                            };
+                            if let Some(to) = to {
+                                s.move_shelved(cur_i, to);
+                            }
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            })
+            .child(content)
+            .child(close_btn);
+        if is_active {
+            r = r.fill(Highlight::active_fill(p)).child(active_bar("tabs-active-bar", p.acc, 6.0));
+        }
+        items_col = items_col.child(Highlight::menu(p).apply(r));
+    }
+
+    let max_w = (v.vw - space::PX_16).min(460.0).max(220.0);
+    let menu_w = natural_w.clamp(220.0, max_w).ceil();
+    let rows_h = shelf.len() as f32 * size::MENU_ROW + shelf.len().saturating_sub(1) as f32 * space::GAP_MICRO;
+    let head_gap = if head.is_some() && !shelf.is_empty() { space::GAP_MICRO } else { 0.0 };
+    let natural_h = (2.0 * MENU_PAD + head_h + head_gap + rows_h).ceil();
+    let max_h = popup_max_h(v.vh);
+    let overflows = natural_h > max_h;
+    let menu_h = natural_h.min(max_h);
+    let (x, y) = if overflows {
+        (at.0.min(v.vw - menu_w - space::PX_8).max(space::PX_8), space::PX_16)
+    } else {
+        menu_pos(v.vw, v.vh, at, menu_w, menu_h)
+    };
+
+    let body = if overflows {
+        let scroll_max_h = (max_h - 2.0 * MENU_PAD - head_h - head_gap).max(size::MENU_ROW);
+        popup_scroll("tabs-menu-scroll", scroll_max_h, items_col)
+    } else {
+        items_col
+    };
+
+    let tabs_for_digits = shelf;
+    let mut panel = popup_frame(col(), p)
+        .key(key)
+        .w(menu_w)
+        .padding(MENU_PAD)
+        .gap(space::GAP_MICRO)
+        .radius(radius::FIELD)
+        .role("menu")
+        .label("Open tabs")
+        .focus_group()
+        .children(head)
+        .child(body)
+        .on_key(move |s: &mut App, ev: &KeyEvent, tx| {
+            if ev.mods == Mods::default()
+                && let Key::Text(ch) = &ev.key
+                && ch.len() == 1
+                && let Some(d) = ch.chars().next().filter(|c| ('1'..='9').contains(c))
+            {
+                let idx = (d as usize) - ('1' as usize);
+                if let Some(target) = tabs_for_digits.get(idx) {
+                    s.close_layer(tx);
+                    s.activate_shelved(target, tx);
+                    return true;
+                }
+            }
+            false
+        });
+    if overflows {
+        panel = panel.max_h(max_h);
+    }
+    panel.absolute(x, y)
+}
+
 #[cfg(test)]
 mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -1396,5 +1654,230 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn folder_mode_sidebar_omits_open_shelf_and_topbar_tabs_dropdown_manages_open_tabs() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-open-tabs-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vault = dir.join("vault");
+        std::fs::create_dir_all(vault.join("Docs/Guides")).unwrap();
+        std::fs::create_dir_all(vault.join("attachments")).unwrap();
+        std::fs::write(vault.join("Alpha.md"), "# Alpha\n\nBody.\n").unwrap();
+        std::fs::write(vault.join("Docs/Guides/Beta.md"), "# Beta\n\nNested.\n").unwrap();
+        let long_file = "A Very Long Note Filename That Must Truncate Before The Topbar Open Tabs Button.md";
+        std::fs::write(vault.join(long_file), "# Long\n").unwrap();
+        // SAFETY: serialized by scroll_tests::ENV.
+        unsafe {
+            std::env::set_var("HOME", &dir);
+            std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
+            std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+            std::env::set_var("XDG_STATE_HOME", dir.join("state"));
+        }
+
+        let mut rt = Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+        rt.on_key = Some(crate::keys::on_key);
+        rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
+        rt.frame(DT);
+        let v = vault.clone();
+        let long_c = long_file.to_string();
+        rt.update(move |s, tx| {
+            s.open_vault(v, tx);
+            s.open_file("Alpha.md", None, tx);
+            s.open_file("Docs/Guides/Beta.md", None, tx);
+            s.open_file(&long_c, None, tx);
+            s.open_file("Alpha.md", None, tx);
+            s.mode = Mode::Source;
+        });
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+
+        // 1. Folder-mode sidebar with 3 open notes has NO shelf/label-shelf/handle/open-notes;
+        //    vault sits directly below side-head.
+        for absent in ["shelf", "label-shelf", "handle", "open-notes"] {
+            assert!(rect_of(&rt, absent).is_none(), "Folder mode sidebar must not mount `{absent}`");
+        }
+        let head = rect_of(&rt, "side-head").expect("side-head");
+        let vault_r = rect_of(&rt, "vault").expect("vault");
+        assert!(
+            (vault_r[1] - (head[1] + head[3])).abs() < 4.0,
+            "vault sits directly below side-head: head={head:?} vault={vault_r:?}"
+        );
+
+        // 2. `tabs-menu-btn` sits immediately beside `crumb-file` and stays visible even with a
+        //    very long filename in a narrow window.
+        let crumb_file = rect_of(&rt, "crumb-file").expect("crumb-file");
+        let btn = rect_of(&rt, "tabs-menu-btn").expect("tabs-menu-btn");
+        assert!(btn[0] >= crumb_file[0] + crumb_file[2] - 1.0, "tabs-menu-btn sits right of crumb-file: {crumb_file:?} {btn:?}");
+        rt.update(move |s, tx| s.open_file(long_file, None, tx));
+        rt.set_viewport((760.0, 600.0), 1.0);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        let title_r = rect_of(&rt, "title").expect("title");
+        let btn_long = rect_of(&rt, "tabs-menu-btn").expect("tabs-menu-btn on long filename");
+        assert!(
+            btn_long[0] + btn_long[2] <= title_r[0] + title_r[2] + 0.5,
+            "tabs-menu-btn stays inside title clip on long filename: btn={btn_long:?} title={title_r:?}"
+        );
+
+        // Restore wide window on Alpha.md.
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        rt.update(|s, tx| s.open_file("Alpha.md", None, tx));
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+
+        // 3. Pointer click on `tabs-menu-btn` opens `tabs-menu` directly below it with smooth
+        //    fade-in (P-MOT-01), showing `dir / name.md` formatting.
+        let btn = rect_of(&rt, "tabs-menu-btn").expect("tabs-menu-btn");
+        let (bx, by) = (btn[0] + btn[2] * 0.5, btn[1] + btn[3] * 0.5);
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(DT);
+        let (op1, ex1) = opacity_of(&rt, "tabs-menu").expect("tabs-menu mounted on pointer click");
+        assert!(!ex1 && op1 > 0.0 && op1 < 0.99, "pointer open animates in (P-MOT-01): ({op1}, {ex1})");
+        for _ in 0..20 {
+            rt.frame(DT);
+        }
+        let menu_r = rect_of(&rt, "tabs-menu").expect("tabs-menu settled");
+        assert!(menu_r[1] >= btn[1] + btn[3] - 0.5, "tabs-menu opens below tabs-menu-btn: btn={btn:?} menu={menu_r:?}");
+
+        let row_texts = |rt: &Runtime<App>, item_key: &str| -> Vec<String> {
+            let mut parts: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.text.is_some() && e.path.split('/').any(|s| s == item_key))
+                .collect();
+            parts.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+            parts.into_iter().filter_map(|e| e.text).collect()
+        };
+        assert_eq!(row_texts(&rt, "tabs-item:tab:Alpha.md"), ["Alpha"]);
+        assert_eq!(row_texts(&rt, "tabs-item:tab:Docs|Guides|Beta.md"), ["Docs/Guides", "/", "Beta"]);
+        assert!(row_texts(&rt, "tabs-menu-head").is_empty(), "tabs-menu-head has no count text, only the corner icon");
+        assert!(rect_of(&rt, "tabs-active-bar").is_some(), "active tab row shows accent bar");
+
+        // 4. Clicking Beta switches to Beta and closes `tabs-menu`.
+        let beta_r = rect_of(&rt, "tabs-item:tab:Docs|Guides|Beta.md").expect("Beta row");
+        let (rx, ry) = (beta_r[0] + 24.0, beta_r[1] + beta_r[3] * 0.5);
+        rt.pointer_move(rx, ry);
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.active.as_deref(), Some("Docs/Guides/Beta.md"));
+        assert!(rect_of(&rt, "tabs-menu").is_none(), "clicking a tab closes tabs-menu");
+
+        // 5. Keyboard open (Enter on `tabs-menu-btn`) opens instantaneously at opacity 1.0 (P-MOT-01);
+        //    `Alt+Up` reorders; `Delete` closes a tab keeping menu open; `Esc` closes instantaneously
+        //    and returns focus to `tabs-menu-btn`.
+        rt.update(|_, tx| tx.focus("tabs-menu-btn", true));
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.frame(DT);
+        assert_eq!(opacity_of(&rt, "tabs-menu"), Some((1.0, false)), "keyboard open is instant at opacity 1.0");
+        assert_eq!(focused(&rt).map(|(k, _)| k), Some("tabs-item:tab:Docs|Guides|Beta.md".into()));
+
+        // Alt+Up moves Beta (index 1) to index 0.
+        rt.key(KeyEvent { key: Key::Up, mods: Mods { alt: true, ..Mods::default() } });
+        rt.frame(DT);
+        assert_eq!(rt.state.tabs[0], "Docs/Guides/Beta.md", "Alt+Up reorders open tabs");
+
+        // Delete closes Beta (the active tab!) and keeps tabs-menu open with Alpha focused.
+        rt.key(KeyEvent { key: Key::Delete, mods: Mods::default() });
+        rt.frame(DT);
+        assert!(rect_of(&rt, "tabs-menu").is_some(), "closing active tab keeps tabs-menu open while others remain");
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert_eq!(focused(&rt).map(|(k, _)| k), Some("tabs-item:tab:Alpha.md".into()));
+
+        // Esc closes instantaneously (P-MOT-01) and returns focus to `tabs-menu-btn`.
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        rt.frame(DT);
+        assert_eq!(opacity_of(&rt, "tabs-menu"), None, "Esc dismisses tabs-menu immediately");
+        assert_eq!(focused(&rt).map(|(k, _)| k), Some("tabs-menu-btn".into()));
+
+        // 6. Re-open with 3 tabs, test `1..9` direct switching, middle-click close, × close, and "Close others".
+        rt.update(|s, tx| {
+            s.open_file("Docs/Guides/Beta.md", None, tx);
+            s.open_file("Alpha.md", None, tx);
+        });
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        rt.update(|_, tx| tx.focus("tabs-menu-btn", true));
+        rt.frame(DT);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.frame(DT);
+        // Press '2' to switch directly to the 2nd tab (long_file).
+        rt.key(KeyEvent { key: Key::Text("2".into()), mods: Mods::default() });
+        rt.frame(DT);
+        assert_eq!(rt.state.active.as_deref(), Some(long_file), "digit '2' switches to 2nd tab");
+        assert!(rect_of(&rt, "tabs-menu").is_none(), "digit switch closes tabs-menu");
+
+        // Re-open, middle-click Beta to close it while keeping menu open.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::OpenTabs, (100.0, 44.0), tx));
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        let beta_r = rect_of(&rt, "tabs-item:tab:Docs|Guides|Beta.md").expect("Beta row");
+        let (mx, my) = (beta_r[0] + 20.0, beta_r[1] + beta_r[3] * 0.5);
+        rt.pointer_move(mx, my);
+        rt.button_down(mx, my, rune::PointerButton::Middle);
+        rt.button_up(mx, my, rune::PointerButton::Middle);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        assert!(rect_of(&rt, "tabs-menu").is_some(), "middle-click close keeps tabs-menu open");
+        assert_eq!(rt.state.tabs.len(), 2);
+
+        // Re-open Beta, then test `×` close button and "Close others".
+        rt.update(|s, tx| {
+            s.close_layers(tx);
+            s.open_file("Docs/Guides/Beta.md", None, tx);
+            s.open_menu(crate::layer::MenuOf::OpenTabs, (100.0, 44.0), tx);
+        });
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        let x_r = rect_of(&rt, "tabs-close:tab:Alpha.md").expect("Alpha close button");
+        rt.pointer_move(x_r[0] + x_r[2] * 0.5, x_r[1] + x_r[3] * 0.5);
+        rt.pointer_down(x_r[0] + x_r[2] * 0.5, x_r[1] + x_r[3] * 0.5);
+        rt.pointer_up(x_r[0] + x_r[2] * 0.5, x_r[1] + x_r[3] * 0.5);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+        assert!(rect_of(&rt, "tabs-menu").is_some(), "clicking × keeps tabs-menu open while tabs remain");
+        assert!(!rt.state.tabs.iter().any(|t| t == "Alpha.md"));
+
+        let close_others = rect_of(&rt, "tabs-close-others").expect("Close others button");
+        rt.pointer_move(close_others[0] + close_others[2] * 0.5, close_others[1] + close_others[3] * 0.5);
+        rt.pointer_down(close_others[0] + close_others[2] * 0.5, close_others[1] + close_others[3] * 0.5);
+        rt.pointer_up(close_others[0] + close_others[2] * 0.5, close_others[1] + close_others[3] * 0.5);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.tabs, vec!["Docs/Guides/Beta.md"], "Close others leaves only active tab");
+        assert!(rect_of(&rt, "tabs-menu").is_none(), "Close others closes tabs-menu");
+
+        // 7. Attachments tab also mounts `tabs-menu-btn` inside `att-crumb` and lists `attachments/`.
+        rt.update(|s, tx| s.open_attachments(tx));
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        assert!(rect_of(&rt, "att-crumb").is_some(), "att-crumb mounts on Attachments tab");
+        let att_btn = rect_of(&rt, "tabs-menu-btn").expect("tabs-menu-btn in att-crumb");
+        rt.pointer_move(att_btn[0] + att_btn[2] * 0.5, att_btn[1] + att_btn[3] * 0.5);
+        rt.pointer_down(att_btn[0] + att_btn[2] * 0.5, att_btn[1] + att_btn[3] * 0.5);
+        rt.pointer_up(att_btn[0] + att_btn[2] * 0.5, att_btn[1] + att_btn[3] * 0.5);
+        for _ in 0..10 {
+            rt.frame(DT);
+        }
+        assert_eq!(row_texts(&rt, "tabs-item:tab:attachments"), ["attachments/"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

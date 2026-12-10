@@ -1886,6 +1886,8 @@ impl App {
         self.map.glide = None;
         if to == Mode::Source {
             self.source_jump(line, tx);
+        } else if to == Mode::Edit {
+            self.wysiwym_enter_at(line, None, tx);
         } else {
             self.land_preview_at_line(line, tx);
         }

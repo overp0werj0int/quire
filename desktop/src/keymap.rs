@@ -93,6 +93,7 @@ pub const TABLE: &[Action] = &[
     a(11, "app.toggle-sidebar", "Toggle sidebar", &[Global], Adapted, &["Ctrl+Shift+B"]),
     a(12, "app.toggle-outline", "Toggle outline", &[Global], Adapted, &["Ctrl+O"]),
     a(13, "app.mode-source", "Source mode", &[Global], Adapted, &["Ctrl+E"]),
+    a(261, "app.mode-edit", "Edit mode", &[Global], Quire, &["Ctrl+Shift+E"]),
     a(160, "app.mode-preview", "Preview mode", &[Global], Adapted, &["Ctrl+P"]),
     a(102, "app.mode-map", "Map mode", &[Global], Adapted, &["Ctrl+M"]),
     a(195, "app.mode-board", "Board mode", &[Global], Dropped, &[]),
@@ -339,6 +340,7 @@ pub const TABLE: &[Action] = &[
     a(249, "board.select-up", "Extend selection up", B, Adapted, &["Shift+Up"]),
     a(250, "board.select-down", "Extend selection down", B, Adapted, &["Shift+Down"]),
     a(251, "board.toggle-select", "Toggle item in selection", B, Adapted, &["Ctrl+Shift+Space"]),
+    a(260, "board.select-column-down", "Select down to column end", B, Quire, &["Ctrl+A"]),
     a(200, "board.home", "First column", B, Adapted, &["Home"]),
     a(230, "board.end", "Last column", B, Adapted, &["End"]),
     a(231, "board.page-down", "Page down", B, Adapted, &["PageDown"]),
@@ -1096,6 +1098,8 @@ mod tests {
         assert_eq!(ids(&km, Reader, &ev(Key::Text(" ".into()), false, true)), ["reader.page-up"]);
         assert_eq!(ids(&km, Reader, &ev(Key::Command('a'), true, false)), ["reader.select-all"]);
         assert_eq!(ids(&km, Reader, &ev(Key::Command('a'), true, true)), ["reader.copy-all"]);
+        assert_eq!(ids(&km, Board, &ev(Key::Command('a'), true, false)), ["board.select-column-down"]);
+        assert_eq!(ids(&km, Board, &ev(Key::Command('a'), true, true)), ["board.copy-all"]);
         assert_eq!(ids(&km, Reader, &ev(Key::Function(10), false, true)), ["reader.block-menu"]);
         // AltGr on Windows arrives as Key::Text with ctrl+alt: must never fire Ctrl+Alt+digit.
         assert!(ids(&km, Writer, &ev_alt(Key::Text("1".into()), true, true, false)).is_empty(), "AltGr text never fires Ctrl+Alt+1");

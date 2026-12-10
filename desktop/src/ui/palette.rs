@@ -403,7 +403,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
                         p.idx = i;
                     }
                 })
-                .on_press_tx(move |s: &mut App, tx| commands::run(s, action.clone(), tx))
+                .on_press(move |s: &mut App, tx: &mut Tx| commands::run(s, action.clone(), tx))
                 .child(lead_icon)
                 .child(title_el)
                 .children(lock_badge)

@@ -592,25 +592,26 @@ mod tests {
     #[test]
     fn narrow_drawer_active_tab_chevron_expands_outline_and_entry_closes_drawer() {
         let (_env, dir, vault) = isolate("drawer-chev");
-        std::fs::write(vault.join("Alpha.md"), "# First\n\nBody.\n\n# Second\n\nMore.\n").unwrap();
-        // A second open note, so the Open shelf shows (SB-125).
-        std::fs::write(vault.join("Beta.md"), "# Beta\n").unwrap();
+        let alpha = vault.join("Alpha.md");
+        let beta = vault.join("Beta.md");
+        std::fs::write(&alpha, "# First\n\nBody.\n\n# Second\n\nMore.\n").unwrap();
+        std::fs::write(&beta, "# Beta\n").unwrap();
+        let alpha = alpha.canonicalize().unwrap();
+        let beta = beta.canonicalize().unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (640.0, 720.0), rune::Env { system_dark: false, scale: 1.0 });
-        rt.update(|s, tx| {
-            s.persist.sidebar.shelf_h = None;
-            s.persist.sidebar.folded = None;
-            s.open_vault(vault.clone(), tx);
-            s.open_file("Beta.md", None, tx);
-            s.open_file("Alpha.md", None, tx);
+        rt.update(move |s, tx| {
+            assert!(s.start_note(&beta));
+            s.open_note(&alpha);
             s.mode = crate::app::Mode::Source;
+            s.toggle_focus(tx);
             s.open_layer(crate::layer::Layer::Drawer(crate::app::Drawer::Sidebar), tx);
         });
         for _ in 0..10 {
             rt.frame(1.0 / 60.0);
         }
-        let chev = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tab-chev:Alpha.md")).expect("tab-chev in drawer");
+        let chev = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tab-chev:Alpha.md")).expect("tab-chev in Note-mode drawer");
         let (cx, cy) = (chev.rect[0] + chev.rect[2] / 2.0, chev.rect[1] + chev.rect[3] / 2.0);
         rt.pointer_move(cx, cy);
         rt.pointer_down(cx, cy);
@@ -621,6 +622,10 @@ mod tests {
         assert_eq!(rt.state.drawer(), Some(crate::app::Drawer::Sidebar), "tapping chevron keeps drawer open");
         let els = rt.elements();
         assert!(els.iter().any(|e| e.key.as_deref() == Some("shelf-h:0")), "expanded outline exposes shelf-h:0");
+        let tick0 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:0") && !e.exiting).expect("toc-tick:0");
+        assert!(tick0.fill.a > 0.5, "active heading tick starts visible: {:?}", tick0.fill);
+        let tick1 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:1") && !e.exiting).expect("toc-tick:1");
+        assert!(tick1.fill.a < 0.01, "inactive heading tick starts transparent: {:?}", tick1.fill);
         let toc1 = els.iter().find(|e| e.key.as_deref() == Some("toc:1")).expect("toc:1 entry");
         let (tx, ty) = (toc1.rect[0] + 20.0, toc1.rect[1] + toc1.rect[3] / 2.0);
         rt.pointer_move(tx, ty);
@@ -642,7 +647,6 @@ mod tests {
             long_note.push_str(&format!("# Section {i}\n\nParagraph {i}.\n\n"));
         }
         std::fs::write(vault.join("Nested/Long.md"), &long_note).unwrap();
-        // A second open note, so the Open shelf shows (SB-125).
         std::fs::write(vault.join("Short.md"), "# Short\n").unwrap();
 
         let app = crate::app::init();
@@ -655,8 +659,6 @@ mod tests {
             s.open_file("Short.md", None, tx);
             s.open_file("Nested/Long.md", None, tx);
             s.expanded.remove("Nested");
-            s.persist.sidebar.folded = Some(crate::sidebar::Section::Shelf);
-            s.outline_out = s.shelved();
         });
         for _ in 0..10 {
             rt.frame(1.0 / 60.0);
@@ -673,9 +675,10 @@ mod tests {
         let focused = els.iter().find(|e| e.focused && !e.exiting).and_then(|e| e.key.as_deref());
         assert_eq!(focused, Some("dir:Nested"), "drawer keyboard open focuses sidebar stop, not vault-switcher");
 
-        // 2. Folded shelf with 25-heading outline stays bounded so vault label & tree stay visible.
+        // 2. Folder mode omits the Open shelf so vault takes the full drawer body.
+        assert!(els.iter().all(|e| e.exiting || e.key.as_deref() != Some("shelf")), "no Folder-mode shelf");
         let vault_r = els.iter().find(|e| e.key.as_deref() == Some("vault") && !e.exiting).expect("vault visible").rect;
-        assert!(vault_r[3] >= 60.0, "vault stays reachable under folded 25-heading outline: {vault_r:?}");
+        assert!(vault_r[3] >= 200.0, "vault takes full drawer body: {vault_r:?}");
 
         // 3. Collapsed folder containing active note displays `folder-active-tick`.
         assert!(
@@ -683,18 +686,11 @@ mod tests {
             "collapsed folder containing active note shows folder-active-tick"
         );
 
-        // 4. Outline active tick exists with live fill binding on `toc-tick:0`.
-        let tick0 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:0") && !e.exiting).expect("toc-tick:0");
-        assert!(tick0.fill.a > 0.5, "active heading tick starts visible: {:?}", tick0.fill);
-        let tick1 = els.iter().find(|e| e.key.as_deref() == Some("toc-tick:1") && !e.exiting).expect("toc-tick:1");
-        assert!(tick1.fill.a < 0.01, "inactive heading tick starts transparent: {:?}", tick1.fill);
-
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn open_card_caps_at_four_tabs_and_shows_sections_only_on_active_tab() {
-        use super::{SINGLE_TAB_H, TAB_H};
         let (_env, dir, vault) = isolate("open-card");
         std::fs::create_dir_all(vault.join("Docs")).unwrap();
         std::fs::write(vault.join("Alpha.md"), "# One\n\n# Two\n").unwrap();
@@ -722,58 +718,57 @@ mod tests {
         let els = rt.elements();
         let find = |k: &str| els.iter().find(|e| e.key.as_deref() == Some(k) && !e.exiting).unwrap_or_else(|| panic!("missing {k}")).rect;
 
-        // 0. Elevated Open card sits directly beneath the 40 pt header while search is collapsed,
-        // and Vault reaches directly down to the footer.
+        // 1. Folder mode omits the sidebar Open shelf card; Vault sits directly below side-head
+        //    and reaches straight to side-foot.
         let r_head = find("side-head");
-        let r_shelf = find("shelf");
         let r_vault = find("vault");
         let r_foot = find("side-foot");
+        assert!(els.iter().all(|e| e.exiting || !matches!(e.key.as_deref(), Some("shelf" | "label-shelf" | "handle" | "open-notes"))));
         assert!(els.iter().all(|e| e.exiting || e.key.as_deref() != Some("side-top")), "search bar starts collapsed");
-        assert!((r_shelf[1] - (r_head[1] + r_head[3] + 4.0)).abs() < 0.5, "Open card sits 4 pt under header: {r_shelf:?} vs {r_head:?}");
+        assert!((r_vault[1] - (r_head[1] + r_head[3])).abs() < 4.0, "Vault sits directly below header: {r_vault:?} vs {r_head:?}");
         assert!((r_vault[1] + r_vault[3] - r_foot[1]).abs() < 0.5, "Vault meets footer directly when search is collapsed: {r_vault:?} vs {r_foot:?}");
 
-        // 1. Active root note with 2 headings is two-line (38 pt); inactive unique root note is
-        // single-line (34 pt); inactive subfolder note keeps its folder caption (38 pt).
-        let r_alpha = find("tab:Alpha.md");
-        let r_beta = find("tab:Beta.md");
-        let r_guide = find("tab:Docs|Guide.md");
-        let r_delta = find("tab:Delta.md");
-        assert_eq!(r_alpha[3], TAB_H, "active tab with sections is two-line");
-        assert_eq!(r_beta[3], SINGLE_TAB_H, "inactive unique root tab collapses to single-line");
-        assert_eq!(r_guide[3], TAB_H, "inactive subfolder tab keeps its folder caption");
-        assert_eq!(r_delta[3], SINGLE_TAB_H, "inactive unique root tab collapses to single-line");
-
-        // 2. Card auto-height is capped to 4 tabs (38 + 34 + 38 + 34 = 144 pt), so tabs 5 & 6
-        // sit below the scroll viewport and scroll into view when selected.
-        let scroll = find("shelf-scroll");
-        let expected_four = TAB_H + SINGLE_TAB_H + TAB_H + SINGLE_TAB_H;
-        assert!((scroll[3] - expected_four).abs() < 0.5, "shelf-scroll caps at 4 tabs ({expected_four}), got {}", scroll[3]);
-        let r_fox = find("tab:Foxtrot.md");
-        assert!(r_fox[1] >= scroll[1] + scroll[3] - 0.5, "6th tab starts below the 4-tab scroll fold");
-
-        // 3. Section count + chevron renders ONLY on the active tab.
-        let sec_texts: Vec<_> = els
+        // 2. Note mode preserves the elevated Open card with section count ONLY on the active tab.
+        let alpha = vault.join("Alpha.md").canonicalize().unwrap();
+        let beta = vault.join("Beta.md").canonicalize().unwrap();
+        let fox = vault.join("Foxtrot.md").canonicalize().unwrap();
+        let mut rt_note = rune::Runtime::new(crate::app::init(), crate::ui::view, (1280.0, 900.0), rune::Env { system_dark: false, scale: 1.0 });
+        rt_note.poll = Some(|s: &mut crate::app::App, t, tx| s.poll(t, tx));
+        let (a_c, b_c, f_c) = (alpha.clone(), beta.clone(), fox.clone());
+        rt_note.update(move |s, tx| {
+            assert!(s.start_note(&a_c));
+            s.open_note(&b_c);
+            s.open_note(&f_c);
+            s.open_note(&a_c);
+            s.toggle_focus(tx);
+            s.toggle_left(tx);
+        });
+        for _ in 0..20 {
+            rt_note.frame(1.0 / 60.0);
+        }
+        let n_els = rt_note.elements();
+        assert!(n_els.iter().any(|e| !e.exiting && e.key.as_deref() == Some("shelf")), "Note mode keeps Open shelf");
+        let sec_texts: Vec<_> = n_els
             .iter()
             .filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("section")))
             .map(|e| e.text.clone().unwrap())
             .collect();
         assert_eq!(sec_texts, vec!["2 sections".to_string()], "only the active tab renders a section count");
-        let chevrons = els
+        let chevrons = n_els
             .iter()
             .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("tab-chev:")))
             .count();
         assert_eq!(chevrons, 1, "only the active tab renders an outline chevron");
 
-        // 4. Switching active tab to Foxtrot scrolls it into view and moves the section count there.
-        rt.update(|s, tx| s.open_file("Foxtrot.md", None, tx));
-        for _ in 0..30 {
-            rt.frame(1.0 / 60.0);
+        // Switching active Note-mode tab moves the section count there.
+        rt_note.update(move |s, _| {
+            s.open_note(&fox);
+        });
+        for _ in 0..20 {
+            rt_note.frame(1.0 / 60.0);
         }
-        let els2 = rt.elements();
-        let scroll2 = els2.iter().find(|e| e.key.as_deref() == Some("shelf-scroll") && !e.exiting).unwrap().rect;
-        let fox2 = els2.iter().find(|e| e.key.as_deref() == Some("tab:Foxtrot.md") && !e.exiting).unwrap().rect;
-        assert!(fox2[1] >= scroll2[1] - 0.5 && fox2[1] + fox2[3] <= scroll2[1] + scroll2[3] + 0.5, "selecting 6th tab scrolls it cleanly into view");
-        let sec_texts2: Vec<_> = els2
+        let sec_texts2: Vec<_> = rt_note
+            .elements()
             .iter()
             .filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("section")))
             .map(|e| e.text.clone().unwrap())

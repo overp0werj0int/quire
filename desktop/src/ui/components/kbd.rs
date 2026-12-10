@@ -162,14 +162,28 @@ pub fn kbd_spacer(p: &Pal, label_: impl Into<String>) -> El {
     kbd(p, label_).opacity(0.0).role("none")
 }
 
-/// Canonical `<kbd>` key cap paired with a muted hint caption (used across ALL modal footers,
-/// popovers, help search, lightbox, and sheet footers).
+/// Capitalizes the first character of a keycap help caption so every UI hint follows consistent
+/// sentence case (`"toggle"` -> `"Toggle"`, `"add and open"` -> `"Add and open"`).
+pub fn capitalize_caption(raw: &str) -> String {
+    let mut chars = raw.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(raw.len());
+    out.extend(first.to_uppercase());
+    out.push_str(chars.as_str());
+    out
+}
+
+/// Canonical `<kbd>` key cap paired with a muted capitalized hint caption (used across ALL modal
+/// footers, popovers, help search, lightbox, and sheet footers).
 pub fn key_hint(p: &Pal, key_text: impl Into<String>, caption: impl Into<String>, caption_color: Color) -> El {
+    let text = capitalize_caption(&caption.into());
     row()
         .gap(space::PX_4)
         .center_y()
         .child(Keycap::new(p, key_text).key("kbd").el())
-        .child(label(caption, styles::small(), caption_color))
+        .child(label(text, styles::small(), caption_color))
 }
 
 #[cfg(test)]
@@ -200,6 +214,10 @@ mod tests {
         for sym in ["⇥", "␣", "⏎", "⎋", "↑", "↓", "←", "→", "⇧"] {
             assert!(keycap_icon(sym).is_some(), "missing Phosphor icon for {sym}");
         }
+        assert_eq!(capitalize_caption("toggle"), "Toggle");
+        assert_eq!(capitalize_caption("add and open"), "Add and open");
+        assert_eq!(capitalize_caption("Navigate"), "Navigate");
+        assert_eq!(capitalize_caption(""), "");
     }
 
     #[test]

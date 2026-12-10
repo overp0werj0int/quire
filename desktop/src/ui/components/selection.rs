@@ -60,7 +60,7 @@ impl BarAction {
     /// An icon-only `mini_button` with the name as its tooltip.
     fn icon_only(self, p: &Pal) -> El {
         let run = self.run;
-        mini_button(p, self.key, self.glyph, self.name, None).on_press_tx(move |s, tx| run(s, tx))
+        mini_button(p, self.key, self.glyph, self.name, None).on_press(move |s: &mut App, tx: &mut Tx| run(s, tx))
     }
 }
 
@@ -193,8 +193,8 @@ pub fn task_hover_bar(
 ) -> El {
     let toggle_icon = if done { &RESET } else { &CHECK };
     let bar = mini_bar_at(p, bar_key, scale)
-        .child(mini_button_at(p, toggle_key, toggle_icon, toggle_help, None, scale).on_press_tx(on_toggle))
-        .child(mini_button_at(p, edit_key, &PENCIL, edit_help, None, scale).on_press_tx(on_edit));
+        .child(mini_button_at(p, toggle_key, toggle_icon, toggle_help, None, scale).on_press(on_toggle))
+        .child(mini_button_at(p, edit_key, &PENCIL, edit_help, None, scale).on_press(on_edit));
     let Some(bg) = surface else { return bar };
     let fade = el()
         .key(format!("{bar_key}-fade"))

@@ -246,8 +246,12 @@ pub fn outline(v: V) -> El {
     let doc = s.active_text();
     let (heads, _, heads_ver) = s.headings_cached();
     let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
-    let pos = edit.map_or(0, |e| e.focus.min(doc.len()));
-    let line_col = (s.mode == Mode::Source).then(|| md::line_col(doc, pos));
+    let pos = if s.mode == Mode::Edit {
+        s.wysiwym_caret_global().map_or(0, |(_, f)| f.min(doc.len()))
+    } else {
+        edit.map_or(0, |e| e.focus.min(doc.len()))
+    };
+    let line_col = matches!(s.mode, Mode::Source | Mode::Edit).then(|| md::line_col(doc, pos));
     let boarding = super::boarding(s);
     let mapping = super::mapping(s);
     let pal_id = p as *const crate::theme::Pal as usize;
@@ -732,11 +736,19 @@ fn counts(v: V) -> El {
     let c = Roles::panel(p);
     let doc = s.active_text();
     let style = styles::nav(panel::BODY_SMALL, false);
-    let sel_range = (s.mode == Mode::Source)
-        .then(|| s.active.as_ref().and_then(|a| s.edits.get(a)))
-        .flatten()
-        .map(|e| (e.anchor.min(e.focus).min(doc.len()), e.anchor.max(e.focus).min(doc.len())))
-        .filter(|&(a, b)| a < b);
+    let sel_range = if s.mode == Mode::Edit {
+        s.wysiwym_caret_global()
+            .map(|(a, f)| (a.min(f).min(doc.len()), a.max(f).min(doc.len())))
+            .filter(|&(a, b)| a < b)
+    } else if s.mode == Mode::Source {
+        s.active
+            .as_ref()
+            .and_then(|a| s.edits.get(a))
+            .map(|e| (e.anchor.min(e.focus).min(doc.len()), e.anchor.max(e.focus).min(doc.len())))
+            .filter(|&(a, b)| a < b)
+    } else {
+        None
+    };
     let r = row().key("counts").w_full().px(PANEL_X).center_y();
     let mut r = if s.mode == Mode::Board {
         let (t, model) = s.board_model();
@@ -755,7 +767,7 @@ fn counts(v: V) -> El {
             .child(label("·", style, c.faint).mx(6.0))
             .child(label(format!("{} min read", count.minutes), style, c.faint).key("read-time"))
     };
-    if s.mode == Mode::Source {
+    if matches!(s.mode, Mode::Source | Mode::Edit) {
         r = r.py(10.0);
     } else {
         // In preview there is no status footer beneath counts; match side-foot's 41 pt height
@@ -770,15 +782,24 @@ fn counts(v: V) -> El {
 fn footer(v: V, line_col: Option<(usize, usize)>) -> Option<El> {
     let p = v.p;
     let s = v.s;
-    if s.mode != Mode::Source {
+    if !matches!(s.mode, Mode::Source | Mode::Edit) {
         return None;
     }
     let c = Roles::panel(p);
     let doc = s.active_text();
     let style = styles::nav(panel::BODY_SMALL, false);
-    let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
-    let (a, b) = edit.map_or((0, 0), |e| (e.anchor.min(e.focus).min(doc.len()), e.anchor.max(e.focus).min(doc.len())));
-    let pos = edit.map_or(0, |e| e.focus.min(doc.len()));
+    let (a, b, pos) = if s.mode == Mode::Edit {
+        s.wysiwym_caret_global()
+            .map_or((0, 0, 0), |(an, fo)| {
+                let (an, fo) = (an.min(doc.len()), fo.min(doc.len()));
+                (an.min(fo), an.max(fo), fo)
+            })
+    } else {
+        let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
+        let (a, b) = edit.map_or((0, 0), |e| (e.anchor.min(e.focus).min(doc.len()), e.anchor.max(e.focus).min(doc.len())));
+        let pos = edit.map_or(0, |e| e.focus.min(doc.len()));
+        (a, b, pos)
+    };
     let (line, ls) = line_col.unwrap_or_else(|| md::line_col(doc, pos));
     let at = if a == b {
         format!("Ln {}, Col {}", line + 1, doc[ls..pos].chars().count() + 1)

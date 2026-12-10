@@ -51,7 +51,7 @@ pub fn body(v: V) -> El {
     let layout = v.layout();
     let spec = layout.map(crate::layout::Layout::spec);
     let reading = super::reading(v.s);
-    let writer = v.has_doc() && v.s.mode == Mode::Source && v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a));
+    let writer = v.has_doc() && matches!(v.s.mode, Mode::Source | Mode::Edit) && v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a));
     let has_find_slot = spec.is_some_and(|sp| sp.surface == crate::layout::SurfaceKind::Page && sp.supports_find)
         && !(layout.is_some_and(crate::layout::Layout::is_file) && v.s.active_locked())
         && v.s.reader.find.open
@@ -477,7 +477,7 @@ fn conflict_diff_view(v: V) -> Option<El> {
 /// The progress bar: in both modes the share of the note's lines above the view, full at its
 /// end (RD-38, WR-178). It is drawn from the scroll in the frame it moves.
 pub(super) fn progress(v: V) -> Option<El> {
-    let writing = v.has_doc() && v.s.mode == Mode::Source && v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a));
+    let writing = v.has_doc() && matches!(v.s.mode, Mode::Source | Mode::Edit) && v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a));
     (super::reading(v.s) || writing).then(|| super::reader::progress(v))
 }
 
@@ -517,14 +517,15 @@ fn doc_scroll(v: V) -> El {
         // the writer the same column measured in its own font (WR-171).
         let reader = s.mode == Mode::Preview && !locked;
         let writer = s.mode == Mode::Source && !locked;
+        let wysiwym = s.mode == Mode::Edit && !locked;
         let page = if writer { source_column(v) } else { preview::column(v) };
         // Above the text: the toolbar's room, or with typewriter scrolling half the view
         // (WR-86, WR-87). Below it: half the view in the writer (WR-86), the reader's room
         // (PAGE-29), and at least the toast band's height, given back a little each frame (RD-104).
         let pad_t = if focus { v.vh * 0.16 } else if bar { toolbar_top(v) } else { crate::page::TOP_ROOM };
-        let pad_b = if reader || writer {
+        let pad_b = if reader || writer || wysiwym {
             let band = super::reader::band_h(v).unwrap_or(0.0).max(s.reader.reveal.room);
-            crate::page::end_room(writer, v.vh, band)
+            crate::page::end_room(writer || wysiwym, v.vh, band)
         } else if focus {
             v.vh * 0.48
         } else {
@@ -535,8 +536,8 @@ fn doc_scroll(v: V) -> El {
             .w_full()
             .pt(pad_t)
             .pb(pad_b)
-            .px(if reader || writer { 0.0 } else { pad_x })
-            .on_press_tx(|s: &mut App, tx| {
+            .px(if reader || writer || wysiwym { 0.0 } else { pad_x })
+            .on_press(|s: &mut App, tx: &mut Tx| {
                 s.touch_activity();
                 // A click below the text puts the caret at the end, as the design's column does.
                 if s.mode == Mode::Source {
@@ -544,6 +545,8 @@ fn doc_scroll(v: V) -> El {
                     let n = e.text.len();
                     e.set_selection(n, n);
                     s.focus_editor(tx);
+                } else if s.mode == Mode::Edit {
+                    s.wysiwym_activate_trailing(tx);
                 }
             });
         if writer || locked {
@@ -551,7 +554,8 @@ fn doc_scroll(v: V) -> El {
         }
         let mode_t = if s.mode_swapped { super::swap() } else { rune::Transition::none() };
         if bar {
-            column = column.child(toolbar(v).transition(mode_t));
+            let tb = if wysiwym { toolbar(v).ml(page.gutter + if compact_toolbar(v) { FIND_NARROW_X - page.gutter } else { TOOLBAR_X }) } else { toolbar(v) };
+            column = column.child(tb.transition(mode_t));
             // A find bar too wide to sit beside the toolbar takes its own row under it, and the
             // text starts below that row.
             if find_row(v) {
@@ -568,6 +572,8 @@ fn doc_scroll(v: V) -> El {
                 super::lock::panel(v)
             } else if s.mode == Mode::Source {
                 source(v, page.width, page.gutter)
+            } else if s.mode == Mode::Edit {
+                super::wysiwym::wysiwym(v).w_full()
             } else {
                 preview::preview(v).w_full()
             }
@@ -733,7 +739,8 @@ pub(super) fn find_row(v: V) -> bool {
     if !v.s.reader.find.open || !shows_toolbar(v) {
         return false;
     }
-    let toolbar_right = source_column(v).gutter + TOOLBAR_X + TOOLBAR_W;
+    let gutter = if v.s.mode == Mode::Edit { preview::column(v).gutter } else { source_column(v).gutter };
+    let toolbar_right = gutter + TOOLBAR_X + TOOLBAR_W;
     narrow_find(v) || toolbar_right + FIND_CLEAR > doc_width(v) - FIND_RIGHT - FIND_W
 }
 
@@ -765,7 +772,7 @@ pub(crate) const TOOLBAR_X: f32 = -10.0;
 pub(super) fn shows_toolbar(v: V) -> bool {
     let s = v.s;
     let locked = s.active.as_deref().is_some_and(|a| s.note_locked(a));
-    v.has_doc() && !v.focus() && s.mode == Mode::Source && s.settings().toolbar && !locked
+    v.has_doc() && !v.focus() && matches!(s.mode, Mode::Source | Mode::Edit) && s.settings().toolbar && !locked
 }
 
 /// The toolbar's lock: a plain note gets a password, and an unlocked note locks again. The
@@ -793,8 +800,17 @@ fn toolbar(v: V) -> El {
     use crate::format::Fmt;
     let p = v.p;
     let tip = |name: &str, id: &str| v.s.keymap.tip(name, id);
-    let doc = v.s.active_text();
-    let caret = v.s.active.as_ref().and_then(|a| v.s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+    let (doc, caret) = if v.s.mode == Mode::Edit {
+        if let Some(e) = v.s.wysiwym_active_edit() {
+            (e.text.as_str(), e.focus.min(e.text.len()))
+        } else {
+            (v.s.active_text(), 0)
+        }
+    } else {
+        let doc = v.s.active_text();
+        let caret = v.s.active.as_ref().and_then(|a| v.s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+        (doc, caret)
+    };
     let active = crate::writer::active_formats(doc, caret);
     let btn = |key: &str, glyph: &'static rune::Icon, help: String, f: Fmt| {
         IconButton::new(p, key, glyph, help)
@@ -907,12 +923,13 @@ pub(super) fn crumb(v: V) -> El {
     let unlocked = s.note_unlocked(&active);
     let note_mode = s.note_mode();
     let copy_w = 24.0 + 6.0;
+    let tabs_w = 24.0 + 12.0;
     let lock_w = if locked { 24.0 + 6.0 } else { 0.0 };
     let note_pill_w = if note_mode { 84.0 + 6.0 } else { 0.0 };
     let fit = s.renaming.is_none().then(|| rune::memo::layout_size("title")).flatten().map(|[w, _]| {
         let pad = if v.left_visible() { 20.0 } else { 6.0 } + 8.0;
         let mark = if reloaded { 6.0 + super::reader::reloaded_w() } else { 0.0 };
-        crumb_fit(&dir, &name, (w - pad - mark - copy_w - lock_w - note_pill_w).max(0.0), style)
+        crumb_fit(&dir, &name, (w - pad - mark - copy_w - tabs_w - lock_w - note_pill_w).max(0.0), style)
     });
     let copy_btn = super::components::IconButton::new(p, "copy-path", &super::icons::COPY, "Copy full path")
         .size(super::components::IconButtonSize::Sm)
@@ -925,7 +942,7 @@ pub(super) fn crumb(v: V) -> El {
     let mut r = row()
         .key("crumb")
         .h(24.0)
-        .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .gap(6.0)
         .center_y()
@@ -985,8 +1002,7 @@ pub(super) fn crumb(v: V) -> El {
                 .shrink()
                 .min_w(0.0)
                 .no_window_drag()
-                .child(name_el)
-                .child(label(".md", style, quiet.faint).ml(if cut { CUT_GAP } else { 0.0 })),
+                .child(name_el),
         ),
         None => r.child(
             super::components::Highlight::chrome(p, super::tokens::Zone::Chrome)
@@ -1008,12 +1024,11 @@ pub(super) fn crumb(v: V) -> El {
                         .cursor(rune::Cursor::Text)
                         .keeps_text_selection()
                         .control(super::titlebar::act(|s, tx| s.start_rename(tx)))
-                        .child(name_el)
-                        .child(label(".md", style, quiet.faint).ml(if cut { CUT_GAP } else { 0.0 })),
+                        .child(name_el),
                 ),
         ),
         Some(edit) => {
-            // The field grows with the name, up to the title's room less ".md", and the name
+            // The field grows with the name up to the title's room, and the name
             // then scrolls inside it under the caret.
             let w = rune::text::measure(&edit.text, &[], style, None).0.ceil().max(56.0) + 18.0;
             let least = 56.0 + 18.0;
@@ -1068,7 +1083,7 @@ pub(super) fn crumb(v: V) -> El {
                                                 "toggle-left"
                                             }
                                         } else {
-                                            s.topbar_first_stop()
+                                            "tabs-menu-btn"
                                         };
                                         tx.focus(next, true);
                                         return true;
@@ -1077,8 +1092,7 @@ pub(super) fn crumb(v: V) -> El {
                                 })
                                 .on_window_focus(|_s: &mut App, _f, _tx| {}),
                         ),
-                    )
-                    .child(label(".md", style, quiet.faint).ml(5.0)),
+                    ),
             )
         }
     };
@@ -1122,27 +1136,20 @@ pub(super) fn crumb(v: V) -> El {
     if reloaded { r.child(super::reader::reloaded(v)) } else { r }
 }
 
-/// The room between a cut name's box and ".md", so the ellipsis and the full stop never read
-/// as four dots (RD-32). With the ellipsis's side bearing and the box's rounding to device
-/// pixels, about 2 pt shows between their ink. A name shown whole keeps its own bearing alone.
-pub(crate) const CUT_GAP: f32 = 1.5;
-
 /// The folder and the name the crumb shows in `room`, the title's width inside its padding,
 /// cut here rather than by Rune, so each one's box ends where its ink does: "/" sits as close
-/// after a cut folder as after one shown whole (ELGAP), and ".md" `CUT_GAP` after a cut name
-/// (DOTS). The name keeps its start and
+/// after a cut folder as after one shown whole (ELGAP). The name keeps its start and
 /// has its room first; the folder keeps its end and takes what the name leaves, at least "…".
 fn crumb_fit(dir: &str, name: &str, room: f32, style: TextStyle) -> (String, String) {
     let width = |t: &str| rune::text::measure(t, &[], style, None).0;
     let gap = 6.0;
-    let md = width(".md").ceil();
     let slash = if dir.is_empty() { 0.0 } else { gap + width("/").ceil() + gap };
     let least = if dir.is_empty() { 0.0 } else { width("…").min(width(dir)).ceil() };
     // Rune rounds each text box up to whole device pixels: keep a point to spare.
     let fits = |t: &str, w: f32| width(t) <= w - 1.0;
-    let name_room = room - md - slash - least;
-    let (shown, after) = if fits(name, name_room) { (name.to_string(), 0.0) } else { (cut_end(name, name_room - CUT_GAP, &fits), CUT_GAP) };
-    let folder_room = room - md - slash - width(&shown).ceil() - after;
+    let name_room = room - slash - least;
+    let shown = if fits(name, name_room) { name.to_string() } else { cut_end(name, name_room, &fits) };
+    let folder_room = room - slash - width(&shown).ceil();
     let folder = if dir.is_empty() || fits(dir, folder_room) { dir.to_string() } else { cut_head(dir, folder_room, &fits) };
     (folder, shown)
 }
@@ -1399,8 +1406,17 @@ pub fn selection_mini_bar(v: V) -> Option<El> {
     let place = selection_bar_pos(anchor.first, anchor.last, bar_w, anchor.viewport)?;
     let p = v.p;
     let tip = |name: &str, id: &str| v.s.keymap.tip(name, id);
-    let doc = v.s.active_text();
-    let caret = v.s.active.as_ref().and_then(|a| v.s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+    let (doc, caret) = if v.s.mode == Mode::Edit {
+        if let Some(e) = v.s.wysiwym_active_edit() {
+            (e.text.as_str(), e.focus.min(e.text.len()))
+        } else {
+            (v.s.active_text(), 0)
+        }
+    } else {
+        let doc = v.s.active_text();
+        let caret = v.s.active.as_ref().and_then(|a| v.s.edits.get(a)).map_or(0, |e| e.focus.min(doc.len()));
+        (doc, caret)
+    };
     let active = crate::writer::active_formats(doc, caret);
     let tint = |on: bool| on.then_some((p.acc, p.acc));
     let bold = mini_button(p, "sel-bar-bold", &BOLD, &tip("Bold", "writer.bold"), tint(active.bold))
@@ -1488,7 +1504,7 @@ pub(super) fn ac_popover_for(v: V, target: crate::writer::AcTarget, fallback: Op
                     row()
                         .gap(super::tokens::space::PX_6)
                         .center_y()
-                        .child(super::components::key_hint(p, "Tab Enter", "insert", quiet.faint))
+                        .child(super::components::key_hint(p, "Tab Enter", "Insert", quiet.faint))
                         .child(super::components::kbd(p, "Esc")),
                 ),
         );
@@ -1512,7 +1528,7 @@ pub(super) fn ac_popover_for(v: V, target: crate::writer::AcTarget, fallback: Op
             .on_hover(move |s: &mut App| {
                 s.wstate.ac_idx = i;
             })
-            .on_press_tx(move |s: &mut App, tx| {
+            .on_press(move |s: &mut App, tx: &mut Tx| {
                 s.ac_accept(Some(i), tx);
             })
             .child(text(item.label.clone()).font(sans(scale::BODY, if on { weight::MEDIUM } else { weight::REGULAR })).color(if on { p.acc } else { p.ink }).truncate().shrink().min_w(0.0));

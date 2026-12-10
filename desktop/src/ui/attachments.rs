@@ -436,7 +436,7 @@ fn tile(v: V, c: &Roles, item: &AttachmentItem, idx: usize, selected: bool, dimm
         .role("gridcell")
         .label(item.name.clone())
         .help(item.rel.clone())
-        .on_press_tx(move |s: &mut App, tx| s.attachments_select(&rel, tx))
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.attachments_select(&rel, tx))
         .on_secondary_press(move |s: &mut App, at, tx| s.open_attachment_menu(&rel_ctx, (at.x, at.y), tx))
         .child(thumb)
         .child(el().h(LABEL_GAP))

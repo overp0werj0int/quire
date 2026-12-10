@@ -2168,7 +2168,8 @@ mod tests {
         }
         assert_eq!(rt.state.active_tab_kind(), Some(TabKind::Attachments));
         let els = rt.elements();
-        assert!(els.iter().any(|e| e.key.as_deref() == Some("tab:attachments") && !e.exiting));
+        assert!(rt.state.shelf().contains(&crate::app::Shelved::Attachments));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("tabs-menu-btn") && !e.exiting));
         assert!(els.iter().any(|e| e.key.as_deref() == Some("att-gallery") && !e.exiting));
         let thumb0 = els
             .iter()

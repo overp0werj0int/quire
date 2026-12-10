@@ -103,11 +103,11 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
             .child(error_line(v.p, p).grow(1.0)),
         None => {
             let (cancel, tone) = if armed {
-                ("again to discard your edit", c.text)
+                ("Again to discard your edit", c.text)
             } else if return_to_preview {
-                ("returns to preview", c.faint)
+                ("Returns to preview", c.faint)
             } else {
-                ("cancels", c.faint)
+                ("Cancels", c.faint)
             };
             let mut hints = row()
                 .key("sheet-keys")
@@ -125,7 +125,7 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
                         .child(text(cancel).key("sheet-cancel").font(styles::small()).color(tone).truncate().shrink().min_w(0.0)),
                 );
             if !armed {
-                hints = hints.child(super::components::key_hint(v.p, key_of("sheet.save"), "saves", c.faint));
+                hints = hints.child(super::components::key_hint(v.p, key_of("sheet.save"), "Saves", c.faint));
             }
             if dirty {
                 hints = hints
@@ -624,18 +624,18 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
             .min_w(0.0)
             .gap(space::PX_12)
             .center_y()
-            .child(key_hint(v.p, "e", "edits", c.faint));
+            .child(key_hint(v.p, "e", "Edits", c.faint));
         if show_status_pill {
-            r = r.child(key_hint(v.p, "x", "toggles task", c.faint));
+            r = r.child(key_hint(v.p, "x", "Toggles task", c.faint));
         }
         if face.is_some() {
-            r = r.child(key_hint(v.p, s.keymap.label("board.tags"), "tags", c.faint));
+            r = r.child(key_hint(v.p, s.keymap.label("board.tags"), "Tags", c.faint));
         }
         if movable {
             let id = if is_map { "map.move-to-heading" } else { "board.move-to-column" };
-            r = r.child(key_hint(v.p, s.keymap.label(id), "moves", c.faint));
+            r = r.child(key_hint(v.p, s.keymap.label(id), "Moves", c.faint));
         }
-        r.child(key_hint(v.p, s.keymap.label("sheet.cancel"), "closes", c.faint))
+        r.child(key_hint(v.p, s.keymap.label("sheet.cancel"), "Closes", c.faint))
     } else {
         edit_footer(v, sh, dirty, armed, card.return_to_preview)
     };

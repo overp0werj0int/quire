@@ -1155,8 +1155,9 @@ fn sidebar_slides_as_one_full_height_piece() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Topbar buttons have consistent spacing (4 pt gaps, 8 pt around the divider, 8 pt outer
-/// margins when no macOS traffic lights are drawn).
+/// Topbar buttons have consistent spacing (4 pt gaps between icon buttons and around dividers,
+/// 2 pt gaps between labelled mode segments so visual ink-to-ink spacing matches icon buttons,
+/// and 8 pt outer margins when no macOS traffic lights are drawn).
 #[test]
 fn topbar_icons_have_even_spacing_and_margins() {
     let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
@@ -1170,22 +1171,27 @@ fn topbar_icons_have_even_spacing_and_margins() {
     if !cfg!(target_os = "macos") {
         assert_eq!(left[0], 8.0, "toggle-left sits 8 pt from the left edge: {left:?}");
     }
-    let buttons = ["copy-all", "wide", "mode-source", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"];
+    let buttons = ["copy-all", "wide", "mode-source", "mode-edit", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"];
     let rects: Vec<[f32; 4]> = buttons.iter().map(|k| info(&rt, k).expect(k).rect).collect();
     assert!(info(&rt, "mode-board").is_none(), "non-kanban note hides mode-board");
     let right_edge = rects.last().unwrap()[0] + rects.last().unwrap()[2];
     assert!((root_w - right_edge - 8.0).abs() < 0.5, "toggle-right ends 8 pt from right edge: {right_edge} vs {root_w}");
-    for pair in [(0, 1), (2, 3), (3, 4), (5, 6), (6, 7), (7, 8)] {
+    for pair in [(0, 1), (6, 7), (7, 8), (8, 9)] {
         let gap = rects[pair.1][0] - (rects[pair.0][0] + rects[pair.0][2]);
         assert!((gap - 4.0).abs() < 0.5, "4 pt gap between {} and {}: {gap}", buttons[pair.0], buttons[pair.1]);
+    }
+    let mode_gap = if rects[2][2] > 24.5 { 2.0 } else { 4.0 };
+    for pair in [(2, 3), (3, 4), (4, 5)] {
+        let gap = rects[pair.1][0] - (rects[pair.0][0] + rects[pair.0][2]);
+        assert!((gap - mode_gap).abs() < 0.5, "{mode_gap} pt gap between {} and {}: {gap}", buttons[pair.0], buttons[pair.1]);
     }
     let sep = info(&rt, "bar-sep").expect("bar-sep").rect;
     let before = sep[0] - (rects[1][0] + rects[1][2]);
     let after = rects[2][0] - (sep[0] + sep[2]);
     assert!((before - 4.0).abs() < 0.5 && (after - 4.0).abs() < 0.5, "uniform 4 pt around bar-sep: before={before} after={after}");
     let sep2 = info(&rt, "bar-sep-global").expect("bar-sep-global").rect;
-    let before2 = sep2[0] - (rects[4][0] + rects[4][2]);
-    let after2 = rects[5][0] - (sep2[0] + sep2[2]);
+    let before2 = sep2[0] - (rects[5][0] + rects[5][2]);
+    let after2 = rects[6][0] - (sep2[0] + sep2[2]);
     assert!((before2 - 4.0).abs() < 0.5 && (after2 - 4.0).abs() < 0.5, "uniform 4 pt around bar-sep-global: before={before2} after={after2}");
     let _ = std::fs::remove_dir_all(&dir);
 }

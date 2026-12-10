@@ -6,8 +6,9 @@ use rune::{El, Tx, el, row};
 use super::V;
 use super::components::{IconButton, IconButtonSize, ToggleKind, seg_icon, segmented_toolbar, segmented_toolbar_width};
 use super::icons::{
-    CIRCLE_DASHED, CODE, COPY, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_COLUMNS, LAYOUT_RIGHT, MAP, NARROW,
-    PARAGRAPH, PLUS, ROWS, SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, board_icon_of, icon_of,
+    CIRCLE_DASHED, CODE, COPY, DOTS_THREE, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_COLUMNS, LAYOUT_RIGHT, MAP,
+    NARROW, PARAGRAPH, PENCIL, PLUS, ROWS, SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, board_icon_of,
+    icon_of,
 };
 use super::components::{DOTS_W, dots, label};
 use crate::app::{App, Mode};
@@ -54,6 +55,36 @@ fn bar_button_disabled(p: &crate::theme::Pal, key: &str, glyph: &'static rune::I
 fn layout_button(p: &crate::theme::Pal, key: &str, glyph: &'static rune::Icon, help: &str, open: bool) -> El {
     bar_toggle(p, key, glyph, help, open, act(|s, tx| s.open_layouts(tx)))
         .on_layout_tx(|s: &mut App, [x, _, w, _], _| s.layout_button_right = x + w)
+}
+
+/// Top-bar `...` button beside the active file name that opens the open-tabs dropdown (`MenuOf::OpenTabs`).
+pub(super) fn tabs_menu_button(v: V) -> El {
+    let p = v.p;
+    let s = v.s;
+    let n = s.shelf().len();
+    let menu_open = s.menu().is_some_and(|m| matches!(m.of, crate::layer::MenuOf::OpenTabs));
+    let tip = if n > 1 { format!("Open tabs ({n})") } else { "Open tabs".to_string() };
+    let bar_bottom = v.shell_frame().bar_bottom();
+    let btn_rect = rune::Live::new([0.0; 4]);
+    let anchor = btn_rect.clone();
+    IconButton::new(p, "tabs-menu-btn", &DOTS_THREE, tip)
+        .size(IconButtonSize::Sm)
+        .toggle(ToggleKind::Switch(menu_open))
+        .expanded(menu_open)
+        .aria_label("Open tabs")
+        .focus_stop()
+        .keeps_text_selection()
+        .no_window_drag()
+        .on_press(move |s: &mut App, tx| {
+            let r = anchor.get();
+            let pos = if r[2] > 0.0 && r[3] > 0.0 {
+                (r[0], r[1] + r[3] + super::tokens::space::PX_4)
+            } else {
+                (80.0, bar_bottom + super::tokens::space::PX_4)
+            };
+            s.toggle_tabs_menu(pos, tx);
+        })
+        .drawn_rect_into(&btn_rect)
 }
 
 /// A title bar button's press, which stays live over a drawer: the drawer closes, then the
@@ -117,14 +148,28 @@ pub fn titlebar(v: V) -> El {
 fn bar(v: V) -> El {
     let left_visible = v.left_visible();
     // The note's folder and name start where the page does: after the sidebar, or after the
-    // window corner's buttons when it is closed.
-    let mut title = row().key("title").grow(1.0).min_w(0.0).h(BAR_H).pl(if left_visible { 20.0 } else { 6.0 }).pr(8.0).center_y().clip_rounded(0.0);
+    // window corner's buttons when it is closed. `tabs-menu-btn` sits beside `crumb` outside its
+    // focus group so Tab reaches the open-tabs trigger directly in Tab order.
+    let mut title = row()
+        .key("title")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(BAR_H)
+        .pl(if left_visible { 20.0 } else { 6.0 })
+        .pr(8.0)
+        .gap(6.0)
+        .center_y()
+        .clip_rounded(0.0);
     // Hide the crumb while the narrow overlay sidebar drawer covers the left half of the bar
     // (`FINDMODEL`), so the drawer edge never slices the note path mid-character.
     if !v.left_over() {
         match v.layout() {
-            Some(Layout::File(_)) => title = title.child(super::editor::crumb(v)),
-            Some(Layout::Folder(FolderLayout::Attachments)) => title = title.child(super::attachments::crumb(v)),
+            Some(Layout::File(_)) => {
+                title = title.child(super::editor::crumb(v)).child(tabs_menu_button(v)).child(el().grow(1.0));
+            }
+            Some(Layout::Folder(FolderLayout::Attachments)) => {
+                title = title.child(super::attachments::crumb(v)).child(tabs_menu_button(v)).child(el().grow(1.0));
+            }
             None => {}
         }
     }
@@ -163,8 +208,9 @@ fn bar(v: V) -> El {
 }
 
 /// The views a note can switch between, in the bar's order: mode, key, icon and name.
-const MODES: [(Mode, &str, &rune::Icon, &str); 4] = [
+const MODES: [(Mode, &str, &rune::Icon, &str); 5] = [
     (Mode::Source, "mode-source", &CODE, "Source"),
+    (Mode::Edit, "mode-edit", &PENCIL, "Edit"),
     (Mode::Preview, "mode-preview", &EYE, "Preview"),
     (Mode::Map, "mode-map", &MAP, "Map"),
     (Mode::Board, "mode-board", &KANBAN, "Board"),
@@ -175,8 +221,8 @@ const MODES: [(Mode, &str, &rune::Icon, &str); 4] = [
 const TEXT_ROOM: f32 = 240.0;
 
 /// The width of the title bar's buttons in the widest mode (Board on a tagged kanban note) with
-/// the view switch's icons alone: thirteen buttons, two hairline dividers, their gaps and its padding.
-const BAR_ROOM: f32 = 13.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 6.0 + 8.0;
+/// the view switch's icons alone: fourteen buttons, two hairline dividers, their gaps and its padding.
+const BAR_ROOM: f32 = 14.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 6.0 + 8.0;
 
 /// How much wider the view switch is with its names.
 fn labels_w() -> f32 {
@@ -189,7 +235,9 @@ fn labels_w() -> f32 {
 /// Otherwise it shows its icons alone, as in a narrow window or beside the docked sidebar.
 fn labels_fit(v: V) -> bool {
     let room = if v.focus() {
-        v.vw - zen_text_pads(v) - PILL_ROOM - labels_w()
+        // In zen mode, only expand the floating pill with mode names when the centered hint still
+        // keeps `TEXT_ROOM` clear of both edges (WR-223).
+        v.vw - 2.0 * (PILL_ROOM + labels_w() + 10.0 + 8.0 + v.trailing + 16.0)
     } else {
         let shell = v.shell_frame();
         let lead = if v.left_visible() { crate::page::SIDEBAR_W + 20.0 } else { CORNER_W + 6.0 };
@@ -211,7 +259,7 @@ fn layout_switcher(v: V, layout: Layout) -> Option<El> {
             let locked = s.active_locked();
             let is_kanban = s.active_is_kanban();
             let labels = labels_fit(v);
-            let mut mode_segs = Vec::with_capacity(4);
+            let mut mode_segs = Vec::with_capacity(5);
             for (m, key, glyph, name) in MODES {
                 if m == Mode::Board && !is_kanban {
                     continue;
@@ -354,6 +402,19 @@ fn actions(v: V, mut r: El) -> El {
             let help = tip("Use next font", "writer.next-font");
             r = r.child(bar_button(p, "next-font", &FONT, &help, act(|s, tx| s.next_font(tx))));
         }
+        Layout::File(Mode::Edit) => {
+            let set = s.settings();
+            let name = if set.paragraph_focus { "Turn off paragraph focus" } else { "Turn on paragraph focus" };
+            let help = tip(name, "writer.paragraph-focus");
+            r = r.child(bar_toggle(p, "paragraph-focus", &PARAGRAPH, &help, set.paragraph_focus, act(|s, tx| s.toggle_paragraph_focus(tx))));
+            let name = if set.typewriter_scroll { "Turn off typewriter scrolling" } else { "Turn on typewriter scrolling" };
+            let help = tip(name, "writer.typewriter");
+            r = r.child(bar_toggle(p, "typewriter", &TYPEWRITER, &help, set.typewriter_scroll, act(|s, tx| s.toggle_typewriter(tx))));
+            let wide = s.wide();
+            let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };
+            let help = tip(name, "reader.toggle-wide");
+            r = r.child(bar_toggle(p, "wide", glyph, &help, wide, act(|s, _| s.toggle_wide())));
+        }
         Layout::Folder(FolderLayout::Attachments) => {
             r = super::attachments::layout_tools(v, r);
         }
@@ -395,14 +456,8 @@ fn actions(v: V, mut r: El) -> El {
 }
 
 /// The width of zen mode's pill in the widest mode (Board on a tagged kanban note) with the view
-/// switch's icons alone: twelve buttons (`actions`), two hairline dividers, their gaps and its padding.
-const PILL_ROOM: f32 = 12.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
-
-/// What zen mode's bar keeps clear around its hint, beside the pill: the window dots and the
-/// pill's margins, each with 16 pt to spare.
-fn zen_text_pads(v: V) -> f32 {
-    (14.0 + super::components::DOTS_W + 16.0) + (10.0 + 8.0 + v.trailing + 16.0)
-}
+/// switch's icons alone: thirteen buttons (`actions`), two hairline dividers, their gaps and its padding.
+const PILL_ROOM: f32 = 13.0 * (BUTTON + 4.0) + 2.0 * (1.0 + 4.0) + 8.0;
 
 /// Zen mode's bar: the word count and how to leave, centred in the band above the text, so
 /// nothing covers it; the window dots and a button to leave show under the pointer.

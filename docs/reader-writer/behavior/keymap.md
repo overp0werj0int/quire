@@ -41,6 +41,7 @@ Notes on reading this file:
 - **KEY-11** [adapted: 0003] [verify: unit, script] app.toggle-sidebar (global): `Ctrl+Shift+B`. Shows or hides the sidebar in every mode. Preview and Map also bind `b`, `B` and `Ctrl+B` (KEY-162, KEY-176).
 - **KEY-12** [adapted: 0003] [verify: unit, script] app.toggle-outline (global): `Ctrl+O`. Shows or hides Quire's outline panel on the right in every mode. Preview and Map also bind `o` and `O` (KEY-30, KEY-140).
 - **KEY-13** [adapted: 0003] [verify: unit, script] app.mode-source (global): `Ctrl+E`. Switches to Source (edit) mode idempotently, keeping the reading place.
+- **KEY-261** [quire] [verify: -] app.mode-edit (global): `Ctrl+Shift+E`. Switches to Edit (Typora-style WYSIWYM live editing) mode idempotently, keeping the reading place.
 - **KEY-160** [adapted: 0003] [verify: unit, script] app.mode-preview (global): `Ctrl+P`. Switches to Preview (reader) mode idempotently, keeping the place. Preview and Map also bind `p` (KEY-163, KEY-177).
 - **KEY-102** [adapted: 0014] [verify: unit, script] app.mode-map (global): `Ctrl+M`. Switches to Map mode idempotently, keeping the place (overrides macOS Minimize). Preview and Map also bind `m` (KEY-164, KEY-178).
 - **KEY-195** [dropped] [verify: -] app.mode-board (global): unbound. Removed; use k (KEY-243, KEY-244, KEY-245) in Preview, Map or Board, or the title bar and command palette.
@@ -284,6 +285,7 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-249** [adapted: 0016] [verify: unit, script] board.select-up (board): `Shift+Up`. Extends multi-selection up within the column (decision 0016).
 - **KEY-250** [adapted: 0016] [verify: unit, script] board.select-down (board): `Shift+Down`. Extends multi-selection down within the column (decision 0016).
 - **KEY-251** [adapted: 0016] [verify: unit, script] board.toggle-select (board): `Ctrl+Shift+Space`. Toggles the selected card or column in or out of multi-selection (decision 0016).
+- **KEY-260** [quire] [verify: -] board.select-column-down (board): `Ctrl+A`. In Column Kanban layout, selects all visible cards from the mouse-hovered card in the active column (moving keyboard focus to it) or from the currently selected item down to the end of the column.
 - **KEY-200** [adapted: 0015] [verify: unit, script] board.home (board): `Home`. Selects the first column's header (BRD-025).
 - **KEY-230** [adapted: 0015] [verify: unit, script] board.end (board): `End`. Selects the last column's header and glides the board to it (BRD-025).
 - **KEY-231** [adapted: 0015] [verify: unit, script] board.page-down (board): `PageDown`. Smoothly scrolls the active column down one page, or the board right when the column fits (BRD-025).

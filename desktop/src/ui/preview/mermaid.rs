@@ -315,11 +315,11 @@ pub(in crate::ui) fn expanded_card(v: V, em: &ExpandedMermaid) -> Card {
         .py(space::PX_12)
         .gap(space::PX_12)
         .center_y()
-        .child(key_hint(v.p, "+", "zoom in", c.faint))
-        .child(key_hint(v.p, "-", "zoom out", c.faint))
-        .child(key_hint(v.p, "0", "reset", c.faint))
+        .child(key_hint(v.p, "+", "Zoom in", c.faint))
+        .child(key_hint(v.p, "-", "Zoom out", c.faint))
+        .child(key_hint(v.p, "0", "Reset", c.faint))
         .child(el().grow(1.0))
-        .child(key_hint(v.p, esc_lbl, "closes", c.faint));
+        .child(key_hint(v.p, esc_lbl, "Closes", c.faint));
 
     let focus_anchor = el()
         .key("mermaid-modal-focus")

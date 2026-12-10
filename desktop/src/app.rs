@@ -71,6 +71,8 @@ impl Default for GalleryState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Source,
+    /// Typora-style live WYSIWYM editing mode.
+    Edit,
     Preview,
     /// The note as a mind map (decision 0014).
     Map,
@@ -82,6 +84,7 @@ impl Mode {
     /// The mode `state.json` names; anything unknown is the source (MAP-064, BRD-029).
     pub fn from_id(id: &str) -> Mode {
         match id {
+            "edit" => Mode::Edit,
             "preview" => Mode::Preview,
             "map" => Mode::Map,
             "board" => Mode::Board,
@@ -92,6 +95,7 @@ impl Mode {
     pub fn id(self) -> &'static str {
         match self {
             Mode::Source => "source",
+            Mode::Edit => "edit",
             Mode::Preview => "preview",
             Mode::Map => "map",
             Mode::Board => "board",
@@ -918,9 +922,6 @@ pub struct App {
     /// Set by the theme watcher when Omarchy switches themes.
     theme_changed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub dragging: Option<crate::folders::DragNote>,
-    /// While the sidebar's handle is dragged, the shelf's stored height before the drag, which
-    /// a drag called off puts back.
-    pub handle: Option<Option<f32>>,
     /// A tab held by the pointer on the Open shelf, by its place among the tabs it shows
     /// (SB-21). Any change to the tabs lets go of it.
     pub reorder: Option<crate::sidebar::Reorder>,
@@ -960,6 +961,8 @@ pub struct App {
     pub reader: crate::reader::Reader,
     /// The writer's state: typewriter scrolling (`crate::writer_app`).
     pub wstate: crate::writer_app::WriterState,
+    /// Live WYSIWYM Edit mode state (`crate::wysiwym`).
+    pub wysiwym: crate::wysiwym::WysiwymState,
     /// Map mode's state: each tab's camera, folds and selection (`crate::map_app`).
     pub map: crate::map_app::MapState,
     /// Board mode's state: hold/drag, layout rects, scroll offsets (`crate::board_app`).
@@ -1233,7 +1236,6 @@ pub fn init() -> App {
         names_gen: 0,
         theme_changed: None,
         dragging: None,
-        handle: None,
         reorder: None,
         dropped: false,
         shelf_shown: None,
@@ -1259,6 +1261,7 @@ pub fn init() -> App {
         unlock_error: None,
         reader: Default::default(),
         wstate: Default::default(),
+        wysiwym: Default::default(),
         map: Default::default(),
         board: Default::default(),
         layout_button_right: 0.0,
@@ -1296,6 +1299,7 @@ pub fn init() -> App {
     app.map.back = Mode::from_id(&app.persist.back);
     app.board.back = match app.map.back {
         Mode::Preview => Mode::Preview,
+        Mode::Edit => Mode::Edit,
         _ => Mode::Source,
     };
     let known: Vec<PathBuf> = app.persist.vaults.iter().map(|v| v.path.clone()).collect();
@@ -2059,6 +2063,7 @@ impl App {
         }
         self.drop_map(from);
         self.board_remap_path(from, to);
+        self.wysiwym_remap_path(from, to);
     }
 
     /// Dismisses any visible notice banner and clears its open-conflict link.
@@ -2079,12 +2084,20 @@ impl App {
         }
     }
 
-    /// Current 0-based source line across all four modes.
+    /// Current 0-based source line across all five modes.
     pub(crate) fn current_source_line(&self) -> usize {
         match self.mode {
             Mode::Source => {
                 let text = self.active_text();
                 let caret = self.active.as_deref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(text.len()));
+                md::line_col(text, caret).0
+            }
+            Mode::Edit => {
+                let text = self.active_text();
+                let caret = self
+                    .wysiwym_caret_global()
+                    .map(|(_, f)| f.min(text.len()))
+                    .unwrap_or_else(|| self.active.as_deref().and_then(|a| self.edits.get(a)).map_or(0, |e| e.focus.min(text.len())));
                 md::line_col(text, caret).0
             }
             Mode::Preview => self.doc().blocks.get(self.top()).map_or(0, |b| b.lines.start),
@@ -2325,7 +2338,7 @@ impl App {
         let _ = store::save(&self.saved());
     }
 
-    fn mark_dirty(&mut self, rel: &str) {
+    pub(crate) fn mark_dirty(&mut self, rel: &str) {
         self.disk_sync.mark_dirty(rel);
         if self.disk_sync.has_conflict(rel) {
             return;
@@ -2433,7 +2446,7 @@ impl App {
                         self.unlocked.insert(rel.clone(), u);
                     }
                     if let Some(mut e) = p.edit {
-                        e.focused = self.mode == Mode::Source;
+                        e.focused = matches!(self.mode, Mode::Source | Mode::Edit);
                         self.edits.insert(rel, e);
                     }
                 }
@@ -2441,7 +2454,10 @@ impl App {
                     self.place_due();
                 }
                 self.sync_mode_for_active_note(false, !new, None);
-                self.want_editor_focus = self.mode == Mode::Source || (matches!(self.mode, Mode::Map | Mode::Board) && self.active_locked());
+                if self.mode == Mode::Edit {
+                    self.wysiwym_ensure_active();
+                }
+                self.want_editor_focus = matches!(self.mode, Mode::Source | Mode::Edit) || (matches!(self.mode, Mode::Map | Mode::Board) && self.active_locked());
                 true
             }
             Err(e) => {
@@ -2733,6 +2749,7 @@ impl App {
             self.note_sort = crate::sidebar::NoteSort::Name;
         }
         self.board.expanded.clear();
+        self.wysiwym_clear();
         self.reader.fm_expanded.clear();
         self.reader.details_open.clear();
         self.reader.mermaid_source.clear();
@@ -2796,7 +2813,10 @@ impl App {
         {
             e.focused = true;
         }
-        self.want_editor_focus = self.mode == Mode::Source || (matches!(self.mode, Mode::Map | Mode::Board) && self.active_locked());
+        if self.mode == Mode::Edit {
+            self.wysiwym_ensure_active();
+        }
+        self.want_editor_focus = matches!(self.mode, Mode::Source | Mode::Edit) || (matches!(self.mode, Mode::Map | Mode::Board) && self.active_locked());
         self.persist_later();
         self.sync_auto(0.5);
     }
@@ -2917,7 +2937,7 @@ impl App {
         }
     }
 
-    fn ensure_edit_of(&mut self, rel: &str) {
+    pub(crate) fn ensure_edit_of(&mut self, rel: &str) {
         if !self.edits.contains_key(rel) {
             let mut e = TextEdit::new(self.note_text(rel).unwrap_or_default());
             e.set_selection(0, 0);
@@ -3007,7 +3027,10 @@ impl App {
         if self.active_locked() {
             tx.focus(crate::focus::UNLOCK_PASS, false);
             self.want_editor_focus = !self.laid_out.get();
-        } else if self.active_layout() == Some(crate::layout::Layout::File(Mode::Source)) {
+        } else if matches!(self.active_layout(), Some(crate::layout::Layout::File(Mode::Source | Mode::Edit))) {
+            if self.mode == Mode::Edit {
+                self.wysiwym_ensure_active();
+            }
             tx.focus("editor", false);
             self.want_editor_focus = !self.laid_out.get();
         }
@@ -3026,7 +3049,10 @@ impl App {
             self.tree_reveal = Some(n.to_string());
             self.ensure_edit();
             self.sync_mode_for_active_note(false, self.persist.loaded_from_disk, None);
-            self.want_editor_focus = self.mode == Mode::Source || self.active_locked();
+            if self.mode == Mode::Edit {
+                self.wysiwym_ensure_active();
+            }
+            self.want_editor_focus = matches!(self.mode, Mode::Source | Mode::Edit) || self.active_locked();
         }
     }
 
@@ -3095,6 +3121,7 @@ impl App {
         let changed = self.active.as_deref() != Some(path);
         let from = self.active.replace(path.to_string());
         if changed {
+            self.wysiwym_commit_active();
             self.conflict_diff = None;
             if !self.nav_jumping
                 && let Some(prev) = from.as_ref()
@@ -3140,9 +3167,15 @@ impl App {
             }
             if let Some(line) = s.line.filter(|_| self.mode == Mode::Source) {
                 self.place_line(line, tx);
+            } else if self.mode == Mode::Edit {
+                let line = s.line.unwrap_or_else(|| md::line_col(self.active_text(), s.start).0);
+                self.wysiwym_enter_at(line, Some(s.start), tx);
             }
         } else if changed {
             self.switch_reading(from.as_deref(), path, tx);
+            if self.mode == Mode::Edit {
+                self.wysiwym_ensure_active();
+            }
         }
         self.focus_editor(tx);
         self.persist_later();
@@ -3161,7 +3194,12 @@ impl App {
             }
         }
         self.reorder = None;
+        self.wysiwym_commit_active();
         self.edits.remove(p);
+        if self.wysiwym.active.as_ref().is_some_and(|ab| ab.rel == p) {
+            self.wysiwym.active = None;
+        }
+        self.wysiwym.remembered_line.remove(p);
         self.drop_map(p);
         self.board.expanded.remove(p);
         self.reader.fm_expanded.remove(p);
@@ -3243,10 +3281,10 @@ impl App {
             .collect()
     }
 
-    /// Whether the sidebar shows the Open shelf: once two notes are open, as the tree already
-    /// marks a lone one (SB-125); in Note mode always, as the shelf is that sidebar (SB-119).
+    /// Whether the sidebar shows the Open shelf: only in Note mode, where there is no vault tree
+    /// (SB-119). Folder mode moves open-tab switching to the top bar's `tabs-menu-btn` dropdown.
     pub fn shelf_shows(&self) -> bool {
-        self.note_mode() || self.shelf().len() > 1
+        self.note_mode()
     }
 
     /// The folded section as the sidebar draws it. Only a shown shelf and the vault under it
@@ -3280,8 +3318,9 @@ impl App {
         }
     }
 
-    /// Switches to `t` from the Open shelf, closes any drawer, and hands keys to the note.
-    fn activate_shelved(&mut self, t: &Shelved, tx: &mut Tx) {
+    /// Switches to `t` from the Open shelf or top-bar tabs dropdown, closes any drawer, and hands
+    /// keys to the note.
+    pub(crate) fn activate_shelved(&mut self, t: &Shelved, tx: &mut Tx) {
         if self.shelved().as_ref() != Some(t) {
             match t {
                 Shelved::Tab(p) => self.open_file(p, None, tx),
@@ -3293,6 +3332,35 @@ impl App {
         }
         self.close_drawer(tx);
         self.keys_to_note(tx);
+    }
+
+    /// Opens or toggles the top-bar open tabs dropdown anchored at `pos`.
+    pub fn toggle_tabs_menu(&mut self, pos: (f32, f32), tx: &mut Tx) {
+        if self.menu().is_some_and(|m| matches!(m.of, crate::layer::MenuOf::OpenTabs)) {
+            self.close_layer(tx);
+        } else if !self.shelf().is_empty() {
+            self.open_menu(crate::layer::MenuOf::OpenTabs, pos, tx);
+        }
+    }
+
+    /// Closes `t` from inside `MenuOf::OpenTabs`. Closes the menu and hands keys to the note if
+    /// no tabs remain; otherwise keeps the dropdown open over the updated page context and, when
+    /// `focus_next` is true (keyboard Delete/Backspace), focuses the replacement tab row.
+    pub fn close_tab_in_dropdown(&mut self, t: &Shelved, focus_next: bool, tx: &mut Tx) {
+        let Some(i) = self.shelf().iter().position(|x| x == t) else { return };
+        self.close_shelved(t);
+        let shelf = self.shelf();
+        if shelf.is_empty() {
+            self.close_layer(tx);
+            self.keys_to_note(tx);
+        } else {
+            self.refresh_open_tabs_menu_context();
+            if focus_next
+                && let Some(n) = crate::sidebar::next_active(i, shelf.len())
+            {
+                tx.focus(format!("tabs-item:{}", shelf[n].key()), true);
+            }
+        }
     }
 
     /// Switches to the 0-based tab `index` in the Open shelf (`Ctrl+1`..`Ctrl+9`).
@@ -3346,7 +3414,7 @@ impl App {
         let Some(i) = self.shelf().iter().position(|x| x == t) else { return };
         self.close_shelved(t);
         let shelf = self.shelf();
-        match crate::sidebar::next_active(i, shelf.len()).filter(|_| self.shelf_shows()) {
+        match crate::sidebar::next_active(i, shelf.len()).filter(|_| self.shelf_shows() || self.zen_tabs_open()) {
             Some(n) => tx.focus(shelf[n].key(), true),
             None => self.keys_to_note(tx),
         }
@@ -3953,25 +4021,6 @@ impl App {
         self.sync_after_save();
     }
 
-    /// First focusable button in the titlebar's `right-zone` for the current mode/note.
-    pub fn topbar_first_stop(&self) -> &'static str {
-        match self.mode {
-            Mode::Preview => {
-                if self.active_locked() { "wide" } else { "copy-all" }
-            }
-            Mode::Source => "paragraph-focus",
-            Mode::Map => {
-                if self.active_locked() { "mode-map" } else { "map-layout" }
-            }
-            Mode::Board => {
-                if !self.active_locked() {
-                    return "board-add-column";
-                }
-                "help"
-            }
-        }
-    }
-
     // ---------- Modes and panels ----------
 
     /// Shows `to`, keeping the place: the mode buttons, the palette and the mode keys
@@ -3989,14 +4038,36 @@ impl App {
         }
         self.mode_swapped = true;
         self.mode_source = crate::motion::InputSource::from_tx(tx);
-        if self.mode == Mode::Board {
+        let from_mode = self.mode;
+        if from_mode == Mode::Edit {
+            self.wysiwym_commit_active();
+        }
+        if from_mode == Mode::Board {
             self.leave_board(to, tx);
         } else if to == Mode::Board {
             self.enter_board(tx);
-        } else if self.mode == Mode::Map {
+        } else if from_mode == Mode::Map {
             self.leave_map(to, tx);
         } else if to == Mode::Map {
             self.enter_map(tx);
+        } else if to == Mode::Edit {
+            let line = self.current_source_line();
+            let caret_byte = (from_mode == Mode::Source)
+                .then(|| self.active.as_deref().and_then(|a| self.edits.get(a)).map(|e| e.focus))
+                .flatten();
+            tx.clear_text_selection();
+            self.mode = Mode::Edit;
+            self.wysiwym_enter_at(line, caret_byte, tx);
+        } else if from_mode == Mode::Edit {
+            let line = self.current_source_line();
+            tx.clear_text_selection();
+            self.mode = to;
+            if to == Mode::Source {
+                self.place_line(line, tx);
+                self.keys_to_note(tx);
+            } else {
+                self.land_preview_at_line(line, tx);
+            }
         } else {
             self.switch_mode(tx);
         }
@@ -4220,7 +4291,7 @@ impl App {
         if !self.quiet_typing_enabled() {
             self.quiet_typing.wake(false);
         }
-        if self.active_layout() == Some(crate::layout::Layout::File(Mode::Source)) {
+        if matches!(self.active_layout(), Some(crate::layout::Layout::File(Mode::Source | Mode::Edit))) {
             self.focus_editor(tx);
         } else {
             self.keys_to_note(tx);
@@ -5104,6 +5175,7 @@ impl App {
         self.close_layers(tx);
         match self.mode {
             Mode::Source => self.source_jump(line, tx),
+            Mode::Edit => self.wysiwym_jump(line, tx),
             Mode::Preview => self.jump_block(line, tx),
             Mode::Map => {
                 self.map_go_line(line, tx);

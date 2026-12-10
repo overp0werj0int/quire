@@ -99,7 +99,7 @@ pub(super) fn board_header_el(
             .cursor(rune::Cursor::Pointer)
             .hover(c.hover)
             .hover_motion(hover_anim, hover_anim)
-            .on_press_tx(|s: &mut App, tx| s.board_toggle_header_fold(tx))
+            .on_press(|s: &mut App, tx: &mut Tx| s.board_toggle_header_fold(tx))
             .child(fold_btn)
             .child(title_el);
     } else {

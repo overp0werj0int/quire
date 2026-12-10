@@ -88,6 +88,17 @@ impl Layout {
                 outline_hide_tip: "Hide outline",
                 outline_show_tip: "Show outline",
             },
+            Layout::File(Mode::Edit) => LayoutSpec {
+                surface: SurfaceKind::Page,
+                supports_zen: true,
+                zen_word_count: true,
+                supports_find: true,
+                find_label: "Find in note",
+                supports_help: true,
+                outline_label: "Outline",
+                outline_hide_tip: "Hide outline",
+                outline_show_tip: "Show outline",
+            },
             Layout::File(Mode::Preview) => LayoutSpec {
                 surface: SurfaceKind::Page,
                 supports_zen: true,
@@ -144,7 +155,7 @@ impl Layout {
             Layout::File(Mode::Preview) => Some("reader.find"),
             Layout::File(Mode::Map) => Some("map.find"),
             Layout::File(Mode::Board) => Some("board.find"),
-            Layout::File(Mode::Source) => Some("writer.find"),
+            Layout::File(Mode::Source | Mode::Edit) => Some("writer.find"),
             Layout::Folder(FolderLayout::Attachments) => Some("reader.find"),
         }
     }
@@ -154,7 +165,7 @@ impl Layout {
             Layout::File(Mode::Preview) => Some("reader.help"),
             Layout::File(Mode::Map) => Some("map.help"),
             Layout::File(Mode::Board) => Some("board.help"),
-            Layout::File(Mode::Source) => Some("app.help"),
+            Layout::File(Mode::Source | Mode::Edit) => Some("app.help"),
             Layout::Folder(FolderLayout::Attachments) => Some("app.help"),
         }
     }
@@ -163,7 +174,7 @@ impl Layout {
         match self {
             Layout::File(Mode::Map) => "map.toggle-sidebar",
             Layout::File(Mode::Preview) => "reader.toggle-sidebar",
-            Layout::File(Mode::Source | Mode::Board) | Layout::Folder(FolderLayout::Attachments) => "app.toggle-sidebar",
+            Layout::File(Mode::Source | Mode::Edit | Mode::Board) | Layout::Folder(FolderLayout::Attachments) => "app.toggle-sidebar",
         }
     }
 
@@ -171,7 +182,7 @@ impl Layout {
         match self {
             Layout::File(Mode::Map) => "map.toggle-outline",
             Layout::File(Mode::Preview) => "reader.toggle-outline",
-            Layout::File(Mode::Source | Mode::Board) | Layout::Folder(FolderLayout::Attachments) => "app.toggle-outline",
+            Layout::File(Mode::Source | Mode::Edit | Mode::Board) | Layout::Folder(FolderLayout::Attachments) => "app.toggle-outline",
         }
     }
 }

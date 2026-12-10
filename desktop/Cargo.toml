@@ -11,28 +11,28 @@ path = "src/main.rs"
 
 [dependencies]
 quire-core = { path = "../crates/quire-core" }
-# Rune comes from the fork overp0werj0int/rune, branch quire/dev: upstream origin/dev 73a372dd6
-# (rebased 2026-12-01, +241 upstream commits) plus the 7 feature commits Quire still needs and
+# Rune comes from the fork overp0werj0int/rune, branch quire/dev: upstream origin/dev 4ea92d009
+# (rebased 2026-12-10, +1,410 upstream commits) plus the 6 feature commits Quire still needs and
 # upstream does not have:
 # 1. `El::modal_keeps` (a modal that leaves chosen elements live to the pointer, e.g. title bar),
 # 2. field menus: caret moved before custom right-click menu, keyboard menu opened below caret
-#    with its first item marked (simplified to share upstream's `field_menu` caret placement),
+#    with its first item marked,
 # 3. a long field's layout kept past the stale budget and visible-idle `rest()` while another
 #    screen shows (editor back from preview),
 # 4. per-paragraph layout styles (`ParagraphStyle`, `El::paragraph_styles`) for hanging marks,
-# 5. superscript spans (footnote numbers), bisector-joined and tapered strokes, and round joined
-#    ends (the map's branches),
-# 6. Wayland Chrome-style touchpad fling (decision 0012), wheel event timestamps,
-#    `App::on_touchpad_hold`, and `zwp_pointer_gesture_pinch_v1` in Rune's vendored `winit`,
-# 7. prefer non-conformant hardware GPUs (Asahi Borealis/Honeykrisp reporting conformance 0.0.0.0)
+# 5. Wayland Chrome-style touchpad fling (decision 0012), hold gesture, wheel event timestamps
+#    (v7 and v8 `axis_value120`), and `App::on_touchpad_hold`,
+# 6. prefer non-conformant hardware GPUs (Asahi Borealis/Honeykrisp reporting conformance 0.0.0.0)
 #    over conformant lavapipe (`DeviceType::Cpu`), and warn once on software rendering.
-# Dropped at the 2026-12-01 rebase: `Cx::focus_glass` and `ElementInfo::stroke` (13 files, +175/-11
-# lines; replaced by Quire's own `SelectionGlass` component with zero Rune paint-pipeline hooks).
+# Dropped at the 2026-12-10 rebase: superscript spans, bisector-joined/tapered/round-joined strokes
+# (replaced by upstream `El::span_baseline_offsets`, `StrokeStyle`, and Quire's `Shape::triangles`
+# branch ribbon), Wayland pinch gesture (merged upstream), and `WheelEvent::time` (merged upstream).
+# Linux `accessibility` is re-enabled now that upstream vendored `rune-accesskit-unix` (#4613/#4853).
 # To try a Rune change before pushing it, add a [patch."https://github.com/overp0werj0int/rune"]
-# section pointing rune and rune-highlights at a local checkout, and remove it before committing.
-rune = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4", default-features = false, features = ["dbus", "svg", "native-file-dialog"] }
+# section pointing rune and rune-mermaid at a local checkout, and remove it before committing.
+rune = { git = "https://github.com/overp0werj0int/rune", rev = "e4399b3d2a803f19ab3ea96cfd35de0b87a002cb", default-features = false, features = ["accessibility", "dbus", "svg", "native-file-dialog", "x11"] }
 # Native Mermaid diagram rendering in Preview (`P-MD-06`).
-rune-mermaid = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4" }
+rune-mermaid = { git = "https://github.com/overp0werj0int/rune", rev = "e4399b3d2a803f19ab3ea96cfd35de0b87a002cb" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Sync: HTTPS requests, request signing, and encryption before upload.
@@ -60,10 +60,3 @@ profile = ["rune/frame-profile"]
 
 [build-dependencies]
 embed-resource = "3"
-
-# Rune's long-field a11y selection encoding (`a11y/text.rs`, upstream 0796df5f / 3ef98871) is
-# handled by its vendored macOS and Windows adapters, not Linux's unvendored `accesskit_unix`
-# (`accesskit_consumer 0.39.2` panics at `text.rs:1533` on the first keystroke in an empty
-# `text_input`). Keep `accessibility` off on Linux until Rune guards or patches Linux AT-SPI.
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-rune = { git = "https://github.com/overp0werj0int/rune", rev = "1689a89aa477a93331b7cb990203388fd2f71bd4", default-features = false, features = ["accessibility"] }

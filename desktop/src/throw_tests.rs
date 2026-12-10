@@ -28,7 +28,7 @@ fn offset(rt: &mut Runtime<App>) -> f32 {
 }
 
 fn frame(x: f32, y: f32, d: (f32, f32), phase: GesturePhase, t: f64) -> WheelEvent {
-    WheelEvent::new(d.0, d.1).at(x, y).phase(phase).precise(true).time(t)
+    WheelEvent::new(d.0, d.1).at(x, y).phase(phase).precise(true).time(Some(t))
 }
 
 /// A swipe of `n` frames moving `d` each, from platform time `t`, with a display frame after

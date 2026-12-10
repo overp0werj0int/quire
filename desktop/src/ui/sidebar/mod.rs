@@ -27,8 +27,6 @@ use crate::roles::Roles;
 /// The sidebar's width, docked or in its drawer.
 pub(super) const W: f32 = crate::page::SIDEBAR_W;
 
-/// The top bar's and the footer's buttons, and the search field's height.
-const BUTTON: f32 = 28.0;
 /// The folder switcher's padding: its name starts on the grid's second column (56 pt), where a
 /// nested folder's name starts.
 const SWITCHER_PX: f32 = parts::TEXT_X + 2.0 * parts::COL - (super::titlebar::CORNER_W + 6.0);
@@ -812,16 +810,17 @@ mod tests {
             .and_then(|e| e.text);
         assert_eq!(pinned_lbl.as_deref(), Some("PINNED · 1"));
 
-        // Pinned section sits strictly between Open shelf and Vault tree (after layout glide settles).
+        // Pinned section sits strictly between sidebar header and Vault tree (no Folder-mode shelf).
         for _ in 0..24 {
             rt.frame(DT);
         }
-        let r_shelf = rect_of(&rt, "shelf").expect("shelf");
+        assert!(rect_of(&rt, "shelf").is_none(), "Folder mode omits sidebar Open shelf");
+        let r_head = rect_of(&rt, "side-head").expect("side-head");
         let r_pinned = rect_of(&rt, "pinned-section").expect("pinned-section");
         let r_vault = rect_of(&rt, "vault").expect("vault");
         assert!(
-            r_pinned[1] >= r_shelf[1] + r_shelf[3] - 0.5,
-            "PINNED sits below OPEN shelf: shelf={r_shelf:?} pinned={r_pinned:?}"
+            r_pinned[1] >= r_head[1] + r_head[3] - 0.5,
+            "PINNED sits directly below sidebar header: head={r_head:?} pinned={r_pinned:?}"
         );
         assert!(
             r_vault[1] >= r_pinned[1] + r_pinned[3] - 0.5,

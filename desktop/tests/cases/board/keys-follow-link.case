@@ -1,7 +1,7 @@
 Ctrl+Enter on a task card containing a wiki-link opens the linked note.
 state: {"mode": "board", "right_open": false}
 events: key:Enter+cmd@0.4
-expect: text:crumb-file: 'Target .md'
+expect: text:crumb-file: 'Target'
 --- before
 ---
 kanban-plugin: board

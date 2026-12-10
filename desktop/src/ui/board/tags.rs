@@ -309,14 +309,14 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
         .pb(space::PX_4)
         .gap(space::PX_12)
         .center_y()
-        .child(super::super::components::key_hint(p, "Space", "toggle", p.mute));
+        .child(super::super::components::key_hint(p, "Space", "Toggle", p.mute));
     if ordered_tags.len() > 1 {
         foot = foot.child(
             row()
                 .gap(space::PX_4)
                 .center_y()
                 .child(super::super::components::kbd(p, "Alt+Up"))
-                .child(super::super::components::key_hint(p, "Alt+Down", "reorder", p.mute)),
+                .child(super::super::components::key_hint(p, "Alt+Down", "Reorder", p.mute)),
         );
     }
 

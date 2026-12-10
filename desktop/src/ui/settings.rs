@@ -1078,6 +1078,7 @@ mod tests {
         assert_eq!(rt.state.sys_font_picker, Some(FontSlot::Editor));
 
         rt.update(|s, _| s.set_settings_sec(Sec::Appearance));
+        rt.settle_all();
         rt.frame(1.0 / 60.0);
         rt.update(|_, tx| tx.scroll_to_instant("set-scroll", 0.0, 9999.0));
         rt.frame(1.0 / 60.0);

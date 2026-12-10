@@ -115,6 +115,8 @@ pub(super) struct Rich {
     pub(super) marks: Vec<TextHighlight>,
     /// Inline-code chips, which get a hairline edge (PAGE-76).
     chips: Vec<(usize, usize, Color)>,
+    /// Raised superscript / lowered subscript baseline shifts in points (`El::span_baseline_offsets`).
+    baselines: Vec<(std::ops::Range<usize>, f32)>,
     /// Visual padding spaces around inline-code chips that copying skips.
     uncopied: Vec<std::ops::Range<usize>>,
     /// Main Preview page rich text wires hover and `Space` bloom handlers for footnotes and
@@ -127,7 +129,7 @@ impl Rich {
         let a = self.text.len();
         self.text.push_str(s);
         let b = self.text.len();
-        if a < b && (sp.weight.is_some() || sp.italic || sp.color.is_some() || sp.size.is_some() || sp.mono || sp.bg.is_some() || sp.sup) {
+        if a < b && (sp.weight.is_some() || sp.italic || sp.color.is_some() || sp.size.is_some() || sp.mono || sp.bg.is_some()) {
             self.spans.push(Span { start: a as u32, end: b as u32, ..sp });
         }
     }
@@ -168,7 +170,6 @@ impl Rich {
                 italic: run.i,
                 color: base_color,
                 size: script_size,
-                sup: run.sup,
                 bg: run.mark.then_some(mark_wash),
                 bg_pad: if run.mark { 1.5 } else { 0.0 },
                 ..Span::default()
@@ -216,8 +217,11 @@ impl Rich {
                     // A footnote reference is a superscript (PAGE-78): omarky's <sup> is 10 px at
                     // 14 px.
                     let color = c.readable_link();
-                    let sup = if run.note { Span { size: Some(r(cx.look.b * 0.7)), sup: true, ..base } } else { Span { underline: rest_line(), ..base } };
+                    let sup = if run.note { Span { size: Some(r(cx.look.b * 0.7)), ..base } } else { Span { underline: rest_line(), ..base } };
                     self.push(&run.t, Span { color: Some(color), ..sup });
+                    if run.note && a < self.text.len() {
+                        self.baselines.push((a..self.text.len(), r(cx.look.b * 0.42)));
+                    }
                     if cx.doc.is_none() || (run.note && cx.anchor_line(an).is_some()) {
                         self.links.push((a..self.text.len(), format!("anchor:{an}"), color));
                     } else if let Some(l) = cx.anchor_line(an) {
@@ -228,8 +232,15 @@ impl Rich {
                 _ if run.img.is_some() => self.push(&run.t, Span { color: Some(c.dim), italic: true, ..base }),
                 _ => self.push(&run.t, base),
             }
+            let b = self.text.len();
+            if a < b && !(matches!(run.link, Some(Link::Anchor(_))) && run.note) {
+                if run.sup {
+                    self.baselines.push((a..b, r(tone.size * 0.42)));
+                } else if run.sub {
+                    self.baselines.push((a..b, -r(tone.size * 0.22)));
+                }
+            }
             if run.s {
-                let b = self.text.len();
                 self.spans.push(Span { color: Some(c.dim), ..Span::new(a, b) });
                 self.strikes.push((a, b, Some(c.dim)));
             }
@@ -316,6 +327,9 @@ impl Rich {
             e = e.uncopied(r);
         }
         e = e.text_highlights(self.marks).span_rings(self.chips.into_iter().map(|(a, b, c)| (a, b, c, 1.0)));
+        if !self.baselines.is_empty() {
+            e = e.span_baseline_offsets(self.baselines);
+        }
         let has_bloom_link = self.bloom
             && self.links.iter().any(|(_, id, _)| crate::reader::BloomTarget::from_link_id(id).is_some());
         for (range, id, color) in self.links {
@@ -792,6 +806,13 @@ impl<'a> Cx<'a> {
     pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
         Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None }
     }
+
+    /// Live WYSIWYM renderer for non-active blocks in `Mode::Edit`: renders real headings,
+    /// formatted inline text, clickable task checkboxes, tables, code blocks, callouts, images,
+    /// and Mermaid diagrams while letting plain clicks activate inline editing.
+    pub(super) fn wysiwym(v: V<'a>, look: &'a Look, doc: &'a Doc, find: Option<&'a Hl>) -> Cx<'a> {
+        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None }
+    }
 }
 
 impl Cx<'_> {
@@ -916,7 +937,7 @@ impl Cx<'_> {
 
     /// A top-level block of the page. The block under the pointer is the one Ctrl+Shift+C and e
     /// act on (RD-100).
-    fn top_block(&self, bl: &Block, tone: Tone) -> El {
+    pub(super) fn top_block(&self, bl: &Block, tone: Tone) -> El {
         let line = bl.lines.start;
         self.block(bl, tone)
             .key("block")
@@ -1029,7 +1050,7 @@ impl Cx<'_> {
             hash = hash.label(tip.clone()).help(tip).on_press(move |s: &mut App| s.toggle_page_fold(n));
         } else {
             let slug = slug.clone();
-            hash = hash.label("Copy a link to this heading").help("Copy link to heading").on_press_tx(move |s: &mut App, tx| s.copy_heading_link(&slug, tx));
+            hash = hash.label("Copy a link to this heading").help("Copy link to heading").on_press(move |s: &mut App, tx: &mut Tx| s.copy_heading_link(&slug, tx));
         }
         Some(hash)
     }
@@ -1086,7 +1107,7 @@ impl Cx<'_> {
         let key = format!("block-edit:{line}");
         let tip = self.v.s.keymap.tip("Edit block", "reader.edit-block");
         let btn = super::components::mini_button(self.v.p, &key, &icons::PENCIL, &tip, None)
-            .on_press_tx(move |s: &mut App, tx| s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx));
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx));
         let bar = super::components::mini_bar(self.v.p, &format!("block-actions:{line}")).child(btn);
         let right = if in_margin { 0.0 } else { 4.0 };
         bar.pin(None, Some(0.0), Some(right), None).group_opacity(0.0, 1.0)
@@ -1578,7 +1599,7 @@ impl Cx<'_> {
                 .role("button")
                 .label(tip.clone())
                 .help(tip)
-                .on_press_tx(move |s: &mut App, tx| s.open_image_lightbox(vec![img_c.clone()], 0, lines.clone(), tx))
+                .on_press(move |s: &mut App, tx: &mut Tx| s.open_image_lightbox(vec![img_c.clone()], 0, lines.clone(), tx))
                 .child(pic);
         }
         let mut c = col().w_full().items_center().child(pic);
@@ -1624,7 +1645,7 @@ impl Cx<'_> {
                     .role("button")
                     .label(full_tip.clone())
                     .help(full_tip)
-                    .on_press_tx(move |s: &mut App, tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
                     .child(pic);
             } else if !tip.is_empty() {
                 pic = pic.help(tip.clone());
@@ -1654,7 +1675,7 @@ impl Cx<'_> {
                 .color(c.readable_link())
                 .w(r(b * 1.9));
             if let Some(l) = cite.filter(|_| f.refs > 0) {
-                num = num.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut App, tx| s.jump(l, tx));
+                num = num.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.jump(l, tx));
             }
             out = out.child(row().key(format!("fn-{}", f.number)).w_full().items_start().child(num).child(self.stack(&blocks, tone, false).key("body").grow(1.0).min_w(0.0)));
         }
@@ -1932,11 +1953,12 @@ mod tests {
                     Span { mono: true, size: Some(5.8), bg: Some(BG), bg_pad: 2.0, ..Span::new(a, b) },
                     Span { mono: true, size: Some(12.0), bg: Some(BG), bg_pad: 2.0, ..Span::new(b, c) },
                     Span { mono: true, size: Some(5.8), bg: Some(BG), bg_pad: 2.0, ..Span::new(c, d) },
-                    Span { size: Some(10.0), sup: true, color: Some(RED), ..Span::new(i, i + 1) },
+                    Span { size: Some(10.0), color: Some(RED), ..Span::new(i, i + 1) },
                 ],
             )
             .font(TextStyle::new(14.0, 400.0).lh(20.0))
             .color(Color::WHITE)
+            .span_baseline_offset(i..i + 1, 6.0)
             .span_rings([(a, d, EDGE, 1.0)])
             .uncopied(a..b)
             .uncopied(c..d)
