@@ -167,8 +167,8 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
-    let size = crate::page::code_size(b);
-    let style = look.mono_at(size, 1.5);
+    let size = if look.typeset { r(b * 0.88) } else { crate::page::code_size(b) };
+    let style = look.mono_at(size, if look.typeset { 1.38 } else { 1.5 });
     let full_src = expand_tabs(src);
     let full_spans = highlight(cx, lang, &full_src);
     let n = full_src.split('\n').count();
@@ -319,13 +319,23 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
     // Over the block the badge gives way to the floating action bar, which stays while Copied.
     let copied = copied(cx, at);
     let bar = action_bar(cx, "code-actions", "copy", full_src, at, extra_btns).pin(None, Some(top), Some(pad_r - 6.0), None);
-    let mut card = el()
-        .w_full()
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .radius(4.0)
-        .fill(c.panel)
-        .child(content);
+    let mut card = if look.typeset {
+        el()
+            .w_full()
+            .hover_group()
+            .hover_motion(motion::hover_reveal(), motion::hover_reveal())
+            .fill(c.panel.alpha(0.35))
+            .border_sides([0.85, 0.0, 0.85, 0.0], c.hairline)
+            .child(content)
+    } else {
+        el()
+            .w_full()
+            .hover_group()
+            .hover_motion(motion::hover_reveal(), motion::hover_reveal())
+            .radius(4.0)
+            .fill(c.panel)
+            .child(content)
+    };
     if cx.page_chrome {
         card = card.key(format!("code-block:{at}"));
     }
@@ -362,8 +372,8 @@ pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
-    let size = crate::page::code_size(b);
-    let style = look.mono_at(size, 1.5);
+    let size = if look.typeset { r(b * 0.88) } else { crate::page::code_size(b) };
+    let style = look.mono_at(size, if look.typeset { 1.38 } else { 1.5 });
     let pad_x = r(b * 1.1);
     let count = count_style(cx);
     let copy_key = format!("copy-diff:{at}");

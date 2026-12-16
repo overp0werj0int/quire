@@ -1028,7 +1028,9 @@ fn the_undo_toast_never_runs_under_its_button() {
                 assert!(r[0] >= pill[0] && r[0] + r[2] <= pill[0] + pill[2], "{w} {drawer:?}: {:?} runs out of the pill {pill:?}", t.text);
             }
             let shown: Vec<&str> = texts.iter().filter_map(|e| e.text.as_deref()).collect();
-            let hint = els.iter().any(|e| e.path.starts_with(&undo.path) && e.text.as_deref().is_some_and(|t| t.contains("Ctrl")));
+            let hint = els
+                .iter()
+                .any(|e| e.path.starts_with(&undo.path) && (e.key.as_deref() == Some("cap-0") || e.text.as_deref().is_some_and(|t| t.contains("Ctrl"))));
             let stage = match shown.as_slice() {
                 ["Moved ", n, " to the trash"] if *n == long => if hint { 0 } else { 1 },
                 ["Moved ", n, " to the trash"] => {

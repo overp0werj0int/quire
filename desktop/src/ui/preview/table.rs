@@ -55,16 +55,31 @@ impl<'t> Grid<'t> {
         let b = look.b;
         let cs = r(b * 0.94);
         let hs = r(b * 0.72);
-        let cell_style = look.prose(cs, 1.45);
-        let mut head_style = TextStyle::new(hs, 700.0).family(look.mono).lh(line(hs, 1.35)).tracking(0.8);
-        if look.mono == crate::ui::styles::ui_mono_family() {
+        let cell_style = if look.typeset {
+            look.prose(cs, 1.42).features("'lnum' 1, 'tnum' 1, 'kern' 1")
+        } else {
+            look.prose(cs, 1.45)
+        };
+        let mut head_style = if look.typeset {
+            look.prose_weighted(cs, 700.0, 1.35).features("'lnum' 1, 'tnum' 1, 'kern' 1")
+        } else {
+            TextStyle::new(hs, 700.0).family(look.mono).lh(line(hs, 1.35)).tracking(0.8)
+        };
+        if !look.typeset && look.mono == crate::ui::styles::ui_mono_family() {
             head_style = head_style.features(crate::ui::styles::MONO_FEATURES);
         }
-        let (px, py) = (r(b * 0.85), r(b * 0.55));
+        let (px, py) = if look.typeset { (r(b * 0.85), r(b * 0.38)) } else { (r(b * 0.85), r(b * 0.55)) };
         let avg = page::avg_char(look.family) * cs;
         let n = t.header.len().max(t.aligns.len());
-        let cell_tone = Tone { size: cs, lead: 1.45, ..tone };
-        let heads: Vec<String> = (0..n).map(|i| t.header.get(i).map_or(String::new(), |h| crate::blocks::plain(h).to_uppercase())).collect();
+        let cell_tone = Tone { size: cs, lead: if look.typeset { 1.42 } else { 1.45 }, ..tone };
+        let heads: Vec<String> = (0..n)
+            .map(|i| {
+                t.header.get(i).map_or(String::new(), |h| {
+                    let p = crate::blocks::plain(h);
+                    if look.typeset { crate::front_matter::typeset_prose(&p) } else { p.to_uppercase() }
+                })
+            })
+            .collect();
         let body: Vec<Vec<Rich>> = t
             .rows
             .iter()
@@ -129,36 +144,62 @@ impl<'t> Grid<'t> {
     fn inner_styled(self, cx: &Cx, rows: usize, head_key: String, sticky_head: bool) -> El {
         let look = cx.look;
         let c = &look.c;
-        let head_bg = if sticky_head { c.on_page(c.raised) } else { c.raised };
-        let head_edge = if sticky_head { c.on_page(c.hairline) } else { c.hairline };
-        let mut head = row().key(head_key).fill(head_bg).border_sides([0.0, 0.0, 1.0, 0.0], head_edge);
+        let booktabs = look.typeset;
+        let head_bg = if booktabs {
+            if sticky_head { c.bg } else { rune::Color::TRANSPARENT }
+        } else if sticky_head {
+            c.on_page(c.raised)
+        } else {
+            c.raised
+        };
+        let head_edge = if booktabs {
+            c.strong.alpha(0.65)
+        } else if sticky_head {
+            c.on_page(c.hairline)
+        } else {
+            c.hairline
+        };
+        let midrule = if booktabs { 0.85 } else { 1.0 };
+        let mut head = row().key(head_key).fill(head_bg).border_sides([0.0, 0.0, midrule, 0.0], head_edge);
         if sticky_head {
             head = head
                 .sticky_top(0.0)
                 .stuck_shadow(Shadow { x: 0.0, y: 1.0, blur: 0.0, spread: 0.0, color: c.hairline, inset: false });
         }
+        let head_pt = if booktabs { r(look.b * 0.48) } else { self.py };
+        let head_pb = if booktabs { r(look.b * 0.36) } else { self.py };
         for (i, w) in self.widths.iter().enumerate() {
-            let label = self.t.header.get(i).map_or(String::new(), |h| crate::blocks::plain(h));
+            let label = self.t.header.get(i).map_or(String::new(), |h| {
+                let p = crate::blocks::plain(h);
+                if booktabs { crate::front_matter::typeset_prose(&p) } else { p }
+            });
             let marks = cx.marks(self.t.header_pids.get(i).copied(), &label, 0).0;
-            let cell = cx.selectable_text(text(label).font(self.head_style).color(c.dim).text_case(TextCase::Uppercase).wrap_anywhere().align(self.align(i)).w_full().text_highlights(marks));
-            head = head.child(el().key(format!("c-{i}")).w(*w).px(self.px).py(self.py).child(cell));
+            let mut h_el = text(label).font(self.head_style).color(if booktabs { c.strong } else { c.dim });
+            if !booktabs {
+                h_el = h_el.text_case(TextCase::Uppercase);
+            }
+            let cell = cx.selectable_text(h_el.wrap_anywhere().align(self.align(i)).w_full().text_highlights(marks));
+            head = head.child(el().key(format!("c-{i}")).w(*w).px(self.px).pt(head_pt).pb(head_pb).child(cell));
         }
         let zebra = c.text.alpha(look.ld(0.022, 0.018));
         let mut body = col().key("grid").child(head);
         let styles: Vec<(TextStyle, RAlign)> = (0..self.widths.len()).map(|i| (self.style_of(i), self.align(i))).collect();
+        let shown_rows = self.body.len().min(rows);
         for (ri, cells) in self.body.into_iter().take(rows).enumerate() {
             let mut rw = row().key(format!("r-{ri}"));
-            if ri > 0 {
+            if ri > 0 && !booktabs {
                 rw = rw.border_sides([1.0, 0.0, 0.0, 0.0], c.hairline_soft);
             }
-            if ri % 2 == 1 {
+            if ri % 2 == 1 && !booktabs {
                 rw = rw.fill(zebra);
             }
+            let row_pt = if booktabs && ri == 0 { r(look.b * 0.42) } else { self.py };
+            let row_pb = if booktabs && ri + 1 == shown_rows { r(look.b * 0.48) } else { self.py };
             for (i, cell) in cells.into_iter().enumerate() {
                 // A word wider than its column (a URL, a long name) breaks inside, as Qt's wrap does
                 // in omarky, instead of running into the next column.
                 let e = cell.el(styles[i].0, self.tone.color, cx.sel()).wrap_anywhere().align(styles[i].1).w_full();
-                rw = rw.child(el().key(format!("c-{i}")).w(self.widths[i]).px(self.px).py(self.py).child(e));
+                rw = rw.child(el().key(format!("c-{i}")).w(self.widths[i]).px(self.px).pt(row_pt).pb(row_pb).child(e));
             }
             body = body.child(rw);
         }
@@ -228,15 +269,22 @@ fn framed_grid(
         (false, None) => grid,
     };
 
-    // Keep the 1 px hairline frame fixed around the scroll viewport so borders never scroll away
-    // and rounded corners clip cleanly (BLK-62, P-PRV-04).
-    let mut frame = col()
-        .key(frame_key)
-        .border(1.0, c.hairline)
-        .padding(1.0)
-        .radius(4.0)
-        .clip_rounded(4.0)
-        .child(inner);
+    // Booktabs tables in Typeset layout use crisp 1.5 pt top & bottom rules with no side borders
+    // or outer card rounding; default layout keeps the 1 px hairline rounded frame (BLK-62).
+    let mut frame = if cx.look.typeset {
+        col()
+            .key(frame_key)
+            .border_sides([1.5, 0.0, 1.5, 0.0], c.strong)
+            .child(inner)
+    } else {
+        col()
+            .key(frame_key)
+            .border(1.0, c.hairline)
+            .padding(1.0)
+            .radius(4.0)
+            .clip_rounded(4.0)
+            .child(inner)
+    };
     let width = if scrolls_x {
         frame = frame.w_full();
         cx.look.width
@@ -347,7 +395,11 @@ pub(super) fn table(cx: &Cx, t: &Table, tone: Tone, at: usize) -> El {
         .hover_motion(hover, hover)
         .child(framed.el)
         .child(bar);
-    row().w_full().child(wrap)
+    let mut r_out = row().w_full();
+    if cx.look.typeset {
+        r_out = r_out.justify_center();
+    }
+    r_out.child(wrap)
 }
 
 /// Full-width scrollable expanded table modal inside the shared `MiniCard` (`Layer::Table`, `P-PRV-04`).

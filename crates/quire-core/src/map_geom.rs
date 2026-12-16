@@ -90,6 +90,16 @@ impl Dir {
         matches!(self, Dir::Down | Dir::Up)
     }
 
+    /// Opposite direction (from an isolated branch back toward its hidden parent).
+    pub fn opposite(self) -> Dir {
+        match self {
+            Dir::Right => Dir::Left,
+            Dir::Left => Dir::Right,
+            Dir::Down => Dir::Up,
+            Dir::Up => Dir::Down,
+        }
+    }
+
     /// The arrow along the branches goes to a child and the one against them to the parent.
     /// Across them, the arrow towards earlier siblings (up, or left in a vertical layout) is
     /// Prev and the other Next.
@@ -248,6 +258,13 @@ impl Place {
     pub fn pill_box(&self, d: Dir, [w, h]: [f32; 2]) -> [f32; 4] {
         let (len, thick) = if d.vertical() { (h, w) } else { (w, h) };
         d.bar_from(self.out(d, FOLD_DOT_GAP), len, thick)
+    }
+
+    /// Small return-to-full-map icon button box `[x, y, w, h]` placed on the side opposite to
+    /// the branch's expansion (`self.dir.opposite()`), `gap` points past that edge.
+    pub fn branch_back_box(&self, side: f32, gap: f32) -> [f32; 4] {
+        let back = self.dir.opposite();
+        back.bar_from(self.out(back, gap), side, side)
     }
 
     /// What culling must keep to show the node, `[x0, y0, x1, y1]`: its box with `FOLD_ROOM`

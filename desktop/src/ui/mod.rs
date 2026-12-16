@@ -212,11 +212,13 @@ pub(crate) fn slide_transition_v(dir: i8) -> (rune::Transition, rune::Transition
     tokens::motion::slide_pair(travel, tokens::motion::tab_spring())
 }
 
-/// Where a text's baseline sits below its box top, for CSS `align-items: baseline` rows.
+/// Where a text's baseline sits below its box top, matching Parley's device-pixel quantized
+/// `BoxMetrics::from_font` (rounded ascent/descent, floored half-leading above).
 pub fn baseline(style: TextStyle) -> f32 {
     let (asc, desc) = theme::metrics(style.family);
-    let (a, d) = (theme::px(asc * style.size), theme::px(desc * style.size));
-    (style.line_px() - a - d) / 2.0 + a
+    let s = theme::scale();
+    let (a, d) = ((asc * style.size * s).round(), (desc * style.size * s).round());
+    (a + ((style.line_px() * s - a - d) / 2.0).floor()) / s
 }
 
 /// The top margin that puts `small`'s baseline on `big`'s.

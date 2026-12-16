@@ -353,6 +353,11 @@ pub fn board_tile_key(l: crate::board::Layout) -> String {
     format!("layout-{}", l.word())
 }
 
+/// The key of the layout picker's tile for a preview layout `l`.
+pub fn preview_tile_key(l: crate::front_matter::PreviewLayout) -> String {
+    format!("layout-{}", l.word())
+}
+
 /// A field the page opens for a name.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
@@ -838,6 +843,12 @@ impl App {
             return;
         }
         let focus_key = match self.mode {
+            Mode::Preview => {
+                if !self.has_active_note() || self.active_locked() {
+                    return;
+                }
+                preview_tile_key(self.preview_layout())
+            }
             Mode::Map => {
                 if !self.map_editable() {
                     return;
@@ -1103,7 +1114,7 @@ pub fn toggles(id: &str) -> Option<Kind> {
         "app.help" | "reader.help" | "map.help" | "board.help" => Some(Kind::Help),
         "app.toggle-sidebar" | "reader.toggle-sidebar" | "map.toggle-sidebar" | "board.toggle-sidebar" => Some(Kind::Drawer(Drawer::Sidebar)),
         "app.toggle-outline" | "reader.toggle-outline" | "map.toggle-outline" | "board.toggle-outline" => Some(Kind::Drawer(Drawer::Outline)),
-        "map.layout" | "board.layout" => Some(Kind::Layouts),
+        "map.layout" | "board.layout" | "reader.layout" => Some(Kind::Layouts),
         _ => None,
     }
 }

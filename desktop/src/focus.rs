@@ -114,6 +114,7 @@ const NOTE_BUTTONS: &[&str] = &[
     "crumb-lock",
     "find",
     "copy-all",
+    "preview-layout",
     "wide",
     "help",
     "paragraph-focus",

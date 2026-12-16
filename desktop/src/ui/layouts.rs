@@ -4,8 +4,9 @@ use rune::{El, Tx, col, el, icon, row, text};
 
 use crate::app::{App, Mode};
 use crate::board::Layout as BoardLayout;
+use crate::front_matter::PreviewLayout;
 use crate::keymap;
-use crate::layer::{board_tile_key, tile_key};
+use crate::layer::{board_tile_key, preview_tile_key, tile_key};
 use crate::map::Layout as MapLayout;
 use crate::roles::Roles;
 use crate::ui::V;
@@ -37,6 +38,20 @@ pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
     let c = Roles::new(v.p);
     let mode = v.s.mode;
     let (tiles, foot_text): (Vec<LayoutTile>, &'static str) = match mode {
+        Mode::Preview => {
+            let now = v.s.preview_layout();
+            let tiles = PreviewLayout::ALL
+                .into_iter()
+                .map(|l| LayoutTile {
+                    key: preview_tile_key(l),
+                    name: l.name(),
+                    current: l == now,
+                    plate: super::preview::layout_schematic(v.p, l),
+                    pick: Box::new(move |s: &mut App, tx: &mut Tx| s.preview_set_layout(l, tx)),
+                })
+                .collect();
+            (tiles, "Saved in this note, under preview-layout")
+        }
         Mode::Board => {
             let now = v.s.board_layout();
             let tiles = BoardLayout::ALL
@@ -126,6 +141,11 @@ pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
             let Ok(n) = t.parse::<usize>() else { return false };
             let Some(idx) = n.checked_sub(1) else { return false };
             match mode {
+                Mode::Preview => {
+                    let Some(&l) = PreviewLayout::ALL.get(idx) else { return false };
+                    s.preview_set_layout(l, tx);
+                    true
+                }
                 Mode::Board => {
                     let Some(&l) = BoardLayout::ALL.get(idx) else { return false };
                     s.board_set_layout(l, tx);

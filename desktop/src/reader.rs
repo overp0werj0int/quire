@@ -1194,6 +1194,31 @@ impl App {
         self.reader.wide = Some(!self.wide());
     }
 
+    /// Active Preview reading layout (`Default` or `Typeset`), read from `preview-layout` front matter.
+    pub fn preview_layout(&self) -> crate::front_matter::PreviewLayout {
+        if !self.has_active_note() || self.active_locked() {
+            return crate::front_matter::PreviewLayout::Default;
+        }
+        crate::front_matter::preview_layout_of(self.active_text())
+    }
+
+    /// Updates `preview-layout` in the active note's front matter as one shared undo step and
+    /// closes the layout picker.
+    pub fn preview_set_layout(&mut self, layout: crate::front_matter::PreviewLayout, tx: &mut Tx) {
+        if !self.has_active_note() || self.active_locked() {
+            return;
+        }
+        if let Some(rel) = self.active.clone() {
+            let old = self.active_text().to_string();
+            if let Some(updated) = crate::front_matter::preview_layout_rewrite(&old, layout) {
+                self.splice_note(&rel, 0..old.len(), &updated);
+            }
+        }
+        if self.layer_is(crate::layer::Kind::Layouts) {
+            self.close_layer(tx);
+        }
+    }
+
     pub(crate) fn b(&self) -> f32 {
         self.settings().size as f32
     }
@@ -4516,5 +4541,222 @@ mod tests {
         let (tr2, trep2) = append_task_splice(&after1, "Second item").unwrap();
         let after2 = format!("{}{trep2}{}", &after1[..tr2.start], &after1[tr2.end..]);
         assert_eq!(after2, "# Note\n\nBody.\n\n- [ ] Follow up soon\n- [ ] Second item\n");
+    }
+
+    #[test]
+    fn preview_typeset_layout_picker_sidenotes_booktabs_and_undo() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-preview-typeset-{}", std::process::id()));
+        let md = concat!(
+            "# Book Essay\n\n",
+            "He said \"hello -- it's typeset...\"[^1]\n\n",
+            "---\n\n",
+            "| Item | Year |\n| --- | ---: |\n| Onyx | 2026 |\n\n",
+            "[^1]: A Tufte-style margin sidenote.\n",
+        );
+        let mut rt = crate::scroll_tests::vault(&dir, &[("Essay.md", md)], crate::watch::EVERY);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        rt.update(|s, tx| {
+            s.persist.left_open = false;
+            s.persist.right_open = false;
+            s.open_file("Essay.md", None, tx);
+            s.show_mode(Mode::Preview, tx);
+            s.keys_to_note(tx);
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        // 1. Default layout mounts preview-layout button and has no typeset ornaments or sidenotes.
+        assert_eq!(rt.state.preview_layout(), crate::front_matter::PreviewLayout::Default);
+        assert!(rt.find("preview-layout").is_some(), "titlebar mounts preview-layout button in Preview");
+        assert!(rt.find("typeset-title-rule").is_none());
+        assert!(rt.find("sidenote:1").is_none());
+
+        // 2. Pressing `L` opens the unified layout picker with Default & Typeset tiles; pressing `2` selects Typeset.
+        rt.key(rune::KeyEvent { key: rune::Key::Text("L".into()), mods: rune::Mods { shift: true, ..Default::default() } });
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("layouts").is_some(), "L opens unified layout picker in Preview");
+        assert!(rt.find("layout-default").is_some() && rt.find("layout-typeset").is_some(), "picker shows Default and Typeset tiles");
+
+        rt.key(rune::KeyEvent { key: rune::Key::Text("2".into()), mods: rune::Mods::default() });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("layouts").is_none(), "picking Typeset closes layout picker");
+        assert_eq!(rt.state.preview_layout(), crate::front_matter::PreviewLayout::Typeset);
+        assert!(rt.state.active_text().contains("preview-layout: typeset"), "writes preview-layout front matter");
+
+        // 3. Typeset renders centered H1 rule, typographic asterism, smart punctuation, and Tufte right-margin sidenote.
+        assert!(rt.find("typeset-title-rule").is_some(), "Typeset renders centered ornamental title rule");
+        assert!(rt.find("typeset-asterism").is_some(), "Typeset renders typographic asterism for HR");
+        let els = rt.elements();
+        let sn = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sidenote:1")).expect("Typeset renders right-margin sidenote:1");
+        assert!(sn.rect[0] > 600.0, "sidenote sits in the right margin: {:?}", sn.rect);
+        let has_smart = els.iter().any(|e| {
+            !e.exiting && e.text.as_deref().is_some_and(|t| t.contains('\u{201C}') && t.contains('\u{2013}') && t.contains('\u{2026}'))
+        });
+        assert!(has_smart, "Typeset applies smart curly quotes, en-dash, and ellipsis to prose");
+
+        // 4. Narrowing viewport gracefully falls back to bottom footnotes instead of overlapping sidenotes.
+        rt.set_viewport((680.0, 800.0), 1.0);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("sidenote:1").is_none(), "narrow viewport hides margin sidenotes");
+        assert!(rt.find("fn-1").is_some(), "narrow viewport renders classic bottom footnotes");
+
+        // 5. Switching back to Default removes front matter and Ctrl+Z restores Typeset.
+        rt.update(|s, tx| s.preview_set_layout(crate::front_matter::PreviewLayout::Default, tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.preview_layout(), crate::front_matter::PreviewLayout::Default);
+        assert!(!rt.state.active_text().contains("preview-layout"), "Default clears preview-layout front matter");
+        rt.update(|s, tx| s.reader_undo(false, tx));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.preview_layout(), crate::front_matter::PreviewLayout::Typeset, "Ctrl+Z restores Typeset layout");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_typeset_centering_latex_elements_and_collision_free_sidenotes() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-preview-typeset-center-{}", std::process::id()));
+
+        // A. Note WITHOUT footnotes: reading column MUST be dead-centered in the reading area,
+        // both with sidebars closed and with the left sidebar docked open.
+        let no_notes_md = concat!(
+            "---\npreview-layout: typeset\n---\n\n",
+            "# On the Art of Typesetting\n\n",
+            "December 2026\n\n",
+            "> Simplicity is prerequisite for reliability.\n> -- Edsger Dijkstra\n\n",
+            "In the beginning, book typography established generous margins, crisp serif proportions, and calm vertical rhythm across every printed page using HTTP and APIs.\n\n",
+            "> [!NOTE]\n> Theorem boxes use clean hairlines instead of tinted web cards.\n\n",
+            "| Metric | Value |\n| --- | ---: |\n| Measure | 66 |\n",
+        );
+        let mut rt = crate::scroll_tests::vault(&dir, &[("Clean.md", no_notes_md)], crate::watch::EVERY);
+        rt.set_viewport((1280.0, 800.0), 1.0);
+        rt.update(|s, tx| {
+            s.persist.left_open = false;
+            s.persist.right_open = false;
+            s.open_file("Clean.md", None, tx);
+            s.show_mode(Mode::Preview, tx);
+        });
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let els = rt.elements();
+        let opening = els.iter().find(|e| !e.exiting && e.key.as_deref() == Some("typeset-opening")).expect("opening lead-in paragraph mounts");
+        let left_margin = opening.rect[0];
+        let right_margin = 1280.0 - (opening.rect[0] + opening.rect[2]);
+        assert!(
+            (left_margin - right_margin).abs() <= 1.5,
+            "note without footnotes is dead-centered at 1280px: left={left_margin} right={right_margin} rect={:?}",
+            opening.rect
+        );
+        assert!(rt.find("typeset-byline").is_some(), "short line under H1 mounts as centered typeset-byline");
+        assert!(rt.find("typeset-epigraph").is_some(), "opening quote mounts as typeset-epigraph");
+        assert!(rt.find("typeset-attribution").is_some(), "epigraph attribution mounts right-aligned");
+
+        // Verify booktabs table is centered inside the reading column.
+        let tbl = els.iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("table-wrap:"))).expect("booktabs table mounts");
+        let col_mid = opening.rect[0] + opening.rect[2] * 0.5;
+        let tbl_mid = tbl.rect[0] + tbl.rect[2] * 0.5;
+        assert!(
+            (col_mid - tbl_mid).abs() <= 2.0,
+            "booktabs table is centered inside prose column: col_mid={col_mid} tbl_mid={tbl_mid}"
+        );
+
+        // With docked left sidebar open (249 pt), prose remains dead-centered inside the remaining reading area!
+        rt.update(|s, _| {
+            s.persist.left_open = true;
+            s.persist.right_open = false;
+        });
+        for _ in 0..40 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els_sb = rt.elements();
+        let doc_scroll = els_sb.iter().find(|e| !e.exiting && e.key.as_deref() == Some("doc-scroll")).expect("doc-scroll");
+        let opening_sb = els_sb.iter().find(|e| !e.exiting && e.key.as_deref() == Some("typeset-opening")).expect("opening with sidebar");
+        let sb_left = opening_sb.rect[0] - doc_scroll.rect[0];
+        let sb_right = (doc_scroll.rect[0] + doc_scroll.rect[2]) - (opening_sb.rect[0] + opening_sb.rect[2]);
+        assert!(
+            (sb_left - sb_right).abs() <= 1.5,
+            "note without footnotes stays dead-centered with docked sidebar: left={sb_left} right={sb_right}"
+        );
+
+        // B. Note WITH consecutive multi-line sidenotes: spread is balanced at 1280px, prose stays
+        // dead-centered on ultrawide 1600px, and consecutive sidenotes NEVER overlap vertically.
+        let notes_md = concat!(
+            "---\npreview-layout: typeset\n---\n\n",
+            "# Marginalia\n\n",
+            "Short first line.[^1]\n\n",
+            "Short second line.[^2]\n\n",
+            "[^1]: First multi-line Tufte sidenote that wraps across several lines in the right margin to test vertical clearance.\n",
+            "[^2]: {-} An unnumbered margin note right after the first sidenote that must never collide with sidenote one.\n",
+        );
+        let dir2 = std::env::temp_dir().join(format!("quire-preview-typeset-sn-{}", std::process::id()));
+        let mut rt2 = crate::scroll_tests::vault(&dir2, &[("Notes.md", notes_md)], crate::watch::EVERY);
+        rt2.set_viewport((1280.0, 800.0), 1.0);
+        rt2.update(|s, tx| {
+            s.persist.left_open = false;
+            s.persist.right_open = false;
+            s.open_file("Notes.md", None, tx);
+            s.show_mode(Mode::Preview, tx);
+        });
+        for _ in 0..40 {
+            rt2.frame(1.0 / 60.0);
+        }
+        let els2 = rt2.elements();
+        let sn1 = els2.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sidenote:1")).expect("sidenote:1");
+        let sn2 = els2.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sidenote:2")).expect("sidenote:2");
+        assert!(
+            sn2.rect[1] >= sn1.rect[1] + sn1.rect[3] - 0.5,
+            "consecutive sidenotes never overlap vertically: sn1={:?} sn2={:?}",
+            sn1.rect,
+            sn2.rect
+        );
+        // At 1280px (no sidebars), right margin of a centered column already exceeds sidenote reach,
+        // so the main prose column stays dead-centered while sidenotes hang gracefully in the margin.
+        let p1 = els2
+            .iter()
+            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Short first")))
+            .expect("first paragraph");
+        let prose_left = p1.rect[0];
+        let prose_right = 1280.0 - (p1.rect[0] + p1.rect[2]);
+        assert!(
+            (prose_left - prose_right).abs() <= 1.5,
+            "prose stays dead-centered at 1280px when right margin fits sidenotes: left={prose_left} right={prose_right}"
+        );
+
+        // At 1000px (medium viewport), centered right margin is narrower than sidenote reach, so
+        // the combined [prose + gap + sidenote] spread centers symmetrically across the viewport.
+        rt2.set_viewport((1000.0, 800.0), 1.0);
+        for _ in 0..8 {
+            rt2.frame(1.0 / 60.0);
+        }
+        let els_med = rt2.elements();
+        let p1_med = els_med
+            .iter()
+            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Short first")))
+            .expect("first paragraph medium");
+        let sn1_med = els_med.iter().find(|e| !e.exiting && e.key.as_deref() == Some("sidenote:1")).expect("sidenote:1 medium");
+        let spread_left = p1_med.rect[0];
+        let spread_right = 1000.0 - (sn1_med.rect[0] + sn1_med.rect[2]);
+        assert!(
+            (spread_left - spread_right).abs() <= 4.0,
+            "spread [prose + gap + sidenote] centers symmetrically at 1000px: left={spread_left} right={spread_right}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 }

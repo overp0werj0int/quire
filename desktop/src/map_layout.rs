@@ -145,17 +145,33 @@ struct Seg {
 /// The tidy tree runs in a frame of its own: main is the axis the branches grow along and
 /// cross the one siblings stack on, in document order. `to_world` turns that into the layout's
 /// world, with the root's box at the origin in every layout.
-pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, mut size: impl FnMut(usize) -> [f32; 2], mut pill: impl FnMut(usize) -> [f32; 2]) -> Laid {
+pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, size: impl FnMut(usize) -> [f32; 2], pill: impl FnMut(usize) -> [f32; 2]) -> Laid {
+    layout_branch(tree, folds, None, m, size, pill)
+}
+
+/// Lays out either the full tree (`branch_root = None`) or only the isolated subtree rooted at
+/// `branch_root = Some(root_idx)` for Show Branch Only mode.
+pub fn layout_branch(
+    tree: &Tree,
+    folds: &Folds,
+    branch_root: Option<usize>,
+    m: Metrics,
+    mut size: impl FnMut(usize) -> [f32; 2],
+    mut pill: impl FnMut(usize) -> [f32; 2],
+) -> Laid {
     let n = tree.nodes.len();
     let lay = tree.opts.layout;
     let vertical = root_dir(lay).vertical();
     let sides = sides(tree);
+    let root_idx = branch_root.filter(|&r| r < n && r != ROOT).unwrap_or(ROOT);
+    let isolated = root_idx != ROOT;
+    let end_idx = if isolated { tree.nodes[root_idx].end } else { n };
     let open = |i: usize| !folds.whole(tree.nodes[i].id);
     let mut shown = Vec::new();
     let mut seen = vec![false; n];
-    let mut i = ROOT;
-    while i < n {
-        if folds.hides(tree, &sides, i) {
+    let mut i = root_idx;
+    while i < end_idx {
+        if i > root_idx && folds.hides(tree, &sides, i) {
             i = tree.nodes[i].end;
             continue;
         }
@@ -248,7 +264,7 @@ pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, mut size: impl FnMut(usize
         };
         // Each of the root's sides stacks on its own, and nothing reads the root's profile.
         let kids = |of: &Range<usize>| -> Vec<usize> { tree.nodes[v].children.iter().copied().filter(|&c| seen[c] && of.contains(&c)).collect() };
-        if v == ROOT {
+        if v == ROOT && !isolated {
             for s in sides.each() {
                 stack(&kids(&s.nodes), &mut profile, &mut dy, h, col);
             }
@@ -257,14 +273,15 @@ pub fn layout(tree: &Tree, folds: &Folds, m: Metrics, mut size: impl FnMut(usize
         }
         profile[v] = Some(prof);
     }
-    let root_len = [wh[ROOT][0], len(ROOT)];
+    let root_len = [wh[root_idx][0], len(root_idx)];
+    let branch_dir = if isolated { sides.way(root_idx).unwrap_or(sides.first.dir) } else { sides.first.dir };
     let mut at: Vec<Option<Place>> = vec![None; n];
     // Each shown node's corner in the local frame, `[main, cross]`.
     let mut local = vec![[0.0f32; 2]; n];
     let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for &v in &shown {
-        let from = parent(v).and_then(|p| at[p].map(|q| (p, q)));
-        let dir = sides.way(v).unwrap_or(sides.first.dir);
+        let from = if v == root_idx { None } else { parent(v).and_then(|p| at[p].map(|q| (p, q))) };
+        let dir = if isolated { branch_dir } else { sides.way(v).unwrap_or(sides.first.dir) };
         local[v] = match from {
             Some((p, _)) => [local[p][0] + len(p) + m.sh, local[p][1] + dy[v]],
             None => [0.0, 0.0],

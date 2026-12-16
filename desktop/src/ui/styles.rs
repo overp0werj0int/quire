@@ -214,9 +214,11 @@ pub fn mono_code(size: f32, lh: f32) -> TextStyle {
     mono(size, lh).features(MONO_CODE_FEATURES)
 }
 
-/// A key name, such as Ctrl+N, wherever it shows.
+/// A keycap character (`Inter Variable` Medium — symmetric cap-height metrics where
+/// `asc - cap == desc = 0.2412 em` so uppercase letters and digits sit dead-centered vertically
+/// inside square keycaps alongside the normalized geometric keycap symbols).
 pub fn keys(size: f32) -> TextStyle {
-    mono(size, mono_line(size))
+    ui(size, weight::MEDIUM, px(size * 1.27))
 }
 
 /// A tooltip's text: its plain action name on one line in the panel family.
@@ -306,6 +308,22 @@ pub fn desc() -> TextStyle {
 /// Small UI labels, hints, badges and secondary metadata (11 pt regular Inter Variable).
 pub fn small() -> TextStyle {
     sans(scale::SMALL, weight::REGULAR)
+}
+
+/// Editorial Latin Modern Roman Caps style for Preview `Typeset` tags and colophon labels.
+pub fn typeset_caps(size: f32) -> TextStyle {
+    TextStyle::new(size, weight::REGULAR)
+        .family(crate::theme::LATIN_MODERN_CAPS)
+        .lh(crate::page::line(size, 1.35))
+        .tracking(0.6)
+}
+
+/// Editorial Latin Modern Roman Italic style for Preview `Typeset` inline metadata actions.
+pub fn typeset_italic(size: f32) -> TextStyle {
+    TextStyle::new(size, weight::REGULAR)
+        .family(crate::theme::LATIN_MODERN)
+        .italic()
+        .lh(crate::page::line(size, 1.35))
 }
 
 /// Enables tabular numerals (`INTER_FEATURES_TNUM`) on a chrome text style so changing counts
@@ -417,7 +435,8 @@ mod tests {
         assert_eq!(crate::theme::UI_MONO_FALLBACK, Family::Named("JetBrains Mono"));
         assert!(fixed_advance(Family::Named("JetBrains Mono")));
         assert!(fixed_advance(Family::Named("Berkeley Mono")));
-        assert_eq!(keys(scale::MONO_SM).family, ui_mono, "keycaps take Linear UI monospace");
+        assert_eq!(keys(scale::SMALL).family, SANS, "keycaps use Inter Variable Medium for symmetric centering");
+        assert_eq!(keys(scale::SMALL).weight, weight::MEDIUM);
         assert_eq!(literal(scale::MONO_SM).family, ui_mono, "literals take Linear UI monospace");
         assert_eq!(tooltip().family, panel_family(), "tooltips stay in the panel family (Inter Variable by default)");
         assert_eq!(tooltip().size, scale::SMALL);
@@ -485,7 +504,6 @@ mod tests {
             assert!((mc.tracking - (-0.013 * sz)).abs() < 1e-4);
             assert_eq!(mc.features, MONO_CODE_FEATURES);
 
-            assert_eq!(keys(sz), m);
             assert_eq!(literal(sz), m);
         }
         // Preview & Source editor fonts stay untouched

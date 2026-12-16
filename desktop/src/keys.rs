@@ -389,6 +389,7 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if kind == Kind::Layouts {
             let (ctx, id) = match s.mode {
+                crate::app::Mode::Preview => (Ctx::Reader, "reader.layout"),
                 crate::app::Mode::Board => (Ctx::Board, "board.layout"),
                 _ => (Ctx::Map, "map.layout"),
             };
@@ -648,13 +649,14 @@ pub fn handler(id: &str) -> Option<Run> {
         "map.page-up" => |s, tx| s.map_page(false, tx),
         "map.toggle-fold" => |s, tx| s.map_toggle_selected(false, tx),
         "map.toggle-fold-recursive" => |s, tx| s.map_toggle_selected(true, tx),
+        "map.branch-only" => |s, tx| s.map_toggle_branch_only(tx),
         "map.fold" => |s, tx| s.map_set_selected_fold(true, tx),
         "map.unfold" => |s, tx| s.map_set_selected_fold(false, tx),
         "map.preview" => |s, tx| s.map_preview(tx),
         "map.expand-all" => |s, tx| s.map_expand_all(tx),
         "map.collapse-to-level" => |s, tx| s.map_collapse_to_level(tx),
         "map.fit" => |s, tx| s.map_fit(tx),
-        "map.layout" | "board.layout" => |s, tx| s.open_layouts(tx),
+        "map.layout" | "board.layout" | "reader.layout" => |s, tx| s.open_layouts(tx),
         "map.center" => |s, tx| s.map_center(tx),
         "map.zoom-in" => |s, tx| s.map_zoom_step(1.25, tx),
         "map.zoom-out" => |s, tx| s.map_zoom_step(0.8, tx),

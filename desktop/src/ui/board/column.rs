@@ -689,30 +689,38 @@ pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, intera
     let checked = board::task_state(t, i) == Some(Task::Done);
     let editable = interactive && rc.v.s.board_editable() && !rc.holding;
     let sm = super::super::components::CheckboxSize::Sm;
-    // The checkbox control's 24 pt target reaches past the 14 pt box on both sides; the margin
-    // keeps the box itself where the row's text lines up (and stays off the Tab order: the board
-    // columns are one Tab stop).
-    let reach = -(size::CONTROL_BAR - sm.box_px()) * 0.5;
+    let face = board::card_face(t, sub);
+    let st = card_text_style(rc.cx.look.b, rc.cx.look.family);
+    let bx = page::task_box(st.size);
+    let scale = bx / sm.box_px();
+    let row_h = if editable { size::CONTROL_BAR } else { st.line_height };
+    let label_top = (row_h - st.line_height) / 2.0;
+    let box_y = crate::theme::px(label_top + crate::ui::baseline(st) - bx);
+    // Pin the checkbox inside a `bx × row_h` slot so its bottom sits flush on the text baseline
+    // while keeping its `24 × 24 pt` pointer target symmetric around the box (and off Tab order).
     let check = if editable {
         let tip = if checked { "Mark not done" } else { "Mark done" };
-        super::super::components::checkbox_control(
+        let target = size::CONTROL_BAR.max(size::CONTROL_BAR * scale).max(bx);
+        let pad = (target - bx) * 0.5;
+        let ctrl = super::super::components::checkbox_control(
             rc.v.p,
             format!("board-subtask-check:{id}"),
             t.nodes[i].label.clone(),
             checked,
             sm,
-            1.0,
+            scale,
             crate::ui::tokens::Zone::Page,
             move |s: &mut App, tx| s.board_toggle_task(id, tx),
         )
         .focusable(false)
-        .help(tip)
-        .mx(reach)
+        .help(tip);
+        el().size(bx, row_h).child(ctrl.pin(Some(-pad), Some(box_y - pad), None, None))
     } else {
-        super::super::components::checkbox_box_sized(rc.v.p, checked, sm, 1.0)
+        el().size(bx, row_h).child(
+            super::super::components::checkbox_box_sized(rc.v.p, checked, sm, scale)
+                .pin(Some(0.0), Some(box_y), None, None),
+        )
     };
-    let face = board::card_face(t, sub);
-    let st = card_text_style(rc.cx.look.b, rc.cx.look.family);
     let ink = if checked { c.dim } else { c.text };
     let mut rich = rc.cx.rich(&face.title, super::super::preview::Tone::top(ink, st.size, 1.45));
     if let Some(f) = rc.find {
@@ -1201,14 +1209,8 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             board::CardMark::Diagram => &icons::DIAGRAM,
             board::CardMark::Image => &icons::IMAGE,
             board::CardMark::Quote => &icons::QUOTE,
-            board::CardMark::Details => &icons::FILE_TEXT,
         };
-        // The details mark keeps the key it had before marks took the block's shape.
-        let key = if mark == board::CardMark::Details {
-            format!("board-body-mark:{id}")
-        } else {
-            format!("board-mark:{id}:{}", mark.key())
-        };
+        let key = format!("board-mark:{id}:{}", mark.key());
         meta_parts.push(MARK);
         meta_row = meta_row.child(
             el().key(key)

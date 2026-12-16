@@ -89,6 +89,7 @@ pub struct TagBadge<'a> {
     scale: f32,
     aria_label: Option<String>,
     help: Option<String>,
+    typeset_size: Option<f32>,
 }
 
 impl<'a> TagBadge<'a> {
@@ -104,6 +105,7 @@ impl<'a> TagBadge<'a> {
             scale: 1.0,
             aria_label: None,
             help: None,
+            typeset_size: None,
         }
     }
 
@@ -151,6 +153,13 @@ impl<'a> TagBadge<'a> {
         self
     }
 
+    /// Editorial LaTeX small-caps rendering for Preview `Typeset` layout: borderless on bare paper
+    /// in `Latin Modern Roman Caps` (`size` pt) with quiet hover wash instead of a tinted UI pill.
+    pub fn typeset(mut self, size: f32) -> Self {
+        self.typeset_size = Some(size);
+        self
+    }
+
     /// Fill and ink. A tinted chip is the page 14% toward its colour in dark themes (a stronger
     /// wash made the tags the loudest thing on a board) and 12% in light ones, the accent's light
     /// wash being `p.soft`. The ink is the colour lifted to 4.8:1 on that fill, so it still reads
@@ -188,6 +197,29 @@ impl<'a> TagBadge<'a> {
 
     /// Builds a static (non-interactive) tag badge.
     pub fn el(self) -> El {
+        if let Some(ts) = self.typeset_size {
+            let c = Roles::new(self.p);
+            let ink = match self.tone {
+                TagTone::Tinted(col) => Roles::readable_on(col, self.p.bg, 4.5),
+                TagTone::Accent | TagTone::Neutral => c.readable_dim(),
+            };
+            let style = styles::typeset_caps(ts);
+            let mut chip = row()
+                .px(space::PX_2)
+                .py(1.0)
+                .center_y()
+                .child(label(self.display_text(), style, ink));
+            if let Some(k_id) = self.key {
+                chip = chip.key(k_id);
+            }
+            if let Some(lbl) = self.aria_label {
+                chip = chip.label(lbl);
+            }
+            if let Some(tip) = self.help {
+                chip = chip.help(tip);
+            }
+            return chip;
+        }
         let (fill, ink) = self.colors();
         let k = self.scale;
         let text_str = self.display_text();
@@ -225,6 +257,33 @@ impl<'a> TagBadge<'a> {
     /// Builds a clickable tag chip (for example `#tag` links in Board/Preview/Frontmatter, or
     /// the Palette mode dropdown chip).
     pub fn on_press(self, role: &'static str, run: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+        if let Some(ts) = self.typeset_size {
+            let p = self.p;
+            let c = Roles::new(p);
+            let ink = match self.tone {
+                TagTone::Tinted(col) => Roles::readable_on(col, p.bg, 4.5),
+                TagTone::Accent | TagTone::Neutral => c.readable_dim(),
+            };
+            let text_str = self.display_text();
+            let a11y = self.aria_label.unwrap_or_else(|| text_str.clone());
+            let style = styles::typeset_caps(ts);
+            let key = self.key.clone().unwrap_or_else(|| format!("tag-badge:{text_str}"));
+            let mut r = row()
+                .key(key.clone())
+                .px(space::PX_4)
+                .py(1.0)
+                .center_y()
+                .radius(2.0)
+                .cursor(Cursor::Pointer)
+                .role(role)
+                .label(a11y)
+                .child(label(text_str, style, ink));
+            if let Some(tip) = self.help {
+                r = r.help(tip);
+            }
+            let hl = Highlight::chrome(p, Zone::Page).key(key).apply(r);
+            return hl.control(run);
+        }
         let p = self.p;
         let (fill, ink) = self.colors();
         let k = self.scale;

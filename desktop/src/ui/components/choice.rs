@@ -139,6 +139,32 @@ pub fn checkbox_box_sized(p: &Pal, checked: bool, sz: CheckboxSize, scale: f32) 
     bx
 }
 
+/// Onyx / LaTeX-style monochrome hairline square checkbox (`0 pt` corners, `1 pt` ink frame,
+/// crisp inset solid fill when checked) for Preview `Typeset` layout.
+pub fn checkbox_box_typeset(p: &Pal, checked: bool, side: f32) -> El {
+    let c = Roles::new(p);
+    let edge = c.strong.alpha(if checked { 0.88 } else { 0.72 });
+    let mut bx = row()
+        .key("box")
+        .size(side, side)
+        .center()
+        .border(1.0, edge)
+        .border_layout();
+    if checked {
+        let inset = (side - 6.0).max(3.0);
+        bx = bx.child(rune::el().key("ink").size(inset, inset).fill(c.strong));
+    } else {
+        bx = bx.child(
+            rune::el()
+                .key("hot")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .border(1.0, c.strong)
+                .group_opacity(0.0, 1.0),
+        );
+    }
+    bx
+}
+
 /// An open box is drawn by its outline alone, so the outline is the control: `p.mark` lifted to
 /// 3.2:1 on the page and the sidebar, as icons are (`Zone::icon_rest`).
 fn checkbox_outline(p: &Pal) -> Color {
@@ -160,7 +186,7 @@ pub fn checkbox_control(
     run: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
     let k = scale.max(0.25);
-    let target = (size::CONTROL_BAR * k).max(sz.box_px() * k);
+    let target = size::CONTROL_BAR.max(size::CONTROL_BAR * k).max(sz.box_px() * k);
     let key = key.into();
     let hit = focus::stop(row())
         .key(key)

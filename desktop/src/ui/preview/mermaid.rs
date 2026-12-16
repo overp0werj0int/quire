@@ -35,15 +35,27 @@ pub(in crate::ui) fn diagram_style(look: &Look, max_width: f32) -> rune_mermaid:
     let mut s = rune_mermaid::DiagramStyle::neutral(look.dark);
     s.text = c.text;
     s.muted = c.readable_dim();
-    s.surface = c.on_page(c.panel);
-    s.surface_border = c.on_page(c.hairline);
-    s.node_fill = c.on_page(c.raised);
-    s.node_border = Roles::readable_on(c.hairline, s.surface, 3.0);
-    s.line = Roles::readable_on(c.dim, s.surface, 3.1);
-    s.cluster_fill = c.text.alpha(look.ld(0.03, 0.04));
-    s.note_fill = mix(s.surface, c.yellow, look.ld(0.14, 0.16));
-    s.note_border = Roles::readable_on(c.yellow, s.surface, 3.0);
-    s.font = look.prose(font_sz, 1.35);
+    if look.typeset {
+        s.surface = c.bg;
+        s.surface_border = c.hairline;
+        s.node_fill = c.bg;
+        s.node_border = c.strong.alpha(0.75);
+        s.line = c.strong.alpha(0.75);
+        s.cluster_fill = c.bg;
+        s.note_fill = c.bg;
+        s.note_border = c.strong.alpha(0.55);
+        s.font = look.prose(font_sz, 1.3);
+    } else {
+        s.surface = c.on_page(c.panel);
+        s.surface_border = c.on_page(c.hairline);
+        s.node_fill = c.on_page(c.raised);
+        s.node_border = Roles::readable_on(c.hairline, s.surface, 3.0);
+        s.line = Roles::readable_on(c.dim, s.surface, 3.1);
+        s.cluster_fill = c.text.alpha(look.ld(0.03, 0.04));
+        s.note_fill = mix(s.surface, c.yellow, look.ld(0.14, 0.16));
+        s.note_border = Roles::readable_on(c.yellow, s.surface, 3.0);
+        s.font = look.prose(font_sz, 1.35);
+    }
     s.max_width = max_width.max(160.0);
     s.min_scale(0.55)
 }
@@ -167,18 +179,19 @@ fn panel(cx: &Cx, drawing: rune_mermaid::Drawing, inner_w: f32, pad_top: f32, at
     } else {
         row().w_full().justify_center().child(diagram_el)
     };
-    el().key(format!("mermaid-card:{at}"))
-        .w_full()
-        .radius(4.0)
-        .fill(c.panel)
-        .border(1.0, c.on_page(c.hairline))
-        .child(
-            el().w_full()
-                .pt(pad_top)
-                .pb(r(b * 1.1))
-                .px(r(b * 1.1))
-                .child(body),
-        )
+    let mut card = el().key(format!("mermaid-card:{at}")).w_full();
+    if cx.look.typeset {
+        card = card.border_sides([0.85, 0.0, 0.85, 0.0], c.hairline);
+    } else {
+        card = card.radius(4.0).fill(c.panel).border(1.0, c.on_page(c.hairline));
+    }
+    card.child(
+        el().w_full()
+            .pt(pad_top)
+            .pb(r(b * 1.1))
+            .px(r(b * 1.1))
+            .child(body),
+    )
 }
 
 /// Zoomable Mermaid diagram modal inside the shared `MiniCard` (`Layer::Mermaid`, `P-MD-06`).

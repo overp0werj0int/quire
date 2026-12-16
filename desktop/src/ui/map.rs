@@ -416,6 +416,44 @@ pub(super) fn canvas(v: V) -> El {
             world = world.children(fold(&of, r, nth).into_iter().flatten().map(|e| e.opacity(dim(i))));
         }
     }
+    // Show Branch Only: small return-to-full-map icon on the side opposite to the branch's
+    // expansion when focused on the isolated branch (hoverable on the branch row too).
+    if let Some(br) = s.map_branch_root()
+        && editing != Some(br)
+        && let Some(p) = l.at[br]
+    {
+        let back_dir = p.dir.opposite();
+        let ic = match back_dir {
+            crate::map_geom::Dir::Left => &super::icons::CHEVRON_LEFT,
+            crate::map_geom::Dir::Right => &super::icons::CHEVRON_RIGHT,
+            crate::map_geom::Dir::Up => &super::icons::CHEVRON_UP,
+            crate::map_geom::Dir::Down => &super::icons::CHEVRON_DOWN,
+        };
+        let [bx, by, bw, bh] = p.branch_back_box(map_app::BRANCH_BACK_SIDE, map_app::BRANCH_BACK_GAP);
+        let focused_on_branch = sel == br;
+        let tip = s.keymap.tip("Show full map", "map.branch-only");
+        let tail = key_tail(&node_key(&t, br)).to_string();
+        let branch_col = branch_color(c, t.nodes[br].branch);
+        let btn = super::components::IconButton::new(p_pal, "map-branch-back", ic, tip)
+            .size(super::components::IconButtonSize::Sm)
+            .zone(super::tokens::Zone::Page)
+            .tint(branch_col, branch_col)
+            .cursor_pointer(true)
+            .on_press(|s: &mut App, tx| s.map_exit_branch_only(tx))
+            .radius(bw / 2.0)
+            .fill(c.bg)
+            .border(1.5, branch_col)
+            .border_layout();
+        let wrap = el()
+            .key("map-branch-back-wrap")
+            .pin(Some(bx + W), Some(by + W), None, None)
+            .size(bw, bh)
+            .hover_group_shared(format!("map-row:{tail}"))
+            .hover_motion(motion::hover_fade(), motion::hover_fade())
+            .group_opacity(if focused_on_branch { 1.0 } else { 0.0 }, 1.0)
+            .child(btn);
+        world = world.child(wrap);
+    }
     if let Some((_, p, room, st, [w, _])) = field_at {
         world = world.child(field(v, p, room, st, w, &l.metrics));
     }
@@ -985,7 +1023,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     // The room the task box's target may take, from the node's own corner: its cell, off the
     // label.
     let cell = l.cell[i];
-    let (box_x, [lo, hi]) = p.task_slot(pad_x, room, crate::page::r(b * 0.9));
+    let (box_x, [lo, hi]) = p.task_slot(pad_x, room, crate::page::task_box(b));
     let lw = line_width(p.depth);
     let line_h = p.line_room();
     // The content sits on the line, or hangs under it.
@@ -1023,7 +1061,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             e = e.expanded(!folded);
         }
         return e
-            .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(cx.v.p, n, i, b, box_x, target, room_at, c, true, true))))
+            .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(cx.v.p, n, i, b, style, box_x, target, room_at, c, true, true))))
             .on_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
             .on_double_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
             .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
@@ -1086,7 +1124,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .pin(Some(0.0), Some(top), None, None)
             .size(p.w, content_h)
             .scale(grow)
-            .children((room > 0.0).then(|| task_box(cx.v.p, n, i, b, box_x, target, room_at, c, lite, plain_label)))
+            .children((room > 0.0).then(|| task_box(cx.v.p, n, i, b, st, box_x, target, room_at, c, lite, plain_label)))
             .children(label_el);
         el().key(body_key)
             .pin(Some(0.0), Some(0.0), None, None)
@@ -1176,6 +1214,7 @@ fn task_box(
     n: &crate::map::Node,
     i: usize,
     b: f32,
+    label_style: rune::TextStyle,
     bx_x: f32,
     target: f32,
     cell: [f32; 4],
@@ -1184,11 +1223,10 @@ fn task_box(
     plain_label: bool,
 ) -> El {
     let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
-    let bx = crate::page::r(b * 0.9);
-    let lh = crate::page::line(b, 1.45);
+    let bx = crate::page::task_box(b);
     let hit = target.max(bx);
-    let bx_y = (lh - bx) / 2.0;
-    let (vcx, vcy) = (bx_x + bx / 2.0, lh / 2.0);
+    let bx_y = crate::theme::px(super::baseline(label_style) - bx);
+    let (vcx, vcy) = (bx_x + bx / 2.0, bx_y + bx / 2.0);
     let x0 = (vcx - hit / 2.0).max(cell[0]).min(bx_x);
     let x1 = (vcx + hit / 2.0).min(cell[2]).max(bx_x + bx);
     let y0 = (vcy - hit / 2.0).max(cell[1]).min(bx_y);
@@ -1372,7 +1410,7 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
     let base_surface = c.on_page(c.raised);
     let surface = if refused.is_some() { crate::roles::mix(base_surface, c.red, if cx.v.dark { 0.16 } else { 0.08 }) } else { base_surface };
     let border_col = if refused.is_some() { c.red } else { branch_color(c, n.branch) };
-    let bx = page::r(b * 0.9);
+    let bx = page::task_box(b);
     let task_scale = bx / super::components::CheckboxSize::Sm.box_px();
     let task_el = match n.kind {
         NodeKind::Item { task: crate::blocks::Task::Done, .. } if !n.card() => {

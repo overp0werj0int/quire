@@ -142,6 +142,9 @@ pub fn avg_char(f: Family) -> f32 {
     match f {
         Family::Named("Inter Variable") => 0.6401,
         Family::Named("Newsreader") => 0.5435,
+        Family::Named("Latin Modern Roman") => 0.549,
+        Family::Named("Latin Modern Roman Caps") => 0.613,
+        Family::Named("Latin Modern Mono") => 0.500,
         Family::Named("Instrument Sans") => 0.569,
         Family::Named("iA Writer Quattro S") => 0.608,
         _ => 0.6,
@@ -153,12 +156,20 @@ pub fn x_height(f: Family) -> f32 {
     match f {
         Family::Named("Inter Variable") => 0.5459,
         Family::Named("Newsreader") => 0.426,
+        Family::Named("Latin Modern Roman") | Family::Named("Latin Modern Mono") => 0.431,
+        Family::Named("Latin Modern Roman Caps") => 0.514,
         Family::Named("Instrument Sans") => 0.51,
         Family::Named("Courier Prime") => 0.4512,
         Family::Named("Spline Sans Mono") => 0.5455,
         Family::Named("JetBrains Mono" | "Berkeley Mono") => 0.55,
         _ => 0.516,
     }
+}
+
+/// Prose task checkbox side length at text size `t`, proportioned to cap-height so the box sits
+/// flush on the baseline without hanging into the descender zone.
+pub fn task_box(t: f32) -> f32 {
+    r(t * 0.80)
 }
 
 /// Where the column sits in the page area.
@@ -282,6 +293,61 @@ pub fn gap(b: f32, prev: Option<Rk>, cur: Rk) -> f32 {
     r(b * f)
 }
 
+/// Half-baseline vertical rhythm for Typeset (LaTeX / Onyx) layout (`lh = line(b, lead)`):
+/// tighter paragraph cohesion, headings closer to what follows than to what precedes, and tight
+/// byline/epigraph spacing under H1.
+pub fn typeset_gaps(b: f32, lead: f32, blocks: &[crate::blocks::Block]) -> Vec<f32> {
+    let lh = line(b, lead);
+    let mut prev: Option<Rk> = None;
+    let mut prev_h1_byline = false;
+    blocks
+        .iter()
+        .map(|bl| {
+            let k = rk(&bl.kind);
+            let is_byline = matches!(prev, Some(Rk::Heading(1))) && is_typeset_byline(&bl.kind);
+            let is_epigraph = (matches!(prev, Some(Rk::Heading(1))) || prev_h1_byline) && matches!(bl.kind, crate::blocks::Kind::Quote { .. });
+            let g = match prev {
+                None => 0.0,
+                Some(_) if is_byline => r(lh * 0.25),
+                Some(_) if is_epigraph => r(lh * 0.45),
+                Some(Rk::Heading(1)) => r(lh * 1.0),
+                Some(_) if prev_h1_byline => r(lh * 1.0),
+                Some(Rk::Heading(p)) if matches!(k, Rk::Heading(l) if p < l) => r(lh * 0.5),
+                Some(_) if matches!(k, Rk::Heading(_)) => {
+                    let Rk::Heading(l) = k else { unreachable!() };
+                    let m = [0.6, 1.65, 1.25, 1.0, 0.85, 0.85][l.clamp(1, 6) - 1];
+                    r(lh * m)
+                }
+                Some(Rk::Heading(p)) => {
+                    let m = [1.0, 0.45, 0.35, 0.25, 0.2, 0.2][p.clamp(1, 6) - 1];
+                    r(lh * m)
+                }
+                Some(Rk::FrontMatter) => r(lh * 1.1),
+                Some(Rk::Rule) | _ if k == Rk::Rule => r(lh * 1.25),
+                _ if k == Rk::Footnotes => r(lh * 1.6),
+                Some(p) if p.framed() || k.framed() => r(lh * 0.85),
+                Some(Rk::List) if k == Rk::List => r(lh * 0.70),
+                _ if k == Rk::List => r(lh * 0.35),
+                Some(Rk::List) => r(lh * 0.55),
+                _ => r(lh * 0.55),
+            };
+            prev_h1_byline = is_byline;
+            prev = Some(k);
+            g
+        })
+        .collect()
+}
+
+/// True when `kind` is a short `< 15`-word plain paragraph suitable as a centered `\date`/byline
+/// directly under H1 in Typeset layout.
+pub fn is_typeset_byline(kind: &crate::blocks::Kind) -> bool {
+    let crate::blocks::Kind::Paragraph { runs } = kind else { return false };
+    if runs.iter().any(|r| r.img.is_some() || r.note) {
+        return false;
+    }
+    let words: usize = runs.iter().map(|r| r.t.split_whitespace().count()).sum();
+    words > 0 && words < 15
+}
 /// The gap inside a container (PAGE-66), and inside a tight list item (PAGE-67).
 pub fn inner_gap(b: f32, prev: Option<Rk>, cur: Rk, tight: bool) -> f32 {
     if prev.is_none() {

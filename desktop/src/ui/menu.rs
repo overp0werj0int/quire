@@ -826,6 +826,30 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             if let Some(f) = fold {
                 entries.push(entry(f));
             }
+            if !root {
+                let is_isolated_here = v.s.map_branch_root() == Some(i);
+                if is_isolated_here {
+                    entries.push(entry(on(
+                        "menu-branch-only",
+                        &icons::FOCUS,
+                        "Show full map",
+                        "map.branch-only",
+                        true,
+                        false,
+                        |s, _, tx| s.map_exit_branch_only(tx),
+                    )));
+                } else {
+                    entries.push(entry(on(
+                        "menu-branch-only",
+                        &icons::FOCUS,
+                        "Show branch only",
+                        "map.branch-only",
+                        true,
+                        false,
+                        |s, i, tx| s.map_show_branch_only(i, tx),
+                    )));
+                }
+            }
             if !root && !v.s.active_locked() && crate::map::can_convert(&t, i) {
                 use crate::blocks::Task;
                 use crate::map::{BlockKind, NewKind};

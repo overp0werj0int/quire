@@ -254,10 +254,10 @@ def components():
          ("Unified across", "Preview YAML frontmatter, Board cards/swimlanes/tags, Tag Picker header pills, Palette mode dropdown, Settings ('custom', 'writes')"),
          ("Extras", "count_pill (tabular), status_dot, progress_dot, subtask_progress (<= 5 dots), drag_stack_badge, note_status_icons (lock/conflict), error_line (>= 5.0:1)")]))
     c.append(comp("kbd", "Key cap", "ui/components/kbd.rs Keycap / kbd / key_hint / normalize_label; ui/icons.rs keycap_icon",
-        '<span class="q-kbd">B</span><span class="q-kbd">⇧ B</span><span class="q-kbd">⌃ ⇧ K</span><span class="q-kbd">↑ ↓</span><span class="q-kbd">⇥</span><span class="q-kbd">␣</span><span class="q-kbd">⏎</span><span class="q-kbd">⎋</span>',
-        [("Single golden size (Ctrl-K)", "10 pt mono / 14 pt lh, 11 pt Phosphor SVG icons, 4 × 2 pad, 3 pt gap everywhere (Palette, Tag Picker, Help, Settings, Menus, Sidebar, Sheets, Lightbox, Toasts)"),
+        '<span class="q-kbd">B</span><span class="q-kbd-row"><span class="q-kbd">⇧</span><span class="q-kbd">B</span></span><span class="q-kbd-row"><span class="q-kbd">⌃</span><span class="q-kbd">⇧</span><span class="q-kbd">K</span></span><span class="q-kbd-row"><span class="q-kbd">↑</span><span class="q-kbd">↓</span></span><span class="q-kbd">⇥</span><span class="q-kbd">␣</span><span class="q-kbd">⏎</span><span class="q-kbd">⎋</span>',
+        [("Split rounded squares", "20 × 20 pt exact squares (18 × 18 pt inner box, 3 pt gap between split keys); multi-char keys share 20 pt height with 5 pt horizontal padding"),
+         ("Typography & ink parity", "11 pt Inter Variable Medium (8.00 pt cap-height, symmetric asc-cap == desc) paired with 10.24 pt centered geometric keycap SVGs (200/256 ink = 8.00 pt, 5.00 pt margin from every square side)"),
          ("Casing & Shift rule", "All letter keycaps display as uppercase capitals, and any shifted shortcut displays the ⇧ icon explicitly (b → B, B → ⇧ B, g g → G G, M → ⇧ M); never bare lowercase or implicit Shift"),
-         ("Icon normalization", "normalize_label() runs keymap::label_of internally so Tab / Space / Enter / Esc / Ctrl+K always render as Phosphor SVG icons — never raw English words"),
          ("Radius", "4 (INNER)"), ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
          ("Helpers", "Keycap::new(), Keycap::chord(), kbd(), kbd_spacer(), kbd_measure_w(), key_hint()")]))
     c.append(comp("tooltip", "Tooltip", "ui/components/tooltip.rs tooltip_look",
@@ -464,8 +464,9 @@ table{border-collapse:collapse;font-size:12.5px}th,td{text-align:left;vertical-a
 .q-seg{display:inline-flex;gap:var(--q-sp-track);padding:var(--q-sp-track);border-radius:var(--q-r-field);background:var(--q-side)}
 .q-seg span{display:inline-flex;align-items:center;height:var(--q-h-seg);padding:0 var(--q-sp-button-x);border-radius:var(--q-r-control);font-size:var(--q-fs-control);color:var(--q-mute)}
 .q-seg .is-on{background:var(--q-bg);color:var(--q-ink);box-shadow:var(--q-sh-seg)}.q-modes span{height:22px;padding:0 9px;font-size:11.5px}
-.q-kbd{display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:400 10px/14px var(--q-font-mono);letter-spacing:-0.013em;font-feature-settings:var(--q-font-mono-features);color:var(--q-ink2)}
-.q-kbd-c{font-size:10px;line-height:14px;gap:3px;padding:2px 4px}
+.q-kbd-row{display:inline-flex;align-items:center;gap:3px}
+.q-kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;border-radius:var(--q-r-inner);border:1px solid var(--q-line);background:var(--q-side);font:510 11px/14px var(--q-font-sans);font-feature-settings:var(--q-font-sans-features);color:var(--q-ink2)}
+.q-kbd-c{min-width:20px;height:20px}
 .q-tooltip{display:inline-flex;align-items:center;padding:4px 8px;border-radius:var(--q-r-control);border:1px solid var(--q-line);background:var(--q-bg);box-shadow:var(--q-sh-toolbar);font:11.5px/15px var(--q-font-panel);color:var(--q-ink)}
 .q-input{display:inline-flex;align-items:center;height:var(--q-h-control-dialog);padding:0 var(--q-sp-input-x);border-radius:var(--q-r-field);border:1px solid var(--q-line);background:var(--q-bg);color:var(--q-mute);font:var(--q-fs-body) var(--q-font-ui)}
 .q-input.is-focus{outline:1.5px solid var(--q-mute);outline-offset:-2.5px}.q-search{height:var(--q-h-control-panel);border-radius:var(--q-r-control);background:var(--q-side);border-color:transparent;font-size:12.5px}.q-bare{border:0;height:24px;padding:0 6px}

@@ -946,5 +946,55 @@ mod tests {
         assert_eq!(ert.state.active_text(), "# Fresh Note");
         let _ = std::fs::remove_dir_all(&empty_dir);
     }
+
+    #[test]
+    fn wysiwym_block_transitions_keep_stable_heights_without_layout_shift() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-wysiwym-shift-{}", std::process::id()));
+        let md = concat!(
+            "# Heading One\n\n",
+            "A plain paragraph of prose.\n\n",
+            "- First item\n",
+            "- Second item\n",
+            "- Third item\n\n",
+            "> Quoted line one.\n\n",
+            "---\n\n",
+            "![Missing diagram](attachments/missing.png)\n\n",
+            "Final anchor paragraph.\n",
+        );
+        let (mut rt, _) = open(&dir, md, Mode::Edit);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.set_viewport((1280.0, 900.0), 1.0);
+        settle(&mut rt);
+
+        let doc = rt.state.doc();
+        let anchor_line = doc.blocks.last().unwrap().lines.start;
+        let anchor_key = format!("wysiwym-block:{anchor_line}");
+        let anchor_y = |rt: &Runtime<App>| -> f32 {
+            rt.elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some(anchor_key.as_str()))
+                .unwrap_or_else(|| panic!("missing trailing anchor {anchor_key}"))
+                .rect[1]
+        };
+
+        let baseline_y = anchor_y(&rt);
+        // Step through every block above the trailing anchor: Heading, Paragraph, Tight List,
+        // Blockquote, Horizontal Rule, and Image Placeholder.
+        for i in 0..doc.blocks.len() - 1 {
+            let lines = doc.blocks[i].lines.clone();
+            rt.update(|s, tx| s.wysiwym_activate_block(lines.clone(), CaretPos::Start, tx));
+            settle(&mut rt);
+            let y = anchor_y(&rt);
+            assert!(
+                (y - baseline_y).abs() <= 1.0,
+                "activating block {i} ({:?}) shifted trailing anchor y from {baseline_y} to {y} (delta {})",
+                doc.blocks[i].lines,
+                y - baseline_y
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 

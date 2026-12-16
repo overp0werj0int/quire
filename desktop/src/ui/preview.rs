@@ -42,18 +42,35 @@ pub(super) struct Look {
     dark: bool,
     /// The page's colours (`crate::roles`), named by `behavior/blocks.md`.
     pub(super) c: Roles,
+    /// Onyx-inspired book-typeset layout (`preview-layout: typeset`).
+    pub(super) typeset: bool,
 }
 
 impl Look {
     pub(super) fn prose(&self, size: f32, lead: f32) -> TextStyle {
         self.prose_weighted(size, 400.0, lead)
     }
-    fn prose_weighted(&self, size: f32, weight: f32, lead: f32) -> TextStyle {
-        if self.family == theme::SANS {
+    pub(super) fn prose_weighted(&self, size: f32, weight: f32, lead: f32) -> TextStyle {
+        if self.typeset {
+            TextStyle::new(size, weight)
+                .family(self.family)
+                .lh(line(size, lead))
+                .features("'onum' 1, 'kern' 1, 'liga' 1")
+        } else if self.family == theme::SANS {
             let w = if weight >= 600.0 { super::styles::weight::SEMIBOLD } else { weight };
             super::styles::ui(size, w, line(size, lead))
         } else {
             TextStyle::new(size, weight).family(self.family).lh(line(size, lead))
+        }
+    }
+    /// Optical heading weight matching [`Cx::heading`] for `level` 1..=6.
+    pub(super) fn heading_weight(&self, level: usize) -> f32 {
+        if self.typeset {
+            if level <= 4 { 700.0 } else { 400.0 }
+        } else if level <= 4 {
+            if self.family == theme::SANS { super::styles::weight::SEMIBOLD } else { 700.0 }
+        } else {
+            400.0
         }
     }
     pub(super) fn mono_at(&self, size: f32, lead: f32) -> TextStyle {
@@ -63,13 +80,18 @@ impl Look {
             TextStyle::new(size, 400.0).family(self.mono).lh(line(size, lead)).features("'liga' 0, 'clig' 0, 'calt' 0")
         }
     }
-    /// A prose baseline below the top of a line box `lh` tall.
-    fn baseline(&self, size: f32, lh: f32) -> f32 {
-        (lh - (self.asc + self.desc) * size) / 2.0 + self.asc * size
+    /// A prose baseline below the top of a line box `lh` tall, matching Parley's device-pixel
+    /// quantized `BoxMetrics::from_font`.
+    pub(super) fn baseline(&self, size: f32, lh: f32) -> f32 {
+        let s = theme::scale();
+        let (a, d) = ((self.asc * size * s).round(), (self.desc * size * s).round());
+        (a + ((lh * s - a - d) / 2.0).floor()) / s
     }
-    /// The centre of the x-height in that line box (BLK-25).
-    fn x_mid(&self, size: f32, lh: f32) -> f32 {
-        self.baseline(size, lh) - self.xh * size / 2.0
+    /// The optical vertical centre for list bullets in that line box (BLK-25): centred on the
+    /// x-height with subtle upward optical lift (and matching LaTeX's math axis in Typeset mode).
+    pub(super) fn bullet_mid(&self, size: f32, lh: f32) -> f32 {
+        let lift = if self.typeset { 0.58 } else { 0.56 };
+        self.baseline(size, lh) - self.xh * size * lift
     }
     /// A light or dark factor.
     pub(super) fn ld(&self, light: f32, dark: f32) -> f32 {
@@ -96,12 +118,75 @@ impl Tone {
     }
 }
 
+/// Optical body size for Latin Modern Roman in Typeset mode (`17 pt` at default `14 pt` so its
+/// classic `0.431 em` x-height matches Quire's prose optical size and scales cleanly with zoom).
+fn typeset_body_size(set_size: f32) -> f32 {
+    r(set_size * 1.22).clamp(14.0, 28.0)
+}
+
+/// Book leading for Latin Modern Roman in Typeset mode (tighter LaTeX/Onyx rhythm than web prose).
+fn typeset_lead(lh: crate::store::LineHeight) -> f32 {
+    match lh {
+        crate::store::LineHeight::Compact => 1.36,
+        crate::store::LineHeight::Default => 1.46,
+        crate::store::LineHeight::Relaxed => 1.60,
+    }
+}
+
+/// True when `doc` contains at least one cited footnote that can appear as a Tufte sidenote.
+fn doc_has_cited_footnotes(doc: &Doc) -> bool {
+    doc.blocks.iter().any(|b| match &b.kind {
+        Kind::Footnotes { items } => items.iter().any(|f| f.refs > 0),
+        _ => false,
+    })
+}
+
+/// Sidenote margin constants for Typeset layout.
+const TYPESET_SN_GAP: f32 = 28.0;
+const TYPESET_SN_MIN_W: f32 = 160.0;
+const TYPESET_SN_TARGET_W: f32 = 200.0;
+const TYPESET_SN_EDGE: f32 = 24.0;
+
 /// The column the page sits in (PAGE-21 to PAGE-27). The editor lays the page out with it.
+///
+/// In Typeset layout:
+/// - Notes without cited footnotes are ALWAYS dead-centered in the reading area (`left == right`).
+/// - Notes with cited footnotes stay dead-centered when the right margin already fits sidenotes;
+///   on medium-wide viewports where the combined `[column + gap + sidenote]` spread fits, the
+///   entire spread is centered so left prose margin == right sidenote margin; on narrow viewports
+///   the column stays dead-centered and footnotes fall back to classic LaTeX `\footnoterule`.
 pub fn column(v: V) -> page::Column {
     let set = v.s.settings();
-    let prose = theme::resolve_prose_font(&set.preview_font);
     let (left, right) = super::editor::docked(v);
-    page::column(v.vw - left - right, set.size as f32, page::avg_char(prose.family), v.s.wide(), left - right)
+    let doc_w = v.vw - left - right;
+    let typeset = v.s.mode == crate::app::Mode::Preview && v.s.preview_layout().is_typeset();
+    if typeset {
+        let b = typeset_body_size(set.size as f32);
+        let side = 24f32.max(56f32.min(doc_w * 0.06));
+        let measure = r(page::avg_char(theme::LATIN_MODERN) * b * if v.s.wide() { 96.0 } else { 66.0 });
+        let width = 200f32.max(measure.min((doc_w - 2.0 * side).max(200.0)));
+        let centered = r(((doc_w - width) / 2.0).max(side).min((doc_w - width).max(0.0)));
+        if !v.s.wide() && doc_has_cited_footnotes(&v.s.doc()) {
+            let reach = TYPESET_SN_GAP + TYPESET_SN_TARGET_W + TYPESET_SN_EDGE;
+            let right_if_centered = (doc_w - centered - width).max(0.0);
+            if right_if_centered >= reach {
+                return page::Column { width, gutter: centered };
+            }
+            let spread = width + TYPESET_SN_GAP + TYPESET_SN_TARGET_W;
+            if doc_w >= spread + 2.0 * TYPESET_SN_EDGE {
+                let gutter = r(((doc_w - spread) / 2.0).max(TYPESET_SN_EDGE));
+                return page::Column { width, gutter };
+            }
+            let min_spread = width + TYPESET_SN_GAP + TYPESET_SN_MIN_W;
+            if doc_w >= min_spread + 2.0 * TYPESET_SN_EDGE {
+                let gutter = r(((doc_w - min_spread) / 2.0).max(TYPESET_SN_EDGE));
+                return page::Column { width, gutter };
+            }
+        }
+        return page::Column { width, gutter: centered };
+    }
+    let prose = theme::resolve_prose_font(&set.preview_font);
+    page::column(doc_w, set.size as f32, page::avg_char(prose.family), v.s.wide(), left - right)
 }
 
 /// Rich text for one block: its string, spans, struck ranges and links.
@@ -109,6 +194,8 @@ pub fn column(v: V) -> page::Column {
 pub(super) struct Rich {
     pub(super) text: String,
     pub(super) spans: Vec<Span>,
+    /// Per-range OpenType / family / tracking / line-height overrides (`El::span_styles`).
+    span_styles: Vec<rune::text::SpanStyle>,
     strikes: Vec<(usize, usize, Option<Color>)>,
     links: Vec<(std::ops::Range<usize>, String, Color)>,
     /// Find matches painted over the text (RD-59).
@@ -136,25 +223,42 @@ impl Rich {
 
     /// Runs (`crate::blocks::Run`) to styled text (PAGE-70 to PAGE-79).
     fn runs(&mut self, runs: &[Run], cx: &Cx, tone: Tone) {
+        self.runs_with(runs, cx, tone, cx.look.typeset, false);
+    }
+
+    fn runs_with(&mut self, runs: &[Run], cx: &Cx, tone: Tone, allow_small_caps: bool, opening_lead: bool) {
         let look = cx.look;
         let c = &look.c;
         // Inline code is at the body's code size wherever it sits: a table cell, a footnote or a
-        // heading (PAGE-75).
-        let code = r(look.b * 0.86);
-        // The resting link underline: the link ink 40% of the way from the page, lifted to 3:1 on
-        // the page, on a card and under the selection's glass.
-        let rest_line = || cx.link_line.then(|| {
-            let line = crate::roles::mix(c.bg, c.readable_link(), 0.4);
-            [c.bg, c.on_page(c.card), c.on_page(c.selected)].into_iter().fold(line, |l, surf| Roles::readable_on(l, surf, 3.1))
-        });
+        // heading (PAGE-75). In Typeset mode, renders as clean LaTeX `\texttt` in Latin Modern Mono.
+        let code = if look.typeset { r(tone.size * 0.90) } else { r(look.b * 0.86) };
+        // The resting link underline: in Typeset mode, a quiet book hairline under body ink;
+        // otherwise link ink lifted to 3:1 across page, cards, and selection.
+        let rest_line = || {
+            if look.typeset {
+                Some(c.faint)
+            } else {
+                cx.link_line.then(|| {
+                    let line = crate::roles::mix(c.bg, c.readable_link(), 0.4);
+                    [c.bg, c.on_page(c.card), c.on_page(c.selected)].into_iter().fold(line, |l, surf| Roles::readable_on(l, surf, 3.1))
+                })
+            }
+        };
+        let mut prev_char = ' ';
+        let mut lead_done = !opening_lead;
         for run in runs {
             let a = self.text.len();
             if run.br {
                 self.text.push('\n');
+                prev_char = '\n';
                 continue;
             }
             let linked = matches!(run.link, Some(Link::Url(_) | Link::Wiki(_) | Link::Anchor(_))) && run.img.is_none();
-            let mark_wash = c.accent.alpha(look.ld(0.22, 0.28));
+            let mark_wash = if look.typeset {
+                c.yellow.alpha(look.ld(0.30, 0.20))
+            } else {
+                c.accent.alpha(look.ld(0.22, 0.28))
+            };
             let mark_surf = run.mark.then(|| c.on_page(mark_wash));
             let base_color = if run.b && !linked {
                 Some(match mark_surf {
@@ -175,22 +279,66 @@ impl Rich {
                 ..Span::default()
             };
             if run.code {
-                self.chip(&run.t, code, tone.size, look, Some(c.code_text));
+                if look.typeset {
+                    let start = self.text.len();
+                    self.push(&run.t, Span { mono: true, size: Some(code), color: Some(c.strong), ..Span::default() });
+                    let end = self.text.len();
+                    if start < end {
+                        self.span_styles.push(
+                            rune::text::SpanStyle::new(start, end)
+                                .feature(*b"liga", 0)
+                                .feature(*b"calt", 0)
+                                .feature(*b"onum", 0)
+                                .feature(*b"lnum", 1),
+                        );
+                    }
+                } else {
+                    self.chip(&run.t, code, tone.size, look, Some(c.code_text));
+                }
+                prev_char = run.t.chars().last().unwrap_or(prev_char);
+                lead_done = true;
                 continue;
             }
             if run.kbd {
                 let kbd_size = r(look.b * 0.82).max(10.0);
                 self.kbd_chip(&run.t, kbd_size, tone.size, look);
+                prev_char = run.t.chars().last().unwrap_or(prev_char);
+                lead_done = true;
                 continue;
             }
             if run.raw {
                 self.push(&run.t, Span { mono: true, size: Some(code), color: Some(c.faint), ..Span::default() });
+                prev_char = run.t.chars().last().unwrap_or(prev_char);
+                lead_done = true;
                 continue;
             }
+            let run_text: Cow<'_, str> = if look.typeset && !run.code && !run.kbd && !run.raw && run.img.is_none() {
+                let (transformed, next_prev) = crate::front_matter::typeset_prose_with_prev(&run.t, prev_char);
+                prev_char = next_prev;
+                Cow::Owned(transformed)
+            } else {
+                prev_char = run.t.chars().last().unwrap_or(prev_char);
+                Cow::Borrowed(&run.t)
+            };
+            let plain_prose = run.link.is_none() && run.img.is_none() && !run.b && !run.sup && !run.sub;
             match &run.link {
                 Some(Link::Tag(tag)) => {
                     let ink = match cx.tags {
                         Some(t) => self.tag_badge(&run.t, &super::components::TagBadge::new(cx.v.p, tag.as_str()).tone(t).scale(look.b / super::styles::scale::BODY), look),
+                        None if look.typeset => {
+                            let ink = c.readable_dim();
+                            let start = self.text.len();
+                            self.push(&run.t, Span { color: Some(ink), underline: Some(c.faint), ..base });
+                            let end = self.text.len();
+                            if start < end {
+                                self.span_styles.push(
+                                    rune::SpanStyle::new(start, end)
+                                        .family(theme::LATIN_MODERN_CAPS)
+                                        .letter_spacing(0.4),
+                                );
+                            }
+                            ink
+                        }
                         None => {
                             let ink = Roles::readable_on(c.accent, c.code_bg, 4.8);
                             self.chip(&run.t, code, tone.size, look, Some(ink));
@@ -198,29 +346,63 @@ impl Rich {
                         }
                     };
                     self.links.push((a..self.text.len(), format!("tag:{tag}"), ink));
+                    lead_done = true;
                     continue;
                 }
                 Some(Link::Wiki(target)) => {
                     let (name, _) = crate::md::wiki_parts(target);
                     let ok = name.is_empty() || cx.v.s.names.resolve(&name).is_some();
-                    let color = if ok { c.readable_link() } else { c.readable_dim() };
+                    let color = if look.typeset {
+                        if ok { c.text } else { c.readable_dim() }
+                    } else if ok {
+                        c.readable_link()
+                    } else {
+                        c.readable_dim()
+                    };
                     let underline = if ok { rest_line() } else { Some(c.faint) };
-                    self.push(&run.t, Span { color: Some(color), underline, ..base });
+                    self.push(&run_text, Span { color: Some(color), underline, ..base });
                     self.links.push((a..self.text.len(), format!("wiki:{}", target.trim()), color));
                 }
                 Some(Link::Url(u)) if run.img.is_none() => {
-                    let color = c.readable_link();
-                    self.push(&run.t, Span { color: Some(color), underline: rest_line(), ..base });
+                    let color = if look.typeset { c.text } else { c.readable_link() };
+                    self.push(&run_text, Span { color: Some(color), underline: rest_line(), ..base });
                     self.links.push((a..self.text.len(), format!("url:{u}"), color));
                 }
                 Some(Link::Anchor(an)) => {
-                    // A footnote reference is a superscript (PAGE-78): omarky's <sup> is 10 px at
-                    // 14 px.
-                    let color = c.readable_link();
-                    let sup = if run.note { Span { size: Some(r(cx.look.b * 0.7)), ..base } } else { Span { underline: rest_line(), ..base } };
-                    self.push(&run.t, Span { color: Some(color), ..sup });
+                    // In Typeset mode with active right-margin sidenotes, Onyx-style `{-}`
+                    // unnumbered `\marginnote` entries omit their inline superscript marker.
+                    if look.typeset
+                        && run.note
+                        && cx.sidenotes_active
+                        && an.strip_prefix("fn-").and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| cx.is_marginnote(n))
+                    {
+                        continue;
+                    }
+                    // A footnote reference is a superscript (PAGE-78). In Typeset mode, rides on
+                    // the baseline grid (`expand_line_height(false)`) in crisp lining figures.
+                    let color = if look.typeset {
+                        if run.note { c.strong } else { c.text }
+                    } else {
+                        c.readable_link()
+                    };
+                    let sup = if run.note {
+                        Span { size: Some(r(cx.look.b * if look.typeset { 0.68 } else { 0.7 })), ..base }
+                    } else {
+                        Span { underline: rest_line(), ..base }
+                    };
+                    self.push(&run_text, Span { color: Some(color), ..sup });
                     if run.note && a < self.text.len() {
-                        self.baselines.push((a..self.text.len(), r(cx.look.b * 0.42)));
+                        let b_end = self.text.len();
+                        let lift = r(cx.look.b * if look.typeset { 0.38 } else { 0.42 });
+                        self.baselines.push((a..b_end, lift));
+                        if look.typeset {
+                            self.span_styles.push(
+                                rune::text::SpanStyle::new(a, b_end)
+                                    .expand_line_height(false)
+                                    .feature(*b"onum", 0)
+                                    .feature(*b"lnum", 1),
+                            );
+                        }
                     }
                     if cx.doc.is_none() || (run.note && cx.anchor_line(an).is_some()) {
                         self.links.push((a..self.text.len(), format!("anchor:{an}"), color));
@@ -230,20 +412,118 @@ impl Rich {
                 }
                 // An image inside a sentence shows its alt text.
                 _ if run.img.is_some() => self.push(&run.t, Span { color: Some(c.dim), italic: true, ..base }),
-                _ => self.push(&run.t, base),
+                _ => {
+                    if look.typeset && plain_prose && !lead_done {
+                        lead_done = true;
+                        if !run.i
+                            && let Some(lead_end) = crate::front_matter::lead_in_byte_end(&run_text)
+                        {
+                            let head = &run_text[..lead_end];
+                            let tail = &run_text[lead_end..];
+                            let la = self.text.len();
+                            self.push(head, base.clone());
+                            let lb = self.text.len();
+                            if la < lb {
+                                self.span_styles.push(
+                                    rune::text::SpanStyle::new(la, lb)
+                                        .family(theme::LATIN_MODERN_CAPS)
+                                        .letter_spacing(tone.size * 0.035)
+                                        .feature(*b"onum", 0)
+                                        .feature(*b"lnum", 1),
+                                );
+                            }
+                            self.push_typeset_prose(tail, base, tone.size, allow_small_caps);
+                        } else {
+                            self.push_typeset_prose(&run_text, base, tone.size, allow_small_caps);
+                        }
+                    } else if look.typeset {
+                        self.push_typeset_prose(&run_text, base, tone.size, plain_prose && allow_small_caps);
+                    } else {
+                        self.push(&run_text, base);
+                    }
+                }
+            }
+            if !plain_prose {
+                lead_done = true;
             }
             let b = self.text.len();
             if a < b && !(matches!(run.link, Some(Link::Anchor(_))) && run.note) {
                 if run.sup {
                     self.baselines.push((a..b, r(tone.size * 0.42)));
+                    if look.typeset {
+                        self.span_styles.push(
+                            rune::text::SpanStyle::new(a, b)
+                                .expand_line_height(false)
+                                .feature(*b"onum", 0)
+                                .feature(*b"lnum", 1),
+                        );
+                    }
                 } else if run.sub {
                     self.baselines.push((a..b, -r(tone.size * 0.22)));
+                    if look.typeset {
+                        self.span_styles.push(
+                            rune::text::SpanStyle::new(a, b)
+                                .expand_line_height(false)
+                                .feature(*b"onum", 0)
+                                .feature(*b"lnum", 1),
+                        );
+                    }
                 }
             }
             if run.s {
                 self.spans.push(Span { color: Some(c.dim), ..Span::new(a, b) });
                 self.strikes.push((a, b, Some(c.dim)));
             }
+        }
+    }
+
+    /// Pushes prose in Typeset mode, giving all-caps acronyms (`HTTP`, `API`, `JSON`) refined
+    /// small-cap optical sizing and tracking while keeping copied text 100% case-faithful, and
+    /// optically tightening Latin Modern's wider `U+00A0` tie space (`500/1000 em`) down to match
+    /// its normal `U+0020` word space (`333/1000 em`).
+    fn push_typeset_prose(&mut self, s: &str, base: Span, size: f32, allow_small_caps: bool) {
+        if s.is_empty() {
+            return;
+        }
+        let start_in_text = self.text.len();
+        if !allow_small_caps {
+            self.push(s, base);
+        } else {
+            let ranges = crate::front_matter::small_caps_ranges(s);
+            if ranges.is_empty() {
+                self.push(s, base);
+            } else {
+                let sc_size = r(size * 0.87).max(9.0);
+                let sc_track = size * 0.045;
+                let mut at = 0usize;
+                for rg in ranges {
+                    if rg.start > at {
+                        self.push(&s[at..rg.start], base.clone());
+                    }
+                    let a = self.text.len();
+                    self.push(&s[rg.start..rg.end], Span { size: Some(sc_size), ..base.clone() });
+                    let b = self.text.len();
+                    if a < b {
+                        self.span_styles.push(
+                            rune::text::SpanStyle::new(a, b)
+                                .letter_spacing(sc_track)
+                                .feature(*b"onum", 0)
+                                .feature(*b"lnum", 1),
+                        );
+                    }
+                    at = rg.end;
+                }
+                if at < s.len() {
+                    self.push(&s[at..], base);
+                }
+            }
+        }
+        // Compensate Latin Modern Roman's 500-unit U+00A0 advance so tied spaces match 333-unit U+0020.
+        let nbsp_delta = -size * 0.167;
+        for (rel, _) in s.match_indices('\u{00A0}') {
+            let a = start_in_text + rel;
+            let b = a + '\u{00A0}'.len_utf8();
+            self.span_styles.push(rune::text::SpanStyle::new(a, b).letter_spacing(nbsp_delta));
         }
     }
 
@@ -329,6 +609,9 @@ impl Rich {
         e = e.text_highlights(self.marks).span_rings(self.chips.into_iter().map(|(a, b, c)| (a, b, c, 1.0)));
         if !self.baselines.is_empty() {
             e = e.span_baseline_offsets(self.baselines);
+        }
+        if !self.span_styles.is_empty() {
+            e = e.span_styles(self.span_styles);
         }
         let has_bloom_link = self.bloom
             && self.links.iter().any(|(_, id, _)| crate::reader::BloomTarget::from_link_id(id).is_some());
@@ -422,31 +705,35 @@ pub(super) fn look_ui_at(v: V, width: f32) -> Look {
         width,
         dark: v.p.dark,
         c: Roles::new(v.p),
+        typeset: false,
     }
 }
 
 /// The page's look at the reader's size and column.
 pub(super) fn look(v: V) -> Look {
     let set = v.s.settings();
-    let prose = theme::resolve_prose_font(&set.preview_font);
-    let mono = theme::pick(&theme::CODE_FONTS, &set.code_font).family;
-    let b = set.size as f32;
-    let (asc, desc) = theme::metrics(prose.family);
+    let typeset = v.s.mode == crate::app::Mode::Preview && v.s.preview_layout().is_typeset();
+    let family = if typeset { theme::LATIN_MODERN } else { theme::resolve_prose_font(&set.preview_font).family };
+    let mono = if typeset { theme::LATIN_MODERN_MONO } else { theme::pick(&theme::CODE_FONTS, &set.code_font).family };
+    let b = if typeset { typeset_body_size(set.size as f32) } else { set.size as f32 };
+    let lead = if typeset { typeset_lead(set.line_height) } else { set.line_height.preview_lead() };
+    let (asc, desc) = theme::metrics(family);
     let (mono_asc, mono_desc) = theme::metrics(mono);
     Look {
         b,
-        lead: set.line_height.preview_lead(),
-        family: prose.family,
+        lead,
+        family,
         mono,
         mono_w: page::avg_char(mono),
         asc,
         desc,
         mono_asc,
         mono_desc,
-        xh: page::x_height(prose.family),
+        xh: page::x_height(family),
         width: column(v).width,
         dark: v.p.dark,
         c: Roles::new(v.p),
+        typeset,
     }
 }
 
@@ -488,7 +775,7 @@ pub fn preview(v: V) -> El {
             s.doc_hash(),
             s.active.as_deref(),
             s.vault.as_ref().map(|v| &v.path),
-            (set.size, set.line_height, &set.preview_font, &set.code_font, s.sys_fonts_ready),
+            (set.size, set.line_height, &set.preview_font, &set.code_font, s.sys_fonts_ready, s.preview_layout()),
             v.p as *const crate::theme::Pal as usize,
             (col_geom.width.to_bits(), col_geom.gutter.to_bits(), doc_w.to_bits()),
             find.as_ref().map(|f| (s.find_query(), s.find_opts(), f.cur, f.place)),
@@ -502,19 +789,38 @@ pub fn preview(v: V) -> El {
     };
     let look = Rc::new(look(v));
     let find = Rc::new(find);
-    let cached_gaps = s.reader.map.borrow().gaps();
-    let gaps = if cached_gaps.len() == doc.blocks.len() { cached_gaps } else { Rc::new(page::gaps(look.b, &doc.blocks)) };
+    let gaps = if look.typeset {
+        Rc::new(page::typeset_gaps(look.b, look.lead, &doc.blocks))
+    } else {
+        let cached_gaps = s.reader.map.borrow().gaps();
+        if cached_gaps.len() == doc.blocks.len() { cached_gaps } else { Rc::new(page::gaps(look.b, &doc.blocks)) }
+    };
+    let ts_plan = Rc::new(if look.typeset { TypesetPlan::build(&doc) } else { TypesetPlan::default() });
     let estimate = page::row_estimate_with_lead(look.b, look.lead);
     let (p, dark, vw, vh, trailing) = (v.p, v.dark, v.vw, v.vh, v.trailing);
     // The rows read the blocks this view parsed: `App::doc` hashes the whole note to find its
     // cache, and the list asks every row's key when it is made.
     let rows = doc.clone();
+    let has_notes = look.typeset && doc_has_cited_footnotes(&doc);
     let right_free = (doc_w - col_geom.gutter - col_geom.width).max(0.0);
+    let sidenote_gap = TYPESET_SN_GAP;
+    let sidenotes_active = has_notes && !v.s.wide() && right_free >= sidenote_gap + TYPESET_SN_MIN_W + TYPESET_SN_EDGE;
+    let sidenote_w = if sidenotes_active {
+        (right_free - sidenote_gap - TYPESET_SN_EDGE).clamp(TYPESET_SN_MIN_W, TYPESET_SN_TARGET_W)
+    } else {
+        0.0
+    };
     let bar_w = super::components::mini_bar_w(1);
     let bridge = 10.0;
-    let in_margin = right_free >= bar_w + 16.0;
+    let in_margin = !sidenotes_active && right_free >= bar_w + 16.0;
     let gutter_l = col_geom.gutter.min(r(look.b * 4.0).max(48.0));
-    let gutter_r = if in_margin { (bar_w + bridge).min(right_free) } else { 0.0 };
+    let gutter_r = if sidenotes_active {
+        (sidenote_gap + sidenote_w).min(right_free)
+    } else if in_margin {
+        (bar_w + bridge).min(right_free)
+    } else {
+        0.0
+    };
     let glide = if crate::motion::reduced() {
         rune::Spring::NONE
     } else {
@@ -572,7 +878,7 @@ pub fn preview(v: V) -> El {
                     }
                 }
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true, tags: None };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true, tags: None, sidenotes_active };
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -582,15 +888,14 @@ pub fn preview(v: V) -> El {
                     // margin control never leaves the hover area.
                     let has_headings = doc.blocks.iter().any(|b| matches!(b.kind, Kind::Heading { .. }));
                     let is_section = matches!(bl.kind, Kind::Heading { .. }) || (!has_headings && i == 0);
-                    let mut block_el = cx.top_block(bl, tone).ml(gutter_l).w(col_geom.width);
-                    if is_section {
+                    let block_el = if is_section {
                         let sec_key = format!("preview-sec:{line}");
                         let sec_label = match &bl.kind {
                             Kind::Heading { text: t, .. } if !t.is_empty() => t.clone(),
                             _ => "Note".to_string(),
                         };
                         let fold_idx = fold.map(|(n, _, _)| n);
-                        block_el = super::components::Highlight::chrome(p, super::tokens::Zone::Page)
+                        super::components::Highlight::chrome(p, super::tokens::Zone::Page)
                             .hover_fill(Color::TRANSPARENT)
                             .apply(
                                 super::focus::stop(el())
@@ -682,18 +987,40 @@ pub fn preview(v: V) -> El {
                                             }
                                         }
                                     })
-                                    .child(cx.top_block(bl, tone).w(col_geom.width)),
-                            );
+                                    .child(cx.top_block_at(bl, i, &ts_plan, tone).w(col_geom.width)),
+                            )
+                    } else {
+                        cx.top_block_at(bl, i, &ts_plan, tone).ml(gutter_l).w(col_geom.width)
+                    };
+                    // In Typeset mode with wide right margin, footnotes already placed beside citing
+                    // paragraphs as Tufte margin sidenotes are omitted from the bottom block.
+                    if sidenotes_active
+                        && let Kind::Footnotes { items } = &bl.kind
+                        && items.iter().all(|f| f.refs > 0)
+                    {
+                        return el();
                     }
-                    let band = el()
+                    let (sidenotes_el, sidenote_min_h) = if sidenotes_active {
+                        match cx.typeset_sidenotes(bl, gutter_l + col_geom.width + sidenote_gap, sidenote_w) {
+                            Some((el_sn, h)) => (Some(el_sn), h),
+                            None => (None, 0.0),
+                        }
+                    } else {
+                        (None, 0.0)
+                    };
+                    let mut band = el()
                         .ml(col_geom.gutter - gutter_l)
                         .w(gutter_l + col_geom.width + gutter_r)
                         .hover_group()
                         .hover_motion(hover, hover)
                         .child(block_el)
+                        .children(sidenotes_el)
                         .children(cx.heading_anchor(bl, fold, gutter_l))
                         .children(fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l)))
                         .children((!v.s.active_locked()).then(|| cx.edit_mark(bl, in_margin)));
+                    if sidenote_min_h > 0.0 {
+                        band = band.min_h(sidenote_min_h);
+                    }
                     el().w_full()
                         .pt(gap)
                         .fold_glide(glide)
@@ -713,7 +1040,7 @@ pub fn preview(v: V) -> El {
 pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false };
     let tone = Tone { color: look.c.dim, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
@@ -724,7 +1051,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 #[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false };
     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -733,7 +1060,7 @@ pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
 /// Card Mini Window, keeping Preview's `render_blocks` untouched.
 pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_ui_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -781,6 +1108,9 @@ pub(super) struct Cx<'a> {
     /// `#tag`s draw as `TagBadge` chips in this tone, as on the board (`Cx::map`, MAP-053), else
     /// as inline-code chips (BLK-101).
     tags: Option<super::components::TagTone>,
+    /// True on the main Typeset page when right-margin sidenotes are active (hides inline
+    /// superscripts for `{-}` unnumbered margin notes).
+    sidenotes_active: bool,
 }
 
 impl Hl {
@@ -791,9 +1121,23 @@ impl Hl {
 }
 
 impl<'a> Cx<'a> {
+    /// True when footnote `num` begins with Onyx's `{-}` unnumbered marginnote marker.
+    fn is_marginnote(&self, num: usize) -> bool {
+        let Some(doc) = self.doc else { return false };
+        doc.blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                Kind::Footnotes { items } => Some(items.iter()),
+                _ => None,
+            })
+            .flatten()
+            .find(|f| f.number == num)
+            .is_some_and(|f| strip_marginnote_marker(&f.blocks).1)
+    }
+
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent) }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent), sidenotes_active: false }
     }
 
     /// The same, with `#tag` chips in `tone` where they draw as `TagBadge`s: a done task's are
@@ -804,14 +1148,14 @@ impl<'a> Cx<'a> {
 
     /// Standalone reader renderer for modal previews (such as the expanded table `MiniCard`).
     pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None }
+        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false }
     }
 
     /// Live WYSIWYM renderer for non-active blocks in `Mode::Edit`: renders real headings,
     /// formatted inline text, clickable task checkboxes, tables, code blocks, callouts, images,
     /// and Mermaid diagrams while letting plain clicks activate inline editing.
     pub(super) fn wysiwym(v: V<'a>, look: &'a Look, doc: &'a Doc, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None }
+        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false }
     }
 }
 
@@ -842,6 +1186,13 @@ impl Cx<'_> {
     /// `rich`, with the find matches of piece `pid` marked.
     fn rich_at(&self, runs: &[Run], tone: Tone, pid: Option<usize>) -> Rich {
         let mut r = self.rich(runs, tone);
+        r.marks = self.marks(pid, &r.text, 0).0;
+        r
+    }
+
+    fn rich_at_opts(&self, runs: &[Run], tone: Tone, pid: Option<usize>, allow_small_caps: bool, opening_lead: bool) -> Rich {
+        let mut r = Rich { bloom: self.page_chrome, ..Rich::default() };
+        r.runs_with(runs, self, tone, allow_small_caps, opening_lead);
         r.marks = self.marks(pid, &r.text, 0).0;
         r
     }
@@ -935,6 +1286,60 @@ impl Cx<'_> {
         per_line
     }
 
+    /// A top-level block of the page with optional Typeset document-role metadata (byline,
+    /// epigraph, opening small-caps lead-in, and numbered figures).
+    fn top_block_at(&self, bl: &Block, idx: usize, plan: &TypesetPlan, tone: Tone) -> El {
+        let line = bl.lines.start;
+        let (inner, wrap_key) = if self.look.typeset {
+            if plan.byline_idx == Some(idx)
+                && let Kind::Paragraph { runs } = &bl.kind
+            {
+                let sz = r(self.look.b * 0.94);
+                let st = self.look.prose(sz, 1.4).italic();
+                (
+                    self.rich_at_opts(runs, Tone { size: sz, color: self.look.c.dim, ..tone }, bl.pid, false, false)
+                        .el(st, self.look.c.dim, self.sel())
+                        .key("typeset-byline")
+                        .w_full()
+                        .align(rune::Align::Center),
+                    true,
+                )
+            } else if plan.epigraph_idx == Some(idx)
+                && let Kind::Quote { blocks } = &bl.kind
+            {
+                (self.typeset_quote(blocks, tone, true), true)
+            } else if plan.opening_idx == Some(idx)
+                && let Kind::Paragraph { runs } = &bl.kind
+                && !is_tag_line(runs)
+                && !runs.iter().any(|r| r.img.is_some())
+            {
+                (
+                    self.rich_at_opts(runs, tone, bl.pid, true, true)
+                        .el(self.look.prose(tone.size, tone.lead), tone.color, self.sel())
+                        .key("typeset-opening")
+                        .w_full(),
+                    true,
+                )
+            } else if let Kind::Image { img, .. } = &bl.kind {
+                (self.image_with_fig(img, bl.lines.clone(), None, plan.figure_nums.get(&idx).copied()), false)
+            } else {
+                (self.block(bl, tone), false)
+            }
+        } else {
+            (self.block(bl, tone), false)
+        };
+        let host = if wrap_key { el().w_full().child(inner) } else { inner };
+        host.key("block")
+            .on_hover_change(move |s: &mut App, on, tx| {
+                if on {
+                    s.reader.hover = Some(line);
+                } else if s.reader.hover == Some(line) {
+                    s.reader.hover = None;
+                }
+                tx.live_only();
+            })
+    }
+
     /// A top-level block of the page. The block under the pointer is the one Ctrl+Shift+C and e
     /// act on (RD-100).
     pub(super) fn top_block(&self, bl: &Block, tone: Tone) -> El {
@@ -1000,11 +1405,48 @@ impl Cx<'_> {
         }
     }
 
-    /// PAGE-03, PAGE-14, PAGE-15, BLK-11 to BLK-14.
+    /// PAGE-03, PAGE-14, PAGE-15, BLK-11 to BLK-14. In Typeset layout, renders book-typeset
+    /// headings: centered H1 with ornamental rule, classic serif H2, true small-caps H3, and
+    /// italic serif H4–H6.
     fn heading(&self, level: usize, runs: &[Run], label: &str, pid: Option<usize>, tone: Tone) -> El {
         let look = self.look;
         let level = level.clamp(1, 6);
         let (size, lead) = page::heading_type(look.b, level);
+        if look.typeset {
+            // Authentic LaTeX article heading scale in Latin Modern Roman (lining figures, tight
+            // title leading, bold H1–H4, italic H5–H6).
+            let (ts_size, ts_lead, weight, color, italic) = match level {
+                1 => (r(look.b * 1.56), 1.18, 700.0, look.c.strong, false),
+                2 => (r(look.b * 1.25), 1.22, 700.0, look.c.strong, false),
+                3 => (r(look.b * 1.08), 1.25, 700.0, look.c.strong, false),
+                4 => (look.b, 1.30, 700.0, look.c.strong, false),
+                _ => (look.b, 1.30, 400.0, look.c.strong, true),
+            };
+            let mut style = look.prose_weighted(ts_size, weight, ts_lead).features("'lnum' 1, 'kern' 1, 'liga' 1");
+            if level == 1 {
+                style = style.tracking(0.005 * ts_size);
+            }
+            if italic {
+                style = style.italic();
+            }
+            let mut e = self
+                .rich_at_opts(runs, Tone { size: ts_size, ..tone }, pid, false, false)
+                .el(style, color, self.sel())
+                .w_full()
+                .role("heading")
+                .level(level as u32)
+                .label(label.to_string());
+            if level == 1 {
+                e = e.align(rune::Align::Center);
+                return col()
+                    .w_full()
+                    .items_center()
+                    .gap(r(look.b * 0.65))
+                    .child(e)
+                    .child(el().key("typeset-title-rule").w(56.0).h(0.85).fill(look.c.hairline));
+            }
+            return e;
+        }
         let (weight, color) = if level <= 4 { (700.0, look.c.strong) } else { (400.0, look.c.dim) };
         let mut style = look.prose_weighted(size, weight, lead);
         if level == 6 {
@@ -1113,9 +1555,18 @@ impl Cx<'_> {
         bar.pin(None, Some(0.0), Some(right), None).group_opacity(0.0, 1.0)
     }
 
-    /// Three faint dots (BLK-17).
+    /// Three faint dots (BLK-17), or a centered typographic asterism (`∗   ∗   ∗`) in Typeset mode.
     fn rule(&self) -> El {
         let b = self.look.b;
+        if self.look.typeset {
+            let st = self.look.prose(r(b * 0.95), 1.2).tracking(r(b * 0.45));
+            return row()
+                .w_full()
+                .h(r(b * 1.4))
+                .justify_center()
+                .center_y()
+                .child(text("\u{2217} \u{2217} \u{2217}").key("typeset-asterism").font(st).color(self.look.c.faint));
+        }
         let d = 3f32.max(r(b * 0.22));
         let dot = |i: usize| el().key(format!("dot-{i}")).size(d, d).radius(d / 2.0).fill(self.look.c.faint);
         row().w_full().h(r(b * 1.2)).justify_center().center_y().gap(r(b * 0.9)).child(dot(0)).child(dot(1)).child(dot(2))
@@ -1124,20 +1575,106 @@ impl Cx<'_> {
     /// A quote's bar width, the inset of its text and the tone its blocks take (BLK-33).
     pub(super) fn quote_parts(&self, tone: Tone) -> (f32, f32, Tone) {
         let b = self.look.b;
-        let inset = if tone.quote_depth >= 8 { r(b * 0.5) } else { r(b * 1.2) };
+        let inset = if tone.quote_depth >= 8 {
+            r(b * 0.5)
+        } else if self.look.typeset {
+            r(b * 1.5)
+        } else {
+            r(b * 1.2)
+        };
         let inner = Tone { color: self.look.c.dim, size: page::quote_size(b), contained: true, quote_depth: tone.quote_depth + 1, ..tone };
-        (2f32.max(r(b / 6.0)), inset, inner)
+        let bar = if self.look.typeset { 1.0 } else { 2f32.max(r(b / 6.0)) };
+        (bar, inset, inner)
     }
 
-    /// BLK-33 to BLK-36.
+    /// BLK-33 to BLK-36. In Typeset layout, renders a classic LaTeX indented quotation (no heavy
+    /// vertical bar) with right-aligned attribution (`— Author`) and italic epigraph support.
     pub(super) fn quote(&self, blocks: &[Block], tone: Tone) -> El {
+        if self.look.typeset {
+            return self.typeset_quote(blocks, tone, false);
+        }
         let look = self.look;
         let (bar, inset, inner) = self.quote_parts(tone);
+        let bar_color = mix(look.c.accent, look.c.bg, 0.35);
         row()
             .w_full()
             .items_stretch()
-            .child(el().key("bar").w(bar).radius(bar / 2.0).fill(mix(look.c.accent, look.c.bg, 0.35)))
+            .child(el().key("bar").w(bar).radius(bar / 2.0).fill(bar_color))
             .child(self.stack(blocks, inner, false).key("body").grow(1.0).min_w(0.0).ml(inset - bar))
+    }
+
+    fn typeset_quote(&self, blocks: &[Block], tone: Tone, epigraph: bool) -> El {
+        let look = self.look;
+        let b = look.b;
+        let q_size = r(b * 0.95);
+        let q_lead = tone.lead;
+        let inner_tone = Tone { color: look.c.text, size: q_size, lead: q_lead, contained: true, quote_depth: tone.quote_depth + 1 };
+
+        // Detect an attribution line (`— Author`, `– Author`, `-- Author`) at the end of the last
+        // paragraph across hard breaks (`br`), soft breaks (`> line 1\n> — Author`), or a dedicated
+        // trailing quote paragraph (`> line 1\n>\n> — Author`).
+        let mut attribution: Option<String> = None;
+        let mut trimmed_blocks: Vec<Block> = blocks.to_vec();
+        if let Some(last) = trimmed_blocks.last_mut()
+            && let Kind::Paragraph { runs } = &mut last.kind
+        {
+            let mut joined = String::new();
+            for run in runs.iter() {
+                if run.br || run.soft {
+                    joined.push('\n');
+                } else {
+                    joined.push_str(&run.t);
+                }
+            }
+            if let Some((before, author)) = crate::front_matter::split_attribution(&joined) {
+                attribution = Some(crate::front_matter::typeset_prose(author));
+                if before.is_empty() {
+                    trimmed_blocks.pop();
+                } else {
+                    *runs = vec![Run { t: before.replace('\n', " "), ..Run::default() }];
+                }
+            }
+        }
+
+        let mut body_col = col().w_full().gap(r(line(q_size, q_lead) * 0.45));
+        for (idx, bl) in trimmed_blocks.iter().enumerate() {
+            let child = if epigraph
+                && let Kind::Paragraph { runs } = &bl.kind
+            {
+                self.rich_at_opts(runs, inner_tone, bl.pid, false, false)
+                    .el(look.prose(q_size, q_lead).italic(), look.c.text, self.sel())
+                    .w_full()
+            } else {
+                self.block(bl, inner_tone)
+            };
+            body_col = body_col.child(child.key(format!("qb-{idx}")));
+        }
+
+        if let Some(author) = attribution {
+            let attr_sz = r(b * if epigraph { 0.88 } else { 0.92 });
+            let attr_style = if epigraph {
+                TextStyle::new(attr_sz, 400.0)
+                    .family(theme::LATIN_MODERN_CAPS)
+                    .lh(line(attr_sz, 1.35))
+                    .tracking(attr_sz * 0.03)
+                    .features("'lnum' 1, 'kern' 1")
+            } else {
+                look.prose(attr_sz, 1.35)
+            };
+            let attr_el = self
+                .selectable_text(text(format!("\u{2014} {author}")).key("typeset-attribution").font(attr_style).color(look.c.dim).wrap())
+                .w_full()
+                .align(rune::Align::End)
+                .mt(r(line(q_size, q_lead) * 0.2));
+            body_col = body_col.child(attr_el);
+        }
+
+        let (pl, pr) = if epigraph { (r(b * 1.6), r(b * 0.5)) } else { (r(b * 2.1), r(b * 1.8)) };
+        let mut wrap = el().w_full().pl(pl).pr(pr).child(body_col);
+        if epigraph {
+            wrap = wrap.key("typeset-epigraph");
+        }
+        wrap
     }
 
     /// Shared chrome for an alert card: title row, padding, gap, title height, fill, border,
@@ -1171,8 +1708,27 @@ impl Cx<'_> {
         (title, pad, gap, title_h, tint.alpha(fill), border, surf, inner)
     }
 
-    /// BLK-37 to BLK-42.
+    /// BLK-37 to BLK-42. In Typeset mode, renders an `amsthm`-style crisp hairline theorem box
+    /// with a bold serif run-in label (`Note.`, `Tip.`, `Warning.`, ...) instead of a tinted card.
     pub(super) fn alert(&self, kind: Alert, blocks: &[Block], tone: Tone) -> El {
+        if self.look.typeset {
+            let look = self.look;
+            let c = &look.c;
+            let b = look.b;
+            let pad_x = r(b * 1.0);
+            let pad_y = r(b * 0.72);
+            let title_style = look.prose_weighted(b, 700.0, 1.35).features("'lnum' 1, 'kern' 1");
+            let title = text(format!("{}.", kind.title())).key("title").font(title_style).color(c.strong);
+            let inner = Tone { color: c.text, size: b, contained: true, ..tone };
+            return col()
+                .w_full()
+                .px(pad_x)
+                .py(pad_y)
+                .gap(r(b * 0.25))
+                .border(0.85, c.strong.alpha(0.45))
+                .child(title)
+                .child(self.stack(blocks, inner, false).key("body").w_full());
+        }
         let (title, pad, gap, _, fill, border, _, inner) = self.alert_chrome(kind, tone);
         col()
             .w_full()
@@ -1210,7 +1766,11 @@ impl Cx<'_> {
         let is_open = if interactive { self.v.s.details_is_open(at, default_open) } else { default_open };
         let pad_x = r(b * 0.85);
         let pad_y = r(b * 0.5);
-        let summary_style = look.prose_weighted(b, 510.0, 1.5);
+        let summary_style = if look.typeset {
+            look.prose_weighted(b, 700.0, 1.38).features("'lnum' 1, 'kern' 1")
+        } else {
+            look.prose_weighted(b, 510.0, 1.5)
+        };
         let summary_rich = self.rich_at(summary, Tone { size: b, lead: 1.5, ..tone }, summary_pid);
         let summary_text = summary_rich.el(summary_style, c.strong, self.sel()).grow(1.0).min_w(0.0);
 
@@ -1272,14 +1832,23 @@ impl Cx<'_> {
             el().w_full().children(body_wrap)
         };
 
-        let card = col()
-            .key(format!("details:{at}"))
-            .w_full()
-            .radius(4.0)
-            .fill(c.card)
-            .border(1.0, c.on_page(c.hairline))
-            .child(head)
-            .child(body_clip);
+        let card = if look.typeset {
+            col()
+                .key(format!("details:{at}"))
+                .w_full()
+                .border(0.85, c.strong.alpha(0.35))
+                .child(head)
+                .child(body_clip)
+        } else {
+            col()
+                .key(format!("details:{at}"))
+                .w_full()
+                .radius(4.0)
+                .fill(c.card)
+                .border(1.0, c.on_page(c.hairline))
+                .child(head)
+                .child(body_clip)
+        };
         el().w_full().child(card)
     }
 
@@ -1441,7 +2010,8 @@ impl Cx<'_> {
         let alt = if img.alt.is_empty() { "Image".to_string() } else { img.alt.clone() };
         match self.pic(img) {
             Pic::Ready(i) => {
-                let mut pic = el().pixels(i.pixels()).radius(4.0).clip_rounded(4.0).role("img").label(alt.clone()).help(alt);
+                let rad = if look.typeset { 1.5 } else { 4.0 };
+                let mut pic = el().pixels(i.pixels()).radius(rad).clip_rounded(rad).role("img").label(alt.clone()).help(alt);
                 match (size, self.v.s.images.size(&i)) {
                     (Some((w, h)), _) => pic = pic.size(w, h),
                     (None, Some([w, h])) => {
@@ -1457,12 +2027,18 @@ impl Cx<'_> {
         }
     }
 
+    /// Unified image placeholder height shared by Preview and Edit (WYSIWYM) mode so missing
+    /// or loading images never cause layout shifts when activating or leaving a block.
+    pub(super) fn image_placeholder_h(b: f32) -> f32 {
+        r(b * 3.4)
+    }
+
     pub(in crate::ui) fn placeholder(&self, msg: String, size: Option<(f32, f32)>) -> El {
         let look = self.look;
         let b = look.b;
         let ts = r(b * 0.76);
         let card = row()
-            .h(r(b * 3.4))
+            .h(Self::image_placeholder_h(b))
             .max_w(look.width)
             .px(r(b * 1.2))
             .gap(r(b * 0.5))
@@ -1477,6 +2053,183 @@ impl Cx<'_> {
             Some((w, h)) => card.size(w, h).px(r(b * 0.6)).items_start().pt(r(b * 0.6)).clip_rounded(4.0).child(msg.wrap_anywhere().grow(1.0)),
             None => card.child(msg.shrink().truncate()),
         }
+    }
+
+    /// Exact rendered height of a single [`Kind::Image`] block (picture or unified placeholder,
+    /// plus optional alt caption) matching [`Self::image_at`].
+    pub(super) fn image_block_height(&self, img: &Img) -> f32 {
+        let look = self.look;
+        let b = look.b;
+        let pic_h = match self.pic(img) {
+            Pic::Ready(i) => match self.v.s.images.size(&i) {
+                Some([w, h]) if w > 0 => {
+                    let w_shown = (w as f32).min(look.width);
+                    w_shown * h as f32 / w as f32
+                }
+                _ => Self::image_placeholder_h(b),
+            },
+            Pic::Loading | Pic::Missing(_) => Self::image_placeholder_h(b),
+        };
+        let cap_h = if !img.alt.is_empty() {
+            let size = r(b * 0.84);
+            let style = look.prose(size, 1.5).italic();
+            r(b * 0.6) + rune::text::measure(&img.alt, &[], style, Some(look.width)).1
+        } else {
+            0.0
+        };
+        pic_h + cap_h
+    }
+
+    /// Exact rendered height of a [`Kind::Gallery`] block matching [`Self::gallery`].
+    pub(super) fn gallery_block_height(&self, items: &[GalleryItem]) -> f32 {
+        let b = self.look.b;
+        let css = b / 16.0;
+        let cap = r(b * 16.0);
+        let gap = r(b * 0.5);
+        let mut row_w = 0.0f32;
+        let mut row_h = 0.0f32;
+        let mut total_h = 0.0f32;
+        for it in items {
+            let nat = self.natural(&it.img);
+            let aspect = nat.map_or(0.75, |[w, h]| w / h);
+            let (mut w, mut h) = if it.h > 0.0 {
+                (it.h * css * aspect, it.h * css)
+            } else if it.w > 0.0 {
+                (it.w * css, it.w * css / aspect)
+            } else {
+                let h = nat.map_or(r(b * 10.0), |[_, h]| h.min(cap));
+                (h * aspect, h)
+            };
+            if w > self.look.width {
+                h *= self.look.width / w;
+                w = self.look.width;
+            }
+            let (w, h) = (r(w), r(h));
+            if row_w > 0.0 && row_w + gap + w > self.look.width {
+                total_h += row_h + gap;
+                row_w = w;
+                row_h = h;
+            } else {
+                if row_w > 0.0 {
+                    row_w += gap;
+                }
+                row_w += w;
+                row_h = row_h.max(h);
+            }
+        }
+        total_h + row_h
+    }
+
+    /// Companion image preview / placeholder rendered under the live `text_input` when an image,
+    /// gallery, or image-bearing paragraph is active in WYSIWYM `Mode::Edit`.
+    ///
+    /// Reserves the exact remaining height (`target_h - input_h`) so switching cursor into or out
+    /// of an image block causes zero vertical layout shift on subsequent blocks.
+    pub(super) fn wysiwym_image_companion(&self, bl: &Block, input_h: f32) -> Option<(Option<El>, f32)> {
+        let b = self.look.b;
+        let gap = 6.0f32;
+        match &bl.kind {
+            Kind::Image { img, .. } => {
+                let target_h = self.image_block_height(img);
+                let rem = target_h - input_h - gap;
+                let preview = if rem >= 12.0 {
+                    let body = match self.pic(img) {
+                        Pic::Ready(i) => {
+                            let w_shown = self.v.s.images.size(&i).map_or(self.look.width, |[w, h]| {
+                                let nat_w = (w as f32).min(self.look.width);
+                                let nat_h = if w > 0 { nat_w * h as f32 / w as f32 } else { rem };
+                                if nat_h > rem && nat_h > 0.0 {
+                                    (nat_w * (rem / nat_h)).min(self.look.width)
+                                } else {
+                                    nat_w
+                                }
+                            });
+                            el().key("wysiwym-img-preview")
+                                .size(w_shown, rem)
+                                .pixels_fit(i.pixels(), rune::SurfaceFit::Fit)
+                                .radius(4.0)
+                                .clip_rounded(4.0)
+                        }
+                        Pic::Loading => self.wysiwym_placeholder_strip(LOADING.to_string(), rem),
+                        Pic::Missing(msg) => self.wysiwym_placeholder_strip(msg, rem),
+                    };
+                    Some(el().key("wysiwym-img-companion").w_full().h(rem).mt(gap).center().child(body))
+                } else {
+                    None
+                };
+                Some((preview, target_h))
+            }
+            Kind::Gallery { items } => {
+                let target_h = self.gallery_block_height(items);
+                let rem = target_h - input_h - gap;
+                let preview = if rem >= 12.0 {
+                    let mut strip = row().key("wysiwym-gallery-companion").w_full().h(rem).mt(gap).justify_center().center_y().gap(r(b * 0.5));
+                    for (i, it) in items.iter().enumerate() {
+                        let aspect = self.natural(&it.img).map_or(0.75, |[w, h]| w / h);
+                        let tile_w = (rem * aspect).min((self.look.width / items.len().max(1) as f32) - r(b * 0.5)).max(16.0);
+                        strip = strip.child(self.picture(&it.img, Some((r(tile_w), rem))).key(format!("wgal-{i}")));
+                    }
+                    Some(strip)
+                } else {
+                    None
+                };
+                Some((preview, target_h))
+            }
+            Kind::Paragraph { runs } if runs.iter().any(|r| r.img.is_some()) => {
+                let imgs: Vec<&Img> = runs.iter().filter_map(|r| r.img.as_ref()).collect();
+                let mut target_h = 0.0f32;
+                let chunk_gap = r(b * 0.6);
+                let has_prose = runs.iter().any(|r| r.img.is_none() && !r.t.trim().is_empty());
+                if has_prose {
+                    target_h += input_h;
+                }
+                for img in &imgs {
+                    if target_h > 0.0 {
+                        target_h += chunk_gap;
+                    }
+                    target_h += self.image_block_height(img);
+                }
+                let rem = target_h - input_h - gap;
+                let preview = if rem >= 12.0 {
+                    let first = imgs[0];
+                    let body = match self.pic(first) {
+                        Pic::Ready(i) => el()
+                            .key("wysiwym-img-preview")
+                            .w_full()
+                            .h(rem)
+                            .pixels_fit(i.pixels(), rune::SurfaceFit::Fit)
+                            .radius(4.0)
+                            .clip_rounded(4.0),
+                        Pic::Loading => self.wysiwym_placeholder_strip(LOADING.to_string(), rem),
+                        Pic::Missing(msg) => self.wysiwym_placeholder_strip(msg, rem),
+                    };
+                    Some(el().key("wysiwym-img-companion").w_full().h(rem).mt(gap).center().child(body))
+                } else {
+                    None
+                };
+                Some((preview, target_h))
+            }
+            _ => None,
+        }
+    }
+
+    fn wysiwym_placeholder_strip(&self, msg: String, h: f32) -> El {
+        let look = self.look;
+        let b = look.b;
+        let ts = r(b * 0.72).min((h - 4.0).max(9.0));
+        let ic_sz = r(b * 0.95).min((h - 4.0).max(10.0));
+        row()
+            .key("wysiwym-img-placeholder")
+            .h(h)
+            .max_w(look.width)
+            .px(r(b * 0.9))
+            .gap(r(b * 0.45))
+            .center_y()
+            .radius(4.0)
+            .fill(look.c.card)
+            .border(1.0, look.c.on_page(look.c.hairline))
+            .child(icon(&icons::IMAGE, ic_sz).color(look.c.faint))
+            .child(text(msg).font(look.mono_at(ts, 1.2)).color(look.c.faint).min_w(0.0).shrink().truncate())
     }
 
     /// The placeholder's natural width with `msg`, as `placeholder` lays it out without a size.
@@ -1583,6 +2336,10 @@ impl Cx<'_> {
     }
 
     fn image_at(&self, img: &Img, lines: std::ops::Range<usize>, suffix: Option<usize>) -> El {
+        self.image_with_fig(img, lines, suffix, None)
+    }
+
+    fn image_with_fig(&self, img: &Img, lines: std::ops::Range<usize>, suffix: Option<usize>, fig_num: Option<usize>) -> El {
         let look = self.look;
         let b = look.b;
         let mut pic = self.picture(img, None).key("pic");
@@ -1603,20 +2360,106 @@ impl Cx<'_> {
                 .child(pic);
         }
         let mut c = col().w_full().items_center().child(pic);
-        if !img.alt.is_empty() {
-            let size = r(b * 0.84);
-            c = c.child(self.selectable_text(text(img.alt.clone()).key("caption").font(look.prose(size, 1.5).italic()).color(look.c.dim).wrap()).w_full().align(rune::Align::Center).mt(r(b * 0.6)));
+        if !img.alt.is_empty() && (!look.typeset || !crate::front_matter::is_filename_alt(&img.alt)) {
+            let size = r(b * 0.85);
+            if look.typeset {
+                let smart = crate::front_matter::typeset_prose(&img.alt);
+                let (full, span_styles) = if let Some(n) = fig_num {
+                    let prefix = format!("Figure {n}. ");
+                    let end = prefix.len();
+                    (
+                        format!("{prefix}{smart}"),
+                        vec![
+                            rune::text::SpanStyle::new(0, end)
+                                .family(theme::LATIN_MODERN_CAPS)
+                                .letter_spacing(size * 0.03)
+                                .feature(*b"onum", 0)
+                                .feature(*b"lnum", 1),
+                        ],
+                    )
+                } else {
+                    (smart, Vec::new())
+                };
+                let mut cap_el = text(full)
+                    .key("caption")
+                    .font(look.prose(size, 1.38))
+                    .color(look.c.dim)
+                    .wrap();
+                if !span_styles.is_empty() {
+                    cap_el = cap_el.span_styles(span_styles);
+                }
+                c = c.child(self.selectable_text(cap_el).w_full().align(rune::Align::Center).mt(r(b * 0.55)));
+            } else {
+                c = c.child(self.selectable_text(text(img.alt.clone()).key("caption").font(look.prose(size, 1.5).italic()).color(look.c.dim).wrap()).w_full().align(rune::Align::Center).mt(r(b * 0.6)));
+            }
         }
         c
     }
 
-    /// Images in centred, bottom-aligned rows (BLK-77, BLK-78). In Preview each tile opens the
-    /// lightbox with the full gallery so Prev/Next steps across the group.
+    /// Images in centred, bottom-aligned rows (BLK-77, BLK-78). In Typeset mode, 2–4 unsized
+    /// images form an equal-height LaTeX `\subfigure` row spanning the book measure with `(a)`,
+    /// `(b)`, `(c)` subcaptions beneath each plate. In Preview each tile opens the lightbox with
+    /// the full gallery so Prev/Next steps across the group.
     fn gallery(&self, items: &[GalleryItem], lines: std::ops::Range<usize>) -> El {
-        let b = self.look.b;
+        let look = self.look;
+        let b = look.b;
         let css = b / 16.0;
         let cap = r(b * 16.0);
         let all_imgs: Vec<Img> = items.iter().map(|it| it.img.clone()).collect();
+
+        let wrap_tile = |pic: El, i: usize, tip: &str| -> El {
+            if self.doc.is_some() {
+                let imgs_c = all_imgs.clone();
+                let lines_c = lines.clone();
+                let full_tip = if tip.is_empty() { "Click to expand".to_string() } else { format!("{tip} · Click to expand") };
+                el()
+                    .key(format!("page-img:{}-{i}", lines.start))
+                    .cursor(rune::Cursor::Pointer)
+                    .role("button")
+                    .label(full_tip.clone())
+                    .help(full_tip)
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
+                    .child(pic)
+            } else if !tip.is_empty() {
+                pic.help(tip.to_string())
+            } else {
+                pic
+            }
+        };
+
+        let subfigure_row = look.typeset
+            && (2..=4).contains(&items.len())
+            && items.iter().all(|it| it.w <= 0.0 && it.h <= 0.0);
+        if subfigure_row {
+            let gap = r(b * 0.75);
+            let aspects: Vec<f32> = items.iter().map(|it| self.natural(&it.img).map_or(1.25, |[w, h]| (w / h.max(1.0)).clamp(0.45, 2.6))).collect();
+            let sum_a: f32 = aspects.iter().sum();
+            let avail_w = (look.width - gap * (items.len().saturating_sub(1) as f32)).max(60.0);
+            let row_h = (avail_w / sum_a.max(0.5)).min(r(b * 13.5)).max(r(b * 5.0));
+            let cap_sz = r(b * 0.80);
+            let mut out = row().w_full().justify_center().items_start().gap(gap);
+            for (i, (it, aspect)) in items.iter().zip(aspects).enumerate() {
+                let w = r(row_h * aspect).min(avail_w);
+                let h = r(row_h);
+                let raw_cap = if !it.title.is_empty() { it.title.as_str() } else { it.img.alt.as_str() };
+                let pic = wrap_tile(self.picture(&it.img, Some((w, h))).key(format!("img-{i}")), i, raw_cap);
+                let mut cell = col().w(w).items_center().child(pic);
+                if !crate::front_matter::is_filename_alt(raw_cap) {
+                    let letter = (b'a' + (i as u8)) as char;
+                    let smart = crate::front_matter::typeset_prose(raw_cap);
+                    let label = format!("({letter}) {smart}");
+                    let cap_el = self
+                        .selectable_text(text(label).key(format!("subcap-{i}")).font(look.prose(cap_sz, 1.35)).color(look.c.dim).wrap())
+                        .w_full()
+                        .align(rune::Align::Center)
+                        .mt(r(b * 0.4));
+                    cell = cell.child(cap_el);
+                }
+                out = out.child(cell.key(format!("subfig-{i}")));
+            }
+            return out;
+        }
+
         let mut out = row().w_full().flex_wrap().justify_center().items_end().gap(r(b * 0.5));
         for (i, it) in items.iter().enumerate() {
             let nat = self.natural(&it.img);
@@ -1633,47 +2476,44 @@ impl Cx<'_> {
                 h *= self.look.width / w;
                 w = self.look.width;
             }
-            let mut pic = self.picture(&it.img, Some((r(w), r(h)))).key(format!("img-{i}"));
             let tip = if it.title.is_empty() { &it.img.alt } else { &it.title };
-            if self.doc.is_some() {
-                let imgs_c = all_imgs.clone();
-                let lines_c = lines.clone();
-                let full_tip = if tip.is_empty() { "Click to expand".to_string() } else { format!("{tip} · Click to expand") };
-                pic = el()
-                    .key(format!("page-img:{}-{i}", lines.start))
-                    .cursor(rune::Cursor::Pointer)
-                    .role("button")
-                    .label(full_tip.clone())
-                    .help(full_tip)
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
-                    .child(pic);
-            } else if !tip.is_empty() {
-                pic = pic.help(tip.clone());
-            }
+            let pic = wrap_tile(self.picture(&it.img, Some((r(w), r(h)))).key(format!("img-{i}")), i, tip);
             out = out.child(pic);
         }
         out
     }
 
     /// The notes under a short hairline, numbered, with back-links (BLK-80 to BLK-84).
+    /// In Typeset mode, uses LaTeX `\footnoterule` (`8 em` crisp ink rule) and lining serif numbers.
     fn footnotes(&self, items: &[Footnote]) -> El {
         let look = self.look;
         let c = &look.c;
         let b = look.b;
-        let size = r(b * 0.88);
-        let lh = line(size, look.lead);
-        let ns = r(size * 0.9);
-        let tone = Tone { color: c.dim, size, lead: look.lead, contained: true, quote_depth: 0 };
-        let mut out = col().w_full().gap(r(b * 0.55)).child(el().key("rule").w_full().h(r(b * 0.6)).child(el().w_frac(0.3).h(1.0).fill(c.hairline)));
+        let size = r(b * if look.typeset { 0.84 } else { 0.88 });
+        let lead = if look.typeset { 1.38 } else { look.lead };
+        let lh = line(size, lead);
+        let ns = r(size * 0.92);
+        let tone = Tone { color: if look.typeset { c.text } else { c.dim }, size, lead, contained: true, quote_depth: 0 };
+        let rule_el = if look.typeset {
+            el().key("rule").w_full().h(r(b * 0.7)).child(el().w(r(b * 8.0)).h(0.85).fill(c.strong.alpha(0.7)))
+        } else {
+            el().key("rule").w_full().h(r(b * 0.6)).child(el().w_frac(0.3).h(1.0).fill(c.hairline))
+        };
+        let mut out = col().w_full().gap(r(b * 0.45)).child(rule_el);
         for f in items {
             let mut blocks = f.blocks.clone();
             backlinks(&mut blocks, f);
             let cite = self.anchor_line(&format!("fnref-{}-1", f.number));
+            let num_font = if look.typeset {
+                TextStyle::new(ns, 400.0).family(look.family).lh(lh).features("'lnum' 1, 'tnum' 1")
+            } else {
+                TextStyle::new(ns, 400.0).family(look.mono).lh(lh).features("'tnum' 1")
+            };
             let mut num = text(format!("{}.", f.number))
                 .key("num")
-                .font(TextStyle::new(ns, 400.0).family(look.mono).lh(lh).features("'tnum' 1"))
-                .color(c.readable_link())
-                .w(r(b * 1.9));
+                .font(num_font)
+                .color(if look.typeset { c.dim } else { c.readable_link() })
+                .w(r(b * 1.8));
             if let Some(l) = cite.filter(|_| f.refs > 0) {
                 num = num.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.jump(l, tx));
             }
@@ -1681,6 +2521,236 @@ impl Cx<'_> {
         }
         out
     }
+
+    /// Collision-free Tufte right-margin sidenotes rendered beside any block that cites `[^n]`
+    /// footnotes when `Typeset` layout has sufficient right-margin room. Supports Onyx's `{-}`
+    /// unnumbered `\marginnote` syntax and returns `(element, min_row_height)` so adjacent blocks'
+    /// sidenotes never overlap vertically.
+    fn typeset_sidenotes(&self, bl: &Block, x: f32, width: f32) -> Option<(El, f32)> {
+        let doc = self.doc?;
+        if matches!(bl.kind, Kind::Footnotes { .. }) || width < 120.0 {
+            return None;
+        }
+        let mut refs = Vec::new();
+        collect_footnote_refs(bl, &mut refs);
+        if refs.is_empty() {
+            return None;
+        }
+        let all_fns: Vec<&Footnote> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                Kind::Footnotes { items } => Some(items.iter()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let look = self.look;
+        let c = &look.c;
+        let b = look.b;
+        let size = r(b * 0.78);
+        let sn_lead = 1.38;
+        let sup_sz = r(size * 0.80);
+        let gap = r(b * 0.55);
+        let num_w = r(b * 1.0);
+        let tone = Tone { color: c.text, size, lead: sn_lead, contained: true, quote_depth: 0 };
+        let body_w = (width - num_w).max(80.0);
+        let side_look = Look { width: body_w, ..*look };
+        let side_cx = Cx { look: &side_look, page_chrome: false, ..*self };
+        let mut stack = col().key("typeset-sidenotes").w(width).gap(gap).pin(Some(x), Some(2.0), None, None);
+        let mut total_h = 2.0f32;
+        let mut count = 0usize;
+        for num in refs {
+            let Some(f) = all_fns.iter().find(|f| f.number == num) else { continue };
+            let (blocks, is_marginnote) = strip_marginnote_marker(&f.blocks);
+            let item_w = if is_marginnote { width } else { body_w };
+            let item_h = side_cx.stack_h_in(&blocks, tone, item_w, true);
+            if count > 0 {
+                total_h += gap;
+            }
+            total_h += item_h;
+            count += 1;
+            let body = side_cx.stack(&blocks, tone, true).key("sn-body").grow(1.0).min_w(0.0);
+            let item = if is_marginnote {
+                row().key(format!("sidenote:{num}")).w_full().items_start().child(body)
+            } else {
+                let num_el = text(format!("{num}"))
+                    .key("sn-num")
+                    .font(look.prose(sup_sz, 1.15).features("'lnum' 1, 'tnum' 1"))
+                    .color(c.dim)
+                    .w(num_w)
+                    .pt(1.0);
+                row().key(format!("sidenote:{num}")).w_full().items_start().child(num_el).child(body)
+            };
+            stack = stack.child(item);
+        }
+        (count > 0).then_some((stack, total_h.ceil()))
+    }
+}
+
+/// Precomputed document-level typographic roles for Typeset layout: optional centered byline
+/// under H1, opening epigraph blockquote, opening small-caps lead-in paragraph (`\newthought`),
+/// and sequential figure numbers for standalone captioned images.
+#[derive(Default)]
+struct TypesetPlan {
+    byline_idx: Option<usize>,
+    epigraph_idx: Option<usize>,
+    opening_idx: Option<usize>,
+    figure_nums: std::collections::HashMap<usize, usize>,
+}
+
+impl TypesetPlan {
+    fn build(doc: &Doc) -> Self {
+        let mut plan = Self::default();
+        let blocks = &doc.blocks;
+        // Find the first H1 (after optional FrontMatter).
+        let h1_idx = blocks.iter().position(|b| matches!(b.kind, Kind::Heading { level: 1, .. }));
+        if let Some(h1) = h1_idx {
+            let mut cur = h1 + 1;
+            if cur < blocks.len() && page::is_typeset_byline(&blocks[cur].kind) {
+                plan.byline_idx = Some(cur);
+                cur += 1;
+            }
+            if cur < blocks.len() && matches!(blocks[cur].kind, Kind::Quote { .. }) {
+                plan.epigraph_idx = Some(cur);
+                cur += 1;
+            }
+            // Opening paragraph (Tufte `\newthought` lead-in): first >= 15-word prose paragraph
+            // within 3 blocks after H1/byline/epigraph.
+            for (offset, bl) in blocks.iter().enumerate().skip(cur).take(3) {
+                if let Kind::Paragraph { runs } = &bl.kind {
+                    if !is_tag_line(runs) && !runs.iter().any(|r| r.img.is_some()) {
+                        let wc: usize = runs.iter().map(|r| r.t.split_whitespace().count()).sum();
+                        if wc >= 15 {
+                            plan.opening_idx = Some(offset);
+                            break;
+                        }
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        let mut fig_n = 0usize;
+        for (i, bl) in blocks.iter().enumerate() {
+            if let Kind::Image { img, .. } = &bl.kind
+                && !crate::front_matter::is_filename_alt(&img.alt)
+            {
+                fig_n += 1;
+                plan.figure_nums.insert(i, fig_n);
+            }
+        }
+        plan
+    }
+}
+
+/// Strips Onyx's leading `{-}` unnumbered marginnote marker from a footnote's first paragraph.
+fn strip_marginnote_marker(blocks: &[Block]) -> (Vec<Block>, bool) {
+    let mut out = blocks.to_vec();
+    if let Some(first) = out.first_mut()
+        && let Kind::Paragraph { runs } = &mut first.kind
+        && let Some(r0) = runs.first_mut()
+    {
+        let trimmed = r0.t.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("{-}") {
+            r0.t = rest.trim_start().to_string();
+            return (out, true);
+        }
+    }
+    (out, false)
+}
+
+/// Collects footnote numbers cited inside `bl` in reading order (deduplicated).
+fn collect_footnote_refs(bl: &Block, out: &mut Vec<usize>) {
+    fn from_runs(runs: &[Run], out: &mut Vec<usize>) {
+        for r in runs {
+            if r.note
+                && let Some(Link::Anchor(an)) = &r.link
+                && let Some(num) = an.strip_prefix("fn-").and_then(|s| s.parse::<usize>().ok())
+                && !out.contains(&num)
+            {
+                out.push(num);
+            }
+        }
+    }
+    match &bl.kind {
+        Kind::Paragraph { runs } | Kind::Heading { runs, .. } => from_runs(runs, out),
+        Kind::List(l) => {
+            for it in &l.items {
+                for b in &it.blocks {
+                    collect_footnote_refs(b, out);
+                }
+            }
+        }
+        Kind::Quote { blocks } | Kind::Alert { blocks, .. } => {
+            for b in blocks {
+                collect_footnote_refs(b, out);
+            }
+        }
+        Kind::Details { summary, blocks, .. } => {
+            from_runs(summary, out);
+            for b in blocks {
+                collect_footnote_refs(b, out);
+            }
+        }
+        Kind::Table(t) => {
+            for h in &t.header {
+                from_runs(h, out);
+            }
+            for rw in &t.rows {
+                for cell in rw {
+                    from_runs(cell, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Vector preview schematic for the Preview layout picker (`Layer::Layouts`).
+pub(in crate::ui) fn layout_schematic(p: &'static crate::theme::Pal, l: crate::front_matter::PreviewLayout) -> El {
+    use rune::{LineCap, Shape};
+    let [pw, ph] = super::layouts::THUMB;
+    let key = (l, std::ptr::from_ref(p) as usize);
+    rune::memo(format!("preview-layout-thumb:{}", l.word()), key, move || {
+        let c = Roles::new(p);
+        let mut s = Shape::new();
+        match l {
+            crate::front_matter::PreviewLayout::Default => {
+                // Clean left-aligned markdown reading column with heading, body lines, and card.
+                s = s.line([18.0, 14.0], [56.0, 14.0], 3.5, LineCap::Round, c.strong);
+                for y in [23.0, 29.0, 35.0] {
+                    let end = if y == 35.0 { 68.0 } else { 82.0 };
+                    s = s.line([18.0, y], [end, y], 2.0, LineCap::Round, c.dim);
+                }
+                s = s.rounded_rect([18.0, 42.0, 64.0, 14.0], 3.0, c.card);
+                s = s.line([24.0, 47.0], [60.0, 47.0], 1.8, LineCap::Round, c.faint);
+                s = s.line([24.0, 52.0], [48.0, 52.0], 1.8, LineCap::Round, c.faint);
+            }
+            crate::front_matter::PreviewLayout::Typeset => {
+                // Onyx book page: centered title + ornamental rule, shifted book prose column,
+                // Tufte right-margin sidenotes, and booktabs horizontal rules.
+                s = s.line([28.0, 11.0], [72.0, 11.0], 3.2, LineCap::Round, c.strong);
+                s = s.line([40.0, 16.5], [60.0, 16.5], 1.0, LineCap::Round, c.hairline);
+                for y in [23.0, 28.5, 34.0] {
+                    let end = if y == 34.0 { 54.0 } else { 62.0 };
+                    s = s.line([12.0, y], [end, y], 1.9, LineCap::Round, c.dim);
+                }
+                // Right-margin Tufte sidenote beside paragraph
+                s = s.line([70.0, 23.0], [72.0, 23.0], 2.0, LineCap::Round, c.accent);
+                s = s.line([75.0, 23.0], [88.0, 23.0], 1.4, LineCap::Round, c.faint);
+                s = s.line([75.0, 27.5], [85.0, 27.5], 1.4, LineCap::Round, c.faint);
+                // Booktabs table rules (top, mid, bottom)
+                s = s.line([12.0, 43.0], [62.0, 43.0], 1.4, LineCap::Butt, c.strong);
+                s = s.line([12.0, 48.0], [62.0, 48.0], 0.8, LineCap::Butt, c.hairline);
+                s = s.line([12.0, 57.0], [62.0, 57.0], 1.4, LineCap::Butt, c.strong);
+                // Second margin sidenote
+                s = s.line([70.0, 45.0], [72.0, 45.0], 2.0, LineCap::Round, c.accent);
+                s = s.line([75.0, 45.0], [88.0, 45.0], 1.4, LineCap::Round, c.faint);
+            }
+        }
+        rune::canvas(s).size(pw, ph).inert()
+    })
 }
 
 /// " ↩" links back to each citation, on the note's last paragraph, numbered when the note is
@@ -1706,19 +2776,37 @@ fn is_tag_line(runs: &[Run]) -> bool {
     runs.iter().any(|r| matches!(r.link, Some(Link::Tag(_)))) && runs.iter().all(|r| matches!(r.link, Some(Link::Tag(_))) || (r.link.is_none() && r.t.trim().is_empty()))
 }
 
-/// Tags drawn as canonical [`super::components::TagBadge`] chips (BLK-101, PAGE-76).
+/// Tags drawn as canonical [`super::components::TagBadge`] chips (BLK-101, PAGE-76), or as
+/// borderless Latin Modern small-caps keywords separated by middots in `Typeset` layout.
 fn tag_line(cx: &Cx, runs: &[Run], tone: Tone) -> El {
     let lh = line(tone.size, tone.lead);
-    let mut out = row().w_full().min_h(lh).flex_wrap().gap(r(tone.size * 0.35)).center_y();
+    let typeset = cx.look.typeset;
+    let ts = r(tone.size * 0.78);
+    let mut out = row()
+        .w_full()
+        .min_h(lh)
+        .flex_wrap()
+        .gap(if typeset { super::tokens::space::PX_4 } else { r(tone.size * 0.35) })
+        .center_y();
+    let mut shown = 0usize;
     for (i, run) in runs.iter().enumerate() {
         let Some(Link::Tag(tag)) = &run.link else { continue };
+        if typeset && shown > 0 {
+            out = out.child(
+                text("\u{00b7}")
+                    .font(TextStyle::new(ts, 400.0).family(theme::LATIN_MODERN).lh(line(ts, 1.35)))
+                    .color(cx.look.c.faint),
+            );
+        }
         let tag = tag.clone();
-        out = out.child(
-            super::components::TagBadge::new(cx.v.p, run.t.clone())
-                .key(format!("tag-{i}"))
-                .aria_label(run.t.clone())
-                .on_press("link", move |s: &mut App, tx| s.search_tag(&tag, tx)),
-        );
+        let mut badge = super::components::TagBadge::new(cx.v.p, run.t.clone())
+            .key(format!("tag-{i}"))
+            .aria_label(run.t.clone());
+        if typeset {
+            badge = badge.typeset(ts);
+        }
+        out = out.child(badge.on_press("link", move |s: &mut App, tx| s.search_tag(&tag, tx)));
+        shown += 1;
     }
     out
 }

@@ -98,6 +98,7 @@ pub struct Button<'a> {
     autofocus: bool,
     expanded: Option<bool>,
     truncate: bool,
+    typeset_size: Option<f32>,
 }
 
 impl<'a> Button<'a> {
@@ -122,6 +123,7 @@ impl<'a> Button<'a> {
             autofocus: false,
             expanded: None,
             truncate: false,
+            typeset_size: None,
         }
     }
 
@@ -238,6 +240,12 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// Editorial italic Latin Modern styling for inline ghost actions inside Preview `Typeset`.
+    pub fn typeset(mut self, size: f32) -> Self {
+        self.typeset_size = Some(size);
+        self
+    }
+
     fn build_shell(self) -> (El, bool) {
         let p = self.p;
         let c = Roles::panel(p);
@@ -247,31 +255,39 @@ impl<'a> Button<'a> {
         let zone_edge = if matches!(self.zone, Zone::Panel) { c.hairline } else { p.line };
         let zone_ink = if matches!(self.zone, Zone::Panel) { c.text } else { p.ink };
 
-        let (text_style, text_color) = match self.variant {
-            ButtonVariant::Primary => (styles::sans(styles::scale::BODY, styles::weight::MEDIUM), p.on_acc),
-            ButtonVariant::Outline => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
-            ButtonVariant::AccentOutline => (
-                styles::control_medium(),
-                if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
-            ),
-            ButtonVariant::Ghost => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
-            ButtonVariant::GhostAccent => (
-                styles::control_medium(),
-                if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
-            ),
-            ButtonVariant::Pill => (
-                styles::sans(styles::scale::SMALL, styles::weight::MEDIUM),
-                if self.disabled { p.mute } else { zone_ink },
-            ),
-            ButtonVariant::PillError => (
-                styles::sans(styles::scale::SMALL, styles::weight::MEDIUM),
-                if self.disabled { p.mute } else { error_ink(p) },
-            ),
-            ButtonVariant::Destructive => (
-                styles::control_medium(),
-                if self.disabled { p.mute } else { error_ink(p) },
-            ),
-            ButtonVariant::ArmedDestructive => (styles::sans(styles::scale::CONTROL, styles::weight::SEMIBOLD), p.bg),
+        let (text_style, text_color) = if let Some(ts) = self.typeset_size {
+            let rc = Roles::new(p);
+            (
+                styles::typeset_italic(ts),
+                if self.disabled { p.mute } else { rc.readable_dim() },
+            )
+        } else {
+            match self.variant {
+                ButtonVariant::Primary => (styles::sans(styles::scale::BODY, styles::weight::MEDIUM), p.on_acc),
+                ButtonVariant::Outline => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
+                ButtonVariant::AccentOutline => (
+                    styles::control_medium(),
+                    if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
+                ),
+                ButtonVariant::Ghost => (styles::control(), if self.disabled { p.mute } else { zone_ink }),
+                ButtonVariant::GhostAccent => (
+                    styles::control_medium(),
+                    if self.disabled { p.mute } else { Roles::readable_on(p.acc, zone_bg, 4.5) },
+                ),
+                ButtonVariant::Pill => (
+                    styles::sans(styles::scale::SMALL, styles::weight::MEDIUM),
+                    if self.disabled { p.mute } else { zone_ink },
+                ),
+                ButtonVariant::PillError => (
+                    styles::sans(styles::scale::SMALL, styles::weight::MEDIUM),
+                    if self.disabled { p.mute } else { error_ink(p) },
+                ),
+                ButtonVariant::Destructive => (
+                    styles::control_medium(),
+                    if self.disabled { p.mute } else { error_ink(p) },
+                ),
+                ButtonVariant::ArmedDestructive => (styles::sans(styles::scale::CONTROL, styles::weight::SEMIBOLD), p.bg),
+            }
         };
 
         let mut text_el = label(self.text, text_style, text_color);
@@ -289,10 +305,10 @@ impl<'a> Button<'a> {
         let mut e = base
             .key(key.clone())
             .h(self.size.height())
-            .px(self.size.px(self.variant))
+            .px(if self.typeset_size.is_some() { space::PX_4 } else { self.size.px(self.variant) })
             .gap(space::GAP_CONTROL)
             .center()
-            .radius(self.size.radius(self.variant))
+            .radius(if self.typeset_size.is_some() { 2.0 } else { self.size.radius(self.variant) })
             .role("button")
             .label(a11y);
 

@@ -6,6 +6,9 @@ use rune::{Color, Family};
 
 pub const SANS: Family = Family::Named("Inter Variable");
 pub const SERIF: Family = Family::Named("Newsreader");
+pub const LATIN_MODERN: Family = Family::Named("Latin Modern Roman");
+pub const LATIN_MODERN_CAPS: Family = Family::Named("Latin Modern Roman Caps");
+pub const LATIN_MODERN_MONO: Family = Family::Named("Latin Modern Mono");
 pub const UI_MONO_FALLBACK: Family = Family::Named("JetBrains Mono");
 
 
@@ -45,6 +48,12 @@ const FONT_FILES: &[&[u8]] = &[
     include_bytes!("../../assets/fonts/SplineSansMono-VF.ttf"),
     include_bytes!("../../assets/fonts/SplineSansMono-Italic-VF.ttf"),
     include_bytes!("../../assets/fonts/SpaceGrotesk-VF.ttf"),
+    include_bytes!("../../assets/fonts/LatinModernRoman-Regular.otf"),
+    include_bytes!("../../assets/fonts/LatinModernRoman-Bold.otf"),
+    include_bytes!("../../assets/fonts/LatinModernRoman-Italic.otf"),
+    include_bytes!("../../assets/fonts/LatinModernRomanCaps-Regular.otf"),
+    include_bytes!("../../assets/fonts/LatinModernRomanCaps-Oblique.otf"),
+    include_bytes!("../../assets/fonts/LatinModernMono-Regular.otf"),
 ];
 
 /// The fonts to register. iA Writer Quattro S Bold and Bold Italic declare weight 400 in
@@ -394,6 +403,9 @@ pub fn metrics(family: Family) -> (f32, f32) {
         f if f == SANS => (0.9688, 0.2412),
         Family::Named("Instrument Sans") => (0.97, 0.25),
         f if f == SERIF => (0.735, 0.265),
+        f if f == LATIN_MODERN => (1.127, 0.290),
+        f if f == LATIN_MODERN_CAPS => (1.100, 0.290),
+        f if f == LATIN_MODERN_MONO => (1.016, 0.316),
         Family::Named("Courier Prime") => (0.781, 0.342),
         Family::Named("Spline Sans Mono") => (0.964, 0.237),
         f if f == UI_MONO_FALLBACK || f == Family::Named("Berkeley Mono") => (1.02, 0.30),

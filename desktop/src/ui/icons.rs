@@ -191,59 +191,61 @@ phosphor!(TABLE, "M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0
 // graph (regular)
 phosphor!(DIAGRAM, "M200,152a31.84,31.84,0,0,0-19.53,6.68l-23.11-18A31.65,31.65,0,0,0,160,128c0-.74,0-1.48-.08-2.21l13.23-4.41A32,32,0,1,0,168,104c0,.74,0,1.48.08,2.21l-13.23,4.41A32,32,0,0,0,128,96a32.59,32.59,0,0,0-5.27.44L115.89,81A32,32,0,1,0,96,88a32.59,32.59,0,0,0,5.27-.44l6.84,15.4a31.92,31.92,0,0,0-8.57,39.64L73.83,165.44a32.06,32.06,0,1,0,10.63,12l25.71-22.84a31.91,31.91,0,0,0,37.36-1.24l23.11,18A31.65,31.65,0,0,0,168,184a32,32,0,1,0,32-32Zm0-64a16,16,0,1,1-16,16A16,16,0,0,1,200,88ZM80,56A16,16,0,1,1,96,72,16,16,0,0,1,80,56ZM56,208a16,16,0,1,1,16-16A16,16,0,0,1,56,208Zm56-80a16,16,0,1,1,16,16A16,16,0,0,1,112,128Zm88,72a16,16,0,1,1,16-16A16,16,0,0,1,200,200Z");
 
-// Keycap symbols from Phosphor Regular (256×256 viewBox), optically centered at y=128.
-// control (regular, shifted down 44 units to center chevron vertically on y=128)
-pub static KEY_CTRL: Icon = Icon {
-    name: "KEY_CTRL",
-    view: 256.0,
-    body: r#"<g transform="translate(0,44)"><path d="M205.66,125.66a8,8,0,0,1-11.32,0L128,59.31,61.66,125.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,125.66Z" fill="currentColor"/></g>"#,
-};
-// command (regular)
-phosphor!(KEY_CMD, "M180,144H160V112h20a36,36,0,1,0-36-36V96H112V76a36,36,0,1,0-36,36H96v32H76a36,36,0,1,0,36,36V160h32v20a36,36,0,1,0,36-36ZM160,76a20,20,0,1,1,20,20H160ZM56,76a20,20,0,0,1,40,0V96H76A20,20,0,0,1,56,76ZM96,180a20,20,0,1,1-20-20H96Zm16-68h32v32H112Zm68,88a20,20,0,0,1-20-20V160h20a20,20,0,0,1,0,40Z");
-// option (regular)
-phosphor!(KEY_ALT, "M232,192a8,8,0,0,1-8,8H160.94a15.92,15.92,0,0,1-14.31-8.84L95.06,88H32a8,8,0,0,1,0-16H95.06a15.92,15.92,0,0,1,14.31,8.84L160.94,184H224A8,8,0,0,1,232,192ZM152,88h72a8,8,0,0,0,0-16H152a8,8,0,0,0,0,16Z");
-// arrow-fat-up (regular)
-phosphor!(KEY_SHIFT, "M229.66,114.34l-96-96a8,8,0,0,0-11.32,0l-96,96A8,8,0,0,0,32,128H72v80a16,16,0,0,0,16,16h80a16,16,0,0,0,16-16V128h40a8,8,0,0,0,5.66-13.66ZM176,112a8,8,0,0,0-8,8v88H88V120a8,8,0,0,0-8-8H51.31L128,35.31,204.69,112Z");
-// arrow-elbow-down-left (regular — bare return arrow without double border inside kbd)
-phosphor!(KEY_ENTER, "M200,32V176a8,8,0,0,1-8,8H67.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48a8,8,0,0,1,11.32,11.32L67.31,168H184V32a8,8,0,0,1,16,0Z");
-// arrow-line-right (regular)
-phosphor!(KEY_TAB, "M189.66,122.34a8,8,0,0,1,0,11.32l-72,72a8,8,0,0,1-11.32-11.32L164.69,136H32a8,8,0,0,1,0-16H164.69L106.34,61.66a8,8,0,0,1,11.32-11.32ZM216,32a8,8,0,0,0-8,8V216a8,8,0,0,0,16,0V40A8,8,0,0,0,216,32Z");
-// backspace (regular)
-phosphor!(KEY_BACKSPACE, "M216,40H68.53a16.08,16.08,0,0,0-13.72,7.77L9.14,123.88a8,8,0,0,0,0,8.24l45.67,76.11A16.08,16.08,0,0,0,68.53,216H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM61.67,204.12,68.53,200h0ZM216,200H68.53l-43.2-72,43.2-72H216ZM106.34,146.34,124.69,128l-18.35-18.34a8,8,0,0,1,11.32-11.32L136,116.69l18.34-18.35a8,8,0,0,1,11.32,11.32L147.31,128l18.35,18.34a8,8,0,0,1-11.32,11.32L136,139.31l-18.34,18.35a8,8,0,0,1-11.32-11.32Z");
-// backspace (regular, mirrored horizontally for forward Delete ⌦)
-pub static KEY_DELETE: Icon = Icon {
-    name: "KEY_DELETE",
-    view: 256.0,
-    body: r#"<g transform="translate(256,0) scale(-1,1)"><path d="M216,40H68.53a16.08,16.08,0,0,0-13.72,7.77L9.14,123.88a8,8,0,0,0,0,8.24l45.67,76.11A16.08,16.08,0,0,0,68.53,216H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM61.67,204.12,68.53,200h0ZM216,200H68.53l-43.2-72,43.2-72H216ZM106.34,146.34,124.69,128l-18.35-18.34a8,8,0,0,1,11.32-11.32L136,116.69l18.34-18.35a8,8,0,0,1,11.32,11.32L147.31,128l18.35,18.34a8,8,0,0,1-11.32,11.32L136,139.31l-18.34,18.35a8,8,0,0,1-11.32-11.32Z" fill="currentColor"/></g>"#,
-};
-// arrow-up (regular)
-phosphor!(KEY_UP, "M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z");
-// arrow-down (regular)
-phosphor!(KEY_DOWN, "M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z");
-// arrow-left (regular)
-phosphor!(KEY_LEFT, "M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z");
-// arrow-up-left (regular — Home ↖)
-phosphor!(KEY_HOME, "M197.66,197.66a8,8,0,0,1-11.32,0L72,83.31V168a8,8,0,0,1-16,0V64a8,8,0,0,1,8-8H168a8,8,0,0,1,0,16H83.31L197.66,186.34A8,8,0,0,1,197.66,197.66Z");
-// arrow-down-right (regular — End ↘)
-phosphor!(KEY_END, "M200,88V192a8,8,0,0,1-8,8H88a8,8,0,0,1,0-16h84.69L58.34,69.66A8,8,0,0,1,69.66,58.34L184,172.69V88a8,8,0,0,1,16,0Z");
-// caret-double-up (regular — Page Up ⇞)
-phosphor!(KEY_PGUP, "M213.66,194.34a8,8,0,0,1-11.32,11.32L128,131.31,53.66,205.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0Zm-160-68.68L128,51.31l74.34,74.35a8,8,0,0,0,11.32-11.32l-80-80a8,8,0,0,0-11.32,0l-80,80a8,8,0,0,0,11.32,11.32Z");
-// caret-double-down (regular — Page Down ⇟)
-phosphor!(KEY_PGDN, "M213.66,130.34a8,8,0,0,1,0,11.32l-80,80a8,8,0,0,1-11.32,0l-80-80a8,8,0,0,1,11.32-11.32L128,204.69l74.34-74.35A8,8,0,0,1,213.66,130.34Zm-91.32,11.32a8,8,0,0,0,11.32,0l80-80a8,8,0,0,0-11.32-11.32L128,124.69,53.66,50.34A8,8,0,0,0,42.34,61.66Z");
-// ISO 9995-7 Escape ⎋ drawn to Phosphor Regular weight (16-unit stroke on 256×256)
-pub static KEY_ESC: Icon = Icon {
-    name: "KEY_ESC",
-    view: 256.0,
-    body: r#"<path d="M124,65 A72,72 0 1,1 65,124 M136,136 L52,52 M96,52 L52,52 L52,96" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-// Open bottom space bracket ␣ drawn to Phosphor Regular weight (16-unit stroke on 256×256)
-pub static KEY_SPACE: Icon = Icon {
-    name: "KEY_SPACE",
-    view: 256.0,
-    body: r#"<path d="M40,104 V152 H216 V104" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
+// Unified geometric keycap symbols on 256×256: uniform 20-unit rounded stroke, centered at
+// (128, 128) with exact [28..228] outer ink extent on the dominant axis so every keycap symbol
+// sits at the exact same distance from its square sides and matches Inter Variable Medium cap ink.
+macro_rules! keycap_svg {
+    ($name:ident, $d:expr) => {
+        pub static $name: Icon = Icon {
+            name: stringify!($name),
+            view: 256.0,
+            body: concat!(
+                r#"<path d=""#,
+                $d,
+                r#"" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>"#
+            ),
+        };
+    };
+}
 
-/// Maps a symbolic keycap token (from `keymap::label_of`) to its Phosphor Regular icon.
+// Control ⌃ (x: 38..218, y: 84..172)
+keycap_svg!(KEY_CTRL, "M38,172 L128,84 L218,172");
+// Command ⌘ (x: 38..218, y: 38..218)
+keycap_svg!(KEY_CMD, "M98,158 V68 A30,30 0 1,0 68,98 H188 A30,30 0 1,0 158,68 V188 A30,30 0 1,0 188,158 H68 A30,30 0 1,0 98,188 Z");
+// Option / Alt ⌥ (x: 38..218, y: 68..188)
+keycap_svg!(KEY_ALT, "M38,68 H92 L164,188 H218 M154,68 H218");
+// Shift ⇧ (x: 38..218, y: 38..218)
+keycap_svg!(KEY_SHIFT, "M128,38 L218,130 H168 V218 H88 V130 H38 Z");
+// Return / Enter ⏎ (x: 38..218, y: 46..210)
+keycap_svg!(KEY_ENTER, "M218,46 V156 H38 M92,102 L38,156 L92,210");
+// Tab ⇥ (x: 38..218, y: 52..204)
+keycap_svg!(KEY_TAB, "M38,128 H170 M118,76 L170,128 L118,180 M218,52 V204");
+// Backspace ⌫ (x: 38..218, y: 58..198)
+keycap_svg!(KEY_BACKSPACE, "M86,58 H218 V198 H86 L38,128 Z M126,100 L182,156 M182,100 L126,156");
+// Forward Delete ⌦ (x: 38..218, y: 58..198)
+keycap_svg!(KEY_DELETE, "M170,58 H38 V198 H170 L218,128 Z M74,100 L130,156 M130,100 L74,156");
+// Arrow Up ↑ (x: 58..198, y: 38..218)
+keycap_svg!(KEY_UP, "M128,218 V38 M58,108 L128,38 L198,108");
+// Arrow Down ↓ (x: 58..198, y: 38..218)
+keycap_svg!(KEY_DOWN, "M128,38 V218 M58,148 L128,218 L198,148");
+// Arrow Left ← (x: 38..218, y: 58..198)
+keycap_svg!(KEY_LEFT, "M218,128 H38 M108,58 L38,128 L108,198");
+// Arrow Right → (x: 38..218, y: 58..198)
+keycap_svg!(KEY_RIGHT, "M38,128 H218 M148,58 L218,128 L148,198");
+// Home ↖ (x: 38..218, y: 38..218)
+keycap_svg!(KEY_HOME, "M218,218 L38,38 M136,38 H38 V136");
+// End ↘ (x: 38..218, y: 38..218)
+keycap_svg!(KEY_END, "M38,38 L218,218 M120,218 H218 V120");
+// Page Up ⇞ (x: 48..208, y: 38..218)
+keycap_svg!(KEY_PGUP, "M48,118 L128,38 L208,118 M48,218 L128,138 L208,218");
+// Page Down ⇟ (x: 48..208, y: 38..218)
+keycap_svg!(KEY_PGDN, "M48,38 L128,118 L208,38 M48,138 L128,218 L208,138");
+// Escape ⎋ (ISO 9995-7, x: 38..218, y: 38..218)
+keycap_svg!(KEY_ESC, "M118,75 A74,74 0 1,1 75,118 M144,144 L38,38 M94,38 H38 V94");
+// Space ␣ (x: 38..218, y: 98..158)
+keycap_svg!(KEY_SPACE, "M38,98 V158 H218 V98");
+
+/// Maps a symbolic keycap token (from `keymap::label_of`) to its centered geometric keycap icon.
 pub fn keycap_icon(tok: &str) -> Option<&'static Icon> {
     match tok {
         "⌃" => Some(&KEY_CTRL),
@@ -259,7 +261,7 @@ pub fn keycap_icon(tok: &str) -> Option<&'static Icon> {
         "↑" => Some(&KEY_UP),
         "↓" => Some(&KEY_DOWN),
         "←" => Some(&KEY_LEFT),
-        "→" => Some(&ARROW_RIGHT),
+        "→" => Some(&KEY_RIGHT),
         "↖" => Some(&KEY_HOME),
         "↘" => Some(&KEY_END),
         "⇞" => Some(&KEY_PGUP),
@@ -335,6 +337,27 @@ pub fn board_icon_of(layout: crate::board::Layout) -> &'static Icon {
     }
 }
 
+// Preview layout icons: Default (clean reading column) and Typeset (Onyx book page + right sidenotes).
+pub static LAYOUT_PREVIEW_DEFAULT: Icon = Icon {
+    name: "LAYOUT_PREVIEW_DEFAULT",
+    view: 256.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="40" y="28" width="176" height="200" rx="16"/><path d="M76 76H156M76 116H180M76 148H180M76 180H140"/></g>"#,
+};
+pub static LAYOUT_PREVIEW_TYPESET: Icon = Icon {
+    name: "LAYOUT_PREVIEW_TYPESET",
+    view: 256.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="28" y="28" width="200" height="200" rx="16"/><path d="M72 68H152M58 108H146M58 140H146M58 172H132M174 108H200M174 128H196M174 166H200"/></g>"#,
+};
+
+/// The icon for a preview layout, shown in the title bar's Layout button.
+pub fn preview_icon_of(layout: crate::front_matter::PreviewLayout) -> &'static Icon {
+    use crate::front_matter::PreviewLayout;
+    match layout {
+        PreviewLayout::Default => &LAYOUT_PREVIEW_DEFAULT,
+        PreviewLayout::Typeset => &LAYOUT_PREVIEW_TYPESET,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,8 +365,8 @@ mod tests {
     #[test]
     fn every_phosphor_icon_rasterizes() {
         let all: &[&Icon] = &[
-            &LAYOUT_RIGHT, &LAYOUT_LEFT, &LAYOUT_BOTH, &LAYOUT_DOWN, &LAYOUT_UP, &LAYOUT_COLUMNS, &LAYOUT_DITHER, &LAYOUT_AMOEBA, &SIDEBAR_LEFT, &SIDEBAR_RIGHT, &SEARCH, &PLUS, &MINUS, &CLOSE, &X_CIRCLE, &CHEVRON_DOWN, &CHEVRON_UP, &CHEVRON_RIGHT, &CHEVRON_LEFT, &EXTERNAL, &FOLDER, &FOLDER_OPEN, &TAG, &GEAR, &EYE, &CODE, &MAP, &KANBAN, &ROWS, &CIRCLE_DASHED, &GRIP, &FOCUS, &WIDEN, &NARROW, &HELP, &FIT, &RESET, &COPY, &PARAGRAPH, &TYPEWRITER, &FONT, &BOLD, &ITALIC, &STRIKE, &HEADING, &LINK, &WIKI, &BULLETS, &NUMBERS, &TASK, &QUOTE, &IMAGE, &LOCK, &INFO, &LIGHT_BULB, &IMPORTANT, &WARNING, &CAUTION, &CALENDAR, &CHECK, &PENCIL, &EXPAND, &TRASH, &FILE_TEXT, &SCISSORS, &CLIPBOARD, &REDO, &SELECTION_ALL, &FILE_PLUS, &FOLDER_PLUS, &ARROW_RIGHT, &LOCK_OPEN, &KEY, &PIN, &SORT, &FUNNEL, &CLOCK, &HIGHLIGHTER, &WRAP, &TABLE, &DIAGRAM,
-            &KEY_CTRL, &KEY_CMD, &KEY_ALT, &KEY_SHIFT, &KEY_ENTER, &KEY_TAB, &KEY_BACKSPACE, &KEY_DELETE, &KEY_UP, &KEY_DOWN, &KEY_LEFT, &KEY_HOME, &KEY_END, &KEY_PGUP, &KEY_PGDN, &KEY_ESC, &KEY_SPACE,
+            &LAYOUT_RIGHT, &LAYOUT_LEFT, &LAYOUT_BOTH, &LAYOUT_DOWN, &LAYOUT_UP, &LAYOUT_COLUMNS, &LAYOUT_DITHER, &LAYOUT_AMOEBA, &LAYOUT_PREVIEW_DEFAULT, &LAYOUT_PREVIEW_TYPESET, &SIDEBAR_LEFT, &SIDEBAR_RIGHT, &SEARCH, &PLUS, &MINUS, &CLOSE, &X_CIRCLE, &CHEVRON_DOWN, &CHEVRON_UP, &CHEVRON_RIGHT, &CHEVRON_LEFT, &EXTERNAL, &FOLDER, &FOLDER_OPEN, &TAG, &GEAR, &EYE, &CODE, &MAP, &KANBAN, &ROWS, &CIRCLE_DASHED, &GRIP, &FOCUS, &WIDEN, &NARROW, &HELP, &FIT, &RESET, &COPY, &PARAGRAPH, &TYPEWRITER, &FONT, &BOLD, &ITALIC, &STRIKE, &HEADING, &LINK, &WIKI, &BULLETS, &NUMBERS, &TASK, &QUOTE, &IMAGE, &LOCK, &INFO, &LIGHT_BULB, &IMPORTANT, &WARNING, &CAUTION, &CALENDAR, &CHECK, &PENCIL, &EXPAND, &TRASH, &FILE_TEXT, &SCISSORS, &CLIPBOARD, &REDO, &SELECTION_ALL, &FILE_PLUS, &FOLDER_PLUS, &ARROW_RIGHT, &LOCK_OPEN, &KEY, &PIN, &SORT, &FUNNEL, &CLOCK, &HIGHLIGHTER, &WRAP, &TABLE, &DIAGRAM,
+            &KEY_CTRL, &KEY_CMD, &KEY_ALT, &KEY_SHIFT, &KEY_ENTER, &KEY_TAB, &KEY_BACKSPACE, &KEY_DELETE, &KEY_UP, &KEY_DOWN, &KEY_LEFT, &KEY_RIGHT, &KEY_HOME, &KEY_END, &KEY_PGUP, &KEY_PGDN, &KEY_ESC, &KEY_SPACE,
         ];
         for ic in all {
             let cov = rune::text::icon_coverage(ic, 16);

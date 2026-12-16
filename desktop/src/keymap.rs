@@ -170,6 +170,7 @@ pub const TABLE: &[Action] = &[
         ..a(194, "reader.toggle-fold", "Fold or unfold section", &[Reader], Quire, &["Ctrl+Shift+["])
     },
     a(43, "reader.help", "Keyboard help", &[Reader], Adapted, &["?"]),
+    a(263, "reader.layout", "Preview layout", &[Reader], Quire, &["L"]),
     a(44, "reader.close-tab", "Close tab", &[Reader], Dropped, &[]),
     a(45, "reader.escape", "Close find or clear the selection", &[Reader], Adapted, &["Esc"]),
     a(46, "reader.versions", "Versions", &[Reader], Deferred, &["v", "V"]),
@@ -265,6 +266,7 @@ pub const TABLE: &[Action] = &[
     a(240, "map.unfold", "Unfold", M, Adapted, &["]"]),
     a(114, "map.toggle-fold", "Fold or unfold", M, Adapted, &["f"]),
     a(115, "map.toggle-fold-recursive", "Fold or unfold sub-branches", M, Adapted, &["F"]),
+    a(262, "map.branch-only", "Show branch only", M, Quire, &["Ctrl+;"]),
     a(116, "map.toggle-task", "Tick the task", M, Adapted, &["x"]),
     a(117, "map.expand-all", "Unfold everything", M, Adapted, &["}"]),
     a(118, "map.collapse-to-level", "Fold to a level", M, Adapted, &["{"]),

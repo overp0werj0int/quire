@@ -15,7 +15,7 @@ pub(super) fn layout_metrics(cx: &Cx, l: &List, tone: Tone) -> (f32, f32, f32, f
     let t = tone.size;
     let lh = line(t, tone.lead);
     let gap = r(t * 0.55);
-    let bx = r(t * 0.9);
+    let bx = if look.typeset { r(t * 0.65) } else { crate::page::task_box(t) };
     let numbers = TextStyle::new(t, 400.0).family(look.family).lh(lh).features("'tnum' 1");
     let mut mw = t * 0.9;
     if l.ordered {
@@ -36,12 +36,17 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
     let c = &look.c;
     let t = tone.size;
     let lh = line(t, tone.lead);
-    let bx = r(t * 0.9);
-    let numbers = TextStyle::new(t, 400.0).family(look.family).lh(lh).features("'tnum' 1");
+    let bx = if look.typeset { r(t * 0.65) } else { crate::page::task_box(t) };
+    let numbers = if look.typeset {
+        TextStyle::new(t, 400.0).family(look.family).lh(lh).features("'lnum' 1, 'tnum' 1")
+    } else {
+        TextStyle::new(t, 400.0).family(look.family).lh(lh).features("'tnum' 1")
+    };
     let (mw, gap, indent, item_gap) = layout_metrics(cx, l, tone);
     // The marker box's left edge, from the item's text edge (negative: in the margin).
     let mx = indent - gap - mw;
-    let xc = look.x_mid(t, lh);
+    let base = look.baseline(t, lh);
+    let yc = look.bullet_mid(t, lh);
     let mut out = col().w_full().gap(item_gap).role("list");
     for it in &l.items {
         let done = it.task == Task::Done;
@@ -49,37 +54,58 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
             Task::None if l.ordered => text(format!("{}.", it.number)).font(numbers).color(c.readable_dim()).align(rune::Align::End).w(mw).pin(Some(mx), Some(0.0), None, None),
             Task::None => match l.depth % 3 {
                 0 => {
-                    let d = r(t * 0.3);
-                    el().size(d, d).radius(d / 2.0).fill(c.dim).pin(Some(mx + mw - r(t * 0.12) - d), Some(r(xc - d / 2.0)), None, None)
+                    let d = if look.typeset { r(t * 0.28) } else { r(t * 0.34) };
+                    let fill = if look.typeset { c.strong.alpha(0.78) } else { c.dim };
+                    el().size(d, d)
+                        .radius(d / 2.0)
+                        .fill(fill)
+                        .pin(Some(mx + mw - r(t * 0.12) - d), Some(crate::theme::px(yc - d / 2.0)), None, None)
                 }
                 1 => {
-                    let d = r(t * 0.32);
-                    el().size(d, d).radius(d / 2.0).border(1f32.max(r(t / 14.0)), c.faint).pin(Some(mx + mw - r(t * 0.12) - d), Some(r(xc - d / 2.0)), None, None)
+                    let d = if look.typeset { r(t * 0.30) } else { r(t * 0.36) };
+                    let stroke = if look.typeset { 1f32.max(r(t / 16.0)) } else { 1f32.max(r(t / 14.0)) };
+                    let edge = if look.typeset { c.dim } else { c.faint };
+                    el().size(d, d)
+                        .radius(d / 2.0)
+                        .border(stroke, edge)
+                        .pin(Some(mx + mw - r(t * 0.12) - d), Some(crate::theme::px(yc - d / 2.0)), None, None)
                 }
                 _ => {
-                    let (w, h) = (r(t * 0.36), 1f32.max(r(t / 12.0)));
-                    el().size(w, h).radius(h / 2.0).fill(c.faint).pin(Some(mx + mw - r(t * 0.1) - w), Some(r(xc - h / 2.0)), None, None)
+                    let (w, h) = if look.typeset {
+                        (r(t * 0.42), 1f32.max(r(t / 16.0)))
+                    } else {
+                        (r(t * 0.42), 1.5f32.max(r(t / 10.0)))
+                    };
+                    let fill = if look.typeset { c.dim } else { c.faint };
+                    el().size(w, h)
+                        .radius(h / 2.0)
+                        .fill(fill)
+                        .pin(Some(mx + mw - r(t * 0.1) - w), Some(crate::theme::px(yc - h / 2.0)), None, None)
                 }
             },
             _ => {
-                // The drawn box keeps BLK-29's size, centred inside a >= 24 pt wide hit target
-                // (24×24 pt at default body size, clamped vertically to the row stride so
-                // zoomed-out task checkboxes never overlap, BLK-32).
+                // The drawn box sits flush on the first line's baseline (matching LaTeX `\square`
+                // in Typeset and cap-height proportion in regular mode) inside a >= 24 pt wide
+                // hit target clamped vertically to the row stride (BLK-32).
                 let (hit_w, hit_h) = task_hit(t, lh, item_gap);
                 let pad_x = (hit_w - bx) / 2.0;
                 let pad_y = (hit_h - bx) / 2.0;
-                let scale = bx / crate::ui::components::CheckboxSize::Sm.box_px();
-                let b = crate::ui::components::checkbox_box_sized(
-                    cx.v.p,
-                    done,
-                    crate::ui::components::CheckboxSize::Sm,
-                    scale,
-                );
+                let b = if look.typeset {
+                    crate::ui::components::checkbox_box_typeset(cx.v.p, done, bx)
+                } else {
+                    let scale = bx / crate::ui::components::CheckboxSize::Sm.box_px();
+                    crate::ui::components::checkbox_box_sized(
+                        cx.v.p,
+                        done,
+                        crate::ui::components::CheckboxSize::Sm,
+                        scale,
+                    )
+                };
                 let line_no = it.line;
                 let lbl = task_label(it);
                 let mut hit = el()
                     .size(hit_w, hit_h)
-                    .radius(4.0)
+                    .radius(if look.typeset { 2.0 } else { 4.0 })
                     .center()
                     .hover_group()
                     .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
@@ -95,7 +121,9 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
                             .control(move |s: &mut App, _| s.toggle_task(line_no, !done)),
                     );
                 }
-                hit.child(b).pin(Some(mx + mw - bx - pad_x), Some(r((lh - bx) / 2.0) - pad_y), None, None)
+                let box_y = crate::theme::px(base - bx);
+                let top_y = box_y - pad_y;
+                hit.child(b).pin(Some(mx + mw - bx - pad_x), Some(top_y), None, None)
             }
         };
         // A done item's text is dim (BLK-31).

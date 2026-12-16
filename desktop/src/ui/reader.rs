@@ -10,7 +10,7 @@ use super::components::{
     status_dot, toast_bar,
 };
 use super::layer::Card;
-use super::styles::{self, caption, keys, sans};
+use super::styles::{self, caption, sans};
 use super::tokens::{radius, size, space};
 use super::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CHEVRON_UP, CLOSE, GEAR, SEARCH};
 use crate::app::App;
@@ -636,7 +636,10 @@ fn cut(name: &str, w: f32, least: usize, style: rune::TextStyle) -> Option<Strin
 
 fn undo_fit(room: f32, name: &str, key: &str) -> UndoFit {
     let body = styles::popup();
-    let button = |hint: bool| 20.0 + width("Undo", body) + if hint { 8.0 + width(key, keys(11.0)) } else { 0.0 };
+    let kbd_w = crate::ui::components::kbd_measure_w(key);
+    let button = |hint: bool| {
+        18.0 + width("Undo", styles::control_medium()) + if hint { crate::ui::tokens::space::GAP_CONTROL + kbd_w } else { 0.0 }
+    };
     // The pill's 14 px and 4 px of padding, and the 6 px between the sentence and the button.
     let free = |hint: bool| room - 24.0 - button(hint) - width("Moved ", body) - width(" to the trash", body);
     if width(name, body) <= free(true) {
@@ -653,7 +656,7 @@ pub fn undo_toast(v: V, d: &crate::folders::Deleted) -> El {
     let key = v.s.keymap.label("app.undo-delete");
     let words = |t: &str| text(t.to_string()).font(body).color(c.text);
     let (hint, msg) = if let Some(custom) = &d.custom_msg {
-        let btn_w = 20.0 + width("Undo", body) + 8.0 + width(&key, keys(11.0));
+        let btn_w = 18.0 + width("Undo", styles::control_medium()) + crate::ui::tokens::space::GAP_CONTROL + crate::ui::components::kbd_measure_w(&key);
         let hint = width(custom, body) + 24.0 + btn_w <= foot_room(v);
         let msg = row().key("toast-msg").shrink().min_w(0.0).center_y().child(words(custom).truncate().shrink().min_w(0.0));
         (hint, msg)

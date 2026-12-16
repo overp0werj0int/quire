@@ -138,7 +138,7 @@ fn tab_through_preview_full_cycle_and_arrows() {
     send_key(&mut rt, Key::Tab, Mods::default());
     let bar_first = focused(&rt).unwrap_or_default();
     assert_eq!(bar_first, "copy-all", "Tab 8: topbar actions starts at first visible button");
-    for expected in ["wide", "mode-source", "mode-edit", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"] {
+    for expected in ["preview-layout", "wide", "mode-source", "mode-edit", "mode-preview", "mode-map", "find", "help", "focus", "toggle-right"] {
         send_key(&mut rt, Key::Right, Mods::default());
         assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow steps to {expected}");
         assert_eq!(rt.state.mode, Mode::Preview, "Arrow onto {expected} must never switch mode");
@@ -654,7 +654,7 @@ kanban-plugin: board
     rt.update(|_, tx| tx.focus("copy-all", true));
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("copy-all"));
-    for expected in ["wide", "mode-source", "mode-edit", "mode-preview", "mode-map"] {
+    for expected in ["preview-layout", "wide", "mode-source", "mode-edit", "mode-preview", "mode-map"] {
         send_key(&mut rt, Key::Right, Mods::default());
         assert_eq!(focused(&rt).as_deref(), Some(expected), "Right arrow steps inside zen-actions to {expected}");
         assert_eq!(rt.state.mode, Mode::Preview, "arrow in zen-actions must not switch mode");

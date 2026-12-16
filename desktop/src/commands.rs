@@ -269,8 +269,26 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     if s.sync_ready() {
         v.push(cmd("Sync now", "", CmdIcon::Sync, &["cloud", "upload", "pull", "push", "refresh"], |s, _| s.sync_now()));
     }
+    if has && s.mode == Mode::Preview && !s.active_locked() {
+        v.push(cmd(
+            "Choose preview layout…",
+            "reader.layout",
+            CmdIcon::Layout,
+            &["typeset", "onyx", "book", "serif", "tufte", "sidenotes", "reading layout"],
+            |s, tx| s.open_layouts(tx),
+        ));
+    }
     if has && s.mode == Mode::Map && !s.active_locked() {
         v.push(cmd("Choose map layout…", "map.layout", CmdIcon::Layout, &["direction", "orientation", "mindmap layout"], |s, tx| s.open_layouts(tx)));
+        let isolated = s.map_branch_root().is_some();
+        let label = if isolated { "Show full map" } else { "Show branch only" };
+        v.push(cmd(label, "map.branch-only", CmdIcon::Focus, &["isolate", "focus branch", "hoist", "zoom branch", "show all"], |s, tx| {
+            if s.map_branch_root().is_some() {
+                s.map_exit_branch_only(tx);
+            } else {
+                s.map_toggle_branch_only(tx);
+            }
+        }));
     }
     if has && s.mode == Mode::Board && !s.active_locked() {
         v.push(cmd("Choose board layout…", "board.layout", CmdIcon::Layout, &["radial", "dither", "amoeba", "kanban layout", "columns"], |s, tx| s.open_layouts(tx)));

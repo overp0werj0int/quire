@@ -6,9 +6,9 @@ use rune::{El, Tx, el, row};
 use super::V;
 use super::components::{IconButton, IconButtonSize, ToggleKind, seg_icon, segmented_toolbar, segmented_toolbar_width};
 use super::icons::{
-    CIRCLE_DASHED, CODE, COPY, DOTS_THREE, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_COLUMNS, LAYOUT_RIGHT, MAP,
-    NARROW, PARAGRAPH, PENCIL, PLUS, ROWS, SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER, WIDEN, board_icon_of,
-    icon_of,
+    CIRCLE_DASHED, CODE, COPY, DOTS_THREE, EYE, FIT, FOCUS, FONT, HELP, KANBAN, LAYOUT_COLUMNS, LAYOUT_PREVIEW_DEFAULT,
+    LAYOUT_RIGHT, MAP, NARROW, PARAGRAPH, PENCIL, PLUS, ROWS, SEARCH, SIDEBAR_LEFT, SIDEBAR_RIGHT, TAG, TYPEWRITER,
+    WIDEN, board_icon_of, icon_of, preview_icon_of,
 };
 use super::components::{DOTS_W, dots, label};
 use crate::app::{App, Mode};
@@ -318,9 +318,13 @@ fn actions(v: V, mut r: El) -> El {
         Layout::File(Mode::Preview) => {
             if s.active_locked() {
                 r = r.child(bar_button_disabled(p, "copy-all", &COPY, "Unlock note to copy"));
+                r = r.child(bar_button_disabled(p, "preview-layout", &LAYOUT_PREVIEW_DEFAULT, "Unlock the note to change its layout"));
             } else {
                 let all = tip("Copy the whole note", "reader.copy-all");
                 r = r.child(bar_button(p, "copy-all", &COPY, &all, act(|s, tx| s.copy_all(tx))));
+                let lay = s.preview_layout();
+                let help = tip("Layout", "reader.layout");
+                r = r.child(layout_button(p, "preview-layout", preview_icon_of(lay), &help, s.layer_is(Kind::Layouts)));
             }
             let wide = s.wide();
             let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };

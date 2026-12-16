@@ -55,6 +55,10 @@ pub fn chip_compact_side(z: f32) -> Option<f32> {
 }
 /// What `ensureVisible` keeps between a node and the canvas's edges (MAP-036).
 const MARGIN: f32 = 40.0;
+/// Side length and outward clearance of the Show Branch Only return icon button on the side
+/// opposite to the branch's expansion.
+pub const BRANCH_BACK_SIDE: f32 = 24.0;
+pub const BRANCH_BACK_GAP: f32 = crate::map_layout::GLASS_PAD[0] + 6.0;
 /// Camera glides (MAP-043).
 const GLIDE: f64 = 0.2;
 /// One tab's map: kept for the session, dropped with the tab (MAP-044).
@@ -72,6 +76,8 @@ pub struct MapView {
     pub multi_sel: std::collections::HashSet<NodeId>,
     /// Range-selection anchor for `Shift+Click` / `Ctrl+Shift+Click` / `Shift+Arrow` extension.
     pub multi_anchor: Option<NodeId>,
+    /// When set, isolates the map to only this branch and its descendants ("Show Branch Only").
+    pub branch_only: Option<NodeId>,
     /// The camera has been placed once (MAP-065).
     pub placed: bool,
     /// The world rectangle `[x0, y0, x1, y1]` the view mounts nodes in, and the zoom it was
@@ -102,6 +108,9 @@ impl MapView {
         if let Some(a) = self.multi_anchor {
             self.multi_anchor = map::follow(old, t, s, a);
         }
+        if let Some(b) = self.branch_only {
+            self.branch_only = map::follow(old, t, s, b).filter(|&id| t.find(id).is_some_and(|i| i != ROOT));
+        }
         let sel = t.find(self.selected).unwrap_or(ROOT);
         self.folds.follow(old, t, sel, |id| map::follow(old, t, s, id));
         self.fold_ver += 1;
@@ -131,7 +140,7 @@ type SizeKey = (u64, Tier, u32, u32, u64);
 /// note's fold comments, are version 0 and need a layout of their own. The trailing option
 /// carries an active provisional `Editing::New(_)` node's reserved size so Flextree keeps it
 /// clear of sibling subtrees while typing.
-type LaidKey = (String, u64, Option<u64>, u32, u64, &'static str, &'static str, u64, Option<(usize, u32, u32)>);
+type LaidKey = (String, u64, Option<u64>, Option<NodeId>, u32, u64, &'static str, &'static str, u64, Option<(usize, u32, u32)>);
 /// Label sizes, kept while the font epoch and the two fonts stay the same.
 type Sizes = (u64, &'static str, &'static str, HashMap<SizeKey, [f32; 2]>);
 /// Per-tree O(1) indexed size cache independent of `fold_ver` so folding/unfolding reuses
@@ -316,7 +325,7 @@ pub fn style(tier: Tier, b: f32, prose: Family, mono: Family) -> TextStyle {
 /// The room a task's box takes left of its label at body size `b` (MAP-053): the box and a gap.
 pub fn task_room(n: &map::Node, b: f32) -> f32 {
     match n.kind {
-        NodeKind::Item { task: crate::blocks::Task::Todo | crate::blocks::Task::Done, .. } if !n.card() => page::r(b * 0.9) + page::r(b * 0.45),
+        NodeKind::Item { task: crate::blocks::Task::Todo | crate::blocks::Task::Done, .. } if !n.card() => page::task_box(b) + page::r(b * 0.45),
         _ => 0.0,
     }
 }
@@ -431,7 +440,7 @@ impl App {
         let a = self.active.clone()?;
         if !self.map.views.contains_key(&a) {
             let t = self.map_tree();
-            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), multi_anchor: None, placed: false, mount: Default::default() };
+            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), multi_anchor: None, branch_only: None, placed: false, mount: Default::default() };
             self.map.views.insert(a.clone(), v);
         }
         self.map.views.get_mut(&a)
@@ -476,7 +485,8 @@ impl App {
         let (prose, mono, prose_id, mono_id) = self.fonts();
         let epoch = rune::text::font_epoch();
         let empty = Folds::default();
-        let (folds, fold_ver) = self.map_view().map_or((&empty, None), |v| (&v.folds, Some(v.fold_ver)));
+        let (folds, fold_ver, branch_id) = self.map_view().map_or((&empty, None, None), |v| (&v.folds, Some(v.fold_ver), v.branch_only));
+        let branch_root = branch_id.and_then(|id| t.find(id)).filter(|&i| i != ROOT);
         let pics = self.images.epoch.get();
         let m = Metrics::new(b, &t.opts);
         let active = self.active.as_deref().unwrap_or("");
@@ -521,16 +531,17 @@ impl App {
             Some((i, fw + room, fh.max(floor)))
         });
         let field_key = field.map(|(i, w, h)| (i, w.to_bits(), h.to_bits()));
-        let key: LaidKey = (active.to_string(), self.map_ver(), fold_ver, b.to_bits(), epoch, prose_id, mono_id, pics, field_key);
+        let key: LaidKey = (active.to_string(), self.map_ver(), fold_ver, branch_id, b.to_bits(), epoch, prose_id, mono_id, pics, field_key);
         if let Some((k, l)) = &*self.map.laid.borrow()
             && *k == key
         {
             return l.clone();
         }
         let chip = ui_chip_font(b);
-        let laid = Rc::new(crate::map_layout::layout(
+        let laid = Rc::new(crate::map_layout::layout_branch(
             &t,
             folds,
+            branch_root,
             m,
             |i| match field {
                 Some((fi, w, h)) if fi == i => [w, h],
@@ -861,8 +872,13 @@ impl App {
                 }
             }
         }
-        if t.props > 0 {
+        if t.props > 0 && self.map_branch_root().is_none() {
             boxes.extend(badge(t.props, &l, font).map(|b| b.1));
+        }
+        if let Some(br) = self.map_branch_root()
+            && let Some(p) = l.at[br]
+        {
+            boxes.push(p.branch_back_box(BRANCH_BACK_SIDE, BRANCH_BACK_GAP));
         }
         boxes.into_iter().fold(l.bounds, |[x0, y0, x1, y1], [x, y, w, h]| [x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)])
     }
@@ -1290,6 +1306,9 @@ impl App {
 
     fn map_parent(&mut self, tx: &mut Tx) {
         let i = self.map_selected();
+        if self.map_branch_root() == Some(i) {
+            return;
+        }
         if let Some(p) = self.map_tree().nodes[i].parent {
             self.map_select(p, tx);
         }
@@ -1331,7 +1350,73 @@ impl App {
 
     pub fn map_root(&mut self, tx: &mut Tx) {
         self.map_clear_multi();
-        self.map_select(ROOT, tx);
+        let target = self.map_branch_root().unwrap_or(ROOT);
+        self.map_select(target, tx);
+    }
+
+    /// Active Show Branch Only root index in the current map tree, if isolated on a non-root branch.
+    pub fn map_branch_root(&self) -> Option<usize> {
+        let id = self.map_view()?.branch_only?;
+        let t = self.map_tree();
+        t.find(id).filter(|&i| i != ROOT)
+    }
+
+    /// Isolates the map to only branch `i` and its descendants, unfolding `i` and fitting it in view.
+    pub fn map_show_branch_only(&mut self, i: usize, tx: &mut Tx) {
+        if self.mode != Mode::Map || self.active.is_none() || self.active_locked() {
+            return;
+        }
+        let t = self.map_tree();
+        if i == ROOT || i >= t.nodes.len() || matches!(t.nodes[i].kind, NodeKind::Footnotes | NodeKind::Footnote { .. }) {
+            return;
+        }
+        let id = t.nodes[i].id;
+        let sides = crate::map_fold::sides(&t);
+        if let Some(v) = self.map_view_mut() {
+            v.branch_only = Some(id);
+            v.selected = id;
+            v.multi_sel.clear();
+            v.multi_anchor = None;
+            v.folds.set(&t, &sides, i, None, false);
+            v.fold_ver += 1;
+            v.mount.set(None);
+        }
+        self.map_relayout(None, tx);
+        self.map_fit(tx);
+    }
+
+    /// Exits Show Branch Only and restores the full map, keeping focus on the branch.
+    pub fn map_exit_branch_only(&mut self, tx: &mut Tx) {
+        if self.mode != Mode::Map || self.active.is_none() || self.active_locked() {
+            return;
+        }
+        let prev = self.map_view().and_then(|v| v.branch_only);
+        let Some(prev_id) = prev else { return };
+        if let Some(v) = self.map_view_mut() {
+            v.branch_only = None;
+            if v.selected == 0 {
+                v.selected = prev_id;
+            }
+            v.fold_ver += 1;
+            v.mount.set(None);
+        }
+        self.map_relayout(None, tx);
+        self.map_fit(tx);
+    }
+
+    /// Toggles Show Branch Only (`Ctrl+;` / `⌘+;`): isolates the selected non-root branch, or
+    /// exits back to the full map when invoked on the isolated branch root (or when on ROOT).
+    pub fn map_toggle_branch_only(&mut self, tx: &mut Tx) {
+        if self.mode != Mode::Map || self.active.is_none() || self.active_locked() {
+            return;
+        }
+        let sel = self.map_selected();
+        let cur = self.map_branch_root();
+        if cur.is_some() && (cur == Some(sel) || sel == ROOT) {
+            self.map_exit_branch_only(tx);
+        } else if sel != ROOT {
+            self.map_show_branch_only(sel, tx);
+        }
     }
 
     /// `PageDown` / `PageUp` on the map canvas: smoothly glides the camera vertically by one page.
@@ -2216,6 +2301,14 @@ impl App {
     pub(crate) fn map_open_to(&mut self, i: usize) -> Option<bool> {
         let t = self.map_tree();
         let v = self.map_view_mut()?;
+        if let Some(br_id) = v.branch_only
+            && let Some(br) = t.find(br_id)
+            && !(br <= i && i < t.nodes[br].end)
+        {
+            v.branch_only = None;
+            v.fold_ver += 1;
+            v.mount.set(None);
+        }
         v.selected = t.nodes[i].id;
         if v.folds.open_to(&t, i) {
             v.fold_ver += 1;
@@ -3388,6 +3481,98 @@ mod tests {
         rt.frame(1.0 / 60.0);
         let text2 = rt.state.active_text().to_string();
         assert!(text2.contains("Stale internal copy"), "empty OS clipboard should fall back to last_copied: {text2:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn show_branch_only_isolates_branch_and_places_back_icon_on_opposite_side() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-map-branch-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = "# Root\n\n## Alpha\n\n- A1\n- A2\n\n## Beta\n\n- B1\n";
+        std::fs::write(dir.join("Map.md"), md).unwrap();
+
+        let mut rt = crate::scroll_tests::vault(&dir, &[("Map.md", md)], crate::watch::EVERY);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_file("Map.md", None, tx);
+            s.show_mode(crate::app::Mode::Map, tx);
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let t = rt.state.map_tree();
+        let alpha_idx = t.nodes.iter().position(|n| n.label == "Alpha").expect("Alpha branch");
+        let beta_idx = t.nodes.iter().position(|n| n.label == "Beta").expect("Beta branch");
+        let a1_idx = t.nodes.iter().position(|n| n.label == "A1").expect("A1 leaf");
+
+        // Select Alpha and open right-click context menu -> must include "Show branch only".
+        rt.update(|s, tx| {
+            s.map_select(alpha_idx, tx);
+            s.map_node_menu(alpha_idx, Some((400.0, 300.0)), tx);
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("menu-branch-only").is_some(), "right-click menu exposes Show branch only");
+
+        // Trigger Ctrl+; to isolate Alpha branch.
+        rt.update(|s, tx| s.dismiss(tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command(';'),
+            mods: rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() },
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        assert_eq!(rt.state.map_branch_root(), Some(alpha_idx), "Ctrl+; isolates Alpha branch");
+        let laid = rt.state.map_laid();
+        assert!(laid.at[crate::map::ROOT].is_none(), "document root hidden in Show Branch Only");
+        assert!(laid.at[beta_idx].is_none(), "sibling Beta branch hidden in Show Branch Only");
+        assert!(laid.at[alpha_idx].is_some(), "isolated Alpha branch shown");
+        assert!(laid.at[a1_idx].is_some(), "child A1 of isolated branch shown");
+
+        // Opposite-side return icon sits strictly left of Alpha when expanding Right, visible when focused on Alpha.
+        let els = rt.elements();
+        let back_btn = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("map-branch-back"))
+            .expect("map-branch-back button rendered");
+        let back_wrap = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("map-branch-back-wrap"))
+            .expect("map-branch-back-wrap rendered");
+        let alpha_key = format!("map-node:{}", t.nodes[alpha_idx].own.start + 1);
+        let alpha_el = els
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(alpha_key.as_str()))
+            .expect("Alpha node element rendered");
+        assert!(
+            back_btn.rect[0] + back_btn.rect[2] <= alpha_el.rect[0] + 1.0,
+            "in Right layout, back icon {:?} must sit on opposite (left) side of Alpha {:?}",
+            back_btn.rect,
+            alpha_el.rect
+        );
+        assert!((back_wrap.opacity - 1.0).abs() < 0.05, "back icon is visible when focused on the isolated branch");
+
+        // Clicking the opposite-side back icon exits Show Branch Only and restores full map.
+        let (bx, by) = (back_btn.rect[0] + back_btn.rect[2] / 2.0, back_btn.rect[1] + back_btn.rect[3] / 2.0);
+        rt.pointer_move(bx, by);
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.map_branch_root(), None, "clicking back icon restores full map");
+        let full = rt.state.map_laid();
+        assert!(full.at[crate::map::ROOT].is_some() && full.at[beta_idx].is_some(), "full map shows root and sibling Beta again");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

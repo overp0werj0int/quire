@@ -369,8 +369,6 @@ pub enum CardMark {
     Diagram,
     Image,
     Quote,
-    /// Anything else: more prose, a plain list, an alert, HTML, a details block.
-    Details,
 }
 
 impl CardMark {
@@ -382,7 +380,6 @@ impl CardMark {
             CardMark::Diagram => "diagram",
             CardMark::Image => "image",
             CardMark::Quote => "quote",
-            CardMark::Details => "details",
         }
     }
 
@@ -393,7 +390,6 @@ impl CardMark {
             CardMark::Diagram => "Diagram",
             CardMark::Image => "Image",
             CardMark::Quote => "Quote",
-            CardMark::Details => "Details",
         }
     }
 }
@@ -463,7 +459,7 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
                     body = without_images(runs, &mut marks, &mut image);
                     continue;
                 }
-                _ => CardMark::Details,
+                _ => continue,
             },
             NodeKind::Block(map::BlockKind::Code) => match block {
                 Some(Kind::Code { lang, .. }) if lang.eq_ignore_ascii_case("mermaid") => CardMark::Diagram,
@@ -496,7 +492,7 @@ pub fn card_face(t: &Tree, card: &Card) -> CardFace {
                 },
                 _ => CardMark::Quote,
             },
-            _ => CardMark::Details,
+            _ => continue,
         };
         marks.push(mark);
     }
@@ -1550,6 +1546,12 @@ mod tests {
         assert_eq!(nested.subtask_dots(&t), vec![true]);
         let face = card_face(&t, nested);
         assert!(face.body.is_empty() && face.marks.is_empty(), "a task with only subtasks has no body and no marks");
+
+        let rich_src = "---\nkanban-plugin: board\n---\n\n## Todo\n\n- [ ] Card with markdown body\n\n  First paragraph.\n\n  Second paragraph.\n\n  - Plain bullet inside card\n";
+        let (_, rich_t) = doc_and_tree(rich_src);
+        let rich_b = build(&rich_t);
+        let rich_face = card_face(&rich_t, &rich_b.columns[0].cards[0]);
+        assert!(rich_face.marks.is_empty(), "extra prose and plain lists emit no document icon mark: {:?}", rich_face.marks);
 
         // Visible cards respect expanded set.
         let empty = HashSet::new();

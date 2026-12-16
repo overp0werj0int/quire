@@ -292,21 +292,27 @@ All keyboard shortcuts shown in UI chrome render through the single canonical `K
 Shortcuts, context menus, sidebar search/results, edit/preview sheets, lightbox, layout picker,
 autocomplete popup, formatting toolbar, and undo toasts):
 
-- **Single canonical size (`Ctrl+K` golden standard)**: `10 pt` (`scale::CAPTION`) / `14 pt` line
-  height (`1.40×`), `11 pt` Phosphor Regular SVG icons (`KBD_ICON`), `3 pt` inner gap (`KBD_GAP`),
-  `4 × 2` padding (`KBD_PX × KBD_PY`). No oversized secondary size — Help, Settings, Tag Picker,
-  and Ctrl-K share the exact same keycap geometry.
+- **Split rounded squares (`KBD_SIDE = 20 pt`)**: multi-key shortcuts split into separate
+  individual rounded squares (`[⌃] [K]`, `[⌃] [⇧] [K]`, `[↑] [↓]`) with `3 pt` gap
+  (`KBD_SPLIT_GAP`). Single-character and symbolic keys are exact `20 × 20 pt` squares (`18 × 18 pt`
+  inner box inside `1 pt` hairline border); multi-character labels (`F1`, `Right-click`) share the
+  exact `20 pt` height with `5 pt` horizontal padding.
+- **Typography & exact optical ink centering**: characters render in `Inter Variable` Medium
+  (`11 pt`, `styles::keys`, `INTER_FEATURES`), whose metrics satisfy `ascent - capHeight == descent`
+  (`0.2412 em` each) and `capHeight = 0.7275 em` (`8.00 pt` ink, `5.00 pt` clearance inside the
+  `18 × 18 pt` inner square). Every symbolic key (`⌃ ⌘ ⌥ ⇧ ⏎ ⇥ ⎋ ␣ ⌫ ⌦ ↑ ↓ ← → ↖ ↘ ⇞ ⇟`) renders
+  as a uniform-stroke centered geometric SVG (`200/256` ink span) at `10.24 pt` (`8.00 pt` exact
+  ink span, `5.00 pt` clearance from square sides).
 - **Automatic normalization & casing**: `components/kbd.rs` (`normalize_label`) and
   `keymap::label_of` enforce two display rules everywhere:
   - Every modifier and special key (`Tab`, `Space`, `Enter`, `Esc`, `Ctrl+K`, arrows, etc.) renders
-    as its Phosphor SVG icon — never raw English words.
+    as its centered geometric SVG icon — never raw English words.
   - **All letter keycaps display as capitals, and any shifted shortcut displays the `⇧` icon
     explicitly** (never lowercase `b` or implicit uppercase `B` alone: plain `b` → `B`, shifted `B`
     → `⇧ B`, `g g` → `G G`, `M` → `⇧ M`, `Ctrl+B` → `⌃ B`, `Ctrl+Shift+B` → `⌃ ⇧ B`). Multi-word
     mouse actions such as `Right-click` keep sentence case.
 - **Surface**: `radius::INNER` (`4 pt`), `panel.raised` fill, `1 pt` `panel.hairline` border,
-  `panel.dim` ink (`>= 4.5:1`), `styles::keys` (`Berkeley Mono` / bundled `JetBrains Mono`,
-  weight `400`, `-0.013em` tracking, `'cv01' 1, 'ss03' 1`).
+  `panel.dim` ink (`>= 4.5:1`).
 - **Phosphor icons and spacing**: every modifier and special key inside `<kbd>` renders as its
   Phosphor Regular SVG icon (`ui/icons.rs`, `keycap_icon`) sized to match the `10 pt` badge font
   cap-height (`11 pt`), dropping `+` and keeping letters/digits/function keys in `styles::keys`:

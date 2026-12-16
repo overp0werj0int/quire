@@ -326,6 +326,8 @@ Inline formatting actions (`KEY-50` to `KEY-54`, `KEY-170`) also act in `mapedit
 - **KEY-227** [adapted: 0015] [verify: unit, script] board.save (board): `s`. Runs `app.save`.
 - **KEY-228** [adapted: 0015] [verify: unit, script] board.insert-image (board): `i`. Runs `app.insert-image`.
 - **KEY-229** [adapted: 0015] [verify: unit, script] board.copy-all (board): `Ctrl+Shift+A`. Copies the whole note and toasts "Copied the whole note".
+- **KEY-262** [quire] [verify: -] map.branch-only (map): `Ctrl+;`. Isolates the selected branch in Map mode (Show Branch Only) or returns to the full map when invoked on the isolated branch root.
+- **KEY-263** [quire] [verify: -] reader.layout (reader): `L`. Opens the Preview layout picker (Default or Typeset).
 
 ## Checks
 

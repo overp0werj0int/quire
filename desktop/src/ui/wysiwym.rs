@@ -15,8 +15,8 @@ use super::V;
 use super::components::Hint;
 use super::editor::{hang_gutter, with_edit_menu, writer_caret};
 use super::preview::{self, Cx, Hl, Look, Tone};
-use super::styles;
 use crate::app::App;
+use crate::blocks::{Block, Kind};
 use crate::keymap::Ctx;
 use crate::page;
 use crate::roles::Roles;
@@ -52,7 +52,7 @@ pub fn wysiwym(v: V) -> El {
 
     if doc.blocks.is_empty() {
         let lines = active_lines.unwrap_or(0..1);
-        page_col = page_col.child(active_block_row(v, &look, col_geom.width, col_geom.gutter, 0.0, lines));
+        page_col = page_col.child(active_block_row(v, &cx, &look, col_geom.width, col_geom.gutter, 0.0, lines, None));
         return page_col;
     }
 
@@ -67,7 +67,7 @@ pub fn wysiwym(v: V) -> El {
             && al.end <= bl.lines.start
         {
             let split_gap = if i == 0 { 0.0 } else { page::r(look.b * 0.9) };
-            page_col = page_col.child(active_block_row(v, &look, col_geom.width, col_geom.gutter, split_gap, al.clone()));
+            page_col = page_col.child(active_block_row(v, &cx, &look, col_geom.width, col_geom.gutter, split_gap, al.clone(), None));
             active_rendered = true;
         }
 
@@ -78,7 +78,7 @@ pub fn wysiwym(v: V) -> El {
         if overlaps_active {
             if !active_rendered {
                 let al = active_lines.clone().unwrap_or_else(|| bl.lines.clone());
-                page_col = page_col.child(active_block_row(v, &look, col_geom.width, col_geom.gutter, gap, al));
+                page_col = page_col.child(active_block_row(v, &cx, &look, col_geom.width, col_geom.gutter, gap, al, Some(bl)));
                 active_rendered = true;
             }
             continue;
@@ -119,22 +119,51 @@ pub fn wysiwym(v: V) -> El {
         && let Some(al) = active_lines
     {
         let split_gap = page::r(look.b * 0.9);
-        page_col = page_col.child(active_block_row(v, &look, col_geom.width, col_geom.gutter, split_gap, al));
+        page_col = page_col.child(active_block_row(v, &cx, &look, col_geom.width, col_geom.gutter, split_gap, al, None));
     }
 
     page_col
 }
 
-/// Computes WYSIWYM prose spans, strikes, line fills (quote bar / code bg), and paragraph styles
-/// (hanging syntax marks + Preview-matched heading line heights) for the active block.
+/// True when `ln` begins a Markdown list item (`- `, `* `, `+ `, `1. `, `1) `).
+fn is_list_item_line(ln: &str) -> bool {
+    let trimmed = ln.trim_start_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && matches!(bytes[0], b'-' | b'*' | b'+') && matches!(bytes[1], b' ' | b'\t') {
+        return true;
+    }
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    digits > 0 && digits <= 9 && bytes.get(digits).is_some_and(|&c| c == b'.' || c == b')') && bytes.get(digits + 1).is_some_and(|&c| c == b' ' || c == b'\t')
+}
+
+/// Unified line height and vertical rhythm calculation for active WYSIWYM blocks, matching
+/// Preview (`page.rs` + `ui/preview.rs`) across headings, paragraphs, lists, quotes, code fences,
+/// and horizontal rules so flipping between rendered and live-editing causes no vertical jump.
 fn wysiwym_block_styling(
     text: &str,
-    b: f32,
+    look: &Look,
     ink: &Ink,
     c: &Roles,
     gutter: f32,
+    active_block: Option<&Block>,
     resolves: &dyn Fn(&str) -> bool,
 ) -> (Vec<Span>, Vec<(usize, usize, Option<Color>)>, Vec<LineFill>, Vec<ParagraphStyle>) {
+    let b = look.b;
+    let body_lh = page::line(b, look.lead);
+    let q_size = page::quote_size(b);
+    let q_lh = page::line(q_size, look.lead);
+    let c_size = page::code_size(b);
+    let c_lh = page::line(c_size, 1.5);
+    let is_list_block = matches!(active_block.map(|bl| &bl.kind), Some(Kind::List(_)));
+    let list_tight = match active_block.map(|bl| &bl.kind) {
+        Some(Kind::List(l)) => l.tight,
+        _ => !text.split('\n').any(|l| l.trim().is_empty()),
+    };
+    let list_tight_gap = page::r(b * 0.3);
+    let list_loose_gap = page::r(b * 0.75);
+    let is_rule_block = matches!(active_block.map(|bl| &bl.kind), Some(Kind::Rule));
+    let heading_weight = |level: usize| -> f32 { look.heading_weight(level) };
+
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
     let mut line_fills = Vec::new();
@@ -142,26 +171,35 @@ fn wysiwym_block_styling(
 
     let mut st = LineState::default();
     let mut at = 0usize;
-    for (i, ln) in text.split('\n').enumerate() {
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (i, &ln) in lines.iter().enumerate() {
         let line_end = at + ln.len();
         let in_fence_before = matches!(st.block, LineBlock::Fence(_, _));
         let (styled, next_st) = writer::line(ln, i == 0, st, b, ink, resolves);
+        let is_fence_open = !in_fence_before && matches!(next_st.block, LineBlock::Fence(_, _));
         let is_fence_line = in_fence_before || matches!(next_st.block, LineBlock::Fence(_, _));
         let heading = writer::atx(ln);
         let is_quote = writer::quote(ln).is_some();
 
-        // Upgrade ATX heading spans to Preview's exact prose heading sizes (1.93 / 1.57 / 1.29 / 1.14 × B)
-        // so switching a heading between rendered and editing keeps identical scale and rhythm.
+        // Match Preview's exact prose heading scale, weight, and line box (PAGE-14).
         let heading_override = heading.map(|(level, _, _)| {
             let (h_size, h_lead) = page::heading_type(b, level);
-            (h_size, page::line(h_size, h_lead))
+            (h_size, page::line(h_size, h_lead), heading_weight(level))
         });
 
         for mut sp in styled.spans {
             sp.start += at as u32;
             sp.end += at as u32;
-            if let Some((h_size, _)) = heading_override {
+            if let Some((h_size, _, h_w)) = heading_override {
                 sp.size = Some(h_size);
+                if sp.weight.is_some() {
+                    sp.weight = Some(h_w);
+                }
+            } else if is_fence_line {
+                sp.size = Some(c_size);
+                sp.mono = true;
+            } else if is_quote && sp.size.is_none() {
+                sp.size = Some(q_size);
             }
             spans.push(sp);
         }
@@ -176,8 +214,36 @@ fn wysiwym_block_styling(
         }
 
         let mut ps = writer::paragraph_style(styled.hang, gutter);
-        if let Some((_, h_lh)) = heading_override {
+        if let Some((_, h_lh, _)) = heading_override {
             ps = ps.line_height(h_lh);
+        } else if is_fence_line {
+            ps = ps.line_height(c_lh);
+            if is_fence_open && i == 0 {
+                let (_, pad_top) = preview::code::top_clearance(b);
+                let extra = (pad_top - c_lh + 1.0).max(0.0);
+                if extra > 0.0 {
+                    ps = ps.space_above(extra);
+                }
+            }
+        } else if is_rule_block && lines.len() == 1 {
+            ps = ps.line_height(page::r(b * 1.2));
+        } else if is_quote {
+            if ln.trim() == ">" && i > 0 {
+                ps = ps.line_height(page::r(b * 0.85));
+            } else {
+                ps = ps.line_height(q_lh);
+            }
+        } else if is_list_block {
+            if !list_tight && ln.trim().is_empty() && i > 0 {
+                ps = ps.line_height(list_loose_gap);
+            } else {
+                ps = ps.line_height(body_lh);
+                if list_tight && i > 0 && is_list_item_line(ln) {
+                    ps = ps.space_above(list_tight_gap);
+                }
+            }
+        } else {
+            ps = ps.line_height(body_lh);
         }
         para_styles.push(ps);
 
@@ -188,8 +254,74 @@ fn wysiwym_block_styling(
     (spans, strikes, line_fills, para_styles)
 }
 
+/// Estimates the height of the active `text_input` at `width` using the same unified `style` and
+/// `para_styles` passed to Rune, so image companion frames reserve the exact remaining height.
+fn measure_active_input_height(
+    text: &str,
+    style: rune::TextStyle,
+    spans: &[Span],
+    para_styles: &[ParagraphStyle],
+    width: f32,
+) -> f32 {
+    let default_lh = style.line_height;
+    let mut total = 0.0f32;
+    let mut at = 0usize;
+    for (i, ln) in text.split('\n').enumerate() {
+        let end = at + ln.len();
+        let ps = para_styles.get(i).copied().unwrap_or_default();
+        let lh = {
+            // Match line_height set on `ps` by measuring wrapped lines against the active style.
+            let line_spans: Vec<Span> = spans
+                .iter()
+                .filter_map(|s| {
+                    let s0 = (s.start as usize).max(at);
+                    let s1 = (s.end as usize).min(end);
+                    (s0 < s1).then(|| Span { start: (s0 - at) as u32, end: (s1 - at) as u32, ..*s })
+                })
+                .collect();
+            let sample = if ln.is_empty() { " " } else { ln };
+            let m = rune::text::measure(sample, &line_spans, style, Some(width));
+            m.1.max(default_lh)
+        };
+        let _ = ps;
+        total += lh;
+        at = end + 1;
+    }
+    total.max(default_lh)
+}
+
+/// Unified base `TextStyle` for the active WYSIWYM block, matching Preview (`ui/preview.rs`) so
+/// Rune's text input starts with the exact font size, weight, tracking, OpenType features, and
+/// line height of the rendered block it replaces.
+fn wysiwym_base_style(look: &Look, block_text: &str, active_block: Option<&Block>) -> rune::TextStyle {
+    let b = look.b;
+    let first_line = block_text.split('\n').next().unwrap_or("");
+    if !block_text.contains('\n')
+        && let Some((level, _, _)) = writer::atx(first_line)
+    {
+        let (h_size, h_lead) = page::heading_type(b, level);
+        return look.prose_weighted(h_size, look.heading_weight(level), h_lead);
+    }
+    match active_block.map(|bl| &bl.kind) {
+        Some(Kind::Rule) if !block_text.contains('\n') => look.prose(b, look.lead).lh(page::r(b * 1.2)),
+        Some(Kind::Quote { .. }) => look.prose(page::quote_size(b), look.lead),
+        Some(Kind::Code { .. } | Kind::Diff { .. }) => look.mono_at(page::code_size(b), 1.5),
+        _ => look.prose(b, look.lead),
+    }
+}
+
 /// Renders the active block's live prose `text_input` ("editor") in-place inside the reading column.
-fn active_block_row(v: V, look: &Look, width: f32, room: f32, gap: f32, lines: Range<usize>) -> El {
+#[allow(clippy::too_many_arguments)]
+fn active_block_row(
+    v: V,
+    cx: &Cx,
+    look: &Look,
+    width: f32,
+    room: f32,
+    gap: f32,
+    lines: Range<usize>,
+    active_block: Option<&Block>,
+) -> El {
     let s = v.s;
     let p = v.p;
     let c = &look.c;
@@ -198,10 +330,12 @@ fn active_block_row(v: V, look: &Look, width: f32, room: f32, gap: f32, lines: R
     let fallback = TextEdit::new("");
     let edit = s.wysiwym_active_edit().unwrap_or(&fallback);
     let block_text = edit.text.as_str();
-    let style = styles::note(look.family, look.b, page::line(look.b, look.lead));
+    let style = wysiwym_base_style(look, block_text, active_block);
     let gutter = if block_text.is_empty() { 0.0 } else { hang_gutter(look.b).min(room) };
     let resolves = |t: &str| s.names.resolve(t).is_some();
-    let (spans, strikes, line_fills, para_styles) = wysiwym_block_styling(block_text, look.b, &ink, c, gutter, &resolves);
+    let (spans, strikes, line_fills, para_styles) = wysiwym_block_styling(block_text, look, &ink, c, gutter, active_block, &resolves);
+    let input_h = measure_active_input_height(block_text, style, &spans, &para_styles, width);
+    let image_companion = active_block.and_then(|bl| cx.wysiwym_image_companion(bl, input_h));
 
     let mut marks = Vec::new();
     let caret = edit.focus.min(block_text.len());
@@ -243,6 +377,7 @@ fn active_block_row(v: V, look: &Look, width: f32, room: f32, gap: f32, lines: R
     let input = text_input(edit, style)
         .key("editor")
         .w_full()
+        .line_height_mode(rune::LineHeightMode::Absolute)
         .color(ink.text);
     let input = writer_caret(input, c)
         .hint("Start writing…", c.ghost)
@@ -288,12 +423,20 @@ fn active_block_row(v: V, look: &Look, width: f32, room: f32, gap: f32, lines: R
         .fill(p.acc.alpha(0.35))
         .inert();
 
-    let host = el()
+    let mut host = el()
         .key("wysiwym-active")
         .ml(room - gutter)
         .w(width + gutter)
         .on_press(|_: &mut App| {})
         .child(super::focus::note_box(el().w_full()).child(input));
+
+    if let Some((companion, target_h)) = image_companion {
+        let mut stack = col().w_full().min_h(target_h).child(host);
+        if let Some(comp) = companion {
+            stack = stack.child(el().ml(room).w(width).child(comp));
+        }
+        host = stack;
+    }
 
     el().key(format!("wysiwym-active-row:{}", lines.start))
         .w_full()
