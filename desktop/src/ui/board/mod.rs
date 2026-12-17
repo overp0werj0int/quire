@@ -151,9 +151,18 @@ pub(super) struct RenderCtx<'a> {
     card_inner_w: f32,
     filters: board::BoardFilters<'a>,
     target_lane: Option<Option<String>>,
+    editable: bool,
 }
 
 impl RenderCtx<'_> {
+    pub(super) fn key(&self, base: &str) -> String {
+        self.v.key(base)
+    }
+
+    pub(super) fn scope(&self) -> crate::note_view::ViewScope {
+        self.v.scope()
+    }
+
     fn hover_anim(&self) -> Anim {
         motion::hover_fade()
     }
@@ -173,384 +182,52 @@ impl RenderCtx<'_> {
     /// Whether column `id`'s host is gliding between rail and open column, when it clips to its
     /// gliding frame (`BoardState::fold_glide`).
     fn fold_gliding(&self, id: NodeId) -> bool {
-        self.v.s.board.fold_glide.as_ref().is_some_and(|(ids, _)| ids.contains(&id))
+        self.v.board().fold_glide.as_ref().is_some_and(|(ids, _)| ids.contains(&id))
     }
 }
 
-/// Builds a live Board view for any note inside an explicit viewport `spec.size` with
-/// non-clashing element keys (`spec.id`). Supports all three real Board layouts (`Columns`,
-/// `Dither`, `Amoeba`) using the exact same `board::Board`, `board_look`, `Cx::map`, card face,
-/// task checkboxes, subtask progress, and radial geometry as the primary Board view.
-pub(super) fn board_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
-    let s = v.s;
-    let note_src = s.note_text_for(&spec.note);
-    let layout = spec.board_layout(note_src);
-    let b = s.settings().size as f32;
-    let col_w = page::r(b * 18.0).min((spec.size[0] - 24.0).max(160.0));
-    let col_gap = page::r(b * 10.0 / 14.0);
-    let outer_pad = page::r(b * 12.0 / 14.0);
-    let card_inner_w = (col_w - 2.0 * COL_PAD - 2.0 * CARD_PX - 2.0).max(60.0);
-    let look = board_look(v, card_inner_w);
-    let cx = Cx::map(v, &look, None).with_note(&spec.note);
-    let c = &look.c;
-    let (t, model) = s.board_model_for(&spec.note);
-
-    if model.has_headings()
-        && let Some(kind) = crate::board_radial::RadialKind::from_layout(layout)
-    {
-        return radial::radial_board_in(v, spec, &look, &t, &model, kind);
-    }
-
-    let (expanded, folded_cols) = s.note_views.with_instance(&spec.id, |st| {
-        (st.board_expanded.clone(), st.board_folded_cols.clone())
-    });
-
-    if !model.has_headings() {
-        return el()
-            .key(spec.id.key("board-canvas"))
-            .w_full()
-            .h_full()
-            .fill(c.bg)
-            .center()
-            .child(
-                EmptyState::new(v.p, spec.id.key("board-empty"), "No columns yet")
-                    .subtitle("Add ## headings to create columns.")
-                    .el(),
-            );
-    }
-
-    let header_el = model.header.map(|h_idx| {
-        let title = t.nodes[h_idx].label.trim();
-        let h_st = styles::ui(page::r(b * 1.15), styles::weight::SEMIBOLD, page::line(page::r(b * 1.15), 1.3));
-        let (done, total) = model.stats(&t);
-        row()
-            .key(spec.id.key("board-header"))
-            .w_full()
-            .px(outer_pad)
-            .pt(outer_pad)
-            .pb(space::PX_4)
-            .items_center()
-            .gap(space::GAP_CONTROL)
-            .child(text(title.to_string()).font(h_st).color(c.strong).truncate().shrink().min_w(0.0))
-            .children((total > 0).then(|| {
-                progress_summary(
-                    v.p,
-                    spec.id.key("board-progress"),
-                    done,
-                    total,
-                    c.dim,
-                    ProgressRailSize::Md,
-                    format!("{done} of {total} done"),
-                )
-            }))
-    });
-
-    let mut cols_row = row()
-        .key(spec.id.key("board-row"))
-        .items_start()
-        .gap(col_gap)
-        .pt(if header_el.is_some() { space::PX_8 } else { outer_pad })
-        .pb(outer_pad)
-        .px(outer_pad)
-        .h_full();
-
-    for col_data in &model.columns {
-        let key_id = col_data.key_id(&t);
-        let col_branch = t.nodes[col_data.heading].branch;
-        let col_accent = ui_map::branch_color(c, col_branch);
-        let col_title = t.nodes[col_data.heading].label.trim();
-        let is_folded = folded_cols.contains(&key_id);
-        let vid_fold = spec.id.clone();
-
-        if is_folded {
-            let mut rail = col()
-                .key(spec.id.key(&format!("board-rail:{key_id}")))
-                .w(36.0)
-                .h_full()
-                .py(COL_PAD)
-                .items_center()
-                .gap(space::PX_6)
-                .radius(radius::COLUMN)
-                .fill(c.on_page(c.panel))
-                .border(1.0, c.hairline)
-                .child(super::components::branch_bar(col_accent, BAR_H))
-                .child(
-                    text(format!("{}", col_data.cards.len()))
-                        .font(styles::ui(11.0, styles::weight::MEDIUM, 14.0))
-                        .color(c.dim),
-                );
-            if spec.interactive {
-                rail = rail
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.board_toggle_col_fold_in(&vid_fold, key_id));
-            }
-            cols_row = cols_row.child(rail);
-            continue;
-        }
-
-        let mut head = row()
-            .key(spec.id.key(&format!("board-head:{key_id}")))
-            .w_full()
-            .px(space::PX_4)
-            .py(space::PX_4)
-            .items_center()
-            .gap(space::PX_6)
-            .child(super::components::branch_bar(col_accent, BAR_H))
-            .child(
-                text(col_title.to_string())
-                    .font(styles::ui(page::r(b * 0.92), styles::weight::SEMIBOLD, page::line(page::r(b * 0.92), 1.3)))
-                    .color(c.strong)
-                    .truncate()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0),
-            )
-            .child(
-                text(format!("{}", col_data.cards.len()))
-                    .font(styles::ui(11.0, styles::weight::MEDIUM, 14.0))
-                    .color(c.faint),
-            );
-        if spec.interactive {
-            head = head
-                .cursor(rune::Cursor::Pointer)
-                .on_double_press(move |s: &mut App| s.board_toggle_col_fold_in(&vid_fold, key_id));
-        }
-
-        let mut cards_stack = col()
-            .key(spec.id.key(&format!("board-cards:{key_id}")))
-            .w_full()
-            .px(space::PX_4)
-            .gap(CARD_GAP)
-            .pt(space::PX_6)
-            .pb(space::PX_8);
-
-        for card_data in &col_data.cards {
-            cards_stack = cards_stack.child(board_in_card(
-                v,
-                spec,
-                &cx,
-                &t,
-                card_data,
-                col_accent,
-                &expanded,
-                card_inner_w,
-            ));
-        }
-
-        let body_scroll = if spec.interactive {
-            el().key(spec.id.key(&format!("board-col-scroll:{key_id}")))
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(cards_stack)
-        } else {
-            el().key(spec.id.key(&format!("board-col-clip:{key_id}")))
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .clip_rounded(0.0)
-                .child(cards_stack)
-        };
-
-        let col_box = col()
-            .key(spec.id.key(&format!("board-col:{key_id}")))
-            .w(col_w)
-            .h_full()
-            .px(COL_PAD)
-            .py(COL_PAD)
-            .radius(radius::COLUMN)
-            .fill(c.on_page(c.panel))
-            .border(1.0, c.hairline)
-            .child(head)
-            .child(body_scroll);
-
-        cols_row = cols_row.child(col_box);
-    }
-
-    let scroll = if spec.interactive {
-        el().key(spec.id.key("board-scroll"))
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .min_h(0.0)
-            .w_full()
-            .h_full()
-            .scroll_x()
-            .child(cols_row)
-    } else {
-        el().key(spec.id.key("board-clip"))
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .min_h(0.0)
-            .w_full()
-            .h_full()
-            .clip_rounded(0.0)
-            .child(cols_row)
-    };
-
-    col()
-        .key(spec.id.key("board-canvas"))
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(c.bg)
-        .clip_rounded(0.0)
-        .children(header_el)
-        .child(scroll)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn board_in_card(
-    v: V,
-    spec: &crate::note_view::NoteViewSpec,
-    cx: &Cx,
-    t: &Tree,
-    card_data: &Card,
-    col_accent: rune::Color,
-    expanded: &HashSet<NodeId>,
-    card_inner_w: f32,
-) -> El {
-    let c = &cx.look.c;
-    let b = cx.look.b;
-    let node = &t.nodes[card_data.node];
-    let cid = node.id;
-    let face = board::card_face(t, card_data);
-    let title_st = card_title_style(b);
-    let task = board::task_state(t, card_data.node);
-    let done = task == Some(Task::Done);
-    let title_color = if done { c.dim } else { c.strong };
-    let title_plain: String = face.title.iter().map(|r| r.t.as_str()).collect();
-    let title_str = if title_plain.trim().is_empty() {
-        node.label.trim().to_string()
-    } else {
-        title_plain
-    };
-    let title_len = title_str.len();
-
-    let mut top = row().w_full().items_start().gap(space::PX_6);
-    if task.is_some() {
-        let chk = checkbox_box(v.p, done);
-        if spec.interactive && !node.own.is_empty() {
-            let note_rel = spec.note.clone();
-            let ln = node.own.start;
-            top = top.child(
-                el().key(spec.id.key(&format!("board-chk:{cid}")))
-                    .pt(2.0)
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.toggle_task_in(&note_rel, ln, !done))
-                    .child(chk),
-            );
-        } else {
-            top = top.child(el().pt(2.0).child(chk));
-        }
-    }
-    let mut title_el = text(title_str)
-        .font(title_st)
-        .color(title_color)
-        .wrap()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0);
-    if done && title_len > 0 {
-        title_el = title_el.strike(0, title_len, Some(title_color));
-    }
-    top = top.child(title_el);
-
-    let mut card_col = col()
-        .key(spec.id.key(&format!("board-card:{cid}")))
-        .w_full()
-        .px(CARD_PX)
-        .py(CARD_PY)
-        .gap(space::PX_6)
-        .radius(radius::CONTROL)
-        .fill(c.on_page(c.card))
-        .border(1.0, c.hairline)
-        .child(top);
-
-    if !face.tags.is_empty() {
-        let mut tag_row = row().w_full().flex_wrap().gap(space::PX_4);
-        for tg in &face.tags {
-            tag_row = tag_row.child(tag_badge(v.p, tg));
-        }
-        card_col = card_col.child(tag_row);
-    }
-
-    if !card_data.subtasks.is_empty() {
-        let dots = card_data.subtask_dots(t);
-        let is_exp = expanded.contains(&cid);
-        let vid_exp = spec.id.clone();
-        let mut sub_row = row()
-            .w_full()
-            .items_center()
-            .gap(space::PX_6)
-            .child(subtask_progress(
-                v.p,
-                &dots,
-                col_accent,
-                c.faint,
-                spec.id.key(&format!("board-sub-prog:{cid}")),
-            ));
-        if spec.interactive {
-            sub_row = sub_row
-                .cursor(rune::Cursor::Pointer)
-                .on_press(move |s: &mut App| s.board_toggle_expand_in(&vid_exp, cid));
-        }
-        card_col = card_col.child(sub_row);
-        if is_exp {
-            let mut sub_col = col().w_full().pl(space::PX_12).gap(space::PX_4);
-            for st_card in &card_data.subtasks {
-                sub_col = sub_col.child(board_in_card(
-                    v,
-                    spec,
-                    cx,
-                    t,
-                    st_card,
-                    col_accent,
-                    expanded,
-                    (card_inner_w - 16.0).max(48.0),
-                ));
-            }
-            card_col = card_col.child(sub_col);
-        }
-    }
-
-    card_col
-}
-
-/// Builds the full Board viewport filling the note area (BRD-007 to BRD-023).
+/// Builds the full Board viewport filling the note area or canvas card (BRD-007 to BRD-023).
 pub(super) fn board(v: V) -> El {
     let s = v.s;
+    let board = v.board();
     let b = s.settings().size as f32;
     let col_w = page::r(b * 20.0);
     let col_gap = page::r(b * 12.0 / 14.0);
     let outer_pad = page::r(b * 16.0 / 14.0);
     let card_inner_w = (col_w - 2.0 * COL_PAD - 2.0 * CARD_PX - 2.0).max(60.0);
     let look = board_look(v, card_inner_w);
-    let cx = Cx::map(v, &look, None);
+    let cx = match v.note() {
+        Some(rel) if !v.is_primary() => Cx::map(v, &look, None).with_note(rel),
+        _ => Cx::map(v, &look, None),
+    };
     let c = &look.c;
-    let doc = s.doc();
-    let (t, model) = s.board_model();
-    let expanded = s.board_expanded_ref();
-    let folded_cols = s.board_folded_cols_ref();
+    let doc = v.doc();
+    let (t, model) = s.board_model_of(v.view);
+    let expanded = s.board_expanded_ref_of(v.view);
+    let folded_cols = s.board_folded_cols_ref_of(v.view);
     // While a draft field (a new column or card) has the keyboard nothing shows as selected:
     // no glass, and no selected card without its border.
-    let drafting = s.board.new_column.is_some() || s.board_composer_col().is_some();
-    let sel = s.board_selected().filter(|_| !drafting);
-    let filters = s.board_filters();
-    let ordered_tags = s.board_ordered_tags(&t, &model);
-    let swimlanes_on = s.board_swimlanes();
-    let matcher = s.find_matcher().ok().flatten();
-    let find = s.find_query().zip(matcher.as_ref()).map(|(q, m)| BoardFind {
-        q,
-        matcher: m,
-        cur: s.board_hits().get(s.reader.find.cur).copied(),
-    });
-    let hold = &s.board.hold;
+    let drafting = board.new_column.is_some() || s.board_composer_col_of(v.view).is_some();
+    let sel = s.board_selected_of(v.view).filter(|_| !drafting);
+    let filters = s.board_filters_of(v.view);
+    let ordered_tags = s.board_ordered_tags_of(v.view, &t, &model);
+    let swimlanes_on = s.board_swimlanes_of(v.view);
+    let matcher = if v.is_primary() { s.find_matcher().ok().flatten() } else { None };
+    let find = if v.is_primary() {
+        s.find_query().zip(matcher.as_ref()).map(|(q, m)| BoardFind {
+            q,
+            matcher: m,
+            cur: s.board_hits().get(s.reader.find.cur).copied(),
+        })
+    } else {
+        None
+    };
+    let editable = if v.is_primary() {
+        s.board_editable()
+    } else {
+        v.note().is_some_and(|rel| !s.note_locked(rel))
+    };
+    let hold = &board.hold;
     let holding = hold.active();
     let held_card = hold.held_card();
     let settling_card = hold.settling_card();
@@ -582,10 +259,11 @@ pub(super) fn board(v: V) -> El {
         card_inner_w,
         filters,
         target_lane,
+        editable,
     };
 
     if model.has_headings()
-        && let Some(kind) = crate::board_radial::RadialKind::from_layout(s.board_layout())
+        && let Some(kind) = crate::board_radial::RadialKind::from_layout(s.board_layout_of(v.view))
     {
         return radial::radial_board(&rc, &doc, &model, kind);
     }
@@ -597,7 +275,7 @@ pub(super) fn board(v: V) -> El {
         .filter(|l| !l.is_empty());
 
     let cols_row = if let Some(ref lanes) = lanes {
-        let folded_lanes = s.board_folded_lanes_ref();
+        let folded_lanes = s.board_folded_lanes_ref_of(v.view);
         swimlanes_board_row(
             &rc,
             &model,
@@ -608,8 +286,9 @@ pub(super) fn board(v: V) -> El {
             SwimlaneMetrics { col_w, col_gap, outer_pad, top_pad },
         )
     } else {
+        let sc_row = rc.scope();
         let mut cols_row = row()
-            .key("board-row")
+            .key(rc.key("board-row"))
             .items_start()
             .gap(col_gap)
             .pt(top_pad)
@@ -618,7 +297,7 @@ pub(super) fn board(v: V) -> El {
             .h_full()
             .motion(rc.glide_spring())
             .child_exit(Transition::none())
-            .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx));
+            .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_row, |s| s.board_row_laid_out(r, tx)));
 
         // Every column keeps its place in the row: a folded one as its rail (BRD-033).
         let mut col_slot_placed = false;
@@ -626,14 +305,14 @@ pub(super) fn board(v: V) -> El {
         for (ci, col_data) in model.columns.iter().enumerate() {
             let hid = col_data.key_id(&t);
             if held_col == Some(hid) {
-                cols_row = cols_row.child(held_col_host(hid));
+                cols_row = cols_row.child(held_col_host(&rc, hid));
                 continue;
             }
-            if s.board.hold.stacked_column(hid) {
+            if board.hold.stacked_column(hid) {
                 continue;
             }
             if col_drag_slot == Some(heading_k) {
-                cols_row = cols_row.child(col_slot_space_el(slot_w, slot_h));
+                cols_row = cols_row.child(col_slot_space_el(&rc, slot_w, slot_h));
                 col_slot_placed = true;
             }
             heading_k += 1;
@@ -645,13 +324,13 @@ pub(super) fn board(v: V) -> El {
             });
         }
         if col_drag_slot.is_some() && !col_slot_placed {
-            cols_row = cols_row.child(col_slot_space_el(slot_w, slot_h));
+            cols_row = cols_row.child(col_slot_space_el(&rc, slot_w, slot_h));
         }
 
-        if let Some(nc) = &s.board.new_column {
+        if let Some(nc) = &board.new_column {
             cols_row = cols_row.child(new_column_el(&rc, model.columns.len(), col_w, &nc.edit));
         } else if !model.has_headings() {
-            cols_row = cols_row.child(empty_board(v));
+            cols_row = cols_row.child(empty_board(&rc));
         }
 
         // Single persistent dashed dropzone overlays pinned inside `board-row` (which has
@@ -663,18 +342,18 @@ pub(super) fn board(v: V) -> El {
         });
         if slot.is_some()
             && !slot_in_folded
-            && let Some(sr) = s.board.layout.borrow().card_slot_rel
+            && let Some(sr) = board.layout.borrow().card_slot_rel
         {
             cols_row = cols_row.child(slot_el(&rc, sr));
         }
         if col_drag_slot.is_some()
-            && let Some(sr) = s.board.layout.borrow().col_slot_rel
+            && let Some(sr) = board.layout.borrow().col_slot_rel
         {
             cols_row = cols_row.child(col_slot_el(&rc, sr));
         }
         cols_row
     };
-    let cols_row = match s.board.row_hold {
+    let cols_row = match board.row_hold {
         Some(h) => cols_row.min_w(h.w),
         None => cols_row,
     };
@@ -687,28 +366,28 @@ pub(super) fn board(v: V) -> El {
         && let Some(sid) = sel
         && settling_card != Some(sid)
         && settling_col != Some(sid)
-        && let Some((glass_r, glass_rad, anchor, alpha)) = selection_glass_rect(s, sid, folded_cols, reduced)
+        && let Some((glass_r, glass_rad, anchor, alpha)) = selection_glass_rect(board, sid, folded_cols, reduced)
     {
-        s.board.sel_col_anchor.set(anchor);
-        s.board.sel_scroll_opacity.set(alpha);
+        board.sel_col_anchor.set(anchor);
+        board.sel_scroll_opacity.set(alpha);
         let lit = if s.layer().is_none() { 1.0 } else { 0.6 };
         Some(
             Highlight::spatial("board", v.p, c, glass_r)
-                .keys("board-glass", "board-selection")
+                .keys(rc.key("board-glass"), rc.key("board-selection"))
                 .radius(glass_rad)
                 .lit(lit)
                 .rim_el()
-                .live_offset(&s.board.sel_scroll_offset)
-                .live_opacity(&s.board.sel_scroll_opacity),
+                .live_offset(&board.sel_scroll_offset)
+                .live_opacity(&board.sel_scroll_opacity),
         )
     } else {
-        s.board.sel_scroll_offset.set([0.0, 0.0]);
-        s.board.sel_col_anchor.set(None);
-        s.board.sel_scroll_opacity.set(1.0);
+        board.sel_scroll_offset.set([0.0, 0.0]);
+        board.sel_col_anchor.set(None);
+        board.sel_scroll_opacity.set(1.0);
         None
     };
     let sel_layer = el()
-        .key("board-selection-layer")
+        .key(rc.key("board-selection-layer"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
@@ -721,8 +400,11 @@ pub(super) fn board(v: V) -> El {
     // engine — identical to Preview, Source, wide code blocks, and tables (decision 0012).
     // Wrapped as one composite Tab stop (`board-columns`): Tab enters the columns, arrows walk
     // columns, rails and cards, and Tab leaves for the outline.
+    let sc_fc = rc.scope();
+    let sc_k = rc.scope();
+    let sc_sv = rc.scope();
     let scroll = super::focus::stop(el())
-        .key("board-columns")
+        .key(rc.key("board-columns"))
         .grow(1.0)
         .shrink()
         .min_w(0.0)
@@ -732,16 +414,16 @@ pub(super) fn board(v: V) -> El {
         .no_focus_ring()
         .role("group")
         .label("Kanban columns")
-        .on_focus_change(|s: &mut App, focused, tx| {
+        .on_focus_change(move |s: &mut App, focused, tx| {
             if focused {
-                s.board_focus_columns(tx);
+                s.in_view(&sc_fc, |s| s.board_focus_columns(tx));
             } else {
                 tx.live_only();
             }
         })
-        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_columns_key(ev, tx))
+        .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx| s.in_view(&sc_k, |s| s.board_columns_key(ev, tx)))
         .child(
-            el().key("board-scroll")
+            el().key(rc.key("board-scroll"))
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
@@ -750,13 +432,13 @@ pub(super) fn board(v: V) -> El {
                 .h_full()
                 .scroll_x()
                 .scroll_margin(outer_pad + COL_PAD)
-                .on_layout_tx(|s: &mut App, r, tx| s.board_scroll_view_laid_out(r, tx))
+                .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_sv, |s| s.board_scroll_view_laid_out(r, tx)))
                 .on_scroll_offset({
-                    let sx = s.board.scroll_x.clone();
-                    let col_map = s.board.col_scroll.clone();
-                    let anchor = s.board.sel_col_anchor.clone();
-                    let sel_off = s.board.sel_scroll_offset.clone();
-                    let sel_vis = s.board.sel_scroll_opacity.clone();
+                    let sx = board.scroll_x.clone();
+                    let col_map = board.col_scroll.clone();
+                    let anchor = board.sel_col_anchor.clone();
+                    let sel_off = board.sel_scroll_offset.clone();
+                    let sel_vis = board.sel_scroll_opacity.clone();
                     move |at| {
                         let off_x = at.offset[0];
                         sx.set(off_x);
@@ -778,8 +460,10 @@ pub(super) fn board(v: V) -> El {
 
     let overlay = hold_overlay(&rc, &model, hold);
 
+    let sc_vl = rc.scope();
+    let sc_pan = rc.scope();
     let mut canvas = col()
-        .key("board-canvas")
+        .key(rc.key("board-canvas"))
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
@@ -787,11 +471,11 @@ pub(super) fn board(v: V) -> El {
         .h_full()
         .fill(c.bg)
         .clip_soft(0.0)
-        .transition(if s.mode_swapped { super::swap() } else { Transition::none() })
+        .transition(if v.is_primary() && s.mode_swapped { super::swap() } else { Transition::none() })
         .role("region")
         .label("Board")
-        .on_layout_tx(|s: &mut App, r, tx| s.board_view_laid_out(r, tx))
-        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_pan_drag(d, tx))
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_vl, |s| s.board_view_laid_out(r, tx)))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc_pan, |s| s.board_pan_drag(d, tx)))
         .children(header_el)
         .child(scroll)
         .child(sel_layer);
@@ -806,13 +490,13 @@ pub(super) fn board(v: V) -> El {
 /// Floating bottom-center batch selection pill (`board-multi-bar`, decision 0016) shown whenever
 /// 1+ cards or columns are explicitly selected (`!multi_sel.is_empty()`).
 fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
-    if rc.holding || rc.v.s.board.multi_sel.is_empty() {
+    if rc.holding || rc.v.board().multi_sel.is_empty() {
         return None;
     }
     let s = rc.v.s;
     let p = rc.v.p;
-    let cards = s.board_selected_cards(rc.t, model);
-    let cols = s.board_selected_columns(rc.t, model);
+    let cards = s.board_selected_cards_of(rc.v.view, rc.t, model);
+    let cols = s.board_selected_columns_of(rc.v.view, rc.t, model);
     let (is_cards, count) = if !cards.is_empty() {
         (true, cards.len())
     } else if !cols.is_empty() {
@@ -833,42 +517,53 @@ fn board_multi_bar(rc: &RenderCtx, model: &board::Board) -> Option<El> {
     };
     let keys = |id: &str| s.keymap.label(id);
     let (labelled, quiet) = if is_cards {
+        let sc_m = rc.scope();
+        let sc_t = rc.scope();
+        let sc_d = rc.scope();
+        let sc_x = rc.scope();
         (
             vec![
-                BarAction::new("board-multi-move", &icons::ARROW_RIGHT, "Move", keys("board.move-to-column"), |s, tx| {
-                    s.board_move_menu(tx)
+                BarAction::new(rc.key("board-multi-move"), &icons::ARROW_RIGHT, "Move", keys("board.move-to-column"), move |s, tx| {
+                    s.in_view(&sc_m, |s| s.board_move_menu(tx))
                 }),
-                BarAction::new("board-multi-tags", &icons::TAG, "Tags", keys("board.tags"), |s, tx| {
-                    s.board_open_tag_picker(tx)
+                BarAction::new(rc.key("board-multi-tags"), &icons::TAG, "Tags", keys("board.tags"), move |s, tx| {
+                    s.in_view(&sc_t, |s| s.board_open_tag_picker(tx))
                 }),
-                BarAction::new("board-multi-done", &icons::CHECK, "Done", keys("board.toggle-task"), |s, tx| {
-                    s.board_toggle_selected_task(tx)
+                BarAction::new(rc.key("board-multi-done"), &icons::CHECK, "Done", keys("board.toggle-task"), move |s, tx| {
+                    s.in_view(&sc_d, |s| s.board_toggle_selected_task(tx))
                 }),
             ],
-            vec![BarAction::quiet("board-multi-del", &icons::TRASH, "Delete cards", |s, tx| s.board_delete(tx))],
+            vec![BarAction::quiet(rc.key("board-multi-del"), &icons::TRASH, "Delete cards", move |s, tx| {
+                s.in_view(&sc_x, |s| s.board_delete(tx))
+            })],
         )
     } else {
+        let sc_f = rc.scope();
+        let sc_u = rc.scope();
         (
             vec![
-                BarAction::new("board-multi-fold", &icons::CHEVRON_DOWN, "Fold", keys("board.fold"), |s, tx| {
-                    s.board_set_selected_fold(true, tx)
+                BarAction::new(rc.key("board-multi-fold"), &icons::CHEVRON_DOWN, "Fold", keys("board.fold"), move |s, tx| {
+                    s.in_view(&sc_f, |s| s.board_set_selected_fold(true, tx))
                 }),
-                BarAction::new("board-multi-unfold", &icons::CHEVRON_UP, "Unfold", keys("board.unfold"), |s, tx| {
-                    s.board_set_selected_fold(false, tx)
+                BarAction::new(rc.key("board-multi-unfold"), &icons::CHEVRON_UP, "Unfold", keys("board.unfold"), move |s, tx| {
+                    s.in_view(&sc_u, |s| s.board_set_selected_fold(false, tx))
                 }),
             ],
             Vec::new(),
         )
     };
+    let sc_c = rc.scope();
     Some(super::components::selection_bar(
         p,
-        "board-multi-bar",
+        rc.key("board-multi-bar"),
         summary,
         labelled,
         quiet,
-        "board-multi-clear",
-        |s: &mut App, _| {
-            s.board_clear_multi();
+        rc.key("board-multi-clear"),
+        move |s: &mut App, _| {
+            s.in_view(&sc_c, |s| {
+                s.board_clear_multi();
+            });
         },
     ))
 }
@@ -885,21 +580,21 @@ pub(super) fn sel_card_alpha(vis_top: f32, card_h: f32, col_h: f32) -> f32 {
 /// Computes the `board-canvas`-local rect, corner radius, scroll anchor, and current opacity for
 /// the single persistent sliding selection glass around the selected card, header or rail `sid`.
 fn selection_glass_rect(
-    s: &App,
+    board: &crate::board_app::BoardState,
     sid: NodeId,
     folded_cols: &std::collections::HashSet<NodeId>,
     reduced: bool,
 ) -> Option<([f32; 4], f32, Option<crate::board_app::SelColAnchor>, f32)> {
-    let layout = s.board.layout.borrow();
+    let layout = board.layout.borrow();
     let view = layout.view;
     if view[2] <= 0.0 {
         return None;
     }
-    let [off_x, off_y] = s.board.sel_scroll_offset.get();
+    let [off_x, off_y] = board.sel_scroll_offset.get();
     if layout.row_w <= 0.0 {
         return None;
     }
-    let cur_sx = s.board.scroll_x.get();
+    let cur_sx = board.scroll_x.get();
     let sv_x = if layout.scroll_view[2] > 0.0 { layout.scroll_view[0] } else { view[0] };
     if let Some(&r) = layout.cards.get(&sid)
         && let Some(&rel) = layout.card_rel.get(&sid)
@@ -910,7 +605,7 @@ fn selection_glass_rect(
         let mut base_scroll = 0.0;
         let mut col_view = None;
         if let Some(&(cid, laid_scroll)) = layout.card_scroll.get(&sid) {
-            let cur_scroll = s.board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
+            let cur_scroll = board.col_scroll.borrow().get(&cid).copied().unwrap_or(0.0);
             y_win -= cur_scroll - laid_scroll;
             if let Some(&cv) = layout.col_views.get(&cid) {
                 col_id = Some(cid);
@@ -965,19 +660,20 @@ fn selection_glass_rect(
     None
 }
 
-/// The board of a kanban note with no columns yet (BRD-006): an `EmptyState` whose one action
+/// The board of a note with no columns yet (BRD-006): an `EmptyState` whose one action
 /// starts the first column, after which the new-card composer takes over (BRD-032).
-fn empty_board(v: V) -> El {
-    let p = v.p;
-    let mut empty = EmptyState::new(p, "board-empty", "No columns yet")
+fn empty_board(rc: &RenderCtx) -> El {
+    let p = rc.v.p;
+    let mut empty = EmptyState::new(p, rc.key("board-empty"), "No columns yet")
         .icon(&icons::KANBAN)
         .subtitle("Each heading is a column. Each task under it is a card.");
-    if v.s.board_editable() {
+    if rc.editable {
+        let sc = rc.scope();
         empty = empty.action(
-            Button::primary(p, "board-empty-add", "Add a column")
+            Button::primary(p, rc.key("board-empty-add"), "Add a column")
                 .leading(icon(&icons::PLUS, 13.0).color(p.on_acc))
                 .focus_stop()
-                .on_press(|s: &mut App, tx| s.board_start_add_column(tx)),
+                .on_press(move |s: &mut App, tx| s.in_view(&sc, |s| s.board_start_add_column(tx))),
         );
     }
     col().grow(1.0).h_full().center().child(empty.el().max_w(380.0))
@@ -986,25 +682,27 @@ fn empty_board(v: V) -> El {
 
 /// Keeps a held column header's drag host alive out of flow so Rune retains drag capture while
 /// the column's original slot collapses.
-pub(super) fn held_col_host(hid: NodeId) -> El {
-    el().key(format!("board-col-host:{hid}"))
+pub(super) fn held_col_host(rc: &RenderCtx, hid: NodeId) -> El {
+    let sc = rc.scope();
+    el().key(rc.key(&format!("board-col-host:{hid}")))
         .pin(Some(0.0), Some(0.0), None, None)
         .size(0.0, 0.0)
         .child(
-            el().key(format!("board-head-host:{hid}"))
+            el().key(rc.key(&format!("board-head-host:{hid}")))
                 .size(0.0, 0.0)
-                .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(hid, d, tx)),
+                .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc, |s| s.board_col_drag(hid, d, tx))),
         )
 }
 
 /// Attaches the vertical scroll offset listener that keeps `board-selection` synced to its
 /// column or swimlanes container with zero view commits.
 pub(super) fn bind_col_scroll(e: El, rc: &RenderCtx, scroll_id: u64) -> El {
-    let map = rc.v.s.board.col_scroll.clone();
-    let sx = rc.v.s.board.scroll_x.clone();
-    let anchor = rc.v.s.board.sel_col_anchor.clone();
-    let sel_off = rc.v.s.board.sel_scroll_offset.clone();
-    let sel_vis = rc.v.s.board.sel_scroll_opacity.clone();
+    let board = rc.v.board();
+    let map = board.col_scroll.clone();
+    let sx = board.scroll_x.clone();
+    let anchor = board.sel_col_anchor.clone();
+    let sel_off = board.sel_scroll_offset.clone();
+    let sel_vis = board.sel_scroll_opacity.clone();
     e.on_scroll_offset(move |at| {
         let off = at.offset[1];
         map.borrow_mut().insert(scroll_id, off);

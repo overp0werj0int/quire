@@ -6,7 +6,7 @@
 //! element keys while keeping `ViewId::Primary` 100% identical to existing single-note behaviour.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -15,13 +15,17 @@ use rune::Live;
 
 use crate::app::{App, Mode};
 use crate::blocks::{self, Doc};
-use crate::board::{self, Board};
-use crate::board_app::RadialCamera;
+use crate::board;
+use crate::board_app::BoardState;
 use crate::front_matter::PreviewLayout;
 use crate::map::{self, NodeId, Tree};
+use crate::map_app::MapState;
 use crate::map_fold::Folds;
 use crate::map_layout::{self, Laid};
 use crate::md;
+use crate::reader::Reader;
+use crate::writer_app::WriterState;
+use crate::wysiwym::WysiwymState;
 
 /// Identity of one live note-view instance on screen.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -99,6 +103,49 @@ impl ViewLayout {
     }
 }
 
+/// Cloneable execution scope captured by view event handlers so `App::in_view` runs the exact
+/// existing controller method against the right note, layout, viewport size, and per-view state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ViewScope {
+    Primary,
+    Mounted {
+        id: ViewId,
+        note: String,
+        mode: Mode,
+        layout: Option<ViewLayout>,
+        size: [f32; 2],
+        zoom: f32,
+    },
+}
+
+impl ViewScope {
+    pub fn is_primary(&self) -> bool {
+        matches!(self, ViewScope::Primary)
+    }
+
+    pub fn view_id(&self) -> &ViewId {
+        match self {
+            ViewScope::Primary => &ViewId::Primary,
+            ViewScope::Mounted { id, .. } => id,
+        }
+    }
+
+    pub fn key(&self, base: &str) -> String {
+        self.view_id().key(base)
+    }
+}
+
+/// Full independent per-instance state for any non-Primary live note view (canvas card, peek, or
+/// open-beside), using the exact same state types as the main window.
+#[derive(Default)]
+pub struct ViewSlot {
+    pub board: BoardState,
+    pub map: MapState,
+    pub wysiwym: WysiwymState,
+    pub reader: Reader,
+    pub wstate: WriterState,
+}
+
 /// Specification telling any of Quire's five real views what note, mode, layout, and viewport size
 /// to render.
 #[derive(Clone, Debug)]
@@ -108,6 +155,8 @@ pub struct NoteViewSpec {
     pub mode: Mode,
     pub layout: Option<ViewLayout>,
     pub size: [f32; 2],
+    /// Effective scale factor of the ancestor canvas (1.0 when unscaled or Primary).
+    pub zoom: f32,
     /// True when the user has stepped into this view (scroll wheel, clicks, editing enabled).
     pub interactive: bool,
     /// Optional maximum heading depth shown on a canvas card (`None` = all levels).
@@ -127,10 +176,25 @@ impl NoteViewSpec {
             mode,
             layout,
             size,
+            zoom: 1.0,
             interactive: false,
             max_level: None,
             only_lines: None,
             lifted_out: Vec::new(),
+        }
+    }
+
+    pub fn scope(&self) -> ViewScope {
+        match &self.id {
+            ViewId::Primary => ViewScope::Primary,
+            id => ViewScope::Mounted {
+                id: id.clone(),
+                note: self.note.clone(),
+                mode: self.mode,
+                layout: self.layout,
+                size: self.size,
+                zoom: self.zoom.max(0.05),
+            },
         }
     }
 
@@ -156,7 +220,7 @@ impl NoteViewSpec {
     }
 }
 
-/// Independent per-instance view state for a non-Primary view (canvas card, peek, or beside).
+/// Temporary per-instance cache for remaining unmigrated views (removed as Map/Preview/Edit/Source unify).
 pub struct CardViewState {
     pub scroll: Live<[f32; 4]>,
     pub map_pan: [f32; 2],
@@ -168,9 +232,6 @@ pub struct CardViewState {
     pub map_selected: Option<NodeId>,
     pub map_fitted: Option<(u64, [u32; 2])>,
     pub map_drag_last: Option<[f32; 2]>,
-    pub board_expanded: HashSet<NodeId>,
-    pub board_folded_cols: HashSet<NodeId>,
-    pub board_radial_cam: RadialCamera,
 }
 
 impl Default for CardViewState {
@@ -186,19 +247,15 @@ impl Default for CardViewState {
             map_selected: None,
             map_fitted: None,
             map_drag_last: None,
-            board_expanded: HashSet::new(),
-            board_folded_cols: HashSet::new(),
-            board_radial_cam: RadialCamera::default(),
         }
     }
 }
 
-/// Shared immutable caches and per-instance mutable state for all non-Primary note views.
+/// Shared immutable caches for non-Primary note views.
 #[derive(Default)]
 pub struct NoteViewStore {
     docs: RefCell<HashMap<String, (u64, Rc<Doc>)>>,
     trees: RefCell<HashMap<(String, Option<map::Layout>), (u64, Rc<Tree>)>>,
-    boards: RefCell<HashMap<String, (u64, Rc<Tree>, Rc<Board>)>>,
     laid: RefCell<HashMap<ViewId, (u64, Rc<Laid>)>>,
     pub instances: RefCell<HashMap<ViewId, CardViewState>>,
 }
@@ -207,7 +264,6 @@ impl NoteViewStore {
     pub fn clear(&self) {
         self.docs.borrow_mut().clear();
         self.trees.borrow_mut().clear();
-        self.boards.borrow_mut().clear();
         self.laid.borrow_mut().clear();
         self.instances.borrow_mut().clear();
     }
@@ -237,6 +293,262 @@ pub fn text_hash(text: &str) -> u64 {
 }
 
 impl App {
+    /// Returns the `ViewScope` for whichever view is currently executing (`Primary` outside `in_view`).
+    pub fn current_view_scope(&self) -> ViewScope {
+        match &self.active_view {
+            ViewId::Primary => ViewScope::Primary,
+            id => ViewScope::Mounted {
+                id: id.clone(),
+                note: self.active.clone().unwrap_or_default(),
+                mode: self.mode,
+                layout: self.active_layout_override,
+                size: [self.view_w.get(), self.view_h.get()],
+                zoom: self.active_view_zoom,
+            },
+        }
+    }
+
+    /// Prefixes element key `base` for the currently executing view (`Primary` returns `base` verbatim).
+    pub fn vk(&self, base: &str) -> String {
+        self.active_view.key(base)
+    }
+
+    /// Returns `tx.focused()` with the currently executing view's prefix stripped (or `None` if focus
+    /// belongs to a different view instance).
+    pub fn tx_focused_base<'a>(&self, tx: &'a rune::Tx) -> Option<&'a str> {
+        let f = tx.focused()?;
+        match self.active_view.prefix() {
+            None => Some(f),
+            Some(ref pre) => f.strip_prefix(pre.as_str()),
+        }
+    }
+
+    /// Resolves the `BoardState` for `view` (`None` = `Primary`).
+    pub fn board_of(&self, view: Option<&NoteViewSpec>) -> &BoardState {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => &self.board,
+            Some(sp) => self.view_slots.get(&sp.id).map_or(&self.default_view_slot.board, |sl| &sl.board),
+        }
+    }
+
+    /// Resolves the `MapState` for `view` (`None` = `Primary`).
+    pub fn map_of(&self, view: Option<&NoteViewSpec>) -> &MapState {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => &self.map,
+            Some(sp) => self.view_slots.get(&sp.id).map_or(&self.default_view_slot.map, |sl| &sl.map),
+        }
+    }
+
+    /// Resolves the `Reader` for `view` (`None` = `Primary`).
+    pub fn reader_of(&self, view: Option<&NoteViewSpec>) -> &Reader {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => &self.reader,
+            Some(sp) => self.view_slots.get(&sp.id).map_or(&self.default_view_slot.reader, |sl| &sl.reader),
+        }
+    }
+
+    /// Resolves the `WysiwymState` for `view` (`None` = `Primary`).
+    pub fn wysiwym_of(&self, view: Option<&NoteViewSpec>) -> &WysiwymState {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => &self.wysiwym,
+            Some(sp) => self.view_slots.get(&sp.id).map_or(&self.default_view_slot.wysiwym, |sl| &sl.wysiwym),
+        }
+    }
+
+    /// Resolves the `WriterState` for `view` (`None` = `Primary`).
+    pub fn wstate_of(&self, view: Option<&NoteViewSpec>) -> &WriterState {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => &self.wstate,
+            Some(sp) => self.view_slots.get(&sp.id).map_or(&self.default_view_slot.wstate, |sl| &sl.wstate),
+        }
+    }
+
+    /// Resolves the note path for `view` (`None` = `Primary` active note).
+    pub fn note_of<'a>(&'a self, view: Option<&'a NoteViewSpec>) -> Option<&'a str> {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => self.active.as_deref(),
+            Some(sp) => Some(sp.note.as_str()),
+        }
+    }
+
+    /// Resolves the readable plain text for `view` (`None` = `Primary` active text).
+    pub fn text_of<'a>(&'a self, view: Option<&'a NoteViewSpec>) -> &'a str {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => self.active_text(),
+            Some(sp) => self.note_text_for(&sp.note),
+        }
+    }
+
+    /// Resolves the parsed `blocks::Doc` for `view` (`None` = `Primary` active doc).
+    pub fn doc_of(&self, view: Option<&NoteViewSpec>) -> Rc<Doc> {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => self.doc(),
+            Some(sp) => self.doc_for(&sp.note),
+        }
+    }
+
+    /// Executes `f(self)` inside `scope`: for `Primary` runs directly; for a mounted view swaps
+    /// its full `ViewSlot` (`BoardState`, `MapState`, `WysiwymState`, `Reader`, `WriterState`)
+    /// and note/mode/layout/size context in, runs the existing `App` method unchanged, and swaps
+    /// everything back.
+    pub fn in_view<R>(&mut self, scope: &ViewScope, f: impl FnOnce(&mut Self) -> R) -> R {
+        let ViewScope::Mounted { id, note, mode, layout, size, zoom } = scope else {
+            return f(self);
+        };
+        let mut slot = self.view_slots.remove(id).unwrap_or_default();
+        std::mem::swap(&mut self.board, &mut slot.board);
+        std::mem::swap(&mut self.map, &mut slot.map);
+        std::mem::swap(&mut self.wysiwym, &mut slot.wysiwym);
+        std::mem::swap(&mut self.reader, &mut slot.reader);
+        std::mem::swap(&mut self.wstate, &mut slot.wstate);
+
+        let prev_active = std::mem::replace(&mut self.active, Some(note.clone()));
+        let prev_mode = std::mem::replace(&mut self.mode, *mode);
+        let prev_view = std::mem::replace(&mut self.active_view, id.clone());
+        let prev_layout = std::mem::replace(&mut self.active_layout_override, *layout);
+        let prev_zoom = std::mem::replace(&mut self.active_view_zoom, *zoom);
+        let prev_vw = self.view_w.replace(size[0]);
+        let prev_vh = self.view_h.replace(size[1]);
+
+        let prev_layers_len = self.layers.len();
+
+        let out = f(self);
+
+        let navigated_to = match &self.active {
+            Some(cur) if cur != note => Some(cur.clone()),
+            _ => None,
+        };
+
+        self.view_w.set(prev_vw);
+        self.view_h.set(prev_vh);
+        self.active_view_zoom = prev_zoom;
+        self.active_layout_override = prev_layout;
+        self.active_view = prev_view;
+        self.mode = prev_mode;
+        self.active = prev_active;
+
+        std::mem::swap(&mut self.board, &mut slot.board);
+        std::mem::swap(&mut self.map, &mut slot.map);
+        std::mem::swap(&mut self.wysiwym, &mut slot.wysiwym);
+        std::mem::swap(&mut self.reader, &mut slot.reader);
+        std::mem::swap(&mut self.wstate, &mut slot.wstate);
+        self.view_slots.insert(id.clone(), slot);
+
+        self.refresh_layers_context_from(prev_layers_len);
+
+        if let Some(target) = navigated_to {
+            self.pending_view_nav = Some(target);
+        }
+        out
+    }
+
+    /// Direct mutable access to the Board inline card composer `TextEdit` for `scope`.
+    pub fn board_composer_edit_of(&mut self, scope: &ViewScope) -> &mut rune::TextEdit {
+        let board = match scope {
+            ViewScope::Primary => &mut self.board,
+            ViewScope::Mounted { id, .. } => &mut self.view_slots.entry(id.clone()).or_default().board,
+        };
+        match &mut board.composer {
+            Some(c) => &mut c.edit,
+            None => &mut board.composer_spare,
+        }
+    }
+
+    /// Direct mutable access to the Board inline new-column `TextEdit` for `scope`.
+    pub fn board_new_column_edit_of(&mut self, scope: &ViewScope) -> &mut rune::TextEdit {
+        let board = match scope {
+            ViewScope::Primary => &mut self.board,
+            ViewScope::Mounted { id, .. } => &mut self.view_slots.entry(id.clone()).or_default().board,
+        };
+        match &mut board.new_column {
+            Some(nc) => &mut nc.edit,
+            None => &mut board.new_column_spare,
+        }
+    }
+
+    /// Ensures every note card on the active canvas has its own dedicated `ViewSlot` in `self.view_slots`.
+    pub fn canvas_ensure_view_slots(&mut self) {
+        let Some(doc) = self.active_canvas_doc() else { return };
+        let ids: Vec<ViewId> = doc
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "file")
+            .map(|n| ViewId::Card(n.id.clone()))
+            .collect();
+        for id in ids {
+            self.view_slots.entry(id).or_default();
+        }
+    }
+
+    /// Ticks active mounted note views on the current canvas (drag settle, glides, radial throw,
+    /// inline undo expiry) and applies any deferred cross-note navigation from a clicked link.
+    pub fn poll_canvas_views(&mut self, t: f64, tx: &mut rune::Tx) -> bool {
+        let mut changed = false;
+        if let Some(target) = self.pending_view_nav.take() {
+            self.open_file(&target, None, tx);
+            changed = true;
+        }
+        let scopes: Vec<ViewScope> = match self.active_canvas_doc() {
+            Some(doc) => {
+                let zoom = self.active_canvas_zoom();
+                doc.nodes
+                    .iter()
+                    .filter(|n| n.kind == "file")
+                    .filter_map(|n| {
+                        let rel = n.file.as_deref()?;
+                        if !crate::canvas_app::is_note_path(rel) {
+                            return None;
+                        }
+                        let (mode, layout) = crate::canvas_app::node_view_and_layout(n);
+                        Some(ViewScope::Mounted {
+                            id: ViewId::Card(n.id.clone()),
+                            note: rel.to_string(),
+                            mode,
+                            layout,
+                            size: [n.width as f32, (n.height as f32 - 28.0).max(80.0)],
+                            zoom,
+                        })
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        for sc in &scopes {
+            if let ViewScope::Mounted { mode, .. } = sc {
+                match mode {
+                    Mode::Board => {
+                        changed |= self.in_view(sc, |s| s.poll_board(t, tx));
+                    }
+                    Mode::Map => {
+                        changed |= self.in_view(sc, |s| s.poll_map(t, tx));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        changed
+    }
+
+    /// Returns the `ViewScope` for a canvas node id on the active canvas, if it is a live note card.
+    pub fn canvas_node_view_scope(&self, node_id: &str) -> Option<ViewScope> {
+        let doc = self.active_canvas_doc()?;
+        let node = doc.nodes.iter().find(|n| n.id == node_id && n.kind == "file")?;
+        let rel = node.file.as_deref()?;
+        if !crate::canvas_app::is_note_path(rel) {
+            return None;
+        }
+        let (mode, layout) = crate::canvas_app::node_view_and_layout(node);
+        let zoom = self.active_canvas_zoom();
+        Some(ViewScope::Mounted {
+            id: ViewId::Card(node.id.clone()),
+            note: rel.to_string(),
+            mode,
+            layout,
+            size: [node.width as f32, (node.height as f32 - 28.0).max(80.0)],
+            zoom,
+        })
+    }
+
     /// Returns the readable text of `rel` (unlocked plaintext if unlocked, empty string if locked,
     /// else vault file text). Never returns ciphertext for a locked note.
     pub fn note_text_for<'a>(&'a self, rel: &str) -> &'a str {
@@ -282,21 +594,6 @@ impl App {
         let tree = Rc::new(tree);
         self.note_views.trees.borrow_mut().insert(key, (h, tree.clone()));
         tree
-    }
-
-    /// Cached `(Tree, Board)` model for any note `rel`.
-    pub fn board_model_for(&self, rel: &str) -> (Rc<Tree>, Rc<Board>) {
-        let text = self.note_text_for(rel);
-        let h = text_hash(text);
-        if let Some((old_h, t, b)) = self.note_views.boards.borrow().get(rel)
-            && *old_h == h
-        {
-            return (t.clone(), b.clone());
-        }
-        let t = self.map_tree_for(rel, None);
-        let b = Rc::new(board::build(&t));
-        self.note_views.boards.borrow_mut().insert(rel.to_string(), (h, t.clone(), b.clone()));
-        (t, b)
     }
 
     /// Cached `map_layout::Laid` for a non-Primary map view instance `id`, sized using the real
@@ -465,24 +762,6 @@ impl App {
     pub fn after_edit_for(&mut self, rel: &str) {
         let Some(text) = self.edits.get(rel).map(|e| e.text.clone()) else { return };
         self.set_text(rel, text);
-    }
-
-    /// Toggles subtask expansion inside a non-Primary board view instance `id`.
-    pub fn board_toggle_expand_in(&mut self, id: &ViewId, nid: NodeId) {
-        self.note_views.with_instance_mut(id, |st| {
-            if !st.board_expanded.remove(&nid) {
-                st.board_expanded.insert(nid);
-            }
-        });
-    }
-
-    /// Toggles column folding inside a non-Primary board view instance `id`.
-    pub fn board_toggle_col_fold_in(&mut self, id: &ViewId, nid: NodeId) {
-        self.note_views.with_instance_mut(id, |st| {
-            if !st.board_folded_cols.remove(&nid) {
-                st.board_folded_cols.insert(nid);
-            }
-        });
     }
 
     /// Activates inline WYSIWYM block editing on a non-Primary note view instance.

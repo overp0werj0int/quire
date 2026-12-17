@@ -176,22 +176,41 @@ const NOTE_BUTTONS: &[&str] = &[
 /// Settings' and the lock dialog's fields sit in layers, which take only the window's keys.
 pub const FIELDS: &[&str] = &["search", "outline-filter", "find-input", "replace-input", "rename", "new-folder", "rename-folder", crate::map_app::FIELD, crate::map_app::ZOOM_FIELD, crate::board_app::NEW_COL_FIELD, crate::board_app::COMPOSER_FIELD];
 
+/// Strips a mounted-view key prefix (`"cv:<id>:"`, `"peek:"`, `"beside:"`) so focus rules
+/// (`field`, `is_text_input`, `stop`) treat stepped-in canvas cards identically to `Primary`.
+pub fn strip_view_prefix(key: &str) -> &str {
+    if let Some(rest) = key.strip_prefix("cv:")
+        && let Some((_, tail)) = rest.split_once(':')
+    {
+        return tail;
+    }
+    if let Some(rest) = key.strip_prefix("peek:") {
+        return rest;
+    }
+    if let Some(rest) = key.strip_prefix("beside:") {
+        return rest;
+    }
+    key
+}
+
 /// Whether the element keyed `key` is one of the page's text fields.
 pub fn field(key: &str) -> bool {
-    FIELDS.contains(&key)
+    let base = strip_view_prefix(key);
+    FIELDS.contains(&base)
         || key.starts_with("canvas-text-edit:")
         || key.starts_with("canvas-edge-edit:")
         || key.starts_with("canvas-group-edit:")
-        || key.ends_with(":editor")
-        || key.contains(":wysiwym-edit:")
+        || (base == "editor" && base != key)
+        || base.starts_with("wysiwym-edit:")
 }
 
 /// Whether `key` is any text input across the page, editor, or modals (so pointer hover on
 /// another chrome control never steals the typing caret).
 pub fn is_text_input(key: &str) -> bool {
+    let base = strip_view_prefix(key);
     field(key)
         || matches!(
-            key,
+            base,
             "editor"
                 | "sheet-edit"
                 | "sheet-editor"
@@ -207,10 +226,10 @@ pub fn is_text_input(key: &str) -> bool {
                 | "welcome-folder"
                 | "sync-key"
         )
-        || key.starts_with("cfg-")
-        || key.starts_with("sync-")
-        || key.ends_with("-input")
-        || key.ends_with("-pass")
+        || base.starts_with("cfg-")
+        || base.starts_with("sync-")
+        || base.ends_with("-input")
+        || base.ends_with("-pass")
 }
 
 /// An action that works on the note's text at its caret: the edits the writer shares with the
@@ -222,10 +241,11 @@ pub fn at_caret(a: &crate::keymap::Action) -> bool {
 /// The pane of the stop keyed `key`, or None when `key` is not a stop (the editor, a link in
 /// the reader, a layer's control).
 pub fn stop(key: &str) -> Option<Pane> {
-    if NOTE_BUTTONS.contains(&key) {
+    let base = strip_view_prefix(key);
+    if NOTE_BUTTONS.contains(&base) {
         return Some(Pane::Note);
     }
-    STOPS.iter().find(|(start, _)| key.starts_with(start)).map(|&(_, pane)| pane)
+    STOPS.iter().find(|(start, _)| base.starts_with(start)).map(|&(_, pane)| pane)
 }
 
 /// The pane that holds the keyboard: a stop's, else the note's.
@@ -236,7 +256,13 @@ fn pane_now(tx: &Tx) -> Pane {
 /// Whether the keyboard is on the note with nothing else focused: nothing has focus, or the
 /// reader's anchor has.
 pub fn on_note(tx: &Tx) -> bool {
-    matches!(tx.focused(), None | Some(NOTE))
+    match tx.focused() {
+        None | Some(NOTE) | Some("canvas-stage") => true,
+        Some(k) => {
+            (k.starts_with("cv:") || k.starts_with("peek:") || k.starts_with("beside:"))
+                && matches!(strip_view_prefix(k), "board-columns" | "map-canvas" | "preview" | "editor")
+        }
+    }
 }
 
 /// A shortcut with Ctrl, Alt or the logo key. It reaches past a focused stop and acts as it

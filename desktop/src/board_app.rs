@@ -358,13 +358,33 @@ impl App {
         board::is_kanban_text(self.active_text())
     }
 
-    /// True when Board mode shows an open, unlocked kanban note.
+    /// True when Board mode shows an open, unlocked kanban note (or any unlocked note inside a
+    /// non-Primary mounted Board view, where the view is chosen on the canvas rather than in front
+    /// matter).
     pub fn board_editable(&self) -> bool {
-        self.mode == Mode::Board && self.active_is_kanban()
+        if self.mode != Mode::Board {
+            return false;
+        }
+        if self.active_view != crate::note_view::ViewId::Primary {
+            return self.screen == crate::app::Screen::Vault
+                && self.active.is_some()
+                && !self.active_locked();
+        }
+        self.active_is_kanban()
+    }
+
+    pub fn board_layout_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> board::Layout {
+        if let Some(sp) = view {
+            return sp.board_layout(self.text_of(view));
+        }
+        if let Some(crate::note_view::ViewLayout::Board(l)) = self.active_layout_override {
+            return l;
+        }
+        board::layout_of(self.active_text())
     }
 
     pub fn board_layout(&self) -> board::Layout {
-        board::layout_of(self.active_text())
+        self.board_layout_of(None)
     }
 
     pub fn board_is_radial(&self) -> bool {
@@ -435,11 +455,14 @@ impl App {
         self.board.hovered_subtask.or(self.board.hovered_card)
     }
 
-    pub fn board_radial_camera(&self) -> RadialCamera {
-        self.active
-            .as_deref()
-            .and_then(|rel| self.board.radial_cam.get(rel).copied())
+    pub fn board_radial_camera_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> RadialCamera {
+        self.note_of(view)
+            .and_then(|rel| self.board_of(view).radial_cam.get(rel).copied())
             .unwrap_or_default()
+    }
+
+    pub fn board_radial_camera(&self) -> RadialCamera {
+        self.board_radial_camera_of(None)
     }
 
     pub fn board_radial_set_camera(&mut self, mut cam: RadialCamera) {
@@ -605,13 +628,17 @@ impl App {
         self.board.radial_throw.hold(self.now.get());
     }
 
+    /// Borrowed expanded parent card `NodeId`s for `view` (zero allocation on view frames).
+    pub fn board_expanded_ref_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> &HashSet<NodeId> {
+        static EMPTY: std::sync::OnceLock<HashSet<NodeId>> = std::sync::OnceLock::new();
+        self.note_of(view)
+            .and_then(|rel| self.board_of(view).expanded.get(rel))
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
+
     /// Borrowed expanded parent card `NodeId`s for the active note (zero allocation on view frames).
     pub fn board_expanded_ref(&self) -> &HashSet<NodeId> {
-        static EMPTY: std::sync::OnceLock<HashSet<NodeId>> = std::sync::OnceLock::new();
-        self.active
-            .as_deref()
-            .and_then(|rel| self.board.expanded.get(rel))
-            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+        self.board_expanded_ref_of(None)
     }
 
     /// Expanded parent card `NodeId`s for the active note (default empty = all folded).
@@ -624,18 +651,26 @@ impl App {
         self.board_expanded_ref().contains(&id)
     }
 
+    /// True when `view`'s H1 preamble Markdown is unfolded (default folded).
+    pub fn board_header_expanded_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> bool {
+        self.note_of(view)
+            .is_some_and(|rel| self.board_of(view).header_expanded.contains(rel))
+    }
+
     /// True when the active board's H1 preamble Markdown is unfolded (default folded).
     pub fn board_header_expanded(&self) -> bool {
-        self.active
-            .as_deref()
-            .is_some_and(|rel| self.board.header_expanded.contains(rel))
+        self.board_header_expanded_of(None)
+    }
+
+    /// True when `view`'s radial top-right Columns legend card is expanded.
+    pub fn board_radial_legend_expanded_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> bool {
+        self.note_of(view)
+            .is_some_and(|rel| self.board_of(view).radial_legend_expanded.contains(rel))
     }
 
     /// True when the active radial board's top-right Columns legend card is expanded.
     pub fn board_radial_legend_expanded(&self) -> bool {
-        self.active
-            .as_deref()
-            .is_some_and(|rel| self.board.radial_legend_expanded.contains(rel))
+        self.board_radial_legend_expanded_of(None)
     }
 
     /// Sets the active radial board's top-right Columns legend card expanded state explicitly.
@@ -659,7 +694,7 @@ impl App {
             true
         };
         if opened {
-            tx.focus("board-radial-legend-toggle", tx.by_keys());
+            tx.focus(self.vk("board-radial-legend-toggle"), tx.by_keys());
         } else {
             self.keys_to_note(tx);
         }
@@ -679,20 +714,24 @@ impl App {
             true
         };
         if opened {
-            tx.focus("board-title-fold", tx.by_keys());
+            tx.focus(self.vk("board-title-fold"), tx.by_keys());
         } else {
             self.keys_to_note(tx);
         }
         tx.animated();
     }
 
+    /// Borrowed folded column heading `NodeId`s for `view` (zero allocation on view frames).
+    pub fn board_folded_cols_ref_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> &HashSet<NodeId> {
+        static EMPTY: std::sync::OnceLock<HashSet<NodeId>> = std::sync::OnceLock::new();
+        self.note_of(view)
+            .and_then(|rel| self.board_of(view).folded_cols.get(rel))
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
+
     /// Borrowed folded column heading `NodeId`s for the active note (zero allocation on view frames).
     pub fn board_folded_cols_ref(&self) -> &HashSet<NodeId> {
-        static EMPTY: std::sync::OnceLock<HashSet<NodeId>> = std::sync::OnceLock::new();
-        self.active
-            .as_deref()
-            .and_then(|rel| self.board.folded_cols.get(rel))
-            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+        self.board_folded_cols_ref_of(None)
     }
 
     /// Folded column heading `NodeId`s (drawn as rails) for the active note.
@@ -700,9 +739,14 @@ impl App {
         self.board_folded_cols_ref().clone()
     }
 
+    /// True when column heading `id` is currently folded to a rail in `view`.
+    pub fn board_is_col_folded_of(&self, view: Option<&crate::note_view::NoteViewSpec>, id: NodeId) -> bool {
+        self.board_folded_cols_ref_of(view).contains(&id)
+    }
+
     /// True when column heading `id` is currently folded to a rail.
     pub fn board_is_col_folded(&self, id: NodeId) -> bool {
-        self.board_folded_cols_ref().contains(&id)
+        self.board_is_col_folded_of(None, id)
     }
 
     /// Folds column `id` to a rail in its own place in the row, or opens its rail back into the
@@ -747,7 +791,7 @@ impl App {
         if !self.board.header_expanded.remove(&rel) {
             self.board.header_expanded.insert(rel);
         }
-        if tx.focused() != Some("board-title-fold") {
+        if self.tx_focused_base(tx) != Some("board-title-fold") {
             self.keys_to_note(tx);
         }
     }
@@ -836,7 +880,7 @@ impl App {
         if self.layer().is_some() || !self.board_editable() {
             return false;
         }
-        if matches!(tx.focused(), Some(NEW_COL_FIELD | COMPOSER_FIELD)) {
+        if matches!(self.tx_focused_base(tx), Some(NEW_COL_FIELD | COMPOSER_FIELD)) {
             return false;
         }
         if ev.mods == rune::Mods::default() {
@@ -911,15 +955,21 @@ impl App {
         false
     }
 
+    /// Combined ephemeral visibility filters for `view`.
+    pub fn board_filters_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> board::BoardFilters<'_> {
+        let rel = self.note_of(view);
+        let board = self.board_of(view);
+        board::BoardFilters {
+            hide_done: rel.is_some_and(|r| board.hide_done.contains(r)),
+            tag_filter: rel.and_then(|r| board.tag_filter.get(r).map(String::as_str)),
+            hidden_tags: rel.and_then(|r| board.hidden_tags.get(r)),
+            hide_untagged: rel.is_some_and(|r| board.hide_untagged.contains(r)),
+        }
+    }
+
     /// Combined ephemeral visibility filters for the active board.
     pub fn board_filters(&self) -> board::BoardFilters<'_> {
-        let rel = self.active.as_deref();
-        board::BoardFilters {
-            hide_done: rel.is_some_and(|r| self.board.hide_done.contains(r)),
-            tag_filter: rel.and_then(|r| self.board.tag_filter.get(r).map(String::as_str)),
-            hidden_tags: rel.and_then(|r| self.board.hidden_tags.get(r)),
-            hide_untagged: rel.is_some_and(|r| self.board.hide_untagged.contains(r)),
-        }
+        self.board_filters_of(None)
     }
 
     /// True when `tag` is currently checked/visible in the Tags dropdown.
@@ -940,13 +990,10 @@ impl App {
         !self.board.hide_untagged.contains(rel)
     }
 
-    /// Returns the active note's ordered list of current primary board tags, capturing and locking
-    /// their order on first show so moving cards between columns does not reorder swimlanes.
-    /// Newly added tags are appended to the end without disturbing existing order.
-    pub fn board_ordered_tags(&self, t: &map::Tree, model: &Board) -> Vec<String> {
+    pub fn board_ordered_tags_of(&self, view: Option<&crate::note_view::NoteViewSpec>, t: &map::Tree, model: &Board) -> Vec<String> {
         let current = model.primary_tags(t);
-        let Some(rel) = self.active.as_deref() else { return current };
-        let mut map = self.board.tag_order.borrow_mut();
+        let Some(rel) = self.note_of(view) else { return current };
+        let mut map = self.board_of(view).tag_order.borrow_mut();
         let entry = map.entry(rel.to_string()).or_insert_with(|| current.clone());
         for tg in &current {
             if !entry.iter().any(|existing| existing.eq_ignore_ascii_case(tg)) {
@@ -966,18 +1013,34 @@ impl App {
         out
     }
 
+    /// Returns the active note's ordered list of current primary board tags, capturing and locking
+    /// their order on first show so moving cards between columns does not reorder swimlanes.
+    /// Newly added tags are appended to the end without disturbing existing order.
+    pub fn board_ordered_tags(&self, t: &map::Tree, model: &Board) -> Vec<String> {
+        self.board_ordered_tags_of(None, t, model)
+    }
+
+    /// True when cross-board horizontal swimlanes by `#tag` are enabled on `view`.
+    pub fn board_swimlanes_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> bool {
+        self.note_of(view).is_some_and(|rel| self.board_of(view).swimlanes.contains(rel))
+    }
+
     /// True when cross-board horizontal swimlanes by `#tag` are enabled on the current board.
     pub fn board_swimlanes(&self) -> bool {
-        self.active.as_deref().is_some_and(|rel| self.board.swimlanes.contains(rel))
+        self.board_swimlanes_of(None)
+    }
+
+    /// Borrowed folded swimlane keys for `view` (zero allocation on view frames).
+    pub fn board_folded_lanes_ref_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> &HashSet<String> {
+        static EMPTY: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+        self.note_of(view)
+            .and_then(|rel| self.board_of(view).folded_lanes.get(rel))
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
     }
 
     /// Borrowed folded swimlane keys for the active note (zero allocation on view frames).
     pub fn board_folded_lanes_ref(&self) -> &HashSet<String> {
-        static EMPTY: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
-        self.active
-            .as_deref()
-            .and_then(|rel| self.board.folded_lanes.get(rel))
-            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+        self.board_folded_lanes_ref_of(None)
     }
 
     /// True when swimlane `lane_key` is currently folded on the active board.
@@ -1023,7 +1086,7 @@ impl App {
             }
         }
         let fold_key = format!("board-lane-fold:{lane_key}");
-        if tx.focused() != Some(fold_key.as_str()) {
+        if self.tx_focused_base(tx) != Some(fold_key.as_str()) {
             self.keys_to_note(tx);
         }
     }
@@ -1430,7 +1493,7 @@ impl App {
         let same = last.as_ref().is_some_and(|(lid, lk, lq)| *lid == id && *lk == match_k && lq == q);
         if !same {
             *last = Some((id, match_k, q.to_string()));
-            let key = format!("board-card-scroll:{id}");
+            let key = self.vk(&format!("board-card-scroll:{id}"));
             if crate::motion::reduced() {
                 tx.scroll_to_instant(key, 0.0, target_y);
             } else {
@@ -1441,17 +1504,23 @@ impl App {
         tx.live_only();
     }
 
-    /// Returns the cached task-only board projection for the current `map::Tree`.
-    pub fn board_model(&self) -> (Rc<map::Tree>, Rc<Board>) {
-        let t = self.map_tree();
-        if let Some((cached_t, cached_b)) = self.board.board_cache.borrow().as_ref()
+    /// Returns the cached task-only board projection for `view`.
+    pub fn board_model_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> (Rc<map::Tree>, Rc<Board>) {
+        let t = self.map_tree_of(view);
+        let board = self.board_of(view);
+        if let Some((cached_t, cached_b)) = board.board_cache.borrow().as_ref()
             && Rc::ptr_eq(cached_t, &t)
         {
             return (t, cached_b.clone());
         }
         let b = Rc::new(board::build(&t));
-        *self.board.board_cache.borrow_mut() = Some((t.clone(), b.clone()));
+        *board.board_cache.borrow_mut() = Some((t.clone(), b.clone()));
         (t, b)
+    }
+
+    /// Returns the cached task-only board projection for the current `map::Tree`.
+    pub fn board_model(&self) -> (Rc<map::Tree>, Rc<Board>) {
+        self.board_model_of(None)
     }
 
     /// Records the user's explicit mode choice for the active note so future switches respect it.
@@ -1464,6 +1533,9 @@ impl App {
     /// Leaves Board mode cleanly if the active note is no longer eligible for Kanban (locked,
     /// missing `kanban-plugin`, or switched to a non-kanban note).
     pub(crate) fn board_enforce_kanban(&mut self, tx: Option<&mut Tx>) {
+        if self.active_view != crate::note_view::ViewId::Primary {
+            return;
+        }
         if self.mode == Mode::Board && !self.active_is_kanban() {
             self.board_cancel_hold();
             self.board_clear_drafts();
@@ -1654,14 +1726,15 @@ impl App {
     /// Selected board item index in `t`, reading `MapView::selected` and projecting any hidden or
     /// nested node to its deepest visible card/column heading (including folded columns), falling
     /// back to the first visible item.
-    pub fn board_selected_index(&self, t: &map::Tree) -> Option<usize> {
+    /// Resolves `MapView::selected` to the currently selected board item index for `view`.
+    pub fn board_selected_index_of(&self, view: Option<&crate::note_view::NoteViewSpec>, t: &map::Tree) -> Option<usize> {
         let b = board::build(t);
-        let radial = self.board_is_radial();
-        let expanded = if radial { HashSet::new() } else { self.board_expanded() };
-        let folded = if radial { HashSet::new() } else { self.board_folded_cols() };
-        let filters = self.board_filters();
+        let radial = self.board_layout_of(view).is_radial();
+        let expanded = if radial { HashSet::new() } else { self.board_expanded_ref_of(view).clone() };
+        let folded = if radial { HashSet::new() } else { self.board_folded_cols_ref_of(view).clone() };
+        let filters = self.board_filters_of(view);
         let is_open_col = |ci: usize| !folded.contains(&b.columns[ci].key_id(t));
-        if let Some(v) = self.map_view()
+        if let Some(v) = self.map_view_of(view)
             && let Some(i) = t.find(v.selected)
             && let Some(item) = board::item_of(t, &b, &expanded, i)
         {
@@ -1689,10 +1762,19 @@ impl App {
         b.columns.first().map(|c| c.heading)
     }
 
+    pub fn board_selected_index(&self, t: &map::Tree) -> Option<usize> {
+        self.board_selected_index_of(None, t)
+    }
+
+    /// Selected board item's `NodeId` for `view`, if the board has any selectable card or column header.
+    pub fn board_selected_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<NodeId> {
+        let t = self.map_tree_of(view);
+        self.board_selected_index_of(view, &t).map(|i| t.nodes[i].id)
+    }
+
     /// Selected board item's `NodeId`, if the board has any selectable card or column header.
     pub fn board_selected(&self) -> Option<NodeId> {
-        let t = self.map_tree();
-        self.board_selected_index(&t).map(|i| t.nodes[i].id)
+        self.board_selected_of(None)
     }
 
     /// Ensures `MapView::selected` points to a valid board item when entering or editing.
@@ -1894,7 +1976,7 @@ impl App {
         }
         self.board_start_fold_glide(changed.into_iter().collect(), tx);
         // A rail is part of the columns stop, so a fold from there keeps the stop and its ring.
-        if tx.focused() != Some("board-columns") {
+        if self.tx_focused_base(tx) != Some("board-columns") {
             self.keys_to_note(tx);
         }
     }
@@ -2067,8 +2149,8 @@ impl App {
         edit.focused = true;
         self.board.composer = Some(Composer { rel, col: col_heading, lane, edit });
         self.ac_reset();
-        tx.focus(COMPOSER_FIELD, false);
-        tx.scroll_into_view(COMPOSER);
+        tx.focus(self.vk(COMPOSER_FIELD), false);
+        tx.scroll_into_view(self.vk(COMPOSER));
     }
 
     /// The composer's `TextEdit`, or a scratch one once it has closed.
@@ -2079,16 +2161,26 @@ impl App {
         }
     }
 
+    /// The swimlane cell the composer is open in for `view`, as `(column, lane tag)`.
+    pub fn board_composer_cell_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<(NodeId, Option<&str>)> {
+        let cm = self.board_of(view).composer.as_ref().filter(|cm| Some(cm.rel.as_str()) == self.note_of(view))?;
+        cm.lane.as_ref().map(|lane| (cm.col, lane.as_deref()))
+    }
+
     /// The swimlane cell the composer is open in, as `(column, lane tag)`, when it is open in one
     /// on the active note.
     pub fn board_composer_cell(&self) -> Option<(NodeId, Option<&str>)> {
-        let cm = self.board.composer.as_ref().filter(|cm| Some(cm.rel.as_str()) == self.active.as_deref())?;
-        cm.lane.as_ref().map(|lane| (cm.col, lane.as_deref()))
+        self.board_composer_cell_of(None)
+    }
+
+    /// The composer's column on `view`, when one is open there.
+    pub fn board_composer_col_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<NodeId> {
+        self.board_of(view).composer.as_ref().filter(|cm| Some(cm.rel.as_str()) == self.note_of(view)).map(|cm| cm.col)
     }
 
     /// The composer's column on the active note, when one is open there.
     pub fn board_composer_col(&self) -> Option<NodeId> {
-        self.board.composer.as_ref().filter(|cm| Some(cm.rel.as_str()) == self.active.as_deref()).map(|cm| cm.col)
+        self.board_composer_col_of(None)
     }
 
     /// A key in the composer's field (`BRD-032`): the tag list's keys while it shows, then
@@ -2196,8 +2288,8 @@ impl App {
             cm.edit = rune::TextEdit::new("");
             cm.edit.focused = true;
         }
-        tx.focus(COMPOSER_FIELD, false);
-        tx.scroll_into_view(COMPOSER);
+        tx.focus(self.vk(COMPOSER_FIELD), false);
+        tx.scroll_into_view(self.vk(COMPOSER));
     }
 
     /// Closes the composer with nothing written and gives the keyboard back to the board.
@@ -2234,7 +2326,7 @@ impl App {
             self.board.new_column = Some(NewColumn { origin, edit, scroll_pending });
         }
         self.board.layout.borrow_mut().new_col = None;
-        tx.focus(NEW_COL_FIELD, false);
+        tx.focus(self.vk(NEW_COL_FIELD), false);
         tx.wake_after(std::time::Duration::ZERO);
     }
 
@@ -2386,14 +2478,15 @@ impl App {
             nc.scroll_pending = false;
         }
         if let Some(next_x) = target {
+            let sk = self.vk("board-scroll");
             if crate::motion::reduced() {
                 self.board.scroll_x.set(next_x);
                 self.board.row_glide = None;
-                tx.scroll_to_instant("board-scroll", next_x, 0.0);
+                tx.scroll_to_instant(sk, next_x, 0.0);
             } else {
                 self.board.row_glide = Some((next_x, now));
                 tx.animated();
-                tx.scroll_to("board-scroll", next_x, 0.0);
+                tx.scroll_to(sk, next_x, 0.0);
             }
         }
         true
@@ -2648,7 +2741,8 @@ impl App {
         self.board.row_hold = Some(RowHold { w, natural, end, until: now + 1.0 });
         self.board.row_glide = Some((end, now));
         tx.animated();
-        tx.scroll_to_with("board-scroll", end, 0.0, rune::Spring::new(crate::motion::LAYOUT_GLIDE_SPRING_SECS, 0.0));
+        let sk = self.vk("board-scroll");
+        tx.scroll_to_with(sk, end, 0.0, rune::Spring::new(crate::motion::LAYOUT_GLIDE_SPRING_SECS, 0.0));
     }
 
     /// Lets go of `board.row_hold` once `board-scroll` reached the narrower row's end, the hold
@@ -2675,9 +2769,11 @@ impl App {
             }
             Phase::Move => {
                 if let Some((from_x, start_px)) = self.board.pan_drag {
-                    let next = (from_x - (d.window_point()[0] - start_px)).clamp(0.0, self.board_max_scroll_x());
+                    let z = self.active_view_zoom.max(0.05);
+                    let next = (from_x - (d.window_point()[0] - start_px) / z).clamp(0.0, self.board_max_scroll_x());
                     self.board.scroll_x.set(next);
-                    tx.scroll_to_instant("board-scroll", next, 0.0);
+                    let sk = self.vk("board-scroll");
+                    tx.scroll_to_instant(sk, next, 0.0);
                     tx.live_only();
                 }
             }
@@ -2904,25 +3000,27 @@ impl App {
         };
 
         if let Some(next_x) = h_target {
+            let sk = self.vk("board-scroll");
             if reduced {
                 self.board.scroll_x.set(next_x);
                 self.board.row_glide = None;
-                tx.scroll_to_instant("board-scroll", next_x, 0.0);
+                tx.scroll_to_instant(sk, next_x, 0.0);
             } else {
                 self.board.row_glide = Some((next_x, now));
                 tx.animated();
-                tx.scroll_to("board-scroll", next_x, 0.0);
+                tx.scroll_to(sk, next_x, 0.0);
             }
         } else if h_fallback {
-            tx.scroll_into_view(format!("board-col-host:{cid}"));
+            tx.scroll_into_view(self.vk(&format!("board-col-host:{cid}")));
         }
 
         if let Some(next_y) = v_target {
-            let key = if scroll_cid == LANES_SCROLL_ID {
+            let raw_key = if scroll_cid == LANES_SCROLL_ID {
                 "board-lanes-scroll".to_string()
             } else {
                 format!("board-col-scroll:{scroll_cid}")
             };
+            let key = self.vk(&raw_key);
             if reduced {
                 self.board.col_scroll.borrow_mut().insert(scroll_cid, next_y);
                 self.board.col_glide.remove(&scroll_cid);
@@ -2934,7 +3032,8 @@ impl App {
             }
         } else if v_fallback {
             let row = matches!(model.find_card_slot(i), Some((board::SlotParent::Card(_), _)));
-            tx.scroll_into_view(if row { format!("board-subtask:{}", n.id) } else { card_key(n.id) });
+            let raw = if row { format!("board-subtask:{}", n.id) } else { card_key(n.id) };
+            tx.scroll_into_view(self.vk(&raw));
         }
     }
 
@@ -3088,11 +3187,12 @@ impl App {
                 let from = crate::reader::glide_from(cur_y, self.board.col_glide.get(&cid).copied(), now);
                 let to = (from + dir * step).clamp(0.0, max_y);
                 drop(layout);
-                let key = if cid == LANES_SCROLL_ID {
+                let raw_key = if cid == LANES_SCROLL_ID {
                     "board-lanes-scroll".to_string()
                 } else {
                     format!("board-col-scroll:{cid}")
                 };
+                let key = self.vk(&raw_key);
                 if reduced {
                     self.board.col_scroll.borrow_mut().insert(cid, to);
                     self.board.col_glide.remove(&cid);
@@ -3113,13 +3213,14 @@ impl App {
             let cur_x = self.board.scroll_x.get();
             let from = crate::reader::glide_from(cur_x, self.board.row_glide, now);
             let to = (from + dir * step).clamp(0.0, max_x);
+            let sk = self.vk("board-scroll");
             if reduced {
                 self.board.scroll_x.set(to);
                 self.board.row_glide = None;
-                tx.scroll_to_instant("board-scroll", to, 0.0);
+                tx.scroll_to_instant(sk, to, 0.0);
             } else {
                 self.board.row_glide = Some((to, now));
-                tx.scroll_to_with("board-scroll", to, 0.0, rune::Spring::new(0.16, 0.0));
+                tx.scroll_to_with(sk, to, 0.0, rune::Spring::new(0.16, 0.0));
             }
             tx.live_only();
         }
@@ -3448,16 +3549,26 @@ impl App {
         self.board_toggle_task(t.nodes[cards[0]].id, tx);
     }
 
-    /// Active `4 s` inline draining-Undo row for the current Board note, if still fresh (`P-MOT-05`).
-    pub fn board_inline_undo(&self) -> Option<&BoardInlineUndo> {
-        let u = self.board.inline_undo.as_ref()?;
-        if !self.board_editable() || !u.origin.matches(self.active_text_key()) {
+    /// Active `4 s` inline draining-Undo row for `view`, if still fresh (`P-MOT-05`).
+    pub fn board_inline_undo_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<&BoardInlineUndo> {
+        let u = self.board_of(view).inline_undo.as_ref()?;
+        if view.is_none() && (!self.board_editable() || !u.origin.matches(self.active_text_key())) {
             return None;
+        }
+        if let Some(sp) = view {
+            if u.origin.path() != sp.note {
+                return None;
+            }
         }
         if self.now.get() - u.started_at >= crate::motion::INLINE_UNDO_SECS {
             return None;
         }
         Some(u)
+    }
+
+    /// Active `4 s` inline draining-Undo row for the current Board note, if still fresh (`P-MOT-05`).
+    pub fn board_inline_undo(&self) -> Option<&BoardInlineUndo> {
+        self.board_inline_undo_of(None)
     }
 
     /// Captures a board card's pre-delete slot coordinates (`col_idx`, top-level `slot_idx`,
@@ -3977,18 +4088,21 @@ impl App {
         had
     }
 
-    /// True when `id` is in the explicit selection set (may also be the focused item).
-    pub fn board_is_multi_selected(&self, id: NodeId) -> bool {
-        self.board.multi_sel.contains(&id)
+    /// True when `id` is in the explicit selection set for `view`.
+    pub fn board_is_multi_selected_of(&self, view: Option<&crate::note_view::NoteViewSpec>, id: NodeId) -> bool {
+        self.board_of(view).multi_sel.contains(&id)
     }
 
-    /// Returns all currently selected card indices in document order (homogeneous: empty when
-    /// columns are explicitly selected). When `multi_sel` is non-empty, returns ONLY valid cards
-    /// from `multi_sel`; falls back to keyboard focus only when `multi_sel` is empty.
-    pub(crate) fn board_selected_cards(&self, t: &map::Tree, model: &Board) -> Vec<usize> {
-        if !self.board.multi_sel.is_empty() {
-            let mut indices: Vec<usize> = self
-                .board
+    /// True when `id` is in the explicit selection set (may also be the focused item).
+    pub fn board_is_multi_selected(&self, id: NodeId) -> bool {
+        self.board_is_multi_selected_of(None, id)
+    }
+
+    /// Returns all currently selected card indices in document order for `view`.
+    pub(crate) fn board_selected_cards_of(&self, view: Option<&crate::note_view::NoteViewSpec>, t: &map::Tree, model: &Board) -> Vec<usize> {
+        let board = self.board_of(view);
+        if !board.multi_sel.is_empty() {
+            let mut indices: Vec<usize> = board
                 .multi_sel
                 .iter()
                 .filter_map(|&id| t.find(id))
@@ -3998,8 +4112,37 @@ impl App {
             indices.dedup();
             return indices;
         }
-        if let Some(cur) = self.board_selected_index(t)
+        if let Some(cur) = self.board_selected_index_of(view, t)
             && model.card(cur).is_some()
+        {
+            return vec![cur];
+        }
+        Vec::new()
+    }
+
+    /// Returns all currently selected card indices in document order (homogeneous: empty when
+    /// columns are explicitly selected). When `multi_sel` is non-empty, returns ONLY valid cards
+    /// from `multi_sel`; falls back to keyboard focus only when `multi_sel` is empty.
+    pub(crate) fn board_selected_cards(&self, t: &map::Tree, model: &Board) -> Vec<usize> {
+        self.board_selected_cards_of(None, t, model)
+    }
+
+    /// Returns all currently selected column heading indices in document order for `view`.
+    pub(crate) fn board_selected_columns_of(&self, view: Option<&crate::note_view::NoteViewSpec>, t: &map::Tree, model: &Board) -> Vec<usize> {
+        let board = self.board_of(view);
+        if !board.multi_sel.is_empty() {
+            let mut indices: Vec<usize> = board
+                .multi_sel
+                .iter()
+                .filter_map(|&id| t.find(id))
+                .filter(|&i| model.find_column(i).is_some())
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            return indices;
+        }
+        if let Some(cur) = self.board_selected_index_of(view, t)
+            && model.find_column(cur).is_some()
         {
             return vec![cur];
         }
@@ -4010,24 +4153,7 @@ impl App {
     /// when cards are explicitly selected). When `multi_sel` is non-empty, returns ONLY valid
     /// columns from `multi_sel`; falls back to keyboard focus only when `multi_sel` is empty.
     pub(crate) fn board_selected_columns(&self, t: &map::Tree, model: &Board) -> Vec<usize> {
-        if !self.board.multi_sel.is_empty() {
-            let mut indices: Vec<usize> = self
-                .board
-                .multi_sel
-                .iter()
-                .filter_map(|&id| t.find(id))
-                .filter(|&i| model.find_column(i).is_some())
-                .collect();
-            indices.sort_unstable();
-            indices.dedup();
-            return indices;
-        }
-        if let Some(cur) = self.board_selected_index(t)
-            && model.find_column(cur).is_some()
-        {
-            return vec![cur];
-        }
-        Vec::new()
+        self.board_selected_columns_of(None, t, model)
     }
 
     /// Ensures `multi_sel` (and `multi_anchor`) only contains items matching `is_head` (homogeneity

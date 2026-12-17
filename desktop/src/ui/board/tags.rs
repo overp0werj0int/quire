@@ -12,19 +12,20 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
     let c = &rc.cx.look.c;
     let summary = progress_summary(
         rc.v.p,
-        "board-progress",
+        rc.key("board-progress"),
         done,
         total,
         c.faint,
         ProgressRailSize::Md,
         format!("{done} of {total} tasks done"),
     );
-    let Some(solo) = rc.v.s.board_filters().tag_filter.map(str::to_string) else { return Some(summary) };
+    let Some(solo) = rc.v.s.board_filters_of(rc.v.view).tag_filter.map(str::to_string) else { return Some(summary) };
+    let sc = rc.scope();
     let chip = TagBadge::new(rc.v.p, solo.clone())
         .hash()
-        .key("board-solo-tag")
-        .removable("board-solo-clear", format!("Show all tags, not only #{solo}"), move |s: &mut App, tx| {
-            s.board_toggle_tag_filter(&solo, tx)
+        .key(rc.key("board-solo-tag"))
+        .removable(rc.key("board-solo-clear"), format!("Show all tags, not only #{solo}"), move |s: &mut App, tx| {
+            s.in_view(&sc, |s| s.board_toggle_tag_filter(&solo, tx))
         });
     Some(row().gap(space::PX_12).center_y().child(chip).child(summary))
 }

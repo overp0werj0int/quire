@@ -5,10 +5,11 @@ use crate::ui::components::Hint;
 /// Renders the `4 s` inline draining-Undo row in a deleted Kanban card's slot (`P-MOT-05`).
 pub(super) fn board_undo_row_el(rc: &RenderCtx, undo: &crate::board_app::BoardInlineUndo, top_level: bool) -> El {
     let rem = super::super::components::drain_remaining(undo.started_at, rc.v.s.now.get());
+    let sc = rc.scope();
     let row_el = super::super::components::UndoRow::new(
         rc.v.p,
-        "board-undo-row",
-        "board-undo-btn",
+        rc.key("board-undo-row"),
+        rc.key("board-undo-btn"),
         undo.message.clone(),
         rem,
     )
@@ -16,11 +17,11 @@ pub(super) fn board_undo_row_el(rc: &RenderCtx, undo: &crate::board_app::BoardIn
     .focus_stop()
     .aria_label(format!("Undo: {}", undo.message))
     .help("Undo delete")
-    .on_undo(|s: &mut App, tx| s.board_undo_inline(tx));
+    .on_undo(move |s: &mut App, tx| s.in_view(&sc, |s| s.board_undo_inline(tx)));
     if top_level {
-        el().key("board-undo-host").w_full().px(space::PX_4).child(row_el)
+        el().key(rc.key("board-undo-host")).w_full().px(space::PX_4).child(row_el)
     } else {
-        el().key("board-undo-host").w_full().child(row_el)
+        el().key(rc.key("board-undo-host")).w_full().child(row_el)
     }
 }
 
@@ -31,15 +32,16 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
     let t = rc.t;
     let key_id = col_data.key_id(t);
     let col_branch = t.nodes[col_data.heading].branch;
-    let c_key = if col_settling { format!("board-col-seat:{key_id}") } else { col_key(key_id) };
-    let h_key = head_key(key_id);
+    let c_key = rc.key(&if col_settling { format!("board-col-seat:{key_id}") } else { col_key(key_id) });
+    let h_key = rc.key(&head_key(key_id));
     let head_selected = rc.sel == Some(key_id) && !col_settling;
 
     let visible_cards = col_data.filtered_cards(t, rc.filters);
     let header = column_header(rc, col_data, &h_key, head_selected, key_id, visible_cards.len());
 
+    let sc_content = rc.scope();
     let mut cards_stack = col()
-        .key(format!("board-cards:{key_id}"))
+        .key(rc.key(&format!("board-cards:{key_id}")))
         .w_full()
         .px(space::PX_4)
         .gap(CARD_GAP)
@@ -47,10 +49,10 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         .pb(space::PX_8)
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_col_content_laid_out(key_id, r[3], tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_content, |s| s.board_col_content_laid_out(key_id, r[3], tx)));
 
     let col_slot = rc.slot.filter(|sl| sl.parent == SlotParent::Column(ci)).map(|sl| sl.index);
-    let col_undo = rc.v.s.board_inline_undo().filter(|u| {
+    let col_undo = rc.v.s.board_inline_undo_of(rc.v.view).filter(|u| {
         if u.col_id != key_id {
             return false;
         }
@@ -81,10 +83,10 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         }
         let cid = t.nodes[card.node].id;
         if rc.held_card == Some(cid) {
-            cards_stack = cards_stack.child(held_card_host(cid));
+            cards_stack = cards_stack.child(held_card_host(rc, cid));
             continue;
         }
-        if rc.v.s.board.hold.stacked_card(cid) {
+        if rc.v.board().hold.stacked_card(cid) {
             continue;
         }
         if col_slot == Some(rest_k) {
@@ -106,23 +108,24 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
     if col_slot.is_some() && !slot_placed {
         cards_stack = cards_stack.child(slot_space_el(rc, true));
     }
-    let composing = rc.v.s.board_composer_col() == Some(key_id) && !rc.holding;
-    if composing && let Some(cm) = &rc.v.s.board.composer {
+    let composing = rc.v.s.board_composer_col_of(rc.v.view) == Some(key_id) && !rc.holding;
+    if composing && let Some(cm) = &rc.v.board().composer {
         cards_stack = cards_stack.child(el().w_full().px(space::PX_4).child(composer_el(rc, &cm.edit)));
     }
     if rendered_cards == 0 && col_slot.is_none() && !undo_placed && !composing {
-        let can_add = rc.v.s.board_editable() && !rc.holding;
+        let can_add = rc.editable && !rc.holding;
         let inner = if col_data.cards.is_empty() {
             let ic = icon(&icons::PLUS, 12.0).color(if can_add { c.dim } else { c.faint });
+            let sc_add = rc.scope();
             let btn = super::super::components::Button::outline(
                 rc.v.p,
-                format!("board-col-empty-add:{key_id}"),
+                rc.key(&format!("board-col-empty-add:{key_id}")),
                 "New task",
             )
             .sm()
             .leading(ic)
             .disabled(!can_add)
-            .on_press(move |s: &mut App, tx| s.board_new_card(key_id, tx))
+            .on_press(move |s: &mut App, tx| s.in_view(&sc_add, |s| s.board_new_card(key_id, tx)))
             .focusable(false);
             row()
                 .w_full()
@@ -149,16 +152,17 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
                 .child(text(empty_msg).font(styles::small()).color(c.faint))
         };
         cards_stack = cards_stack.child(
-            el().key(format!("board-col-empty:{key_id}"))
+            el().key(rc.key(&format!("board-col-empty:{key_id}")))
                 .w_full()
                 .px(space::PX_4)
                 .child(inner),
         );
     }
 
+    let sc_cv = rc.scope();
     let cards_scroll = bind_col_scroll(
         col()
-            .key(format!("board-col-scroll:{key_id}"))
+            .key(rc.key(&format!("board-col-scroll:{key_id}")))
             .w_full()
             .shrink()
             .min_h(0.0)
@@ -168,28 +172,35 @@ pub(super) fn column_el(rc: &RenderCtx, ci: usize, col_data: &Column, col_w: f32
         rc,
         key_id,
     )
-    .on_layout_tx(move |s: &mut App, r, tx| s.board_col_view_laid_out(key_id, r, tx))
+    .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_cv, |s| s.board_col_view_laid_out(key_id, r, tx)))
     .child(cards_stack);
 
     // Column is as tall as its cards and never taller than the scroll viewport area (BRD-008).
     let outer_pad = page::r(b * 16.0 / 14.0);
     let view_h = {
-        let l = rc.v.s.board.layout.borrow();
-        if l.scroll_view[3] > 0.0 { l.scroll_view[3] } else { l.view[3] }
+        let l = rc.v.board().layout.borrow();
+        if l.scroll_view[3] > 0.0 {
+            l.scroll_view[3]
+        } else if l.view[3] > 0.0 {
+            l.view[3]
+        } else {
+            rc.v.vh
+        }
     };
     let avail_h = (view_h - top_pad - outer_pad).max(160.0);
 
+    let sc_cl = rc.scope();
     let bounds_marker = el()
         .key(c_key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert()
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(key_id, r, tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_cl, |s| s.board_col_laid_out(key_id, r, tx)));
 
-    let host_key = if col_settling {
+    let host_key = rc.key(&if col_settling {
         format!("board-col-seat-host:{key_id}")
     } else {
         format!("board-col-host:{key_id}")
-    };
+    });
     let mut column = col()
         .key(host_key)
         .w(col_w)
@@ -218,11 +229,13 @@ fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) 
     let b = rc.cx.look.b;
     let st = map_app::style(Tier::Head, b, rc.cx.look.family, rc.cx.look.mono);
     let bar_col = Roles::readable_on(ui_map::branch_color(c, next_branch), c.on_page(c.panel), 4.5);
-    let count_el = head_count(rc, "0".into()).key("board-new-col-count");
-    let bar = el().key("board-new-col-bar").size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let count_el = head_count(rc, "0".into()).key(rc.key("board-new-col-count"));
+    let bar = el().key(rc.key("board-new-col-bar")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let sc_ed = rc.scope();
+    let sc_k = rc.scope();
     let field = super::super::components::input_focus_ring(
         row()
-            .key("board-new-col-box")
+            .key(rc.key("board-new-col-box"))
             .grow(1.0)
             .min_w(0.0)
             .h(26.0)
@@ -237,7 +250,7 @@ fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) 
     )
     .child(
         super::super::focus::stop(rune::text_input(edit, st))
-            .key(crate::board_app::NEW_COL_FIELD)
+            .key(rc.key(crate::board_app::NEW_COL_FIELD))
             .single_line()
             .grow(1.0)
             .min_w(0.0)
@@ -245,12 +258,12 @@ fn new_column_header(rc: &RenderCtx, next_branch: usize, edit: &rune::TextEdit) 
             .hint("Column title", styles::placeholder_ink(rc.v.p))
             .caret(rc.v.p.ink, rc.v.p.sel)
             .label("New column title")
-            .on_edit(|s: &mut App| s.board_new_column_edit())
-            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_new_column_key(ev, tx)),
+            .on_edit(move |s: &mut App| s.board_new_column_edit_of(&sc_ed))
+            .on_input_key(move |s: &mut App, ev: &rune::KeyEvent, tx| s.in_view(&sc_k, |s| s.board_new_column_key(ev, tx))),
     );
 
     row()
-        .key("board-new-col-head")
+        .key(rc.key("board-new-col-head"))
         .w_full()
         .h(32.0)
         .px(CARD_PX)
@@ -267,7 +280,7 @@ pub(super) fn new_column_el(rc: &RenderCtx, next_branch: usize, col_w: f32, edit
     let c = &rc.cx.look.c;
     let header = new_column_header(rc, next_branch, edit);
     let hint_box = el()
-        .key("board-new-col-hint")
+        .key(rc.key("board-new-col-hint"))
         .w_full()
         .px(space::PX_8)
         .pt(space::PX_8)
@@ -283,13 +296,14 @@ pub(super) fn new_column_el(rc: &RenderCtx, next_branch: usize, col_w: f32, edit
                 .inert()
                 .child(text("Enter to add · Esc to cancel").font(styles::small()).color(c.faint)),
         );
+    let sc_l = rc.scope();
     col()
-        .key("board-new-col")
+        .key(rc.key("board-new-col"))
         .w(col_w)
         .py(COL_PAD)
         .radius(radius::COLUMN)
         .fill(c.panel)
-        .on_layout_tx(|s: &mut App, r, tx| s.board_new_col_laid_out(r, tx))
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_l, |s| s.board_new_col_laid_out(r, tx)))
         .child(el().w_full().px(space::PX_8).child(header))
         .child(hint_box)
 }
@@ -299,13 +313,14 @@ pub(super) fn new_column_header_box(rc: &RenderCtx, next_branch: usize, col_w: f
     let c = &rc.cx.look.c;
     let panel_surf = c.on_page(c.panel);
     let header = new_column_header(rc, next_branch, edit);
+    let sc_l = rc.scope();
     col()
-        .key("board-new-col")
+        .key(rc.key("board-new-col"))
         .w(col_w)
         .py(COL_PAD)
         .radius(radius::COLUMN)
         .fill(panel_surf)
-        .on_layout_tx(|s: &mut App, r, tx| s.board_new_col_laid_out(r, tx))
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_l, |s| s.board_new_col_laid_out(r, tx)))
         .child(el().w_full().px(space::PX_8).child(header))
 }
 
@@ -317,8 +332,11 @@ pub(super) fn composer_el(rc: &RenderCtx, edit: &rune::TextEdit) -> El {
     let c = &rc.cx.look.c;
     let p = rc.v.p;
     let km = &rc.v.s.keymap;
+    let sc_ed = rc.scope();
+    let sc_ch = rc.scope();
+    let sc_k = rc.scope();
     let field = super::super::focus::stop(rune::text_input(edit, card_title_style(rc.cx.look.b)))
-        .key(crate::board_app::COMPOSER_FIELD)
+        .key(rc.key(crate::board_app::COMPOSER_FIELD))
         .w_full()
         .wrap_anywhere()
         .color(c.text)
@@ -327,11 +345,11 @@ pub(super) fn composer_el(rc: &RenderCtx, edit: &rune::TextEdit) -> El {
         .label("New task title")
         .spellcheck(rc.v.s.settings().spellcheck)
         .reveal_caret_on_focus(true)
-        .on_edit(|s: &mut App| s.board_composer_edit())
-        .on_input_change(|s: &mut App, _| s.ac_after_edit())
-        .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx| s.board_composer_key(ev, tx));
+        .on_edit(move |s: &mut App| s.board_composer_edit_of(&sc_ed))
+        .on_input_change(move |s: &mut App, _| s.in_view(&sc_ch, |s| s.ac_after_edit()))
+        .on_input_key(move |s: &mut App, ev: &rune::KeyEvent, tx| s.in_view(&sc_k, |s| s.board_composer_key(ev, tx)));
     let keys = row()
-        .key("board-composer-keys")
+        .key(rc.key("board-composer-keys"))
         .w_full()
         .gap(space::PX_10)
         .center_y()
@@ -340,7 +358,7 @@ pub(super) fn composer_el(rc: &RenderCtx, edit: &rune::TextEdit) -> El {
         .child(key_hint(p, km.label("field.cancel"), "Done", c.faint));
     input_focus_ring(
         col()
-            .key(crate::board_app::COMPOSER)
+            .key(rc.key(crate::board_app::COMPOSER))
             .w_full()
             .py(CARD_PY)
             .px(CARD_PX)
@@ -373,14 +391,14 @@ pub(super) fn rail_face(rc: &RenderCtx, col_data: &Column) -> El {
     // The header's `3 × 14` branch bar, laid across the rail as the name turns down it.
     let bar = el().size(BAR_H, BAR_W).child(
         super::super::components::branch_bar(bar_col, BAR_H)
-            .key(format!("board-folded-bar:{id}"))
+            .key(rc.key(&format!("board-folded-bar:{id}")))
             .pin(Some((BAR_H - BAR_W) * 0.5), Some((BAR_W - BAR_H) * 0.5), None, None)
             .rotate(std::f32::consts::FRAC_PI_2),
     );
     let visible_n = col_data.filtered_cards(t, rc.filters).len();
     let total = col_data.cards.len();
     let count_text = if visible_n == total { total.to_string() } else { format!("{visible_n}/{total}") };
-    let count = head_count(rc, count_text).key(format!("board-folded-count:{id}"));
+    let count = head_count(rc, count_text).key(rc.key(&format!("board-folded-count:{id}")));
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, col_data.heading);
@@ -403,7 +421,7 @@ pub(super) fn rail_face(rc: &RenderCtx, col_data: &Column) -> El {
         .items_center()
         .child(bar)
         .child(count)
-        .child(el().key(format!("board-folded-name:{id}")).size(lh, len).child(name))
+        .child(el().key(rc.key(&format!("board-folded-name:{id}"))).size(lh, len).child(name))
 }
 
 /// A folded column as a rail in its own place in the row (BRD-033): `BOARD_RAIL_W` wide, on the
@@ -419,49 +437,54 @@ pub(super) fn rail_el(rc: &RenderCtx, ci: usize, col_data: &Column, settling: bo
     let id = n.id;
     let hover_anim = rc.hover_anim();
     let selected = rc.sel == Some(id) && !settling;
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
+    let multi_selected = rc.v.s.board_is_multi_selected_of(rc.v.view, id) && !rc.holding;
     let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci));
     let cards = match col_data.cards.len() {
         1 => "1 card".to_string(),
         k => format!("{k} cards"),
     };
 
+    let sc_hl = rc.scope();
+    let sc_cl = rc.scope();
+    let sc_pr = rc.scope();
+    let sc_mn = rc.scope();
+    let sc_dr = rc.scope();
     let mut rail = rail_face(rc, col_data)
-        .key(format!("board-folded-col:{id}"))
+        .key(rc.key(&format!("board-folded-col:{id}")))
         .radius(radius::COLUMN)
         .focus_selected(selected || multi_selected)
         .role("button")
         .label(format!("{}, {cards}, folded", n.label))
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(id, r, tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_hl, |s| s.board_head_laid_out(id, r, tx)));
     if !rc.holding && !selected && !is_drop {
         rail = rail.hover(c.hover).hover_motion(hover_anim, hover_anim);
     }
     let bounds_marker = el()
-        .key(if settling { format!("board-col-seat:{id}") } else { col_key(id) })
+        .key(rc.key(&if settling { format!("board-col-seat:{id}") } else { col_key(id) }))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert()
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(id, r, tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_cl, |s| s.board_col_laid_out(id, r, tx)));
     let drop_ring = is_drop.then(|| {
-        super::super::components::drop_zone(rc.v.p, format!("board-folded-drop:{id}"), radius::COLUMN, 0.06, 0.75)
+        super::super::components::drop_zone(rc.v.p, rc.key(&format!("board-folded-drop:{id}")), radius::COLUMN, 0.06, 0.75)
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
     });
     let multi_ring = multi_selected.then(|| {
         let (bw, ba) = if selected { (1.0, 0.45) } else { (1.5, 0.75) };
-        super::super::components::selection_overlay(rc.v.p, format!("board-multi-sel:{id}"), radius::COLUMN, bw, ba)
+        super::super::components::selection_overlay(rc.v.p, rc.key(&format!("board-multi-sel:{id}")), radius::COLUMN, bw, ba)
     });
     let mut face = el()
-        .key(format!("board-head-host:{id}"))
+        .key(rc.key(&format!("board-head-host:{id}")))
         .w(crate::page::BOARD_RAIL_W)
         .cursor(rune::Cursor::Pointer)
         .help(format!("Unfold {}", n.label))
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click_rail(id, tx))
-        .on_secondary_press(move |s: &mut App, at, tx| s.board_column_menu(id, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_pr, |s| s.board_click_rail(id, tx)))
+        .on_secondary_press(move |s: &mut App, at, tx| s.in_view(&sc_mn, |s| s.board_column_menu(id, Some((at.x, at.y)), tx)))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc_dr, |s| s.board_col_drag(id, d, tx)))
         .child(bounds_marker)
         .child(rail)
         .children(drop_ring)
         .children(multi_ring);
-    let host_key = if settling { format!("board-col-seat-host:{id}") } else { format!("board-col-host:{id}") };
+    let host_key = rc.key(&if settling { format!("board-col-seat-host:{id}") } else { format!("board-col-host:{id}") });
     let mut host = match hang_h {
         None => col().key(host_key).w(crate::page::BOARD_RAIL_W).radius(radius::COLUMN).fill(c.panel).child_exit(Transition::none()).child(face),
         Some(h) => {
@@ -482,23 +505,25 @@ pub(super) fn rail_el(rc: &RenderCtx, ci: usize, col_data: &Column, settling: bo
 
 /// Out-of-flow drag host keeping Rune's drag capture alive while a card is lifted: an empty
 /// element on the lifted card's own keyed path.
-pub(super) fn held_card_host(cid: NodeId) -> El {
-    el().key(format!("board-card-host:{cid}"))
+pub(super) fn held_card_host(rc: &RenderCtx, cid: NodeId) -> El {
+    let sc = rc.scope();
+    el().key(rc.key(&format!("board-card-host:{cid}")))
         .pin(Some(0.0), Some(0.0), None, None)
         .size(0.0, 0.0)
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(cid, d, tx))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc, |s| s.board_card_drag(cid, d, tx)))
 }
 
 /// [`held_card_host`] for a lifted subtask row, inside its `board-subtask-group:{sid}` wrapper when
 /// the row has subtasks of its own, as the row sits when it is not held.
-fn held_row_host(sid: NodeId, has_subs: bool) -> El {
+fn held_row_host(rc: &RenderCtx, sid: NodeId, has_subs: bool) -> El {
+    let sc = rc.scope();
     let host = el()
-        .key(format!("board-subtask-host:{sid}"))
+        .key(rc.key(&format!("board-subtask-host:{sid}")))
         .pin(Some(0.0), Some(0.0), None, None)
         .size(0.0, 0.0)
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(sid, d, tx));
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc, |s| s.board_card_drag(sid, d, tx)));
     if has_subs {
-        el().key(format!("board-subtask-group:{sid}"))
+        el().key(rc.key(&format!("board-subtask-group:{sid}")))
             .pin(Some(0.0), Some(0.0), None, None)
             .size(0.0, 0.0)
             .child(host)
@@ -531,14 +556,15 @@ fn subtask_list_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, 
         let sub_undo = rc
             .v
             .s
-            .board_inline_undo()
+            .board_inline_undo_of(rc.v.view)
             .filter(|u| u.parent_sub.is_some_and(|(pid, _)| pid == id));
+        let sc_sl = rc.scope();
         let mut rows = checklist_frame(rc, depth)
-            .key(format!("board-subs:{id}"))
+            .key(rc.key(&format!("board-subs:{id}")))
             .motion(rc.glide_spring())
             .child_exit(Transition::none())
             .transition(sub_t)
-            .on_layout_tx(move |s: &mut App, r, tx| s.board_sub_list_laid_out(id, r, tx));
+            .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_sl, |s| s.board_sub_list_laid_out(id, r, tx)));
         let mut slot_placed = false;
         let mut sub_undo_placed = false;
         let mut rest_k = 0usize;
@@ -553,7 +579,7 @@ fn subtask_list_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, 
             }
             let sid = t.nodes[sub.node].id;
             if rc.held_card == Some(sid) {
-                rows = rows.child(held_row_host(sid, !sub.subtasks.is_empty()));
+                rows = rows.child(held_row_host(rc, sid, !sub.subtasks.is_empty()));
                 continue;
             }
             if sub_slot == Some(rest_k) {
@@ -574,7 +600,7 @@ fn subtask_list_el(rc: &RenderCtx, card: &Card, col_id: u64, col_branch: usize, 
         rows
     });
     let clip = el()
-        .key(format!("board-subs-clip:{id}"))
+        .key(rc.key(&format!("board-subs-clip:{id}")))
         .clip_soft(0.0)
         .motion(rc.glide_spring())
         .child_exit(sub_t)
@@ -620,8 +646,9 @@ fn subtask_row_el(rc: &RenderCtx, sub: &Card, col_id: u64, col_branch: usize, de
     let selected = rc.sel == Some(id);
     let settling = rc.settling_card == Some(id);
     let has_subs = !sub.subtasks.is_empty();
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding && !settling;
-    let key = if settling { format!("board-subtask-seat:{id}") } else { format!("board-subtask:{id}") };
+    let multi_selected = rc.v.s.board_is_multi_selected_of(rc.v.view, id) && !rc.holding && !settling;
+    let key = rc.key(&if settling { format!("board-subtask-seat:{id}") } else { format!("board-subtask:{id}") });
+    let sc_l = rc.scope();
     let mut row_el = subtask_face(rc, sub, col_branch, true)
         .key(key)
         .w_full()
@@ -631,12 +658,12 @@ fn subtask_row_el(rc: &RenderCtx, sub: &Card, col_id: u64, col_branch: usize, de
         .role("listitem")
         .label(t.nodes[sub.node].label.clone())
         .focus_selected((selected || multi_selected) && !settling)
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_l, |s| s.board_card_laid_out(id, col_id, r, tx)));
     if multi_selected {
         let (bw, ba) = if !selected { (1.5, 0.75) } else { (1.0, 0.45) };
         row_el = row_el.child(super::super::components::selection_overlay(
             rc.v.p,
-            format!("board-multi-sel:{id}"),
+            rc.key(&format!("board-multi-sel:{id}")),
             radius::CONTROL,
             bw,
             ba,
@@ -645,12 +672,13 @@ fn subtask_row_el(rc: &RenderCtx, sub: &Card, col_id: u64, col_branch: usize, de
     if settling {
         row_el = row_el.opacity(0.0);
     } else {
-        row_el = row_el.on_hover_change(move |s: &mut App, inside, tx| s.board_hover_subtask(id, inside, tx));
+        let sc_hv = rc.scope();
+        row_el = row_el.on_hover_change(move |s: &mut App, inside, tx| s.in_view(&sc_hv, |s| s.board_hover_subtask(id, inside, tx)));
         if !rc.holding {
             let hover_anim = rc.hover_anim();
             row_el = row_el.hover_group().hover_motion(hover_anim, hover_anim);
             if selected {
-                let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
+                let sz = rc.v.board().layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
                 let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
                 row_el = Highlight::lift(row_el.scale(grow), rc.v.p, true);
             } else {
@@ -658,20 +686,24 @@ fn subtask_row_el(rc: &RenderCtx, sub: &Card, col_id: u64, col_branch: usize, de
             }
         }
     }
+    let sc_p = rc.scope();
+    let sc_dp = rc.scope();
+    let sc_sp = rc.scope();
+    let sc_dr = rc.scope();
     let host = el()
-        .key(format!("board-subtask-host:{id}"))
+        .key(rc.key(&format!("board-subtask-host:{id}")))
         .w_full()
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, false, tx))
-        .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, true, tx))
-        .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_p, |s| s.board_click(id, false, false, tx)))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_dp, |s| s.board_click(id, false, true, tx)))
+        .on_secondary_press(move |s: &mut App, at, tx| s.in_view(&sc_sp, |s| s.board_card_menu(id, Some((at.x, at.y)), tx)))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc_dr, |s| s.board_card_drag(id, d, tx)))
         .child(row_el.paint_order(if selected { 10 } else { 5 }));
     if !has_subs {
         return host;
     }
     col()
-        .key(format!("board-subtask-group:{id}"))
+        .key(rc.key(&format!("board-subtask-group:{id}")))
         .w_full()
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
@@ -688,7 +720,7 @@ pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, intera
     let i = sub.node;
     let id = t.nodes[i].id;
     let checked = board::task_state(t, i) == Some(Task::Done);
-    let editable = interactive && rc.v.s.board_editable() && !rc.holding;
+    let editable = interactive && rc.editable && !rc.holding;
     let sm = super::super::components::CheckboxSize::Sm;
     let face = board::card_face(t, sub);
     let st = card_text_style(rc.cx.look.b, rc.cx.look.family);
@@ -703,15 +735,16 @@ pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, intera
         let tip = if checked { "Mark not done" } else { "Mark done" };
         let target = size::CONTROL_BAR.max(size::CONTROL_BAR * scale).max(bx);
         let pad = (target - bx) * 0.5;
+        let sc_t = rc.scope();
         let ctrl = super::super::components::checkbox_control(
             rc.v.p,
-            format!("board-subtask-check:{id}"),
+            rc.key(&format!("board-subtask-check:{id}")),
             t.nodes[i].label.clone(),
             checked,
             sm,
             scale,
             crate::ui::tokens::Zone::Page,
-            move |s: &mut App, tx| s.board_toggle_task(id, tx),
+            move |s: &mut App, tx| s.in_view(&sc_t, |s| s.board_toggle_task(id, tx)),
         )
         .focusable(false)
         .help(tip);
@@ -729,7 +762,7 @@ pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, intera
     }
     let label = rich
         .el(st, ink, None)
-        .key(format!("board-subtask-title:{id}"))
+        .key(rc.key(&format!("board-subtask-title:{id}")))
         .focusable(false)
         .truncate()
         .grow(1.0)
@@ -740,12 +773,13 @@ pub(super) fn subtask_face(rc: &RenderCtx, sub: &Card, col_branch: usize, intera
         let open = rc.expanded.contains(&id);
         let tip = if open { "Fold subtasks" } else { "Unfold subtasks" };
         let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), c.on_page(c.card), 3.1);
-        let handle = super::super::components::IconButton::disclosure(rc.v.p, format!("board-fold:{id}"), open, tip)
+        let handle = super::super::components::IconButton::disclosure(rc.v.p, rc.key(&format!("board-fold:{id}")), open, tip)
             .zone(crate::ui::tokens::Zone::Page)
             .tint(dot_col, dot_col)
             .cursor_pointer(interactive);
         face_row = face_row.child(if interactive {
-            handle.on_press(move |s: &mut App, tx| s.board_toggle_fold(id, tx)).focusable(false).no_focus_ring()
+            let sc_f = rc.scope();
+            handle.on_press(move |s: &mut App, tx| s.in_view(&sc_f, |s| s.board_toggle_fold(id, tx))).focusable(false).no_focus_ring()
         } else {
             handle.disabled(true).el()
         });
@@ -777,8 +811,8 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     } else {
         format!("{visible_count}/{}", col_data.cards.len())
     };
-    let count_el = head_count(rc, count_text).key(format!("board-count:{id}"));
-    let bar = el().key(format!("board-bar:{id}")).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
+    let count_el = head_count(rc, count_text).key(rc.key(&format!("board-count:{id}")));
+    let bar = el().key(rc.key(&format!("board-bar:{id}"))).size(BAR_W, BAR_H).radius(1.5).fill(bar_col);
     let mut rich = ui_map::label(rc.cx, n, st, c.strong);
     if let Some(f) = rc.find {
         rich.marks = find_marks(c, &rich.text, f, col_data.heading);
@@ -786,7 +820,8 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     let title = rich.el(st, c.strong, None).focusable(false).truncate().shrink().min_w(0.0);
     let hover_anim = rc.hover_anim();
 
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
+    let multi_selected = rc.v.s.board_is_multi_selected_of(rc.v.view, id) && !rc.holding;
+    let sc_hl = rc.scope();
     let mut head_row = row()
         .key(h_key)
         .w_full()
@@ -798,7 +833,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .focus_selected(selected || multi_selected)
         .role("button")
         .label(n.label.clone())
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(key_id, r, tx))
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_hl, |s| s.board_head_laid_out(key_id, r, tx)))
         .child(bar)
         .child(title)
         .child(count_el);
@@ -810,7 +845,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         }
     }
     if selected && !rc.holding {
-        let sz = rc.v.s.board.layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
+        let sz = rc.v.board().layout.borrow().heads.get(&key_id).map(|r| [r[2], r[3]]);
         let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
         head_row = Highlight::lift(
             head_row.fill(c.on_page(c.panel)).scale(grow).paint_order(10),
@@ -822,19 +857,23 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         let (bw, ba) = if !selected { (1.5, 0.75) } else { (1.0, 0.45) };
         head_row = head_row.child(super::super::components::selection_overlay(
             rc.v.p,
-            format!("board-multi-sel:{id}"),
+            rc.key(&format!("board-multi-sel:{id}")),
             radius::FIELD,
             bw,
             ba,
         ));
     }
-    el().key(format!("board-head-host:{id}"))
+    let sc_p = rc.scope();
+    let sc_dp = rc.scope();
+    let sc_sp = rc.scope();
+    let sc_dr = rc.scope();
+    el().key(rc.key(&format!("board-head-host:{id}")))
         .w_full()
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, true, false, tx))
-        .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, true, true, tx))
-        .on_secondary_press(move |s: &mut App, at, tx| s.board_column_menu(id, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_p, |s| s.board_click(id, true, false, tx)))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_dp, |s| s.board_click(id, true, true, tx)))
+        .on_secondary_press(move |s: &mut App, at, tx| s.in_view(&sc_sp, |s| s.board_column_menu(id, Some((at.x, at.y)), tx)))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc_dr, |s| s.board_col_drag(id, d, tx)))
         .child(head_row)
 }
 
@@ -854,7 +893,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
     let c = &rc.cx.look.c;
     let n = &rc.t.nodes[card_data.node];
     let id = n.id;
-    let key = if settling { format!("board-card-seat:{id}") } else { card_key(id) };
+    let key = rc.key(&if settling { format!("board-card-seat:{id}") } else { card_key(id) });
     let hover_anim = rc.hover_anim();
 
     let face = card_body(rc, card_data, col_branch, is_expanded, true, lane);
@@ -863,7 +902,8 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
         None => face,
     };
     let glass_selected = selected && !rc.holding && !settling;
-    let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding && !settling;
+    let multi_selected = rc.v.s.board_is_multi_selected_of(rc.v.view, id) && !rc.holding && !settling;
+    let sc_cl = rc.scope();
     let mut card = el()
         .key(key)
         .w_full()
@@ -883,13 +923,13 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
         .role("listitem")
         .label(n.label.clone())
         .focus_selected((selected || multi_selected) && !settling)
-        .on_layout_tx(move |s: &mut App, r, tx| s.board_card_laid_out(id, col_id, r, tx))
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_cl, |s| s.board_card_laid_out(id, col_id, r, tx)))
         .child(body);
     if multi_selected {
         let (bw, ba) = if !glass_selected { (1.5, 0.75) } else { (1.0, 0.45) };
         card = card.child(super::super::components::selection_overlay(
             rc.v.p,
-            format!("board-multi-sel:{id}"),
+            rc.key(&format!("board-multi-sel:{id}")),
             radius::FIELD,
             bw,
             ba,
@@ -899,7 +939,8 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
     if settling {
         card = card.opacity(0.0);
     } else {
-        card = card.on_hover_change(move |s: &mut App, inside, tx| s.board_hover_card(id, inside, tx));
+        let sc_hv = rc.scope();
+        card = card.on_hover_change(move |s: &mut App, inside, tx| s.in_view(&sc_hv, |s| s.board_hover_card(id, inside, tx)));
         if !rc.holding {
             card = card.hover_group().hover_motion(hover_anim, hover_anim);
             if !selected {
@@ -907,7 +948,7 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
             }
         }
         if selected && !rc.holding {
-            let sz = rc.v.s.board.layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
+            let sz = rc.v.board().layout.borrow().cards.get(&id).map(|r| [r[2], r[3]]);
             let grow = sz.map_or(1.0, |[w, h]| Highlight::scale_for(w, h, rc.reduced));
             card = Highlight::lift(
                 card.scale(grow).paint_order(10),
@@ -917,19 +958,23 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
         }
     }
 
-    let host_key = if settling {
+    let host_key = rc.key(&if settling {
         format!("board-card-seat-host:{id}")
     } else {
         format!("board-card-host:{id}")
-    };
+    });
+    let sc_p = rc.scope();
+    let sc_dp = rc.scope();
+    let sc_sp = rc.scope();
+    let sc_dr = rc.scope();
     el().key(host_key)
         .w_full()
         .px(space::PX_4)
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, false, tx))
-        .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, false, true, tx))
-        .on_secondary_press(move |s: &mut App, at, tx| s.board_card_menu(id, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_card_drag(id, d, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_p, |s| s.board_click(id, false, false, tx)))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_dp, |s| s.board_click(id, false, true, tx)))
+        .on_secondary_press(move |s: &mut App, at, tx| s.in_view(&sc_sp, |s| s.board_card_menu(id, Some((at.x, at.y)), tx)))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc_dr, |s| s.board_card_drag(id, d, tx)))
         .child(card)
 }
 
@@ -1005,7 +1050,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
 
     let label_el = rich
         .el(st, ink, None)
-        .key(format!("board-card-title:{id}"))
+        .key(rc.key(&format!("board-card-title:{id}")))
         .focusable(false)
         .wrap_anywhere()
         .w_full()
@@ -1015,28 +1060,29 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         label_el
     } else if has_find_hit && interactive {
         let mut sc = col()
-            .key(format!("board-card-scroll:{id}"))
+            .key(rc.key(&format!("board-card-scroll:{id}")))
             .w_full()
             .h(max_label_h)
             .scroll(ScrollSpec { stick_bottom: false })
             .scroll_fade(rune::ScrollFade::strength(st.line_height * 0.9).full_at(0.15).linear())
             .child(label_el);
         if let Some((mk, mq, ty)) = cur_scroll_target {
-            sc = sc.on_layout_tx(move |s: &mut App, _, tx| s.board_card_find_scroll_laid_out(id, mk, &mq, ty, tx));
+            let sc_f = rc.scope();
+            sc = sc.on_layout_tx(move |s: &mut App, _, tx| s.in_view(&sc_f, |s| s.board_card_find_scroll_laid_out(id, mk, &mq, ty, tx)));
         }
         sc
     } else {
         col()
-            .key(format!("board-card-clip:{id}"))
+            .key(rc.key(&format!("board-card-clip:{id}")))
             .w_full()
             .child(el().w_full().h(max_label_h).clip_rounded(0.0).child(label_el))
-            .child(super::super::components::overflow_dots_row(format!("board-card-more:{id}"), c.faint))
+            .child(super::super::components::overflow_dots_row(rc.key(&format!("board-card-more:{id}")), c.faint))
     };
 
     // A done card is dimmed and led by a tick, never struck through (BRD-011).
     let title_box = if checked {
         let tick = row()
-            .key(format!("board-card-done:{id}"))
+            .key(rc.key(&format!("board-card-done:{id}")))
             .h(st.line_height)
             .center_y()
             .label("Done")
@@ -1062,24 +1108,24 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         let clamp = body_h > max_body_h + 1.0 && body.marks.is_empty();
         let body_el = body
             .el(bst, c.dim, None)
-            .key(format!("board-card-body:{id}"))
+            .key(rc.key(&format!("board-card-body:{id}")))
             .focusable(false)
             .wrap_anywhere()
             .w_full()
             .min_w(0.0);
         let body_box = if clamp {
             col()
-                .key(format!("board-card-body-clip:{id}"))
+                .key(rc.key(&format!("board-card-body-clip:{id}")))
                 .w_full()
                 .child(el().w_full().h(max_body_h).clip_rounded(0.0).child(body_el))
-                .child(super::super::components::overflow_dots_row(format!("board-card-body-more:{id}"), c.faint))
+                .child(super::super::components::overflow_dots_row(rc.key(&format!("board-card-body-more:{id}")), c.faint))
         } else {
             body_el
         };
         head = head.child(if face.quote {
             let rule_h = if clamp { max_body_h + super::super::components::OVERFLOW_DOTS_H } else { body_h };
             let rule = el().w(space::PX_2).h(rule_h).radius(1.0).fill(c.hairline);
-            row().key(format!("board-card-quote:{id}")).w_full().gap(space::PX_8).child(rule).child(body_box.grow(1.0).min_w(0.0))
+            row().key(rc.key(&format!("board-card-quote:{id}"))).w_full().gap(space::PX_8).child(rule).child(body_box.grow(1.0).min_w(0.0))
         } else {
             body_box
         });
@@ -1094,7 +1140,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             super::super::preview::Pic::Missing(_) => return None,
         };
         let strip = el()
-            .key(format!("board-card-image:{id}"))
+            .key(rc.key(&format!("board-card-image:{id}")))
             .w_full()
             .h((inner_w / 3.0).round())
             .radius(radius::INNER)
@@ -1128,17 +1174,18 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
 
     // The footer's right side: folding handle, subtask progress, block marks.
     let dot_col = Roles::readable_on(ui_map::branch_color(c, col_branch), card_surf, 3.1);
-    let mut meta_row = row().key(format!("board-meta:{id}")).gap(space::PX_6).center_y();
+    let mut meta_row = row().key(rc.key(&format!("board-meta:{id}"))).gap(space::PX_6).center_y();
     let mut meta_parts: Vec<f32> = Vec::new();
     if has_subs {
         let fold_tip = if is_expanded { "Fold subtasks" } else { "Unfold subtasks" };
-        let mut handle_b = super::super::components::IconButton::disclosure(rc.v.p, format!("board-fold:{id}"), is_expanded, fold_tip)
+        let mut handle_b = super::super::components::IconButton::disclosure(rc.v.p, rc.key(&format!("board-fold:{id}")), is_expanded, fold_tip)
             .zone(crate::ui::tokens::Zone::Page)
             .tint(dot_col, dot_col)
             .cursor_pointer(interactive);
         let handle = if interactive {
+            let sc_f = rc.scope();
             handle_b
-                .on_press(move |s: &mut App, tx| s.board_toggle_fold(id, tx))
+                .on_press(move |s: &mut App, tx| s.in_view(&sc_f, |s| s.board_toggle_fold(id, tx)))
                 .focusable(false)
                 .no_focus_ring()
         } else {
@@ -1150,7 +1197,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         meta_parts.push(super::super::components::subtask_progress_measure_w(&dots_states));
         meta_row = meta_row
             .child(handle)
-            .child(subtask_progress(rc.v.p, &dots_states, dot_col, c.faint, format!("board-dots:{id}")));
+            .child(subtask_progress(rc.v.p, &dots_states, dot_col, c.faint, rc.key(&format!("board-dots:{id}"))));
     }
     for &mark in &face.marks {
         let ic = match mark {
@@ -1160,7 +1207,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             board::CardMark::Image => &icons::IMAGE,
             board::CardMark::Quote => &icons::QUOTE,
         };
-        let key = format!("board-mark:{id}:{}", mark.key());
+        let key = rc.key(&format!("board-mark:{id}:{}", mark.key()));
         meta_parts.push(MARK);
         meta_row = meta_row.child(
             el().key(key)
@@ -1173,7 +1220,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
 
     // One footer row: tags on the left with a `+N` pill for those that do not fit beside the
     // right side, which keeps its place.
-    let mut foot = row().key(format!("board-card-foot:{id}")).w_full().gap(space::PX_8).center_y();
+    let mut foot = row().key(rc.key(&format!("board-card-foot:{id}"))).w_full().gap(space::PX_8).center_y();
     if has_tags {
         let footer_tags = &face.tags;
         let tags_w = if meta_parts.is_empty() { inner_w } else { inner_w - meta_w - space::PX_8 };
@@ -1214,7 +1261,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
         let hidden_count = hidden_tags.len();
 
         let mut tags_row = row()
-            .key(format!("board-card-tags:{id}"))
+            .key(rc.key(&format!("board-card-tags:{id}")))
             .grow(1.0)
             .min_w(0.0)
             .gap(gap)
@@ -1230,12 +1277,13 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
             let badge = super::super::components::TagBadge::new(rc.v.p, tg.clone())
                 .hash()
                 .tone(tone)
-                .key(format!("board-card-tag:{id}:{ti}"))
+                .key(rc.key(&format!("board-card-tag:{id}:{ti}")))
                 .aria_label(tag_lbl);
             let mut chip = if interactive {
                 let tag_click = tg.clone();
+                let sc_tg = rc.scope();
                 badge
-                    .on_press("link", move |s: &mut App, tx| s.board_toggle_tag_filter(&tag_click, tx))
+                    .on_press("link", move |s: &mut App, tx| s.in_view(&sc_tg, |s| s.board_toggle_tag_filter(&tag_click, tx)))
                     .focusable(false)
             } else {
                 badge.el()
@@ -1252,7 +1300,7 @@ pub(super) fn card_body(rc: &RenderCtx, card_data: &Card, col_branch: usize, is_
                 .is_some_and(|f| hidden_tags.iter().any(|t| f.matcher.is_match(&format!("#{t}"))));
             let mut more = super::super::components::TagBadge::new(rc.v.p, format!("+{hidden_count}"))
                 .tone(super::super::components::TagTone::Neutral)
-                .key(format!("board-card-tags-more:{id}"))
+                .key(rc.key(&format!("board-card-tags-more:{id}")))
                 .aria_label(format!("{hidden_count} more tags: {hidden_list}"))
                 .help(hidden_list)
                 .el();

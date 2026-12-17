@@ -74,13 +74,81 @@ pub struct V<'a> {
     /// Selection line boxes and document viewport rect for the floating selection mini-bar
     /// (`P-ZEN-03`), read only while `App::selection_bar_mode` is `Some`.
     pub sel_bar: Option<SelBarAnchor>,
+    /// Mounted view specification (`None` = `ViewId::Primary` main window).
+    pub view: Option<&'a crate::note_view::NoteViewSpec>,
 }
 
 impl<'a> V<'a> {
     /// A view of `s` outside a frame, to measure what a frame will draw.
     pub(crate) fn bare(s: &'a App) -> V<'a> {
         let p = s.palette(s.sys_dark.get());
-        V { s, p, dark: p.dark, vw: s.view_w.get(), vh: s.view_h.get(), trailing: 0.0, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None }
+        V { s, p, dark: p.dark, vw: s.view_w.get(), vh: s.view_h.get(), trailing: 0.0, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None, view: None }
+    }
+
+    /// Derives a child `V` scoped to a mounted `NoteViewSpec` (canvas card, peek, or beside).
+    pub(crate) fn with_view(self, spec: &'a crate::note_view::NoteViewSpec) -> V<'a> {
+        V {
+            vw: spec.size[0],
+            vh: spec.size[1],
+            view: Some(spec),
+            caret: None,
+            caret_view: None,
+            find_at: None,
+            place_at: None,
+            sel_bar: None,
+            ..self
+        }
+    }
+
+    pub fn is_primary(&self) -> bool {
+        self.view.is_none()
+    }
+
+    pub fn interactive(&self) -> bool {
+        self.view.map_or(true, |sp| sp.interactive)
+    }
+
+    pub fn scope(&self) -> crate::note_view::ViewScope {
+        self.view.map_or(crate::note_view::ViewScope::Primary, |sp| sp.scope())
+    }
+
+    pub fn key(&self, base: &str) -> String {
+        match self.view {
+            None => base.to_string(),
+            Some(sp) => sp.id.key(base),
+        }
+    }
+
+    pub fn note(&self) -> Option<&'a str> {
+        self.s.note_of(self.view)
+    }
+
+    pub fn text(&self) -> &'a str {
+        self.s.text_of(self.view)
+    }
+
+    pub fn doc(&self) -> std::rc::Rc<crate::blocks::Doc> {
+        self.s.doc_of(self.view)
+    }
+
+    pub fn board(&self) -> &'a crate::board_app::BoardState {
+        self.s.board_of(self.view)
+    }
+
+    pub fn map(&self) -> &'a crate::map_app::MapState {
+        self.s.map_of(self.view)
+    }
+
+    pub fn reader(&self) -> &'a crate::reader::Reader {
+        self.s.reader_of(self.view)
+    }
+
+    pub fn wysiwym(&self) -> &'a crate::wysiwym::WysiwymState {
+        self.s.wysiwym_of(self.view)
+    }
+
+    pub fn wstate(&self) -> &'a crate::writer_app::WriterState {
+        self.s.wstate_of(self.view)
     }
 }
 
@@ -310,7 +378,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         None => None,
     };
-    let v = V { s, p, dark, vw, vh, trailing, caret, caret_view, find_at, place_at, sel_bar };
+    let v = V { s, p, dark, vw, vh, trailing, caret, caret_view, find_at, place_at, sel_bar, view: None };
     cx.caption_color(p.ink2);
     let (w, gap, c) = focus_ring(p);
     cx.focus_ring(w, gap, c);
@@ -426,7 +494,7 @@ pub(crate) fn prepare_cold(s: &App, cx: &mut Cx<App>) -> El {
     let dark = p.dark;
     let [vw, vh] = cx.layout_size("root").unwrap_or([s.view_w.get().max(1280.0), s.view_h.get().max(800.0)]);
     let trailing = cx.chrome_insets().trailing;
-    let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None };
+    let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None, view: None };
     let mut out = col().w_full().h_full();
     if v.has_doc() && matches!(s.mode, crate::app::Mode::Preview | crate::app::Mode::Map | crate::app::Mode::Board) && !s.active_locked() && s.active_text().len() <= 2_000_000 {
         out = out.child(editor::prepare_source(v));

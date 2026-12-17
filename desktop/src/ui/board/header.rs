@@ -15,7 +15,7 @@ pub(super) fn board_header_el(
     let Some(h_node) = model.header else {
         return controls.map(|ctrl| {
             row()
-                .key("board-header")
+                .key(rc.key("board-header"))
                 .w_full()
                 .pt(outer_pad)
                 .px(outer_pad)
@@ -30,9 +30,9 @@ pub(super) fn board_header_el(
     let b = rc.cx.look.b;
     let n = &rc.t.nodes[h_node];
     let has_preamble = !preamble.is_empty();
-    let is_expanded = has_preamble && rc.v.s.board_header_expanded();
+    let is_expanded = has_preamble && rc.v.s.board_header_expanded_of(rc.v.view);
     let max_body_w = 3.0 * col_w + 2.0 * col_gap;
-    let view = rc.v.s.board.layout.borrow().view;
+    let view = rc.v.board().layout.borrow().view;
     let avail_w = if view[2] > 0.0 {
         (view[2] - 2.0 * outer_pad).max(160.0)
     } else {
@@ -48,14 +48,14 @@ pub(super) fn board_header_el(
     }
     let title_el = rich
         .el(title_st, c.strong, None)
-        .key("board-title")
+        .key(rc.key("board-title"))
         .focusable(false)
         .wrap_anywhere()
         .shrink()
         .min_w(0.0);
 
     let mut title_row = row()
-        .key("board-title-row")
+        .key(rc.key("board-title-row"))
         .self_start()
         .max_w(max_body_w)
         .gap(space::PX_6)
@@ -64,17 +64,20 @@ pub(super) fn board_header_el(
 
     if has_preamble {
         let fold_lbl = if is_expanded { "Fold board notes" } else { "Unfold board notes" };
-        let fold_btn = super::super::components::IconButton::disclosure(rc.v.p, "board-title-fold", is_expanded, fold_lbl)
+        let sc_p = rc.scope();
+        let sc_k = rc.scope();
+        let sc_r = rc.scope();
+        let fold_btn = super::super::components::IconButton::disclosure(rc.v.p, rc.key("board-title-fold"), is_expanded, fold_lbl)
             .zone(crate::ui::tokens::Zone::Page)
             .tint(c.readable_dim(), c.text)
             .cursor_pointer(true)
             .focus_stop()
-            .on_press(|s: &mut App, tx| s.board_toggle_header_fold(tx))
-            .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+            .on_press(move |s: &mut App, tx| s.in_view(&sc_p, |s| s.board_toggle_header_fold(tx)))
+            .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
                 if ev.mods != rune::Mods::default() {
                     return false;
                 }
-                match &ev.key {
+                s.in_view(&sc_k, |s| match &ev.key {
                     rune::Key::Right | rune::Key::Text(_) if matches!(&ev.key, rune::Key::Right) || matches!(&ev.key, rune::Key::Text(t) if t == "]") => {
                         s.board_set_header_expanded(true);
                         true
@@ -92,7 +95,7 @@ pub(super) fn board_header_el(
                         true
                     }
                     _ => false,
-                }
+                })
             });
         // Shift the 24 pt chevron target left by 6 pt so its 12 pt glyph sits flush on `outer_pad`
         // (the column container edge) and the title starts at `outer_pad + 20 pt` (flush with the
@@ -104,7 +107,7 @@ pub(super) fn board_header_el(
             .cursor(rune::Cursor::Pointer)
             .hover(c.hover)
             .hover_motion(hover_anim, hover_anim)
-            .on_press(|s: &mut App, tx: &mut Tx| s.board_toggle_header_fold(tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_r, |s| s.board_toggle_header_fold(tx)))
             .child(fold_btn)
             .child(title_el);
     } else {
@@ -132,7 +135,7 @@ pub(super) fn board_header_el(
     let body_wrap = is_expanded.then(|| {
         let rendered = super::super::preview::render_blocks_ui(rc.v, doc, &preamble, body_inner_w);
         col()
-            .key("board-title-body")
+            .key(rc.key("board-title-body"))
             .w(body_w)
             .max_w(max_body_w)
             .pl(indent_x)
@@ -147,7 +150,7 @@ pub(super) fn board_header_el(
     });
 
     let body_clip = el()
-        .key("board-title-clip")
+        .key(rc.key("board-title-clip"))
         .w_full()
         .clip_soft(0.0)
         .motion(rc.glide_spring())
@@ -156,7 +159,7 @@ pub(super) fn board_header_el(
 
     Some(
         col()
-            .key("board-header")
+            .key(rc.key("board-header"))
             .w_full()
             .pt(outer_pad)
             .px(outer_pad)

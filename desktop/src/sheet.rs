@@ -139,6 +139,8 @@ pub struct Sheet {
     pub scroll: Rc<std::cell::Cell<crate::reader::HelpScroll>>,
     /// Where the card mini window's column pill is drawn, which its Move to picker hangs under.
     pub pill: rune::Live<[f32; 4]>,
+    /// Mounted view scope active when this sheet opened (`Primary` for the main window).
+    pub view_scope: crate::note_view::ViewScope,
 }
 
 impl App {
@@ -184,7 +186,7 @@ impl App {
     /// (`editing = false`) or Edit mode (`editing = true`). Works in both Board and Map modes.
     pub fn open_card_sheet(&mut self, node: crate::map::NodeId, lines: Range<usize>, editing: bool, tx: &mut Tx) {
         let allowed = match self.mode {
-            Mode::Board => self.active_is_kanban(),
+            Mode::Board => self.board_editable(),
             Mode::Map => !self.active_locked(),
             _ => false,
         };
@@ -215,6 +217,7 @@ impl App {
                 card: Some(CardView { node, editing, return_to_preview: false, new_in_column: None }),
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
                 pill: rune::Live::new([0.0; 4]),
+                view_scope: self.current_view_scope(),
             })),
             tx,
         );
@@ -267,6 +270,7 @@ impl App {
                 }),
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
                 pill: rune::Live::new([0.0; 4]),
+                view_scope: self.current_view_scope(),
             })),
             tx,
         );
@@ -393,6 +397,7 @@ impl App {
                 card: None,
                 scroll: Rc::new(std::cell::Cell::new(crate::reader::HelpScroll::default())),
                 pill: rune::Live::new([0.0; 4]),
+                view_scope: self.current_view_scope(),
             })),
             tx,
         );
@@ -418,11 +423,17 @@ impl App {
     /// saves through the exact `map_replace` + `flush_notes` path and returns to Preview mode on
     /// the updated card.
     pub fn sheet_save(&mut self, tx: &mut Tx) {
+        let Some(view_scope) = self.sheet().map(|sh| sh.view_scope.clone()) else { return };
+        self.in_view(&view_scope, |s| s.sheet_save_inner(tx));
+    }
+
+    fn sheet_save_inner(&mut self, tx: &mut Tx) {
         let Some((rel, card)) = self.sheet().map(|sh| (sh.rel.clone(), sh.card)) else { return };
         if card.is_some_and(|c| !c.editing) {
             return;
         }
-        let gone = !self.files().contains_key(&rel) || !self.tabs.contains(&rel);
+        let gone = !self.files().contains_key(&rel)
+            || (self.active_view == crate::note_view::ViewId::Primary && !self.tabs.contains(&rel));
         let now = self.note_text(&rel).map(str::to_string);
         let Some(sh) = self.sheet_mut() else { return };
         if gone {

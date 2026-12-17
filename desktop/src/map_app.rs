@@ -411,24 +411,56 @@ impl App {
         (crate::theme::SANS, crate::ui::styles::ui_mono_family(), "inter-var", "ui-mono")
     }
 
-    /// The note shown, as a map tree, built once per text: with a new node in it while one is
-    /// being named.
-    pub fn map_tree(&self) -> Rc<Tree> {
-        let name = self.active.as_deref().unwrap_or("");
-        let preview = self.map.inline.as_ref().filter(|e| e.rel == name).and_then(|e| e.preview.as_ref());
-        let (doc, ver) = match preview {
-            Some((h, text)) => (Rc::new(crate::blocks::build(text)), *h),
-            None => (self.doc(), self.doc_hash().unwrap_or(0)),
+    /// The note shown in `view` (`None` = `Primary`), as a map tree, built once per text/layout:
+    /// with a new node in it while one is being named.
+    pub fn map_tree_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Rc<Tree> {
+        let name = self.note_of(view).unwrap_or("");
+        let map = self.map_of(view);
+        let layout_override = match view.and_then(|sp| sp.layout) {
+            Some(crate::note_view::ViewLayout::Map(l)) => Some(l),
+            None if view.is_none() => match self.active_layout_override {
+                Some(crate::note_view::ViewLayout::Map(l)) => Some(l),
+                _ => None,
+            },
+            _ => None,
         };
-        if let Some((v, t)) = &*self.map.tree.borrow()
+        let preview = map.inline.as_ref().filter(|e| e.rel == name).and_then(|e| e.preview.as_ref());
+        let (doc, base_ver) = match preview {
+            Some((h, text)) => (Rc::new(crate::blocks::build(text)), *h),
+            None => {
+                let d = self.doc_of(view);
+                let h = if view.is_none() {
+                    self.doc_hash().unwrap_or(0)
+                } else {
+                    crate::note_view::text_hash(self.text_of(view))
+                };
+                (d, h)
+            }
+        };
+        let ver = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (name, base_ver, layout_override).hash(&mut h);
+            h.finish()
+        };
+        if let Some((v, t)) = &*map.tree.borrow()
             && *v == ver
         {
             return t.clone();
         }
-        let text = preview.map_or(self.active_text(), |p| p.1.as_str());
-        let t = Rc::new(map::build(&doc, text, name));
-        *self.map.tree.borrow_mut() = Some((ver, t.clone()));
+        let text = preview.map_or_else(|| self.text_of(view), |p| p.1.as_str());
+        let mut t = map::build(&doc, text, name);
+        if let Some(l) = layout_override {
+            t.opts.layout = l;
+        }
+        let t = Rc::new(t);
+        *map.tree.borrow_mut() = Some((ver, t.clone()));
         t
+    }
+
+    /// The note shown, as a map tree, built once per text: with a new node in it while one is
+    /// being named.
+    pub fn map_tree(&self) -> Rc<Tree> {
+        self.map_tree_of(None)
     }
 
     /// The version of the text `map_tree` was built from.
@@ -436,9 +468,14 @@ impl App {
         self.map.tree.borrow().as_ref().map_or(0, |(v, _)| *v)
     }
 
+    /// The map view for `view` (`None` = `Primary`), or None with no note shown.
+    pub fn map_view_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<&MapView> {
+        self.map_of(view).views.get(self.note_of(view)?)
+    }
+
     /// The active tab's map, or None with no note shown.
     pub fn map_view(&self) -> Option<&MapView> {
-        self.map.views.get(self.active.as_deref()?)
+        self.map_view_of(None)
     }
 
     /// The active tab's map, made with the note's opening folds on first use.

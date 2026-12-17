@@ -180,6 +180,8 @@ pub struct Menu {
     pub sub_rect: [f32; 4],
     /// Live laid-out window rects for parent menu trigger rows (updated via `live_only`).
     pub row_rects: std::collections::HashMap<String, [f32; 4]>,
+    /// Mounted view scope active when this menu opened (`Primary` for the main window).
+    pub view_scope: crate::note_view::ViewScope,
 }
 
 impl Menu {
@@ -197,6 +199,7 @@ impl Menu {
             parent_rect: [0.0; 4],
             sub_rect: [0.0; 4],
             row_rects: std::collections::HashMap::new(),
+            view_scope: crate::note_view::ViewScope::Primary,
         }
     }
 }
@@ -776,7 +779,12 @@ impl App {
     /// only a menu, and a field's menu gives focus back to its field; the Tag Picker opens over a
     /// card's mini window and gives focus back inside it. Find closes too, keeping
     /// its query, and the layer gives the keyboard back to the note, not to find's field.
-    pub fn open_layer(&mut self, layer: Layer, tx: &mut Tx) {
+    pub fn open_layer(&mut self, mut layer: Layer, tx: &mut Tx) {
+        if let Layer::Menu(ref mut m) = layer
+            && m.view_scope.is_primary()
+        {
+            m.view_scope = self.current_view_scope();
+        }
         let found = self.hide_find(tx);
         if found && !self.writing_note() {
             // Find's field had the keyboard; the reader's page takes it back as the layer closes.
@@ -939,6 +947,14 @@ impl App {
     /// anchor (`focus::NOTE`), which hands the reader its keys. Tab then goes on from the note,
     /// into its links, however the note got the keyboard.
     pub fn keys_to_note(&mut self, tx: &mut Tx) {
+        if self.active_view != crate::note_view::ViewId::Primary {
+            match self.mode {
+                Mode::Board => tx.focus(self.vk("board-columns"), false),
+                Mode::Source | Mode::Edit => tx.focus(self.vk("editor"), false),
+                _ => tx.focus("canvas-stage", false),
+            }
+            return;
+        }
         if self.writing_note() {
             self.focus_editor(tx);
         } else if self.screen == Screen::Vault && self.active_locked() {
@@ -977,8 +993,12 @@ impl App {
     /// A menu's item is picked: the menu closes, giving focus back, and the item runs. An item
     /// that opens a name field gives it the keyboard (`field_opened`).
     pub fn pick(&mut self, run: &dyn Fn(&mut App, &mut Tx), tx: &mut Tx) {
+        let scope = self
+            .menu()
+            .map(|m| m.view_scope.clone())
+            .unwrap_or(crate::note_view::ViewScope::Primary);
         self.close_layer(tx);
-        run(self, tx);
+        self.in_view(&scope, |s| run(s, tx));
     }
 
     /// A name field opens and asks for the keyboard, from a menu's item, a button or a key.
@@ -1000,6 +1020,17 @@ impl App {
     pub fn row_deleted(&mut self, tx: &mut Tx) {
         self.close_drawer(tx);
         self.keys_to_note(tx);
+    }
+
+    /// Refreshes the page-context snapshot of any layers opened from `from..` (e.g. opened from
+    /// inside `App::in_view` on a canvas card so `drop_stale_layers` compares against the canvas).
+    pub(crate) fn refresh_layers_context_from(&mut self, from: usize) {
+        if self.layers.len() > from {
+            let ctx = self.context();
+            for open in &mut self.layers[from..] {
+                open.over = ctx.clone();
+            }
+        }
     }
 
     /// Refreshes the page-context snapshot of any open Sidebar drawer so `Ctrl+Enter`

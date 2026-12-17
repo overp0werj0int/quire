@@ -1487,7 +1487,8 @@ impl App {
 
                 if let Some(next_x) = h_scroll {
                     self.board.scroll_x.set(next_x);
-                    tx.scroll_to_instant("board-scroll", next_x, 0.0);
+                    let key = self.active_view.key("board-scroll");
+                    tx.scroll_to_instant(key, next_x, 0.0);
                     changed = true;
                     *reaim = true;
                     keep_waking = true;
@@ -1499,6 +1500,7 @@ impl App {
                     } else {
                         format!("board-col-scroll:{key_id}")
                     };
+                    let key = self.active_view.key(&key);
                     tx.scroll_to_instant(key, 0.0, next_y);
                     changed = true;
                     *reaim = true;

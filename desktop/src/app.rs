@@ -1038,8 +1038,21 @@ pub struct App {
     pub gallery: GalleryState,
     /// Canvas mode state (`Canvases/*.canvas`).
     pub canvas: crate::canvas_app::CanvasState,
-    /// Shared caches and per-instance state for multi-instance live note views.
+    /// Shared caches for multi-instance live note views.
     pub note_views: crate::note_view::NoteViewStore,
+    /// Full independent per-instance view state (`BoardState`, `MapState`, `WysiwymState`,
+    /// `Reader`, `WriterState`) for every non-Primary view (canvas card, peek, open-beside).
+    pub view_slots: HashMap<crate::note_view::ViewId, crate::note_view::ViewSlot>,
+    /// Fallback empty `ViewSlot` returned by `&self` view getters if a slot is not yet populated.
+    pub default_view_slot: crate::note_view::ViewSlot,
+    /// View identity currently executing (`ViewId::Primary` outside `App::in_view`).
+    pub active_view: crate::note_view::ViewId,
+    /// Optional layout override active inside `App::in_view` (from `.canvas` node `props`).
+    pub active_layout_override: Option<crate::note_view::ViewLayout>,
+    /// Ancestor canvas zoom factor active inside `App::in_view` (1.0 for `Primary`).
+    pub active_view_zoom: f32,
+    /// Deferred cross-note navigation triggered from inside a mounted card (e.g. clicking a link).
+    pub pending_view_nav: Option<String>,
     /// Active inline WYSIWYM block editor for a non-Primary note view (`ViewId`, rel, lines, edit).
     pub card_wysiwym_edit: Option<(crate::note_view::ViewId, String, std::ops::Range<usize>, rune::TextEdit)>,
 }
@@ -1143,6 +1156,10 @@ impl TextKey {
             && self.unlocked == r.unlocked
             && self.len == r.len
             && self.path == r.path
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
     }
 }
 
@@ -1299,6 +1316,12 @@ pub fn init() -> App {
         gallery: GalleryState::default(),
         canvas: crate::canvas_app::CanvasState::default(),
         note_views: crate::note_view::NoteViewStore::default(),
+        view_slots: HashMap::new(),
+        default_view_slot: crate::note_view::ViewSlot::default(),
+        active_view: crate::note_view::ViewId::Primary,
+        active_layout_override: None,
+        active_view_zoom: 1.0,
+        pending_view_nav: None,
         card_wysiwym_edit: None,
     };
     crate::theme::reload_omarchy();
@@ -1664,6 +1687,7 @@ impl App {
         self.poll_writer(t, tx);
         changed |= self.poll_map(t, tx);
         changed |= self.poll_board(t, tx);
+        changed |= self.poll_canvas_views(t, tx);
         self.write_probe_state();
         if self.want_editor_focus && self.laid_out.get() {
             self.want_editor_focus = false;
@@ -2784,6 +2808,7 @@ impl App {
         self.active = ses.active.filter(tab_ok).or_else(|| self.tabs.first().cloned());
         self.canvas.clear();
         self.note_views.clear();
+        self.view_slots.clear();
         self.card_wysiwym_edit = None;
         self.tab_slide = 0;
         self.recent = ses.recent.into_iter().filter(|p| v.files().contains_key(p)).collect();

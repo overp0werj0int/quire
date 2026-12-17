@@ -1066,6 +1066,7 @@ fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_
     let (mode, layout) = node_view_and_layout(node);
     let view_h = (nh - CARD_HEADER_H).max(40.0);
     let mut spec = NoteViewSpec::card(node.id.clone(), rel.to_string(), mode, layout, [nw, view_h]);
+    spec.zoom = zoom;
     spec.interactive = stepped_in;
     if let Some(ml) = node.props.get("maxLevel").and_then(|v| v.as_u64()) {
         spec.max_level = Some(ml as usize);
@@ -1074,19 +1075,23 @@ fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_
     let header = card_header_bar(v, &node.id, rel, Some(mode), stepped_in);
     let live_view = super::note_view::render(v, &spec);
 
+    let mut body = el()
+        .key(format!("canvas-body:{}", node.id))
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .clip_rounded(0.0)
+        .child(live_view);
+    if !stepped_in {
+        body = body.inert();
+    }
+
     col()
         .w_full()
         .h_full()
         .child(header)
-        .child(
-            el().key(format!("canvas-body:{}", node.id))
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .clip_rounded(0.0)
-                .child(live_view),
-        )
+        .child(body)
 }
 
 /// Quiet top header strip on a canvas card (`Film brief.md` + optional view/layout chip).

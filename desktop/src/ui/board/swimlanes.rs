@@ -45,7 +45,7 @@ pub(super) fn swimlanes_board_row(
         .columns
         .iter()
         .map(|c| if folded_cols.contains(&c.key_id(t)) { crate::page::BOARD_RAIL_W } else { col_w })
-        .chain(rc.v.s.board.new_column.as_ref().map(|_| col_w))
+        .chain(rc.v.board().new_column.as_ref().map(|_| col_w))
         .collect();
     let row_inner_w = if widths.is_empty() {
         col_w
@@ -57,7 +57,7 @@ pub(super) fn swimlanes_board_row(
     // 1. Sticky top column headers row matching the exact open-column header grammar. A rail
     // keeps the headers' height and hangs down over the lanes, so this row paints over them.
     let mut headers_row = row()
-        .key("board-lane-headers")
+        .key(rc.key("board-lane-headers"))
         .w(row_inner_w)
         .gap(col_gap)
         .pb(space::PX_8)
@@ -69,11 +69,11 @@ pub(super) fn swimlanes_board_row(
     for (ci, col_data) in model.columns.iter().enumerate() {
         let hid = col_data.key_id(t);
         if held_col == Some(hid) {
-            headers_row = headers_row.child(held_col_host(hid));
+            headers_row = headers_row.child(held_col_host(rc, hid));
             continue;
         }
         if col_drag_slot == Some(heading_k) {
-            headers_row = headers_row.child(col_slot_space_el(slot_w, head_h));
+            headers_row = headers_row.child(col_slot_space_el(rc, slot_w, head_h));
             col_slot_placed = true;
         }
         heading_k += 1;
@@ -82,17 +82,18 @@ pub(super) fn swimlanes_board_row(
             headers_row = headers_row.child(rail_el(rc, ci, col_data, col_settling, Some(head_h)));
             continue;
         }
-        let h_key = head_key(hid);
+        let h_key = rc.key(&head_key(hid));
         let head_selected = rc.sel == Some(hid) && !col_settling;
         let visible_cards = col_data.filtered_cards(t, rc.filters);
         let header = column_header(rc, col_data, &h_key, head_selected, hid, visible_cards.len());
+        let sc_col = rc.scope();
         let bounds_marker = el()
-            .key(if col_settling { format!("board-col-seat:{hid}") } else { col_key(hid) })
+            .key(rc.key(&if col_settling { format!("board-col-seat:{hid}") } else { col_key(hid) }))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert()
-            .on_layout_tx(move |s: &mut App, r, tx| s.board_col_laid_out(hid, r, tx));
+            .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_col, |s| s.board_col_laid_out(hid, r, tx)));
         let mut head_box = col()
-            .key(if col_settling { format!("board-col-seat-host:{hid}") } else { format!("board-col-host:{hid}") })
+            .key(rc.key(&if col_settling { format!("board-col-seat-host:{hid}") } else { format!("board-col-host:{hid}") }))
             .w(col_w)
             .py(COL_PAD)
             .radius(radius::COLUMN)
@@ -102,10 +103,10 @@ pub(super) fn swimlanes_board_row(
             .child(el().w_full().px(space::PX_8).child(header));
         // Swimlanes split a column's cards across lanes, so its composer sits under its header,
         // unless it was opened in one lane's cell.
-        if rc.v.s.board_composer_col() == Some(hid)
-            && rc.v.s.board_composer_cell().is_none()
+        if rc.v.s.board_composer_col_of(rc.v.view) == Some(hid)
+            && rc.v.s.board_composer_cell_of(rc.v.view).is_none()
             && !rc.holding
-            && let Some(cm) = &rc.v.s.board.composer
+            && let Some(cm) = &rc.v.board().composer
         {
             head_box = head_box.child(el().w_full().px(space::PX_8).pt(space::PX_8).child(composer_el(rc, &cm.edit)));
         }
@@ -118,9 +119,9 @@ pub(super) fn swimlanes_board_row(
         headers_row = headers_row.child(head_box);
     }
     if col_drag_slot.is_some() && !col_slot_placed {
-        headers_row = headers_row.child(col_slot_space_el(slot_w, head_h));
+        headers_row = headers_row.child(col_slot_space_el(rc, slot_w, head_h));
     }
-    if let Some(nc) = &rc.v.s.board.new_column {
+    if let Some(nc) = &rc.v.board().new_column {
         headers_row = headers_row.child(new_column_header_box(rc, model.columns.len(), col_w, &nc.edit));
     }
 
@@ -133,15 +134,16 @@ pub(super) fn swimlanes_board_row(
     let hover_anim = rc.hover_anim();
     let sub_t = rc.sub_transition();
 
+    let sc_lanes_h = rc.scope();
     let mut lanes_stack = col()
-        .key("board-lanes-stack")
+        .key(rc.key("board-lanes-stack"))
         .w(row_inner_w)
         .gap(space::PX_12)
         .pt(space::PX_6)
         .pb(outer_pad)
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
-        .on_layout_tx(|s: &mut App, r, tx| s.board_col_content_laid_out(LANES_SCROLL_ID, r[3], tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_lanes_h, |s| s.board_col_content_laid_out(LANES_SCROLL_ID, r[3], tx)));
 
     for lane in lanes {
         let lane_key = lane.key();
@@ -160,16 +162,16 @@ pub(super) fn swimlanes_board_row(
 
         let lane_badge = if lane.tag.is_some() {
             super::super::components::TagBadge::new(rc.v.p, lane_title.clone())
-                .key(format!("board-lane-title:{lane_key}"))
+                .key(rc.key(&format!("board-lane-title:{lane_key}")))
                 .el()
         } else {
             super::super::components::TagBadge::new(rc.v.p, lane_title.clone())
                 .tone(super::super::components::TagTone::Neutral)
-                .key(format!("board-lane-title:{lane_key}"))
+                .key(rc.key(&format!("board-lane-title:{lane_key}")))
                 .el()
         };
 
-        let fold_key = format!("board-lane-fold:{lane_key}");
+        let fold_key = rc.key(&format!("board-lane-fold:{lane_key}"));
         let fold_lbl = if is_expanded {
             format!("Fold {lane_title} swimlane")
         } else {
@@ -178,17 +180,20 @@ pub(super) fn swimlanes_board_row(
         let lk_ctrl = lane_key.clone();
         let lk_key = lane_key.clone();
         let lk_row = lane_key.clone();
+        let sc_lp = rc.scope();
+        let sc_lk = rc.scope();
+        let sc_lr = rc.scope();
         let fold_btn = super::super::components::IconButton::disclosure(rc.v.p, fold_key, is_expanded, fold_lbl)
             .zone(crate::ui::tokens::Zone::Page)
             .tint(c.readable_dim(), c.text)
             .cursor_pointer(true)
             .focus_stop()
-            .on_press(move |s: &mut App, tx| s.board_toggle_lane_fold(&lk_ctrl, tx))
+            .on_press(move |s: &mut App, tx| s.in_view(&sc_lp, |s| s.board_toggle_lane_fold(&lk_ctrl, tx)))
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
                 if ev.mods != rune::Mods::default() {
                     return false;
                 }
-                match &ev.key {
+                s.in_view(&sc_lk, |s| match &ev.key {
                     rune::Key::Right | rune::Key::Text(_) if matches!(&ev.key, rune::Key::Right) || matches!(&ev.key, rune::Key::Text(t) if t == "]") => {
                         s.board_set_lane_folded(&lk_key, false, tx);
                         true
@@ -206,7 +211,7 @@ pub(super) fn swimlanes_board_row(
                         true
                     }
                     _ => false,
-                }
+                })
             });
 
         // Full-width horizontal hairline with the foldable chevron + standard tag chip + `·` +
@@ -214,7 +219,7 @@ pub(super) fn swimlanes_board_row(
         // scrolling (`pl` masks the outer-pad margin on the left so no hairline stub peeks past,
         // while the hoverable label pill starts flush with the column grid).
         let lane_head = el()
-            .key(format!("board-lane-head:{lane_key}"))
+            .key(rc.key(&format!("board-lane-head:{lane_key}")))
             .w_full()
             .pb(if is_expanded { space::PX_8 } else { space::PX_2 })
             .child(
@@ -239,7 +244,7 @@ pub(super) fn swimlanes_board_row(
                     .paint_order(2)
                     .child(
                         row()
-                            .key(format!("board-lane-label:{lane_key}"))
+                            .key(rc.key(&format!("board-lane-label:{lane_key}")))
                             .h(chip_h)
                             .pr(space::PX_8)
                             .gap(space::PX_2)
@@ -248,7 +253,7 @@ pub(super) fn swimlanes_board_row(
                             .cursor(rune::Cursor::Pointer)
                             .hover(c.hover)
                             .hover_motion(hover_anim, hover_anim)
-                            .on_press(move |s: &mut App, tx: &mut Tx| s.board_toggle_lane_fold(&lk_row, tx))
+                            .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_lr, |s| s.board_toggle_lane_fold(&lk_row, tx)))
                             .child(fold_btn)
                             .child(
                                 row()
@@ -258,7 +263,7 @@ pub(super) fn swimlanes_board_row(
                                     .child(text("·").font(lane_font).color(c.faint))
                                     .child(
                                         text(lane_total.to_string())
-                                            .key(format!("board-lane-count:{lane_key}"))
+                                            .key(rc.key(&format!("board-lane-count:{lane_key}")))
                                             .font(lane_font)
                                             .color(c.faint),
                                     ),
@@ -268,7 +273,7 @@ pub(super) fn swimlanes_board_row(
 
         let lane_body = is_expanded.then(|| {
             let mut lane_row = row()
-                .key(format!("board-lane-row:{lane_key}"))
+                .key(rc.key(&format!("board-lane-row:{lane_key}")))
                 .w_full()
                 .gap(col_gap)
                 .items_stretch()
@@ -281,15 +286,16 @@ pub(super) fn swimlanes_board_row(
                 }
                 // A rail's slice of the lane stays empty under the rail hanging over it.
                 if folded_cols.contains(&hid) {
-                    lane_row = lane_row.child(el().key(format!("board-lane-rail:{hid}:{lane_key}")).w(crate::page::BOARD_RAIL_W));
+                    lane_row = lane_row.child(el().key(rc.key(&format!("board-lane-rail:{hid}:{lane_key}"))).w(crate::page::BOARD_RAIL_W));
                     continue;
                 }
                 let col_branch = t.nodes[col_data.heading].branch;
                 let is_drop = rc.slot.is_some_and(|sl| sl.parent == SlotParent::Column(ci))
                     && rc.target_lane.as_ref().is_some_and(|tl| tl == &lane.tag);
 
+                let sc_cell = rc.scope();
                 let mut cell = col()
-                    .key(format!("board-lane-cell:{hid}:{lane_key}"))
+                    .key(rc.key(&format!("board-lane-cell:{hid}:{lane_key}")))
                     .w(col_w)
                     .min_h(56.0)
                     .py(COL_PAD)
@@ -300,10 +306,10 @@ pub(super) fn swimlanes_board_row(
                     .child_exit(Transition::none())
                     .on_layout_tx({
                         let lt = lane.tag.clone();
-                        move |s: &mut App, r, tx| s.board_lane_cell_laid_out(ci, lt.clone(), r, tx)
+                        move |s: &mut App, r, tx| s.in_view(&sc_cell, |s| s.board_lane_cell_laid_out(ci, lt.clone(), r, tx))
                     });
 
-                let lane_undo = rc.v.s.board_inline_undo().filter(|u| {
+                let lane_undo = rc.v.s.board_inline_undo_of(rc.v.view).filter(|u| {
                     u.col_id == hid
                         && u.lane_tag.as_deref().map(str::to_ascii_lowercase)
                             == lane.tag.as_deref().map(str::to_ascii_lowercase)
@@ -325,7 +331,7 @@ pub(super) fn swimlanes_board_row(
                     }
                     let cid = t.nodes[card.node].id;
                     if rc.held_card == Some(cid) {
-                        cell = cell.child(held_card_host(cid));
+                        cell = cell.child(held_card_host(rc, cid));
                         drawn = true;
                         continue;
                     }
@@ -341,9 +347,9 @@ pub(super) fn swimlanes_board_row(
                     cell = cell.child(board_undo_row_el(rc, u, false));
                     drawn = true;
                 }
-                if rc.v.s.board_composer_cell() == Some((hid, lane.tag.as_deref()))
+                if rc.v.s.board_composer_cell_of(rc.v.view) == Some((hid, lane.tag.as_deref()))
                     && !rc.holding
-                    && let Some(cm) = &rc.v.s.board.composer
+                    && let Some(cm) = &rc.v.board().composer
                 {
                     cell = cell.child(el().w_full().px(space::PX_4).child(composer_el(rc, &cm.edit)));
                     drawn = true;
@@ -353,17 +359,18 @@ pub(super) fn swimlanes_board_row(
                 // this lane, and a card held over it shows the drop zone below.
                 if drawn {
                     cell = cell.fill(panel_surf);
-                } else if !rc.holding && rc.v.s.board_editable() {
+                } else if !rc.holding && rc.editable {
                     let lt = lane.tag.clone();
+                    let sc_add = rc.scope();
                     let add = super::super::components::Button::outline(
                         rc.v.p,
-                        format!("board-lane-add:{hid}:{lane_key}"),
+                        rc.key(&format!("board-lane-add:{hid}:{lane_key}")),
                         "New task",
                     )
                     .sm()
                     .leading(icon(&icons::PLUS, 12.0).color(c.dim))
                     .aria_label(format!("New task in {lane_title}"))
-                    .on_press(move |s: &mut App, tx| s.board_new_card_in_lane(hid, lt.clone(), tx))
+                    .on_press(move |s: &mut App, tx| s.in_view(&sc_add, |s| s.board_new_card_in_lane(hid, lt.clone(), tx)))
                     .focusable(false)
                     .group_opacity(0.0, 1.0);
                     cell = cell
@@ -376,7 +383,7 @@ pub(super) fn swimlanes_board_row(
                     cell = cell.child(
                         super::super::components::drop_zone(
                             rc.v.p,
-                            format!("board-lane-drop:{hid}:{lane_key}"),
+                            rc.key(&format!("board-lane-drop:{hid}:{lane_key}")),
                             radius::COLUMN,
                             0.06,
                             0.75,
@@ -391,7 +398,7 @@ pub(super) fn swimlanes_board_row(
         });
 
         let lane_clip = el()
-            .key(format!("board-lane-clip:{lane_key}"))
+            .key(rc.key(&format!("board-lane-clip:{lane_key}")))
             .w_full()
             .clip_soft(0.0)
             .motion(rc.glide_spring())
@@ -399,7 +406,7 @@ pub(super) fn swimlanes_board_row(
             .children(lane_body);
 
         let lane_section = col()
-            .key(format!("board-lane:{lane_key}"))
+            .key(rc.key(&format!("board-lane:{lane_key}")))
             .w_full()
             .motion(rc.glide_spring())
             .child_exit(Transition::none())
@@ -411,7 +418,7 @@ pub(super) fn swimlanes_board_row(
     // Cap swimlane viewport height to `board-scroll`, matching `column_el`, so swimlanes scroll
     // vertically inside the board.
     let view_h = {
-        let l = rc.v.s.board.layout.borrow();
+        let l = rc.v.board().layout.borrow();
         if l.scroll_view[3] > 0.0 {
             l.scroll_view[3]
         } else if l.view[3] > 0.0 {
@@ -424,9 +431,11 @@ pub(super) fn swimlanes_board_row(
     let head_row_h = head_h + space::PX_8;
     let lanes_max_h = (row_h - top_pad - head_row_h).max(100.0);
 
+    let sc_lv = rc.scope();
+    let sc_br = rc.scope();
     let lanes_scroll = bind_col_scroll(
         col()
-            .key("board-lanes-scroll")
+            .key(rc.key("board-lanes-scroll"))
             .w(row_inner_w)
             .grow(1.0)
             .shrink()
@@ -438,11 +447,11 @@ pub(super) fn swimlanes_board_row(
         rc,
         LANES_SCROLL_ID,
     )
-    .on_layout_tx(|s: &mut App, r, tx| s.board_col_view_laid_out(LANES_SCROLL_ID, r, tx))
+    .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_lv, |s| s.board_col_view_laid_out(LANES_SCROLL_ID, r, tx)))
     .child(lanes_stack);
 
     col()
-        .key("board-row")
+        .key(rc.key("board-row"))
         .items_start()
         .pt(top_pad)
         .px(outer_pad)
@@ -451,7 +460,7 @@ pub(super) fn swimlanes_board_row(
         .clip_soft(0.0)
         .motion(rc.glide_spring())
         .child_exit(Transition::none())
-        .on_layout_tx(|s: &mut App, r, tx| s.board_row_laid_out(r, tx))
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_br, |s| s.board_row_laid_out(r, tx)))
         .child(headers_row)
         .child(lanes_scroll)
 }

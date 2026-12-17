@@ -994,7 +994,7 @@ pub fn preview(v: V) -> El {
             estimate,
             move |s: &App, i| Cow::Owned(s.row_key(&doc, i)),
             move |s: &App, i| {
-                let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None };
+                let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None, view: None };
                 let doc = rows.clone();
                 let Some(bl) = doc.blocks.get(i) else { return el() };
                 if folds.hidden.get(i) == Some(&true) {

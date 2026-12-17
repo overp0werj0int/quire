@@ -20,7 +20,7 @@ use crate::ui::tokens::{Zone, radius, size, space};
 
 /// One action on a [`selection_bar`]: its element key, glyph, name and shortcut.
 pub struct BarAction {
-    key: &'static str,
+    key: String,
     glyph: &'static Icon,
     name: &'static str,
     /// The shortcut as `Keymap::label` gives it; empty when the action has none.
@@ -30,17 +30,17 @@ pub struct BarAction {
 
 impl BarAction {
     pub fn new(
-        key: &'static str,
+        key: impl Into<String>,
         glyph: &'static Icon,
         name: &'static str,
         keys: String,
         run: impl Fn(&mut App, &mut Tx) + 'static,
     ) -> Self {
-        Self { key, glyph, name, keys, run: Box::new(run) }
+        Self { key: key.into(), glyph, name, keys, run: Box::new(run) }
     }
 
     /// An action shown only as its glyph, after the bar's divider (Delete).
-    pub fn quiet(key: &'static str, glyph: &'static Icon, name: &'static str, run: impl Fn(&mut App, &mut Tx) + 'static) -> Self {
+    pub fn quiet(key: impl Into<String>, glyph: &'static Icon, name: &'static str, run: impl Fn(&mut App, &mut Tx) + 'static) -> Self {
         Self::new(key, glyph, name, String::new(), run)
     }
 
@@ -60,7 +60,7 @@ impl BarAction {
     /// An icon-only `mini_button` with the name as its tooltip.
     fn icon_only(self, p: &Pal) -> El {
         let run = self.run;
-        mini_button(p, self.key, self.glyph, self.name, None).on_press(move |s: &mut App, tx: &mut Tx| run(s, tx))
+        mini_button(p, &self.key, self.glyph, self.name, None).on_press(move |s: &mut App, tx: &mut Tx| run(s, tx))
     }
 }
 

@@ -480,6 +480,16 @@ impl App {
         (canvas::is_canvas(a) && self.canvases().contains_key(a)).then_some(a)
     }
 
+    /// Parsed document of the active canvas tab, if loaded cleanly.
+    pub fn active_canvas_doc(&self) -> Option<&CanvasDoc> {
+        self.canvas.doc.as_ref()
+    }
+
+    /// Current zoom scale of the active canvas camera (1.0 if none).
+    pub fn active_canvas_zoom(&self) -> f32 {
+        self.canvas_camera().zoom.max(0.05)
+    }
+
     /// Set of vault-relative file paths currently placed on the active canvas (for sidebar dots).
     pub fn canvas_placed_files(&self) -> HashSet<String> {
         let mut out = HashSet::new();
@@ -592,6 +602,7 @@ impl App {
             Ok(doc) => {
                 self.canvas.doc = Some(doc);
                 self.canvas.parse_error = None;
+                self.canvas_ensure_view_slots();
             }
             Err(err) => {
                 self.canvas.doc = None;
@@ -799,6 +810,7 @@ impl App {
         doc.strip_locked_note_text(|p| self.note_locked(p) || self.note_unlocked(p));
         let raw = canvas::serialize(&doc);
         self.canvas.doc = Some(doc);
+        self.canvas_ensure_view_slots();
         self.canvas.loaded_path = Some(rel.clone());
         self.canvas.loaded_raw = raw.clone();
         let Some(v) = &mut self.vault else { return };
@@ -1778,11 +1790,20 @@ impl App {
                     && is_note_path(&rel)
                 {
                     let (mode, _) = node_view_and_layout(node);
-                    if mode == Mode::Source {
-                        let ed = self.ensure_edit_for(&rel);
-                        let end = ed.text.len();
-                        ed.set_selection(end, end);
-                        tx.focus(ViewId::Card(id).key("editor"), false);
+                    match mode {
+                        Mode::Source => {
+                            let ed = self.ensure_edit_for(&rel);
+                            let end = ed.text.len();
+                            ed.set_selection(end, end);
+                            tx.focus(ViewId::Card(id).key("editor"), false);
+                        }
+                        Mode::Board => {
+                            if let Some(sc) = self.canvas_node_view_scope(&id) {
+                                self.in_view(&sc, |s| s.board_ensure_selection());
+                            }
+                            tx.focus(ViewId::Card(id).key("board-columns"), false);
+                        }
+                        _ => {}
                     }
                 }
             }
