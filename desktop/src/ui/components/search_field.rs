@@ -200,7 +200,8 @@ impl<'a> SearchField<'a> {
                     .unwrap_or_else(|| icon(&SEARCH, size::CONTROL_BAR - 10.0).color(search_col));
                 r = r.child(lead).child(input_el);
                 if let Some(btn) = clear_btn {
-                    r = r.child(btn);
+                    // Align the 12 pt × glyph's right ink inside its 24 pt target with the 16 pt right axis.
+                    r = r.child(btn.mr(-space::PX_6));
                 }
                 if let Some(tail) = self.trailing {
                     r = r.child(tail);

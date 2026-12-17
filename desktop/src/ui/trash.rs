@@ -64,7 +64,7 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
             .on_undo(move |s: &mut App, tx| s.undo_trash_row(uid, tx))
     };
     let body = if entries.is_empty() && undo_rows.is_empty() {
-        EmptyState::compact(p, "trash-list", "Trash is empty.").el()
+        el().w_full().px(space::PAD_DIALOG).child(EmptyState::compact(p, "trash-list", "Trash is empty.").el())
     } else {
         let mut list = col().w_full().gap(space::PX_4).role("list").label("Trashed items").focus_group();
         let mut undo_i = 0usize;
@@ -133,7 +133,7 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
             list = list.child(
                 row()
                     .w_full()
-                    .px(10.0)
+                    .px(space::PX_8)
                     .py(7.0)
                     .gap(8.0)
                     .center_y()
@@ -152,6 +152,7 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
         col()
             .key("trash-list")
             .w_full()
+            .px(space::PAD_DIALOG - space::PX_8)
             .max_h(320.0)
             .scroll(ScrollSpec { stick_bottom: false })
             .child(list)
@@ -185,10 +186,12 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
         .child(
             col()
                 .w_full()
-                .padding(space::PAD_DIALOG)
+                .py(space::PAD_DIALOG)
                 .gap(space::GAP_SECTION)
                 .child(
                     col()
+                        .w_full()
+                        .px(space::PAD_DIALOG)
                         .gap(space::GAP_FIELD)
                         .child(
                             row()
@@ -203,6 +206,7 @@ pub(super) fn dialog(v: V, modal: &TrashModal) -> Card {
                 .child(
                     row()
                         .w_full()
+                        .px(space::PAD_DIALOG)
                         .gap(space::GAP_CONTROL)
                         .mt(space::PX_4)
                         .center_y()

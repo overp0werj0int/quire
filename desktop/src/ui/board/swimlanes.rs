@@ -228,7 +228,10 @@ pub(super) fn swimlanes_board_row(
                 row()
                     .pin(Some(-outer_pad), Some(0.0), None, None)
                     .h(chip_h)
-                    .pl(outer_pad)
+                    // Shift the 24 pt chevron target left by 6 pt so its 12 pt glyph sits flush on
+                    // `outer_pad` and the `#tag` chip starts at `outer_pad + 20 pt` (aligned with
+                    // the board title, column header bars, and card titles).
+                    .pl((outer_pad - space::PX_6).max(0.0))
                     .pr(space::PX_4)
                     .center_y()
                     .fill(c.bg)
@@ -239,7 +242,7 @@ pub(super) fn swimlanes_board_row(
                             .key(format!("board-lane-label:{lane_key}"))
                             .h(chip_h)
                             .pr(space::PX_8)
-                            .gap(space::PX_6)
+                            .gap(space::PX_2)
                             .center_y()
                             .radius(radius::CONTROL)
                             .cursor(rune::Cursor::Pointer)
@@ -247,13 +250,18 @@ pub(super) fn swimlanes_board_row(
                             .hover_motion(hover_anim, hover_anim)
                             .on_press(move |s: &mut App, tx: &mut Tx| s.board_toggle_lane_fold(&lk_row, tx))
                             .child(fold_btn)
-                            .child(lane_badge)
-                            .child(text("·").font(lane_font).color(c.faint))
                             .child(
-                                text(lane_total.to_string())
-                                    .key(format!("board-lane-count:{lane_key}"))
-                                    .font(lane_font)
-                                    .color(c.faint),
+                                row()
+                                    .gap(space::PX_6)
+                                    .center_y()
+                                    .child(lane_badge)
+                                    .child(text("·").font(lane_font).color(c.faint))
+                                    .child(
+                                        text(lane_total.to_string())
+                                            .key(format!("board-lane-count:{lane_key}"))
+                                            .font(lane_font)
+                                            .color(c.faint),
+                                    ),
                             ),
                     ),
             );

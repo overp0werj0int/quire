@@ -179,12 +179,11 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let c = Roles::new(v.p);
     let style = super::editor::ed_style(v);
     let e = style.size;
-    let gutter = super::editor::hang_gutter(e);
-    let colw = super::preview::column(v).width;
-    let w = (v.vw - space::DIALOG_MARGIN_BOTH).min((colw + 2.0 * gutter + 2.0 * PAD_X).min(660.0)).max(360.0);
+    let gutter = 0.0;
+    let w = (v.vw - space::DIALOG_MARGIN_BOTH).min(660.0).max(360.0);
     let inner = (w - 2.0 * PAD_X).max(120.0);
     let avg = crate::page::avg_char(theme::resolve_editor_font(&s.settings().font).family);
-    let measure = (inner - 2.0 * gutter).min(r(avg * e * 66.0)).max(0.0);
+    let measure = inner.min(r(avg * e * 66.0)).max(0.0);
 
     let doc = s.doc();
     let is_map = s.mode == crate::app::Mode::Map;
@@ -697,14 +696,15 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
     let b = s.settings().size as f32;
     let style = super::editor::ed_style(v);
     let e = style.size;
-    // SHEET-016, SHEET-028: the editor's gutter, the reading column and the editor's measure.
-    let gutter = super::editor::hang_gutter(e);
+    // Align editor text and neighbour context directly on the MiniCard's PAD_X axis so header,
+    // body, and footer share one clean left/right vertical edge.
+    let gutter = 0.0;
     let colw = super::preview::column(v).width;
-    let w = (v.vw - space::DIALOG_MARGIN_BOTH).min(colw + 2.0 * gutter + 2.0 * PAD_X);
+    let w = (v.vw - space::DIALOG_MARGIN_BOTH).min(colw + 2.0 * PAD_X);
     let inner = w - 2.0 * PAD_X;
     let avg = crate::page::avg_char(theme::resolve_editor_font(&s.settings().font).family);
-    let measure = (inner - 2.0 * gutter).min(r(avg * e * 66.0)).max(0.0);
-    let ctx_w = (inner - gutter).min(colw).max(0.0);
+    let measure = inner.min(r(avg * e * 66.0)).max(0.0);
+    let ctx_w = inner.min(colw).max(0.0);
     let ctx_h = r(b * 1.6 * 3.0);
 
     // SHEET-020: the note's name and the line span, counted from 1.
@@ -726,7 +726,6 @@ fn edit_sheet(v: V, sh: &Sheet) -> Card {
         col()
             .key(key)
             .w(ctx_w)
-            .ml(gutter)
             .max_h(ctx_h)
             .min_h(0.0)
             .scroll(ScrollSpec { stick_bottom: before })

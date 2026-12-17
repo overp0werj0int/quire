@@ -60,12 +60,15 @@ pub(super) fn settings(v: V) -> Card {
     }
     let nav = col().key("set-nav").w(nav_w(v)).h_full().py(18.0).px(space::PX_10).fill(p.side).child(styles::caption("settings", false, p).px(space::PX_8).pb(space::PX_10)).child(tabs);
     let title = SECS.iter().find(|x| x.0 == s.set_sec).map_or("", |x| x.1);
+    // Align the 14 pt × glyph inside its 28 pt target (7 pt right hitbox inset) flush with the
+    // content column's right edge `pad(v)`.
+    let close_pr = (pad(v) - 7.0).max(space::PX_8);
     let head = row()
         .key("set-head")
         .h(58.0)
         .w_full()
         .pl(pad(v))
-        .pr(16.0)
+        .pr(close_pr)
         .center_y()
         .justify_between()
         .child(label(title, styles::title(), p.ink))
@@ -925,6 +928,9 @@ fn keys(v: V) -> El {
                 let mut r = row().gap(6.0).center_y().child(trigger);
                 if custom {
                     r = r.child(Button::outline(p, format!("key-reset-{id}"), "Reset").sm().on_press(move |s: &mut App, _: &mut Tx| s.reset_key_binding(id)));
+                } else if !mouse_only {
+                    // Compensate the click-to-rebind hover pill's right padding so keycaps sit flush with the column grid.
+                    r = r.mr(-space::PX_6);
                 }
                 r
             };

@@ -94,8 +94,13 @@ pub(super) fn board_header_el(
                     _ => false,
                 }
             });
+        // Shift the 24 pt chevron target left by 6 pt so its 12 pt glyph sits flush on `outer_pad`
+        // (the column container edge) and the title starts at `outer_pad + 20 pt` (flush with the
+        // column header bar and card title text).
         title_row = title_row
+            .ml(-space::PX_6)
             .pr(space::PX_8)
+            .gap(space::PX_2)
             .cursor(rune::Cursor::Pointer)
             .hover(c.hover)
             .hover_motion(hover_anim, hover_anim)
@@ -117,7 +122,7 @@ pub(super) fn board_header_el(
     }
 
     let sub_t = rc.sub_transition();
-    let indent_x = size::CONTROL_BAR + space::PX_6;
+    let indent_x = size::CONTROL_BAR - space::PX_6 + space::PX_2;
     let body_inner_w = (body_w - indent_x).max(120.0);
     let max_body_h = if view[3] > 0.0 {
         (view[3] * 0.45).max(140.0)

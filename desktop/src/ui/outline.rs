@@ -187,11 +187,13 @@ fn outline_header(
         .focus_stop()
         .keeps_text_selection()
         .on_press(|s: &mut App, tx| s.open_outline_filter(tx));
+    // Align the 13 pt magnifier glyph inside its 24 pt target (5.5 pt right hitbox inset) flush
+    // with row count pills at `panel::RIGHT` (16 pt from panel edge).
     let mut head = row()
         .key("outline-head")
         .w_full()
         .pl(panel::TEXT_X)
-        .pr(panel::INSET)
+        .pr((panel::RIGHT - 5.5).max(panel::INSET))
         .center_y()
         .child(section_header(p, section_title, false))
         .child(el().grow(1.0))

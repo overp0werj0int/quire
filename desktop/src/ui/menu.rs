@@ -706,7 +706,7 @@ fn attachment_filter_menu(v: V) -> Vec<Entry> {
     use crate::attachments::AttachmentFilter;
     let cur = v.s.attachments.filter;
     let inv = v.s.attachments_inventory();
-    let unlinked_lbl = format!("Unlinked · {}", inv.unlinked_count);
+    let unlinked_lbl = format!("Unlinked ({})", inv.unlinked_count);
     vec![
         entry(Item {
             key: Some(AttachmentFilter::All.key()),
@@ -1368,18 +1368,26 @@ fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
                 s.close_layer(tx);
             });
         Some(
-            row()
-                .key("tabs-menu-head")
+            col()
                 .w_full()
-                .h(size::CONTROL_BAR)
-                .justify_end()
-                .center_y()
-                .child(close_others),
+                .child(
+                    row()
+                        .key("tabs-menu-head")
+                        .w_full()
+                        .h(size::CONTROL_BAR)
+                        .pl(space::PX_8)
+                        .pr(space::PX_2)
+                        .center_y()
+                        .child(styles::caption("Open tabs", true, p))
+                        .child(rune::el().grow(1.0))
+                        .child(close_others),
+                )
+                .child(super::components::menu_sep(p)),
         )
     } else {
         None
     };
-    let head_h = if head.is_some() { size::CONTROL_BAR } else { 0.0 };
+    let head_h = if head.is_some() { size::CONTROL_BAR + super::components::MENU_SEP_H } else { 0.0 };
 
     let mut items_col = col().w_full().gap(space::GAP_MICRO);
     for (i, t) in shelf.iter().enumerate() {
@@ -1471,7 +1479,8 @@ fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .key(format!("tabs-item:{}", t.key()))
             .w_full()
             .h(size::MENU_ROW)
-            .px(space::PX_8)
+            .pl(space::PX_8)
+            .pr(space::PX_2)
             .gap(space::PX_6)
             .center_y()
             .radius(radius::CONTROL)
@@ -1995,7 +2004,11 @@ mod tests {
         };
         assert_eq!(row_texts(&rt, "tabs-item:tab:Alpha.md"), ["Alpha"]);
         assert_eq!(row_texts(&rt, "tabs-item:tab:Docs|Guides|Beta.md"), ["Docs/Guides", "/", "Beta"]);
-        assert!(row_texts(&rt, "tabs-menu-head").is_empty(), "tabs-menu-head has no count text, only the corner icon");
+        assert_eq!(
+            row_texts(&rt, "tabs-menu-head"),
+            ["OPEN TABS"],
+            "tabs-menu-head shows section caption without count"
+        );
         assert!(rect_of(&rt, "tabs-active-bar").is_some(), "active tab row shows accent bar");
 
         // 4. Clicking Beta switches to Beta and closes `tabs-menu`.

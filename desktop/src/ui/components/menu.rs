@@ -323,7 +323,8 @@ fn render_menu_surface(
                 let lead = if let Some(col) = it.dot {
                     row()
                         .size(MENU_ICON, MENU_ICON)
-                        .center()
+                        .center_y()
+                        .justify_start()
                         .child(el().size(3.0, 12.0).radius(1.5).fill(col))
                 } else {
                     icon(it.icon, MENU_ICON).color(ic_ink)

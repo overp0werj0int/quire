@@ -305,7 +305,7 @@ shot(g, "hidpi-preview", "Preview at 2x", mode="preview", expect="doc-col", scal
 
 # ---- Dark: the busiest screens again in the default dark theme ----
 g = "12-dark"
-for source in ("board-outline", "board-card-hover", "board-card-sheet", "board-card-menu", "board-card-menu-move", "board-tags-menu", "map", "source", "attachments", "palette-results", "settings-appearance",
+for source in ("board-outline", "board-column-menu", "board-card-sheet", "board-card-menu", "board-card-menu-move", "board-tags-menu", "map", "source", "attachments", "palette-results", "settings-appearance",
                "map-fit", "preview-rich", "board-help", "board-empty", "welcome", "board-columns-folded", "board-lanes-column-folded"):
     base = next(s for s in SHOTS if s["id"] == source)
     SHOTS.append(dict(base, group=g, id="dark-" + source, title="Dark: " + base["title"], settings=dict(base["settings"], **theme("ink"))))

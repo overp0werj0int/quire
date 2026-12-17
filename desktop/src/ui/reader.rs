@@ -219,7 +219,8 @@ pub fn find_bar(v: V) -> El {
                 .key("replace-row")
                 .w_full()
                 .h(FIND_REPLACE_H)
-                .pl(12.0)
+                // Align Replace input with the Search icon column (6 pt pad + 24 pt toggle + 6 pt gap).
+                .pl(36.0)
                 .pr(6.0)
                 .gap(6.0)
                 .center_y()

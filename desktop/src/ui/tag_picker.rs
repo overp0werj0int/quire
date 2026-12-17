@@ -136,7 +136,7 @@ fn section_hdr(p: &crate::theme::Pal, key: &'static str, title: &'static str) ->
         .key(key)
         .w_full()
         .h(22.0)
-        .px(space::PX_8)
+        .px(space::PX_12)
         .center_y()
         .child(styles::caption(title, true, p))
 }
@@ -154,7 +154,7 @@ fn tag_row(
         .key(format!("tag-picker-row:{i}"))
         .w_full()
         .h(ROW_H)
-        .px(space::PX_8)
+        .px(space::PX_12)
         .gap(space::GAP_CONTROL)
         .center_y()
         .radius(radius::CONTROL)
