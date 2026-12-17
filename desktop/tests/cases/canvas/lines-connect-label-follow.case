@@ -1,0 +1,31 @@
+Connect two cards with C tool, label the edge, Tab follows the line, and right-panel Show toggles work.
+note: Note.md
+state: {"left_open": true}
+at: 3.6
+events: tap:canvas:Canvases|Threads.canvas@0.2 tap:toggle-right@0.75 tap:canvas-card:n1@1.0 key:c@1.2 tap:canvas-card:n2@1.4 tap:canvas-edge-label:l1@1.65 tap:canvas-edge-label:l1@1.75 type:backs_up@2.0 key:Enter@2.45 tap:canvas-card:n1@2.65 key:Tab@2.85 tap:canvas-show-links@3.1 key:s+cmd@3.3
+expect: rect:canvas-edge-label:l1: {any}
+expect: text:canvas-edge-label:l1: 'backs up'
+expect: rect:canvas-port-n2-e: {any}
+expect: rect:canvas-show-lines: {any}
+expect: rect:canvas-show-links: {any}
+--- before
+# Note
+--- file Alpha.md
+# Alpha
+
+Links to [[Beta]].
+--- file Beta.md
+# Beta
+
+Target note.
+--- file Canvases/Threads.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Alpha.md","x":40,"y":60,"width":280,"height":240,"props":{"view":"preview"}},
+  {"id":"n2","type":"file","file":"Beta.md","x":460,"y":60,"width":280,"height":240,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Note

@@ -187,6 +187,9 @@ pub struct CanvasState {
     pub editing_edge: Option<(String, TextEdit, CanvasDoc)>,
     /// Active inline group title editor `(group_id, edit, before_doc)`.
     pub editing_group: Option<(String, TextEdit, CanvasDoc)>,
+    /// Card id added via Shift+mouse-down during `canvas_card_drag` so the matching `on_press`
+    /// does not immediately toggle it back off.
+    pub shift_added_on_down: Option<String>,
     /// Active pointer drag gesture on the canvas.
     pub drag: Option<CanvasDrag>,
     /// Alignment snap guides visible during move/resize drags.
@@ -229,6 +232,7 @@ impl Default for CanvasState {
             editing_text: None,
             editing_edge: None,
             editing_group: None,
+            shift_added_on_down: None,
             drag: None,
             snap_guides: Vec::new(),
             drop_hover: None,
@@ -1042,12 +1046,15 @@ impl App {
             self.canvas.stepped_in = None;
         }
         if shift {
-            if let Some(pos) = self.canvas.selected.iter().position(|s| s == &effective) {
+            if self.canvas.shift_added_on_down.take().as_deref() == Some(effective.as_str()) {
+                // Already added on pointer-down for this click.
+            } else if let Some(pos) = self.canvas.selected.iter().position(|s| s == &effective) {
                 self.canvas.selected.remove(pos);
             } else {
                 self.canvas.selected.push(effective);
             }
         } else {
+            self.canvas.shift_added_on_down = None;
             self.canvas.selected = vec![effective];
         }
         self.keys_to_note(tx);
@@ -1093,9 +1100,11 @@ impl App {
                 if self.canvas.stepped_in.as_deref() != Some(id) {
                     self.canvas.stepped_in = None;
                 }
+                self.canvas.shift_added_on_down = None;
                 if !self.canvas.is_selected(id) {
                     if tx.mods().shift {
                         self.canvas.selected.push(id.to_string());
+                        self.canvas.shift_added_on_down = Some(id.to_string());
                     } else {
                         self.canvas.selected = vec![id.to_string()];
                     }

@@ -10,9 +10,9 @@ use rune::{
 
 use super::V;
 use super::components::{
-    BarAction, Button, CanvasOverview, CanvasToolItem, CanvasToolbar, ConnectionDot, Hint,
-    IconButton, IconButtonSize, OverviewItem, checkbox_box, input_focus_ring_when, popup_frame,
-    section_header, selection_bar, selection_overlay,
+    BarAction, Button, CanvasOverview, CanvasOverviewSize, CanvasToolItem, CanvasToolbar,
+    CanvasToolbarSize, ConnectionDot, Hint, IconButton, IconButtonSize, OverviewItem, checkbox_box,
+    input_focus_ring_when, popup_frame, section_header, selection_bar, selection_overlay,
 };
 use super::icons::{
     CANVAS, COPY, CURSOR, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND, LINE_SEGMENT, MINUS, PLUS,
@@ -181,8 +181,8 @@ pub(super) fn view(v: V) -> El {
 
     let cam = s.canvas_camera();
     let sr = s.canvas.stage_rect.get();
-    let sw = sr[2].max(v.vw).max(400.0);
-    let sh = sr[3].max(v.vh).max(300.0);
+    let sw = if sr[2] > 1.0 { sr[2] } else { v.vw }.max(320.0);
+    let sh = if sr[3] > 1.0 { sr[3] } else { v.vh }.max(240.0);
 
     // Dot grid spacing adapts smoothly to zoom (keeps dots readable when zoomed far out).
     let mut step = 24.0 * cam.zoom;
@@ -348,7 +348,74 @@ pub(super) fn view(v: V) -> El {
         );
     }
 
-    // Floating Overview minimap (bottom-left) when canvas has cards.
+    let tools = vec![
+        CanvasToolItem {
+            key: "canvas-tool-select".into(),
+            glyph: &CURSOR,
+            label: "Select".into(),
+            shortcut: "V",
+            active: s.canvas.tool == CanvasTool::Select,
+            on_press: Box::new(|s, _| {
+                s.canvas.tool = CanvasTool::Select;
+                s.canvas.connect_from = None;
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-hand".into(),
+            glyph: &HAND,
+            label: "Move canvas".into(),
+            shortcut: "H",
+            active: s.canvas.tool == CanvasTool::Hand,
+            on_press: Box::new(|s, _| {
+                s.canvas.tool = CanvasTool::Hand;
+                s.canvas.connect_from = None;
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-note".into(),
+            glyph: &FILE_PLUS,
+            label: "New note".into(),
+            shortcut: "N",
+            active: false,
+            on_press: Box::new(|s, tx| s.canvas_new_note(tx)),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-text".into(),
+            glyph: &FILE_TEXT,
+            label: "Text card".into(),
+            shortcut: "T",
+            active: false,
+            on_press: Box::new(|s, tx| {
+                let center = s.canvas_view_center_world();
+                s.canvas_new_text_card(center, "", true, tx);
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-connect".into(),
+            glyph: &LINE_SEGMENT,
+            label: "Connect".into(),
+            shortcut: "C",
+            active: s.canvas.tool == CanvasTool::Connect,
+            on_press: Box::new(|s, _| {
+                s.canvas.tool = CanvasTool::Connect;
+                s.canvas.connect_from = s.canvas.selected.last().cloned();
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-insert".into(),
+            glyph: &PLUS,
+            label: "Insert".into(),
+            shortcut: "I",
+            active: false,
+            on_press: Box::new(|s, tx| s.canvas_open_insert(tx)),
+        },
+    ];
+    let tool_count = tools.len() as f32;
+    let tb_md_w = tool_count * 32.0 + (tool_count - 1.0).max(0.0) * space::PX_4 + 2.0 * space::PX_6 + 2.0;
+    let narrow_bottom = sw < 432.0 + tb_md_w;
+    let compact_toolbar = sw < tb_md_w + 196.0;
+
+    // Floating Overview minimap (bottom-left; stacks cleanly above the bottom bar on narrow windows).
     if !doc.nodes.is_empty() {
         let items: Vec<OverviewItem> = doc
             .nodes
@@ -359,17 +426,25 @@ pub(super) fn view(v: V) -> El {
                 selected: s.canvas.is_selected(&n.id),
             })
             .collect();
+        let ov_size = if narrow_bottom {
+            CanvasOverviewSize::Sm
+        } else {
+            CanvasOverviewSize::Md
+        };
+        let ov_bottom = if narrow_bottom { 64.0 } else { space::PX_16 };
         let overview = CanvasOverview::new(p, "canvas-overview", items, vis)
+            .size(ov_size)
             .on_pan(|s: &mut App, world, tx: &mut Tx| s.canvas_center_on_world(world, tx))
             .el();
         stage = stage.child(
-            el().pin(Some(space::PX_16), None, None, Some(space::PX_16))
+            el().pin(Some(space::PX_16), None, None, Some(ov_bottom))
                 .paint_order(50)
                 .child(overview),
         );
     }
 
-    // Context-aware floating selection bar when 2+ cards are selected (`Threads.dc.html`).
+    // Context-aware floating selection bar when 2+ cards are selected (`Threads.dc.html`),
+    // raised cleanly above the bottom toolbar so they never overlap.
     if s.canvas.selected.len() >= 2 && s.canvas.drag.is_none() {
         let count = s.canvas.selected.len();
         let bar = selection_bar(
@@ -397,83 +472,36 @@ pub(super) fn view(v: V) -> El {
             "canvas-sel-clear",
             |s, _| s.canvas.selected.clear(),
         );
-        stage = stage.child(bar);
+        stage = stage.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(52.0))
+                .paint_order(52)
+                .child(bar),
+        );
     }
 
-    // Floating Tool Bar (bottom-center).
-    let toolbar = CanvasToolbar::new(
-        p,
-        "canvas-toolbar",
-        vec![
-            CanvasToolItem {
-                key: "canvas-tool-select".into(),
-                glyph: &CURSOR,
-                label: "Select".into(),
-                shortcut: "V",
-                active: s.canvas.tool == CanvasTool::Select,
-                on_press: Box::new(|s, _| {
-                    s.canvas.tool = CanvasTool::Select;
-                    s.canvas.connect_from = None;
-                }),
-            },
-            CanvasToolItem {
-                key: "canvas-tool-hand".into(),
-                glyph: &HAND,
-                label: "Move canvas".into(),
-                shortcut: "H",
-                active: s.canvas.tool == CanvasTool::Hand,
-                on_press: Box::new(|s, _| {
-                    s.canvas.tool = CanvasTool::Hand;
-                    s.canvas.connect_from = None;
-                }),
-            },
-            CanvasToolItem {
-                key: "canvas-tool-note".into(),
-                glyph: &FILE_PLUS,
-                label: "New note".into(),
-                shortcut: "N",
-                active: false,
-                on_press: Box::new(|s, tx| s.canvas_new_note(tx)),
-            },
-            CanvasToolItem {
-                key: "canvas-tool-text".into(),
-                glyph: &FILE_TEXT,
-                label: "Text card".into(),
-                shortcut: "T",
-                active: false,
-                on_press: Box::new(|s, tx| {
-                    let center = s.canvas_view_center_world();
-                    s.canvas_new_text_card(center, "", true, tx);
-                }),
-            },
-            CanvasToolItem {
-                key: "canvas-tool-connect".into(),
-                glyph: &LINE_SEGMENT,
-                label: "Connect".into(),
-                shortcut: "C",
-                active: s.canvas.tool == CanvasTool::Connect,
-                on_press: Box::new(|s, _| {
-                    s.canvas.tool = CanvasTool::Connect;
-                    s.canvas.connect_from = s.canvas.selected.last().cloned();
-                }),
-            },
-            CanvasToolItem {
-                key: "canvas-tool-insert".into(),
-                glyph: &PLUS,
-                label: "Insert".into(),
-                shortcut: "I",
-                active: false,
-                on_press: Box::new(|s, tx| s.canvas_open_insert(tx)),
-            },
-        ],
-    )
-    .el();
-    let tb_w = 6.0 * 32.0 + 5.0 * space::PX_4 + 2.0 * space::PX_6 + 2.0;
-    stage = stage.child(
-        el().pin(Some(((sw - tb_w) * 0.5).max(8.0)), None, None, Some(space::PX_16))
-            .paint_order(50)
-            .child(toolbar),
-    );
+    // Floating Tool Bar (bottom-center on wide canvases, bottom-left beside Zoom HUD on narrow ones).
+    let toolbar = CanvasToolbar::new(p, "canvas-toolbar", tools)
+        .size(if compact_toolbar {
+            CanvasToolbarSize::Sm
+        } else {
+            CanvasToolbarSize::Md
+        })
+        .el();
+    if narrow_bottom {
+        stage = stage.child(
+            el().pin(Some(space::PX_16), None, None, Some(space::PX_16))
+                .paint_order(50)
+                .child(toolbar),
+        );
+    } else {
+        stage = stage.child(
+            row()
+                .pin(Some(0.0), None, Some(0.0), Some(space::PX_16))
+                .justify_center()
+                .paint_order(50)
+                .child(toolbar),
+        );
+    }
 
     // Floating Zoom HUD (bottom-right: - | % | + | Fit).
     let pct = format!("{}%", (cam.zoom * 100.0).round() as i32);

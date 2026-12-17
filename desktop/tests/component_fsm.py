@@ -693,9 +693,9 @@ def fsm_canvas_toolbar_and_overview(tmp, fast=False, bin_path=None):
         f.write('{\n "version": 1,\n "nodes": [\n  {"id":"n1","type":"file","file":"Note.md","x":40,"y":40,"width":320,"height":360,"props":{"view":"preview"}}\n ],\n "edges": []\n}\n')
 
     r, _ = run_probe(
-        "tap:canvas:Canvases|Board.canvas@0.2 tap:canvas-card:n1@0.45 tap:canvas-tool-hand@0.65 tap:canvas-tool-select@0.85",
+        "tap:canvas:Canvases|Board.canvas@0.2 tap:canvas-zoom-pct@0.75 tap:canvas-card:n1@0.95 tap:canvas-tool-hand@1.15 tap:canvas-tool-select@1.35",
         ["rect:canvas-toolbar", "role:canvas-toolbar", "rect:canvas-tool-select", "rect:canvas-tool-hand", "rect:canvas-overview", "role:canvas-overview", "rect:canvas-port-n1-e", "role:canvas-port-n1-e"],
-        ["--folder", folder, "--open", "Note.md", "--state", '{"left_open":true}', "--at", "1.3"],
+        ["--folder", folder, "--open", "Note.md", "--state", '{"left_open":true}', "--at", "1.6"],
         fast=fast,
         bin_path=bin_path,
     )
