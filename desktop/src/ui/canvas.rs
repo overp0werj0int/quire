@@ -3198,6 +3198,7 @@ pub fn render_canvas_to_png(
     out_path: &std::path::Path,
 ) -> Result<(u32, u32), String> {
     let mut app = crate::app::init();
+    app.images.start(std::sync::Arc::new(|| {}));
     let mut tx = rune::Tx::default();
     app.persist.settings.theme = if dark { "dark".into() } else { "light".into() };
     app.open_vault(vault_root.to_path_buf(), &mut tx);
@@ -3258,8 +3259,12 @@ pub fn render_canvas_to_png(
     }
     rt.set_font_families("Inter Variable", super::styles::ui_mono_name());
     rt.set_font_smoothing(crate::smoothing());
+    rt.poll = Some(|s: &mut App, t, tx| s.poll(t, tx));
     rt.frame(0.0);
     rt.frame(0.05);
+    rt.state.images.wait_all();
+    rt.frame(0.05);
+    rt.state.images.wait_all();
     rt.frame(0.05);
 
     let gpu = rune::render::Gpu::headless();

@@ -142,6 +142,19 @@ impl Images {
         changed
     }
 
+    /// Blocks until every local image and thumbnail requested so far has finished decoding (`M12`).
+    pub fn wait_all(&self) {
+        let handles: Vec<rune::Image> = {
+            let f = self.files.borrow();
+            let t = self.thumbs.borrow();
+            f.values().map(|(i, _)| i.clone()).chain(t.values().cloned()).collect()
+        };
+        for img in handles {
+            let _ = img.wait();
+        }
+        let _ = self.poll();
+    }
+
     /// The folder's image files changed: the next embed lookup lists them again.
     pub fn forget_index(&self) {
         *self.index.borrow_mut() = None;
