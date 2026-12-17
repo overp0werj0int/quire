@@ -15,6 +15,8 @@ use crate::images::ATTACHMENTS;
 pub enum LayoutTarget {
     /// A single Markdown note (vault-relative path, e.g. `"Docs/Spec.md"`).
     File(String),
+    /// A `.canvas` file in `Canvases/` (e.g. `"Canvases/Launch film.canvas"`).
+    Canvas(String),
     /// A vault folder (vault-relative path, e.g. `"Attachments"`, future `"Journal"`).
     Folder(String),
     /// A synthetic / virtual workspace view not tied to one file or folder.
@@ -35,6 +37,7 @@ pub enum FolderLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Layout {
     File(FileLayout),
+    Canvas,
     Folder(FolderLayout),
 }
 
@@ -132,6 +135,17 @@ impl Layout {
                 outline_hide_tip: "Hide outline",
                 outline_show_tip: "Show outline",
             },
+            Layout::Canvas => LayoutSpec {
+                surface: SurfaceKind::Canvas,
+                supports_zen: true,
+                zen_word_count: false,
+                supports_find: true,
+                find_label: "Find on canvas",
+                supports_help: true,
+                outline_label: "Canvas panel",
+                outline_hide_tip: "Hide panel",
+                outline_show_tip: "Show panel",
+            },
             Layout::Folder(FolderLayout::Attachments) => LayoutSpec {
                 surface: SurfaceKind::Page,
                 supports_zen: true,
@@ -156,6 +170,7 @@ impl Layout {
             Layout::File(Mode::Map) => Some("map.find"),
             Layout::File(Mode::Board) => Some("board.find"),
             Layout::File(Mode::Source | Mode::Edit) => Some("writer.find"),
+            Layout::Canvas => Some("reader.find"),
             Layout::Folder(FolderLayout::Attachments) => Some("reader.find"),
         }
     }
@@ -166,6 +181,7 @@ impl Layout {
             Layout::File(Mode::Map) => Some("map.help"),
             Layout::File(Mode::Board) => Some("board.help"),
             Layout::File(Mode::Source | Mode::Edit) => Some("app.help"),
+            Layout::Canvas => Some("app.help"),
             Layout::Folder(FolderLayout::Attachments) => Some("app.help"),
         }
     }
@@ -174,7 +190,7 @@ impl Layout {
         match self {
             Layout::File(Mode::Map) => "map.toggle-sidebar",
             Layout::File(Mode::Preview) => "reader.toggle-sidebar",
-            Layout::File(Mode::Source | Mode::Edit | Mode::Board) | Layout::Folder(FolderLayout::Attachments) => "app.toggle-sidebar",
+            Layout::File(Mode::Source | Mode::Edit | Mode::Board) | Layout::Canvas | Layout::Folder(FolderLayout::Attachments) => "app.toggle-sidebar",
         }
     }
 
@@ -182,7 +198,7 @@ impl Layout {
         match self {
             Layout::File(Mode::Map) => "map.toggle-outline",
             Layout::File(Mode::Preview) => "reader.toggle-outline",
-            Layout::File(Mode::Source | Mode::Edit | Mode::Board) | Layout::Folder(FolderLayout::Attachments) => "app.toggle-outline",
+            Layout::File(Mode::Source | Mode::Edit | Mode::Board) | Layout::Canvas | Layout::Folder(FolderLayout::Attachments) => "app.toggle-outline",
         }
     }
 }
@@ -193,6 +209,7 @@ impl App {
     pub fn active_target(&self) -> Option<LayoutTarget> {
         match self.active_tab_kind()? {
             TabKind::Note(rel) => Some(LayoutTarget::File(rel)),
+            TabKind::Canvas(rel) => Some(LayoutTarget::Canvas(rel)),
             TabKind::Attachments => Some(LayoutTarget::Folder(ATTACHMENTS.to_string())),
         }
     }
@@ -205,6 +222,7 @@ impl App {
         }
         match self.active_tab_kind()? {
             TabKind::Note(_) => Some(Layout::File(self.mode)),
+            TabKind::Canvas(_) => Some(Layout::Canvas),
             TabKind::Attachments => Some(Layout::Folder(FolderLayout::Attachments)),
         }
     }
@@ -213,6 +231,7 @@ impl App {
     pub fn layout_right_open(&self, layout: Layout) -> bool {
         match layout {
             Layout::File(_) => self.persist.right_open,
+            Layout::Canvas => self.canvas.panel_open,
             Layout::Folder(FolderLayout::Attachments) => self.attachments.inspector_open,
         }
     }

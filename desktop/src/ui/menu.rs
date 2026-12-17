@@ -247,7 +247,12 @@ fn move_to_entries(v: V, note_path: &str, key_prefix: &str) -> Vec<Entry> {
     folders.insert(String::new());
     if let Some(vault) = &v.s.vault {
         for f in &vault.folders {
-            if !f.is_empty() && f != crate::images::ATTACHMENTS && !f.starts_with(&format!("{}/", crate::images::ATTACHMENTS)) {
+            if !f.is_empty()
+                && f != crate::images::ATTACHMENTS
+                && !f.starts_with(&format!("{}/", crate::images::ATTACHMENTS))
+                && f != crate::canvas::CANVASES_DIR
+                && !f.starts_with(&format!("{}/", crate::canvas::CANVASES_DIR))
+            {
                 folders.insert(f.clone());
             }
         }
@@ -362,7 +367,7 @@ fn tab_menu(v: V, t: &crate::app::Shelved, _at: (f32, f32)) -> Vec<Entry> {
     }
     let lock_items = match t {
         crate::app::Shelved::Tab(p) => lock_menu_items(v, p),
-        crate::app::Shelved::Attachments => Vec::new(),
+        crate::app::Shelved::Canvas(_) | crate::app::Shelved::Attachments => Vec::new(),
         crate::app::Shelved::File(f) => {
             if v.s.note_path().as_deref() == Some(f.as_path())
                 && let Some(a) = v.s.active.as_deref()
@@ -491,8 +496,39 @@ fn tree(v: V, on: &MenuOn, at: (f32, f32)) -> Vec<Entry> {
             }));
             entries
         }
+        MenuOn::Canvas(rel) => {
+            let (p_open, p_ren, p_copy, p_del) = (rel.clone(), rel.clone(), rel.clone(), rel.clone());
+            vec![
+                entry(Item {
+                    key: Some("menu-open-canvas"),
+                    ..item(&icons::CANVAS, "Open canvas", Box::new(move |s, tx| s.open_canvas(&p_open, tx)))
+                }),
+                entry(Item {
+                    key: Some("menu-rename-canvas"),
+                    ..item(&icons::PENCIL, "Rename", Box::new(move |s, tx| s.rename_canvas_path(&p_ren, tx)))
+                }),
+                entry(Item {
+                    key: Some("menu-copy-canvas-path"),
+                    ..item(
+                        &icons::COPY,
+                        "Copy path",
+                        Box::new(move |s, tx| s.copy_shelved_path(&crate::app::Shelved::Canvas(p_copy.clone()), tx)),
+                    )
+                }),
+                Entry::Sep,
+                entry(Item {
+                    key: Some("menu-delete-canvas"),
+                    destructive: true,
+                    ..item(&icons::TRASH, "Move to trash", Box::new(move |s, tx| {
+                        s.delete_canvas(&p_del);
+                        s.row_deleted(tx);
+                    }))
+                }),
+            ]
+        }
         MenuOn::Root => vec![
             entry(item(&icons::FILE_PLUS, "New note", Box::new(|s, tx| s.new_note_in(Some(""), None, tx)))),
+            entry(item(&icons::CANVAS, "New canvas", Box::new(|s, tx| s.new_canvas(None, tx)))),
             entry(item(&icons::FOLDER_PLUS, "New folder", Box::new(|s, tx| s.start_new_folder("", tx)))),
         ],
     }
@@ -1425,7 +1461,7 @@ fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
                             crate::store::tilde(f),
                         )
                     }
-                    Shelved::Attachments => unreachable!(),
+                    Shelved::Canvas(_) | Shelved::Attachments => unreachable!(),
                 };
                 let mut c = row().grow(1.0).shrink().min_w(0.0).gap(space::PX_6).center_y();
                 let mut w = 0.0;
@@ -1449,6 +1485,19 @@ fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
                 }
                 let lbl = if dir.is_empty() { name } else { format!("{dir} / {name}") };
                 (c, lbl, w)
+            }
+            Shelved::Canvas(path) => {
+                let name = crate::canvas::canvas_name(path).to_string();
+                let w = 14.0 + space::PX_6 + rune::text::measure(&name, &[], name_style, None).0;
+                let c = row()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(space::PX_6)
+                    .center_y()
+                    .child(icon(&icons::CANVAS, 14.0).color(name_ink))
+                    .child(text(name.clone()).font(name_style).color(name_ink).truncate().shrink().min_w(0.0));
+                (c, format!("Canvases / {name}"), w)
             }
             Shelved::Attachments => {
                 let w = 14.0 + space::PX_6 + rune::text::measure(crate::attachments::ATTACHMENTS_TAB, &[], name_style, None).0;

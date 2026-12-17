@@ -12,6 +12,12 @@ pub struct Vault {
     /// Note path relative to the root (`Drafts/On slow software.md`) to its text. Private, so
     /// every write goes through `put` or `take`, which count it for search's index.
     files: BTreeMap<String, String>,
+    /// Canvas path relative to the root (`Canvases/Launch film.canvas`) to its raw JSON text.
+    canvases: BTreeMap<String, String>,
+    /// Counts the writes to `canvases`: one for each `put_canvas` and `take_canvas`.
+    canvas_writes: u64,
+    /// Counts additions/removals of canvas paths.
+    canvas_paths: u64,
     /// Counts the writes to `files`: one for each `put` and `take`.
     writes: u64,
     /// Counts the changes to which notes there are: a `put` of a new path, a `take` of one.
@@ -77,9 +83,10 @@ pub fn file_times(path: &Path, fallback: u128) -> (u128, u128) {
     }
 }
 
-/// Reads every `.md` file under `root`. Hidden folders (`.git`, `.trash`) stay out.
+/// Reads every `.md` and `.canvas` file under `root`. Hidden folders (`.git`, `.trash`) stay out.
 pub fn load(root: &Path) -> std::io::Result<Vault> {
     let mut files = BTreeMap::new();
+    let mut canvases = BTreeMap::new();
     let mut born = std::collections::HashMap::new();
     let mut modified = std::collections::HashMap::new();
     let mut folders = Vec::new();
@@ -112,6 +119,13 @@ pub fn load(root: &Path) -> std::io::Result<Vault> {
                     modified.insert(child.clone(), mod_ns);
                     files.insert(child, t.replace("\r\n", "\n"));
                 }
+            } else if ft.is_file() && crate::canvas::is_canvas(&name) {
+                if let Ok(t) = std::fs::read_to_string(entry.path()) {
+                    let (born_ns, mod_ns) = meta_times(entry.metadata().ok());
+                    born.insert(child.clone(), born_ns);
+                    modified.insert(child.clone(), mod_ns);
+                    canvases.insert(child, t.replace("\r\n", "\n"));
+                }
             }
         }
     }
@@ -122,6 +136,9 @@ pub fn load(root: &Path) -> std::io::Result<Vault> {
         path: root.to_path_buf(),
         folders,
         files,
+        canvases,
+        canvas_writes: 0,
+        canvas_paths: 0,
         born,
         modified,
         born_gen: 0,
@@ -153,6 +170,9 @@ pub fn load_one(file: &Path) -> std::io::Result<Vault> {
         born_gen: 0,
         modified_gen: 0,
         files: [(rel, text)].into(),
+        canvases: BTreeMap::new(),
+        canvas_writes: 0,
+        canvas_paths: 0,
         scope: Scope::Note,
         id: next_id(),
         writes: 0,
@@ -176,6 +196,46 @@ impl Vault {
     /// The notes, taken out of the vault.
     pub fn into_files(self) -> BTreeMap<String, String> {
         self.files
+    }
+
+    /// Both notes and canvases, taken out of the vault.
+    pub fn into_text_files(self) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+        (self.files, self.canvases)
+    }
+
+    /// The canvases, by path relative to the root (`Canvases/Launch film.canvas`), with their raw JSON.
+    pub fn canvases(&self) -> &BTreeMap<String, String> {
+        &self.canvases
+    }
+
+    /// Writes the canvas at `path`.
+    pub fn put_canvas(&mut self, path: String, text: String) -> Option<String> {
+        self.canvas_writes += 1;
+        let prev = self.canvases.insert(path, text);
+        if prev.is_none() {
+            self.canvas_paths += 1;
+        }
+        prev
+    }
+
+    /// Takes the canvas at `path` out, with its raw JSON.
+    pub fn take_canvas(&mut self, path: &str) -> Option<String> {
+        self.canvas_writes += 1;
+        let prev = self.canvases.remove(path);
+        if prev.is_some() {
+            self.canvas_paths += 1;
+        }
+        prev
+    }
+
+    /// Changes with every write to canvases.
+    pub fn canvas_writes(&self) -> u64 {
+        self.canvas_writes
+    }
+
+    /// Changes when a canvas is added or removed.
+    pub fn canvas_paths(&self) -> u64 {
+        self.canvas_paths
     }
 
     /// Writes the note at `path`.
@@ -285,6 +345,9 @@ impl Vault {
             path: PathBuf::new(),
             folders: Vec::new(),
             files,
+            canvases: BTreeMap::new(),
+            canvas_writes: 0,
+            canvas_paths: 0,
             born: Default::default(),
             modified: Default::default(),
             born_gen: 0,
@@ -1006,6 +1069,8 @@ pub fn list_trash(root: &Path) -> Vec<TrashEntry> {
         let original_rel = original_rel_from_trash(root, &meta, &name);
         let snippet = if !is_dir && name.to_lowercase().ends_with(".md") {
             trash_note_snippet(&entry.path())
+        } else if !is_dir && crate::canvas::is_canvas(&name) {
+            "Canvas".to_string()
         } else {
             String::new()
         };
@@ -1187,7 +1252,7 @@ fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, 
             folders.push(d.clone());
             d = crate::md::dir(&d).to_string();
         }
-        if dest_rel.to_lowercase().ends_with(".md")
+        if (dest_rel.to_lowercase().ends_with(".md") || crate::canvas::is_canvas(dest_rel))
             && let Ok(t) = std::fs::read_to_string(&dst)
         {
             let (born_ns, mod_ns) = meta_times(std::fs::metadata(&dst).ok());
@@ -1214,7 +1279,7 @@ fn collect_restored(root: &Path, dest_rel: &str, is_dir: bool) -> (Vec<(String, 
                 folders.push(child.clone());
                 stack.push((entry.path(), child));
             } else if ft.is_file()
-                && name.to_lowercase().ends_with(".md")
+                && (name.to_lowercase().ends_with(".md") || crate::canvas::is_canvas(&name))
                 && let Ok(t) = std::fs::read_to_string(entry.path())
             {
                 let (born_ns, mod_ns) = meta_times(entry.metadata().ok());
@@ -1278,6 +1343,8 @@ pub fn restore_from_trash(root: &Path, trash_name: &str, trash: &mut Trash) -> s
     let open_rel = files.first().map(|(p, _, _, _)| p.clone());
     let label = if is_dir {
         dest_rel.rsplit('/').next().unwrap_or(&dest_rel).to_string()
+    } else if crate::canvas::is_canvas(&dest_rel) {
+        crate::canvas::canvas_name(&dest_rel).to_string()
     } else {
         crate::md::base(&dest_rel).to_string()
     };

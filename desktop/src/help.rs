@@ -369,6 +369,7 @@ pub fn groups_for(layout: Layout) -> (&'static [Group], usize) {
         Layout::File(Mode::Source | Mode::Edit) => (WRITER, 2),
         Layout::File(Mode::Map) => (MAP, 3),
         Layout::File(Mode::Board) => (BOARD, 2),
+        Layout::Canvas => (ATTACHMENTS, 2),
         Layout::Folder(FolderLayout::Attachments) => (ATTACHMENTS, 2),
     }
 }
@@ -587,6 +588,7 @@ impl Search {
             Layout::File(Mode::Preview) => 2,
             Layout::File(Mode::Map) => 3,
             Layout::File(Mode::Board) => 4,
+            Layout::Canvas => 5,
             Layout::Folder(FolderLayout::Attachments) => 5,
         };
         self.slide_dir = if order(layout) > order(self.layout) { 1 } else { -1 };
@@ -634,6 +636,7 @@ impl App {
                         && !self.active_locked()
                         && !(m == Mode::Board && !self.active_is_kanban())
                 }
+                Layout::Canvas => !self.note_mode() && self.is_canvas_tab(),
                 Layout::Folder(FolderLayout::Attachments) => !self.note_mode() && self.has_attachments_folder(),
             }
         })
@@ -688,6 +691,11 @@ impl App {
                         return;
                     }
                 }
+                Layout::Canvas => {
+                    if self.note_mode() || !self.is_canvas_tab() {
+                        return;
+                    }
+                }
                 Layout::Folder(FolderLayout::Attachments) => {
                     if self.note_mode() || !self.has_attachments_folder() {
                         return;
@@ -699,6 +707,7 @@ impl App {
         if cross_layout {
             match help_layout {
                 Layout::File(help_mode) => self.show_mode(help_mode, tx),
+                Layout::Canvas => {}
                 Layout::Folder(FolderLayout::Attachments) => self.open_attachments(tx),
             }
         }

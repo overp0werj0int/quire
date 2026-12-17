@@ -1,0 +1,13 @@
+Trashing a canvas moves it to .trash and Undo puts it back.
+note: Note.md
+state: {"left_open": true}
+events: tap:canvas:Canvases|Board.canvas@0.3 rtap:canvas:Canvases|Board.canvas@0.8 tap:menu-delete-canvas@1.2 key:r+cmd+shift@1.8
+expect: file:Canvases/Board.canvas: Canvases/Board.canvas (46 bytes)
+--- before
+# Note
+--- file Canvases/Board.canvas
+{
+ "version": 1,
+ "nodes": [],
+ "edges": []
+}

@@ -41,6 +41,7 @@ pub struct Deleted {
     pub(crate) rel: String,
     folder: bool,
     notes: Vec<(String, String, Option<u128>, Option<u128>)>,
+    canvases: Vec<(String, String, Option<u128>, Option<u128>)>,
     folders: Vec<String>,
     tabs: Vec<(usize, String)>,
     pinned: Vec<(usize, String)>,
@@ -83,6 +84,7 @@ impl Deleted {
             rel,
             folder: false,
             notes: Vec::new(),
+            canvases: Vec::new(),
             folders: Vec::new(),
             tabs: Vec::new(),
             pinned: Vec::new(),
@@ -102,6 +104,7 @@ impl Deleted {
 pub enum MenuOn {
     Folder(String),
     Note(String),
+    Canvas(String),
     Root,
 }
 
@@ -524,6 +527,7 @@ impl App {
             self.active = Some(a);
         }
         self.expanded = std::mem::take(&mut self.expanded).into_iter().map(|e| remap(&e).unwrap_or(e)).collect();
+        self.update_canvas_refs_on_folder_rename(&old, &new_path);
         self.rebuild_names_pub();
         self.persist_later();
         self.sync_after_save();
@@ -604,6 +608,7 @@ impl App {
             rel: to.clone(),
             folder: false,
             notes: Vec::new(),
+            canvases: Vec::new(),
             folders: Vec::new(),
             tabs: Vec::new(),
             pinned: Vec::new(),
@@ -615,6 +620,7 @@ impl App {
             inline_slot: None,
             inline_expired: false,
         });
+        self.update_canvas_refs_on_rename(from, &to);
         self.rebuild_names_pub();
         self.persist_later();
         self.sync_after_save();
@@ -648,6 +654,8 @@ impl App {
                                 *f != md::dir(&dn.path)
                                     && *f != crate::images::ATTACHMENTS
                                     && !f.starts_with(&format!("{}/", crate::images::ATTACHMENTS))
+                                    && *f != crate::canvas::CANVASES_DIR
+                                    && !f.starts_with(&format!("{}/", crate::canvas::CANVASES_DIR))
                             });
                         }
                     });
@@ -767,6 +775,7 @@ impl App {
             rel: rel.to_string(),
             folder,
             notes,
+            canvases: Vec::new(),
             folders,
             tabs: self.tabs.iter().enumerate().filter(|(_, t)| inside(t)).map(|(i, t)| (i, t.clone())).collect(),
             pinned: self.pinned.iter().enumerate().filter(|(_, p)| inside(p)).map(|(i, p)| (i, p.clone())).collect(),
@@ -776,6 +785,43 @@ impl App {
             moved: None,
             attachments: Vec::new(),
             inline_slot,
+            inline_expired: false,
+        }
+    }
+
+    /// Records a single canvas move to `.trash` for 6 s Undo recovery.
+    pub(crate) fn record_delete_canvas(&self, rel: &str) -> Deleted {
+        let canvases = self
+            .vault
+            .as_ref()
+            .and_then(|v| {
+                v.canvases().get(rel).map(|t| {
+                    vec![(
+                        rel.to_string(),
+                        t.clone(),
+                        v.born.get(rel).copied(),
+                        v.modified.get(rel).copied(),
+                    )]
+                })
+            })
+            .unwrap_or_default();
+        Deleted {
+            name: crate::canvas::canvas_name(rel).to_string(),
+            custom_msg: None,
+            at: self.now.get(),
+            rel: rel.to_string(),
+            folder: false,
+            notes: Vec::new(),
+            canvases,
+            folders: Vec::new(),
+            tabs: self.tabs.iter().enumerate().filter(|(_, t)| t.as_str() == rel).map(|(i, t)| (i, t.clone())).collect(),
+            pinned: Vec::new(),
+            active: self.active.clone().filter(|a| a == rel),
+            expanded: Vec::new(),
+            overwrite: None,
+            moved: None,
+            attachments: Vec::new(),
+            inline_slot: None,
             inline_expired: false,
         }
     }
@@ -863,7 +909,10 @@ impl App {
             self.sync_after_save();
             return;
         }
-        if d.notes.iter().any(|(p, _, _, _)| v.files().contains_key(p)) || (d.folder && v.folders.contains(&d.rel)) {
+        if d.notes.iter().any(|(p, _, _, _)| v.files().contains_key(p))
+            || d.canvases.iter().any(|(p, _, _, _)| v.canvases().contains_key(p))
+            || (d.folder && v.folders.contains(&d.rel))
+        {
             self.notice = Some(format!("Could not put back {}: something else has its name", d.name));
             return;
         }
@@ -878,6 +927,15 @@ impl App {
             }
             self.disk_sync.seed_from_disk(&p, &text);
             v.put(p, text);
+        }
+        for (p, text, born, modified) in d.canvases {
+            if let Some(b) = born {
+                v.set_born(p.clone(), b);
+            }
+            if let Some(m) = modified {
+                v.set_modified(p.clone(), m);
+            }
+            v.put_canvas(p, text);
         }
         for f in d.folders {
             if !v.folders.contains(&f) {
@@ -928,6 +986,7 @@ impl App {
         self.invalidate_attachments();
         self.refresh_trash();
         match d.active {
+            Some(a) if crate::canvas::is_canvas(&a) => self.open_canvas(&a, tx),
             Some(a) => self.open_file(&a, None, tx),
             None => self.persist_later(),
         }

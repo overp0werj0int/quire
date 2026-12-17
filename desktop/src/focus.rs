@@ -61,6 +61,8 @@ pub const STOPS: &[(&str, Pane)] = &[
     ("vault-switcher", Pane::Sidebar),
     ("side-search-btn", Pane::Sidebar),
     ("new-note", Pane::Sidebar),
+    ("new-canvas", Pane::Sidebar),
+    ("canvas:", Pane::Sidebar),
     ("empty-", Pane::Sidebar),
     ("new-folder", Pane::Sidebar),
     ("rename-folder", Pane::Sidebar),
@@ -365,6 +367,7 @@ impl App {
                 self.layout_right_open(l)
                     && match l {
                         crate::layout::Layout::File(_) => true,
+                        crate::layout::Layout::Canvas => true,
                         crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments) => {
                             self.attachments_selected_item().is_some_and(|i| !i.backlinks.is_empty())
                         }
@@ -429,6 +432,9 @@ impl App {
             Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments))
         ) {
             return "insp-bl-0".into();
+        }
+        if matches!(self.active_layout(), Some(crate::layout::Layout::Canvas)) {
+            return "canvas-show-drawn".into();
         }
         let doc = self.active_text();
         let heads = crate::md::headings(doc);

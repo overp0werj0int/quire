@@ -88,6 +88,9 @@ mod vectors {
         println!("enc_key_hex={}", hex(&k.enc));
         println!("name_key_hex={}", hex(&k.names));
         println!("object_name(Drafts/Plan.md)={}", object_name(&k, "Drafts/Plan.md"));
+        println!("object_name(Canvases/Board.canvas)={}", object_name(&k, "Canvases/Board.canvas"));
+        let empty_canvas = crate::canvas::serialize(&crate::canvas::CanvasDoc::empty());
+        println!("sha256(empty_canvas)={}", super::super::sign::sha256_hex(empty_canvas.as_bytes()));
         println!("sealed(# Blåbær)_b64={}", b.encode(seal(&k, "# Blåbær".as_bytes())));
         println!("check_b64={}", b.encode(seal(&k, b"quire")));
         println!("sha256(# Plan)={}", super::super::sign::sha256_hex(b"# Plan"));

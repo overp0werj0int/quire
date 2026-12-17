@@ -291,6 +291,25 @@ impl App {
         let mut conflicts = out.conflicts;
         let mut any = false;
         for pl in out.pulls {
+            if crate::canvas::is_canvas(&pl.path) {
+                let cur = self.canvases().get(&pl.path).map(|t| hash(t));
+                if cur.as_deref() == Some(hash(&pl.text).as_str()) {
+                    continue;
+                }
+                let path = if cur != pl.seen {
+                    let taken: std::collections::BTreeSet<String> = self.canvases().keys().cloned().collect();
+                    let c = super::conflict_path(&pl.path, &pl.device, &taken);
+                    conflicts.push(c.clone());
+                    c
+                } else {
+                    pl.path
+                };
+                let text = pl.text;
+                self.writer.send(Op::Write { root: root.clone(), rel: path.clone(), text: text.clone(), expect_rev: None });
+                self.ingest_external_canvas(&path, text, true);
+                any = true;
+                continue;
+            }
             let cur = self.files().get(&pl.path).map(|t| hash(t));
             if cur.as_deref() == Some(hash(&pl.text).as_str()) {
                 continue;
@@ -310,6 +329,25 @@ impl App {
             any = true;
         }
         for (p, seen) in out.removes {
+            if crate::canvas::is_canvas(&p) {
+                let cur = self.canvases().get(&p).map(|t| hash(t));
+                if cur.as_deref() != Some(seen.as_str()) {
+                    continue;
+                }
+                if let Some(v) = &mut self.vault {
+                    v.take_canvas(&p);
+                }
+                self.writer.send(Op::Delete { root: root.clone(), rel: p.clone() });
+                if self.tabs.contains(&p) {
+                    self.close_tab(&p);
+                }
+                if self.canvas.loaded_path.as_deref() == Some(p.as_str()) {
+                    self.canvas.clear();
+                }
+                self.recent.retain(|x| x != &p);
+                any = true;
+                continue;
+            }
             let cur = self.files().get(&p).map(|t| hash(t));
             if self.disk_sync.is_dirty(&p) || cur.as_deref() != Some(seen.as_str()) {
                 continue;
@@ -376,7 +414,10 @@ impl App {
                 if conflicts.len() == 1 { "A note" } else { "Some notes" },
                 conflicts.join(", ")
             ));
-            self.notice_open = conflicts.iter().find(|c| c.to_lowercase().ends_with(".md")).cloned();
+            self.notice_open = conflicts
+                .iter()
+                .find(|c| c.to_lowercase().ends_with(".md") || crate::canvas::is_canvas(c))
+                .cloned();
             // The copies go up on the next sync.
             self.sync_auto(1.0);
         }

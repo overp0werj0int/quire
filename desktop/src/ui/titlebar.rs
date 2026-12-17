@@ -167,6 +167,9 @@ fn bar(v: V) -> El {
             Some(Layout::File(_)) => {
                 title = title.child(super::editor::crumb(v)).child(tabs_menu_button(v)).child(el().grow(1.0));
             }
+            Some(Layout::Canvas) => {
+                title = title.child(super::canvas::crumb(v)).child(tabs_menu_button(v)).child(el().grow(1.0));
+            }
             Some(Layout::Folder(FolderLayout::Attachments)) => {
                 title = title.child(super::attachments::crumb(v)).child(tabs_menu_button(v)).child(el().grow(1.0));
             }
@@ -278,7 +281,7 @@ fn layout_switcher(v: V, layout: Layout) -> Option<El> {
             }
             (mode_segs.len() >= 2).then(|| segmented_toolbar(p, "modes", "Mode", mode_segs, s.mode_source))
         }
-        Layout::Folder(FolderLayout::Attachments) => None,
+        Layout::Canvas | Layout::Folder(FolderLayout::Attachments) => None,
     }
 }
 
@@ -418,6 +421,9 @@ fn actions(v: V, mut r: El) -> El {
             let (glyph, name) = if wide { (&NARROW, "Use readable width") } else { (&WIDEN, "Use full width") };
             let help = tip(name, "reader.toggle-wide");
             r = r.child(bar_toggle(p, "wide", glyph, &help, wide, act(|s, _| s.toggle_wide())));
+        }
+        Layout::Canvas => {
+            r = super::canvas::layout_tools(v, r);
         }
         Layout::Folder(FolderLayout::Attachments) => {
             r = super::attachments::layout_tools(v, r);

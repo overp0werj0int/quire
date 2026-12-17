@@ -3,6 +3,7 @@
 pub(crate) mod editor;
 mod attachments;
 mod board;
+mod canvas;
 pub mod components;
 mod focus;
 mod gallery;

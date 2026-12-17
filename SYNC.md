@@ -22,13 +22,13 @@ between two devices, give it the same prefix on both.
 | `.quire/format.json` | Plain JSON. It tells if the notes are encrypted, and holds the key salt. |
 | `.quire/manifest.json` | The manifest as plain JSON, for a folder that is not encrypted. |
 | `.quire/manifest.bin` | The manifest as a sealed blob, for an encrypted folder. |
-| `<path>` | The text of one note or the bytes of one image, for a folder that is not encrypted. Example: `Drafts/Plan.md`. |
-| `objects/<name>.bin` | The sealed text of one note or the sealed bytes of one image, for an encrypted folder. |
+| `<path>` | The text of one note, canvas or the bytes of one image, for a folder that is not encrypted. Example: `Drafts/Plan.md`, `Canvases/Board.canvas`. |
+| `objects/<name>.bin` | The sealed text of one note, canvas or the sealed bytes of one image, for an encrypted folder. |
 
 A note path is relative to the notes folder and uses `/` between folders. Notes are the files
-that end in `.md`. Images sync too: the files that end in `.png`, `.jpg`, `.jpeg`, `.gif`,
+that end in `.md`. Canvases are the files that end in `.canvas` (stored under `Canvases/`). Images sync too: the files that end in `.png`, `.jpg`, `.jpeg`, `.gif`,
 `.webp`, `.bmp`, `.svg` or `.avif`, in any letter case, up to 50 MB each. No other file syncs.
-Files and folders whose names start with `.` do not sync, and neither does `node_modules`. Line endings are `\n`. An app converts `\r\n` to `\n` when it reads a note.
+Files and folders whose names start with `.` do not sync, and neither does `node_modules`. Line endings are `\n`. An app converts `\r\n` to `\n` when it reads a note or canvas.
 
 A note's text syncs as it is. The desktop app's mind map keeps its layout in the note's front matter, as `layout: both`, `right`, `left`, `down` or `up` under `markmap:`. A note without it is laid out as `both`. Other readers ignore that line and show the note as before.
 
@@ -116,12 +116,12 @@ remote hash `R` and the base hash `B`:
 | yes | yes | `B = L` | Only the other device changed the note. Download it. |
 | yes | yes | other | Both changed the note. See the next section. |
 
-Images use the same table. A manifest entry for an image looks like one for a note.
+Images and canvases use the same table. A manifest entry for an image or a canvas looks like one for a note.
 
 A path with a `..` part, an empty part or a part that starts with `.` is skipped, and so is a path
-that is neither a note nor an image.
+that is neither a note, a canvas nor an image.
 
-Then compare the folders in the same way. A folder is kept when a note or an image is still in
+Then compare the folders in the same way. A folder is kept when a note, a canvas or an image is still in
 it after the file steps. Such a file stayed, came down or went up in this sync.
 
 | Local | Remote | Condition | Action |
@@ -147,8 +147,8 @@ each file that differs.
 ## Conflicts
 
 When both sides changed a note, the device keeps its own text at the path and uploads it. The
-remote text goes to a new note beside it, named `<name> (conflict <device>).md`. An image follows
-the same rule and keeps its extension, as in `cat (conflict laptop).png`. The device
+remote text goes to a new note beside it, named `<name> (conflict <device>).md`. Canvases and images follow
+the same rule and keep their extension, as in `Canvases/Board (conflict laptop).canvas` and `cat (conflict laptop).png`. The device
 uploads that copy at once, so every device gets both versions. If the name is taken, the device
 adds a number: `<name> (conflict <device> 2).md`.
 
@@ -261,9 +261,11 @@ AES-GCM implementation opens both sealed blobs.
 | AES key, hex | `caa4aad92ca0635b01e04707f5fd851b42533044bec2a2ec393e589a2441a652` |
 | Name key, hex | `d86dac01e25c2374f088dcdb35777a514fdffe3c66b5b055cdf2ac23671f52f2` |
 | Object name of `Drafts/Plan.md` | `objects/106404d37208edd67089d2ad1258f2d0385c19fa.bin` |
+| Object name of `Canvases/Board.canvas` | `objects/87b929b6998654de12af604de25ddb985b58bb8a.bin` |
 | Sealed `# Blåbær`, base64 | `UVVJUkUxyHeerIFLzO6WIrgd6vd6nFBCHkNaN/NGe60nmwng72y4MbVhouA=` |
 | Sealed `quire`, base64 | `UVVJUkUx1R27W/XnzAUMDiCCWoIsHIQv6CJ8Dn8sKqPUlrdkcpwZ` |
 | SHA-256 of `# Plan` | `1ee55b7ae632bd99dfea4f2d791ff06b1119975e96d4f822050923e7499f44cb` |
+| SHA-256 of empty canvas (`{\n "version": 1,\n "nodes": [],\n "edges": []\n}\n`) | `b2b75aeb377233eace02cc2e3250dcf19bd8f13c6cb07a0c531d8c1e805aa83a` |
 
 This locked note opens with the password `tiger lily` to the text `# Diary\n\nBlåbær\n`. It
 comes from `cargo test print_locked_note -- --nocapture`:

@@ -307,10 +307,23 @@ pub fn test(r: &Remote, local_notes: usize, synced_before: bool) -> Result<Strin
         Some(bytes) => decode_manifest(bytes, &keys)?.files,
         None => BTreeMap::new(),
     };
-    let notes = files.keys().filter(|p| !md::is_image(p)).count();
-    let images = files.len() - notes;
+    let notes = files.keys().filter(|p| !md::is_image(p) && !crate::canvas::is_canvas(p)).count();
+    let canvases = files.keys().filter(|p| crate::canvas::is_canvas(p)).count();
+    let images = files.len() - notes - canvases;
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let held = if images > 0 { format!("{} and {}", plural(notes, "note", "notes"), plural(images, "image", "images")) } else { plural(notes, "note", "notes") };
+    let mut parts = vec![plural(notes, "note", "notes")];
+    if canvases > 0 {
+        parts.push(plural(canvases, "canvas", "canvases"));
+    }
+    if images > 0 {
+        parts.push(plural(images, "image", "images"));
+    }
+    let held = match parts.as_slice() {
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        _ => plural(notes, "note", "notes"),
+    };
     let folder = if r.prefix.is_empty() { "The bucket".to_string() } else { format!("The remote folder {}", r.prefix.trim_end_matches('/')) };
     Ok(if !files.is_empty() && !synced_before {
         // A first sync with notes on both sides joins them. Say so, so a remote folder that
@@ -441,12 +454,17 @@ fn run_with(store: &dyn Store, r: &Remote, root: &Path, device: &str, bp: &Optio
     let bp = bp.clone();
     let Base { files: base, folders: base_dirs, stamps: old_stamps } = load_base(&bp);
     let hash = |t: &[u8]| sign::sha256_hex(t);
-    // Notes by their text, images by their bytes. An image keeps its hash while its size and
-    // file time stay the same.
-    let mut local: BTreeMap<String, (Local, String)> = loaded.into_files().into_iter().map(|(p, t)| {
-        let h = hash(t.as_bytes());
-        (p, (Local::Note(t), h))
-    }).collect();
+    // Notes and canvases by their text, images by their bytes. An image keeps its hash while its
+    // size and file time stay the same.
+    let (loaded_notes, loaded_canvases) = loaded.into_text_files();
+    let mut local: BTreeMap<String, (Local, String)> = loaded_notes
+        .into_iter()
+        .chain(loaded_canvases)
+        .map(|(p, t)| {
+            let h = hash(t.as_bytes());
+            (p, (Local::Note(t), h))
+        })
+        .collect();
     let mut stamps = BTreeMap::new();
     for rel in crate::vault::list_images(root) {
         let path = root.join(&rel);
@@ -484,8 +502,10 @@ fn run_with(store: &dyn Store, r: &Remote, root: &Path, device: &str, bp: &Optio
     }
     let mut steps = Vec::new();
     for p in &paths {
-        // A path that leaves the notes folder, or is neither a note nor an image, is skipped.
-        if p.split('/').any(|s| s == ".." || s.starts_with('.') || s.is_empty()) || !(p.to_lowercase().ends_with(".md") || md::is_image(p)) {
+        // A path that leaves the notes folder, or is neither a note, a canvas nor an image, is skipped.
+        if p.split('/').any(|s| s == ".." || s.starts_with('.') || s.is_empty())
+            || !(p.to_lowercase().ends_with(".md") || crate::canvas::is_canvas(p) || md::is_image(p))
+        {
             continue;
         }
         let l = local.get(p);

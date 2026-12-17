@@ -225,15 +225,18 @@ pub struct Sel {
 pub enum TabKind {
     /// A Markdown note in the open vault.
     Note(String),
+    /// A `.canvas` file in `Canvases/`.
+    Canvas(String),
     /// The live Attachments Gallery Tab for `attachments/`.
     Attachments,
 }
 
-/// A tab of the Open shelf: a note of the open folder, the vault's Attachments Gallery Tab,
+/// A tab of the Open shelf: a note of the open folder, a canvas, the vault's Attachments Gallery Tab,
 /// or in Note mode a note opened as a file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shelved {
     Tab(String),
+    Canvas(String),
     Attachments,
     File(PathBuf),
 }
@@ -242,7 +245,7 @@ impl Shelved {
     /// The tab's element key, with `|` for `/` as the tree's rows have it.
     pub fn key(&self) -> String {
         match self {
-            Shelved::Tab(p) => crate::folders::row_key("tab", p),
+            Shelved::Tab(p) | Shelved::Canvas(p) => crate::folders::row_key("tab", p),
             Shelved::Attachments => "tab:attachments".to_string(),
             Shelved::File(f) => crate::folders::row_key("note", &f.to_string_lossy()),
         }
@@ -1030,6 +1033,8 @@ pub struct App {
     conflict_cache: std::cell::RefCell<ConflictCache>,
     /// Interactive state for the live native Rune component gallery (`quire --components`).
     pub gallery: GalleryState,
+    /// Canvas mode state (`Canvases/*.canvas`).
+    pub canvas: crate::canvas_app::CanvasState,
 }
 
 pub use crate::disk_sync::ExternalConflict;
@@ -1285,6 +1290,7 @@ pub fn init() -> App {
         conflict_diff: None,
         conflict_cache: Default::default(),
         gallery: GalleryState::default(),
+        canvas: crate::canvas_app::CanvasState::default(),
     };
     crate::theme::reload_omarchy();
     if crate::cli::wants_components() {
@@ -1896,6 +1902,11 @@ impl App {
         }
         let mut names_changed = false;
         for (rel, text) in c.changed {
+            if crate::canvas::is_canvas(&rel) {
+                self.ingest_external_canvas(&rel, text, true);
+                any = true;
+                continue;
+            }
             let local_text = self
                 .vault
                 .as_ref()
@@ -1921,6 +1932,22 @@ impl App {
             }
         }
         for rel in c.removed {
+            if crate::canvas::is_canvas(&rel) {
+                if let Some(v) = &mut self.vault
+                    && v.take_canvas(&rel).is_some()
+                {
+                    v.remove_times(&rel);
+                    any = true;
+                }
+                if self.tabs.contains(&rel) {
+                    self.close_tab(&rel);
+                }
+                if self.canvas.loaded_path.as_deref() == Some(rel.as_str()) {
+                    self.canvas.clear();
+                }
+                self.recent.retain(|x| x != &rel);
+                continue;
+            }
             match self.disk_sync.on_watcher_removed(&rel) {
                 crate::disk_sync::WatcherRemoveAction::Conflict => {
                     any = true;
@@ -2560,7 +2587,7 @@ impl App {
     /// Copies the full on-disk path of an Open shelf tab (folder, Attachments gallery, or single-file note).
     pub fn copy_shelved_path(&mut self, t: &Shelved, tx: &mut Tx) {
         let path = match t {
-            Shelved::Tab(p) => self.vault.as_ref().map(|v| v.path.join(p)),
+            Shelved::Tab(p) | Shelved::Canvas(p) => self.vault.as_ref().map(|v| v.path.join(p)),
             Shelved::Attachments => self.vault.as_ref().map(|v| v.path.join(crate::images::ATTACHMENTS)),
             Shelved::File(f) => Some(f.clone()),
         };
@@ -2578,6 +2605,18 @@ impl App {
                 }
                 if self.active.as_deref() != Some(p.as_str()) {
                     self.open_file(p, None, tx);
+                }
+                let others: Vec<String> = self.tabs.iter().filter(|t| t.as_str() != p.as_str()).cloned().collect();
+                for o in others {
+                    self.close_tab(&o);
+                }
+            }
+            Shelved::Canvas(p) => {
+                if !self.tabs.iter().any(|t| t == p) {
+                    return;
+                }
+                if self.active.as_deref() != Some(p.as_str()) {
+                    self.open_canvas(p, tx);
                 }
                 let others: Vec<String> = self.tabs.iter().filter(|t| t.as_str() != p.as_str()).cloned().collect();
                 for o in others {
@@ -2727,9 +2766,14 @@ impl App {
             }
         };
         let has_att = v.scope == Scope::Folder && v.path.join(crate::images::ATTACHMENTS).is_dir();
-        let tab_ok = |p: &String| v.files().contains_key(p) || (has_att && p == crate::attachments::ATTACHMENTS_TAB);
+        let tab_ok = |p: &String| {
+            v.files().contains_key(p)
+                || v.canvases().contains_key(p)
+                || (has_att && p == crate::attachments::ATTACHMENTS_TAB)
+        };
         self.tabs = ses.tabs.into_iter().filter(tab_ok).collect();
         self.active = ses.active.filter(tab_ok).or_else(|| self.tabs.first().cloned());
+        self.canvas.clear();
         self.tab_slide = 0;
         self.recent = ses.recent.into_iter().filter(|p| v.files().contains_key(p)).collect();
         if self.recent.is_empty() {
@@ -2783,6 +2827,7 @@ impl App {
         self.disk_sync.reset_from_vault(v.files().iter());
         self.conflict_diff = None;
         self.vault = Some(v);
+        self.sync_active_canvas_parse();
         self.edits.clear();
         self.renaming_folder = None;
         self.lock_job = None;
@@ -3243,6 +3288,10 @@ impl App {
                 self.open_attachments(tx);
                 return;
             }
+            if crate::canvas::is_canvas(&p) && self.canvases().contains_key(&p) && !self.tabs.contains(&p) {
+                self.open_canvas(&p, tx);
+                return;
+            }
             if self.files().contains_key(&p) && !self.tabs.contains(&p) {
                 self.open_file(&p, None, tx);
                 return;
@@ -3272,6 +3321,8 @@ impl App {
             .filter_map(|t| {
                 if t == crate::attachments::ATTACHMENTS_TAB {
                     Some(Shelved::Attachments)
+                } else if crate::canvas::is_canvas(t) && self.canvases().contains_key(t) {
+                    Some(Shelved::Canvas(t.clone()))
                 } else if self.files().contains_key(t) {
                     Some(Shelved::Tab(t.clone()))
                 } else {
@@ -3304,6 +3355,8 @@ impl App {
         }
         if a == crate::attachments::ATTACHMENTS_TAB {
             Some(Shelved::Attachments)
+        } else if crate::canvas::is_canvas(a) {
+            Some(Shelved::Canvas(a.clone()))
         } else {
             Some(Shelved::Tab(a.clone()))
         }
@@ -3312,7 +3365,7 @@ impl App {
     /// Closes a tab of the shelf (SB-20).
     pub fn close_shelved(&mut self, t: &Shelved) {
         match t {
-            Shelved::Tab(p) => self.close_tab(p),
+            Shelved::Tab(p) | Shelved::Canvas(p) => self.close_tab(p),
             Shelved::Attachments => self.close_tab(crate::attachments::ATTACHMENTS_TAB),
             Shelved::File(f) => self.close_note(f),
         }
@@ -3324,6 +3377,7 @@ impl App {
         if self.shelved().as_ref() != Some(t) {
             match t {
                 Shelved::Tab(p) => self.open_file(p, None, tx),
+                Shelved::Canvas(p) => self.open_canvas(p, tx),
                 Shelved::Attachments => self.open_attachments(tx),
                 Shelved::File(f) => {
                     self.open_note(f);
@@ -3390,7 +3444,7 @@ impl App {
         let (Some(a), Some(b)) = (shelf.get(from), shelf.get(to)) else { return };
         fn tab_id(s: &Shelved) -> Option<&str> {
             match s {
-                Shelved::Tab(p) => Some(p.as_str()),
+                Shelved::Tab(p) | Shelved::Canvas(p) => Some(p.as_str()),
                 Shelved::Attachments => Some(crate::attachments::ATTACHMENTS_TAB),
                 Shelved::File(_) => None,
             }
@@ -3464,6 +3518,10 @@ impl App {
             return;
         }
         let Some(p) = self.active.clone() else { return };
+        if crate::canvas::is_canvas(&p) {
+            self.delete_canvas(&p);
+            return;
+        }
         // Unsaved text goes to disk first, so the trash and Undo have it.
         self.flush_notes();
         self.deleted = Some(self.record_delete(&p, false));
@@ -3775,10 +3833,16 @@ impl App {
                         }
                         v.folders.sort();
                         for (rel, text, born, modified) in files {
-                            self.disk_sync.seed_from_disk(&rel, &text);
-                            v.set_born(rel.clone(), born);
-                            v.set_modified(rel.clone(), modified);
-                            v.put(rel, text);
+                            if crate::canvas::is_canvas(&rel) {
+                                v.set_born(rel.clone(), born);
+                                v.set_modified(rel.clone(), modified);
+                                v.put_canvas(rel, text);
+                            } else {
+                                self.disk_sync.seed_from_disk(&rel, &text);
+                                v.set_born(rel.clone(), born);
+                                v.set_modified(rel.clone(), modified);
+                                v.put(rel, text);
+                            }
                         }
                     }
                     self.trash_entries = entries;
@@ -3814,7 +3878,11 @@ impl App {
                             self.close_layer(tx);
                         }
                         if let Some(rel) = open_rel {
-                            self.open_file(&rel, None, tx);
+                            if crate::canvas::is_canvas(&rel) {
+                                self.open_canvas(&rel, tx);
+                            } else {
+                                self.open_file(&rel, None, tx);
+                            }
                         }
                     }
                     self.toast(&format!("Restored {label}"), tx);
@@ -3939,7 +4007,12 @@ impl App {
             return;
         }
         let Some(a) = &self.active else { return };
-        let mut e = TextEdit::new(md::base(a));
+        let initial = if crate::canvas::is_canvas(a) {
+            crate::canvas::canvas_name(a)
+        } else {
+            md::base(a)
+        };
+        let mut e = TextEdit::new(initial);
         let n = e.text.len();
         e.set_selection(0, n);
         e.focused = true;
@@ -3965,6 +4038,36 @@ impl App {
         let Some(e) = self.renaming.take() else { return };
         let Some(old) = self.active.clone() else { return };
         let val = md::clean_name(&e.text);
+        if crate::canvas::is_canvas(&old) {
+            let np = md::join(md::dir(&old), &format!("{val}.canvas"));
+            let exists = self.canvases().contains_key(&np) || self.vault.as_ref().is_some_and(|v| v.path.join(&np).exists());
+            if val.is_empty() || np == old {
+                return;
+            }
+            if exists {
+                self.notice = Some(format!("A canvas named “{val}” already exists."));
+                return;
+            }
+            let Some(v) = &mut self.vault else { return };
+            let root = v.path.clone();
+            let raw = v.take_canvas(&old).unwrap_or_default();
+            v.put_canvas(np.clone(), raw);
+            v.remap_times(&old, &np);
+            self.writer.send(Op::Rename { root, from: old.clone(), to: np.clone() });
+            for t in self.tabs.iter_mut().chain(self.recent.iter_mut()) {
+                if *t == old {
+                    *t = np.clone();
+                }
+            }
+            self.active = Some(np.clone());
+            if self.canvas.loaded_path.as_deref() == Some(old.as_str()) {
+                self.canvas.loaded_path = Some(np.clone());
+            }
+            self.update_canvas_refs_on_rename(&old, &np);
+            self.persist_later();
+            self.sync_after_save();
+            return;
+        }
         let np = md::join(md::dir(&old), &format!("{val}.md"));
         let exists = self.files().contains_key(&np);
         if val.is_empty() || np == old {
@@ -4015,7 +4118,8 @@ impl App {
                 *t = np.clone();
             }
         }
-        self.active = Some(np);
+        self.active = Some(np.clone());
+        self.update_canvas_refs_on_rename(&old, &np);
         self.rebuild_names();
         self.persist_later();
         self.sync_after_save();
@@ -4332,6 +4436,8 @@ impl App {
         if self.view_w.get() >= OUTLINE_DOCK_W {
             if self.is_attachments_tab() {
                 self.attachments.inspector_open = !self.attachments.inspector_open;
+            } else if self.is_canvas_tab() {
+                self.canvas.panel_open = !self.canvas.panel_open;
             } else {
                 self.persist.right_open = !self.persist.right_open;
                 self.persist_later();
@@ -4346,6 +4452,8 @@ impl App {
         if self.view_w.get() >= OUTLINE_DOCK_W {
             if self.is_attachments_tab() {
                 self.attachments.inspector_open
+            } else if self.is_canvas_tab() {
+                self.canvas.panel_open
             } else {
                 self.persist.right_open
             }

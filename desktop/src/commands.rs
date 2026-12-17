@@ -149,6 +149,7 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     let has_tab = s.active.is_some();
     let mut v = vec![
         cmd("New note", "app.new-note", CmdIcon::FilePlus, &["create", "add", "blank", "document", "file"], |s, tx| s.new_note(None, tx)),
+        cmd("New canvas", "", CmdIcon::Map, &["create", "board", "whiteboard", "table", "spatial"], |s, tx| s.new_canvas(None, tx)),
         cmd("New folder", "", CmdIcon::FolderPlus, &["create", "directory", "mkdir"], |s, tx| s.start_new_folder("", tx)),
         cmd("Open today's journal entry", "", CmdIcon::Calendar, &["daily", "diary", "today", "log"], |s, tx| s.open_today(tx)),
         cmd("Open quick switcher", "app.quick-switcher", CmdIcon::FileText, &["files", "jump", "goto", "find note"], |s, tx| s.quick_open(tx)),
@@ -367,7 +368,7 @@ pub fn commands(s: &App, dark: bool) -> Vec<Cmd> {
     v.push(cmd("Restore sample notes", "", CmdIcon::Reset, &["reset", "demo", "field notes", "example"], |s, tx| s.reset_sample(tx)));
     if s.note_mode() {
         // Note mode has no folder of notes to add to, search, rename or delete in.
-        const FOLDER_ONLY: [&str; 9] = ["New note", "New folder", "Open today's journal entry", "Search all notes", "Rename note", "Move to folder…", "Delete note", "Open trash…", "Collapse all folders"];
+        const FOLDER_ONLY: [&str; 10] = ["New note", "New canvas", "New folder", "Open today's journal entry", "Search all notes", "Rename note", "Move to folder…", "Delete note", "Open trash…", "Collapse all folders"];
         v.retain(|c| !FOLDER_ONLY.contains(&c.label.as_str()));
         for c in &mut v {
             match c.label.as_str() {

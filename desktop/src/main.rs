@@ -15,6 +15,8 @@ pub(crate) use quire_core::board_radial;
 pub(crate) use quire_core::disk_sync;
 mod board_app;
 mod board_drag;
+mod canvas;
+mod canvas_app;
 mod cli;
 mod commands;
 mod crash;

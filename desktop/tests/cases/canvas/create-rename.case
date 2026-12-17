@@ -1,0 +1,9 @@
+Creating a canvas writes Canvases/<name>.canvas and opens it with the empty-canvas help line.
+note: Note.md
+state: {"left_open": true}
+events: tap:new-canvas@0.3 type:Launch_film@0.7 key:Enter@1.4
+expect: text:crumb-file: 'Launch film'
+expect: text:canvas-empty-help: 'Drop notes here, or press I to insert.'
+expect: file:Canvases/Launch film.canvas: Canvases/Launch film.canvas (46 bytes)
+--- before
+# Note

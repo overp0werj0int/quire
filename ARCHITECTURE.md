@@ -531,7 +531,7 @@ flowchart LR
 
 Settings, the list of known folders and each folder's open tabs, pinned note paths (`Session::pinned`), and sidebar note sort order (`Session::sort`: `Name` / `Modified` / `Created`, cached in `Vault::modified` and `Vault::born` without per-frame disk metadata calls) live in `state.json` in the
 config folder (`~/.config/quire/` on Linux). See `Persist` in `desktop/src/store.rs`. Nothing
-of Quire's own goes into a notes folder, except `.trash` and `Attachments/`.
+of Quire's own goes into a notes folder, except `.trash`, `Attachments/` and `Canvases/`.
 
 ### Background work and `poll`
 
@@ -833,5 +833,5 @@ decided, not why. Each point says how sure it is.
 - Keep `ui/` builders free of side effects. Change state in closures and `App` methods.
 - Desktop UI must respect the design system in `ui/tokens.rs`, `ui/styles.rs`, and `ui/components/`. Reuse existing components in layout views; only add a new component when a genuinely distinct component type is needed, and build it as its own module under `ui/components/` composed from shared tokens and basic components. Update `design/system/` (`python3 design/system/build.py`) when tokens or components change.
 - Never put plain text of a locked note into `vault.files`.
-- Nothing of Quire's own goes into a notes folder, except `.trash` and `Attachments/`.
+- Nothing of Quire's own goes into a notes folder, except `.trash`, `Attachments/` and `Canvases/`.
 - Docs in this repository use short, plain sentences. Follow the style of the READMEs.

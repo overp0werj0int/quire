@@ -51,7 +51,9 @@ fn snapshot(root: &Path, only: Option<&[String]>) -> BTreeMap<String, (SystemTim
             let Ok(m) = e.metadata() else { continue };
             if m.is_dir() {
                 stack.push((e.path(), child));
-            } else if name.len() >= 3 && name.as_bytes()[name.len() - 3..].eq_ignore_ascii_case(b".md") {
+            } else if (name.len() >= 3 && name.as_bytes()[name.len() - 3..].eq_ignore_ascii_case(b".md"))
+                || crate::canvas::is_canvas(&name)
+            {
                 out.insert(child, (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
             }
         }

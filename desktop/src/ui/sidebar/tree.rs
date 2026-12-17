@@ -118,6 +118,9 @@ fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut 
     }
     let parent = (!n.path.is_empty()).then(|| row_key("dir", &n.path));
     for f in &n.folders {
+        if f.path == crate::canvas::CANVASES_DIR {
+            continue;
+        }
         let is_att = f.path == crate::images::ATTACHMENTS;
         let open = !is_att && s.expanded.contains(&f.path);
         if is_att {

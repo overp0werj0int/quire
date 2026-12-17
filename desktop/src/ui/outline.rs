@@ -208,7 +208,7 @@ fn outline_header(
 
 /// Shared outer shell for every layout's right Outline / Inspector panel (`PANEL_W`, `p.side`,
 /// aligned top bar band when docked, `panel_scroll`, and aligned bottom footer band).
-fn outline_shell(v: V, top_bar: Option<El>, body: El, footers: Vec<El>) -> El {
+pub(super) fn outline_shell(v: V, top_bar: Option<El>, body: El, footers: Vec<El>) -> El {
     let c = Roles::panel(v.p);
     let overlay = v.right_over();
     let bar_top = v.shell_frame().bar_top();
@@ -240,6 +240,9 @@ pub fn outline(v: V) -> El {
         Some(crate::layout::Layout::Folder(crate::layout::FolderLayout::Attachments))
     ) {
         return attachments_inspector(v);
+    }
+    if matches!(v.layout(), Some(crate::layout::Layout::Canvas)) {
+        return super::canvas::panel(v);
     }
     use std::hash::{Hash, Hasher};
     let p = v.p;

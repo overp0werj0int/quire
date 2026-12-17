@@ -2287,6 +2287,7 @@ impl App {
             Some(crate::layout::Layout::File(Mode::Map)) => self.map_hits().len(),
             Some(crate::layout::Layout::File(Mode::Board)) => self.board_hits().len(),
             Some(crate::layout::Layout::File(Mode::Preview)) => self.find_matches().len(),
+            Some(crate::layout::Layout::Canvas) => 0,
             None => 0,
         }
     }
