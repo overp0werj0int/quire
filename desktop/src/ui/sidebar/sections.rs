@@ -56,13 +56,17 @@ fn pinned_el(v: V) -> Option<El> {
     Some(col().key("pinned-section").w_full().pb(space::PX_6).child(head).child(body))
 }
 
-/// The `CANVASES` section above `PINNED` / `NOTES`: header with a `+` button (`new-canvas`) and
-/// the sorted list of `.canvas` files in the vault.
-fn canvases_el(v: V) -> El {
+/// The `CANVASES` section in the sidebar: shown when the vault has at least one `.canvas` file,
+/// with a `+` button (`new-canvas`) and the sorted list of canvases. When empty, `"new-canvas"`
+/// sits quietly in the sidebar footer so vaults without canvases keep zero extra vertical chrome.
+fn canvases_el(v: V) -> Option<El> {
     let p = v.p;
     let s = v.s;
     let c = Roles::panel(p);
     let canvases = s.sorted_canvases();
+    if canvases.is_empty() {
+        return None;
+    }
     let add_btn = IconButton::new(p, "new-canvas", &PLUS, "New canvas")
         .size(IconButtonSize::Sm)
         .zone(Zone::Panel)
@@ -127,11 +131,11 @@ fn canvases_el(v: V) -> El {
         }
         sec = sec.child(list);
     }
-    sec
+    Some(sec)
 }
 
 /// Sidebar content lists: in Note mode the Open card takes the room alone (SB-119); in Folder
-/// mode `CANVASES` and the optional `PINNED · N` section sit directly above the vault tree.
+/// mode the optional `PINNED · N` and `CANVASES` sections sit directly above the vault tree.
 pub(super) fn lists(v: V) -> El {
     let s = v.s;
     let out = col().key("lists").w_full().grow(1.0).min_h(0.0);
@@ -139,7 +143,7 @@ pub(super) fn lists(v: V) -> El {
         let n = shelf::count(v);
         return out.child(shelf_el(v, n).grow(1.0).mb(space::PX_8));
     }
-    out.child(canvases_el(v)).children(pinned_el(v)).child(vault_el(v))
+    out.children(pinned_el(v)).children(canvases_el(v)).child(vault_el(v))
 }
 
 /// Floating Open tabs card revealed on left-edge hover in Zen mode: reuses the exact elevated

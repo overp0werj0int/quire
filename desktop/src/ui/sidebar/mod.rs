@@ -430,6 +430,16 @@ fn foot(v: V) -> El {
         }
         None => el().grow(1.0),
     };
+    let new_canvas = (!s.note_mode() && s.sorted_canvases().is_empty()).then(|| {
+        IconButton::new(p, "new-canvas", &super::icons::CANVAS, "New canvas")
+            .size(IconButtonSize::Sm)
+            .zone(Zone::Panel)
+            .aria_label("New canvas")
+            .focus_stop()
+            .keeps_text_selection()
+            .on_press(|s: &mut App, tx| s.new_canvas(None, tx))
+            .tab_index(-1)
+    });
     let settings_tip = s.keymap.tip("Settings", "app.settings");
     let settings = IconButton::new(p, "foot-settings", &GEAR, settings_tip)
         .size(IconButtonSize::Sm)
@@ -452,6 +462,7 @@ fn foot(v: V) -> El {
         .focus_group()
         .children(tags)
         .children(trash)
+        .children(new_canvas)
         .child(middle)
         .child(settings)
 }
