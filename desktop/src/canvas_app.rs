@@ -219,8 +219,9 @@ pub struct CanvasState {
     pub editing_edge: Option<(String, TextEdit, CanvasDoc)>,
     /// Active inline group title editor `(group_id, edit, before_doc)`.
     pub editing_group: Option<(String, TextEdit, CanvasDoc)>,
-    /// Active inline editor for a lifted block card `(card_id, edit, file_rel, source_lines)`.
-    pub editing_lifted: Option<(String, TextEdit, String, std::ops::Range<usize>)>,
+    /// Active WYSIWYM editing session for a lifted block/section card (`M8`):
+    /// `(card_id, before_canvas_doc, file_rel, before_note_text, anchor_start_line)`.
+    pub lifted_edit_session: Option<(String, CanvasDoc, String, String, usize)>,
     /// Card id added via Shift+mouse-down during `canvas_card_drag` so the matching `on_press`
     /// does not immediately toggle it back off.
     pub shift_added_on_down: Option<String>,
@@ -273,7 +274,7 @@ impl Default for CanvasState {
             editing_text: None,
             editing_edge: None,
             editing_group: None,
-            editing_lifted: None,
+            lifted_edit_session: None,
             shift_added_on_down: None,
             drag: None,
             snap_guides: Vec::new(),
@@ -306,7 +307,7 @@ impl CanvasState {
         self.editing_text = None;
         self.editing_edge = None;
         self.editing_group = None;
-        self.editing_lifted = None;
+        self.lifted_edit_session = None;
         self.drag = None;
         self.snap_guides.clear();
         self.drop_hover = None;
@@ -1189,6 +1190,7 @@ impl App {
         self.canvas_commit_text_edit();
         self.canvas_commit_edge_edit();
         self.canvas_commit_group_edit();
+        self.canvas_commit_lifted_edit();
         self.canvas.selected_edge = None;
         let effective = self
             .canvas
@@ -2266,21 +2268,57 @@ impl App {
 
     /// Adds a directed edge between `from` and `to` (skips self-loops & duplicate pairs).
     pub fn canvas_add_edge(&mut self, from: &str, to: &str, label: &str, is_path: bool, tx: &mut Tx) -> Option<String> {
+        self.canvas_add_edge_with_blocks(from, to, label, is_path, None, None, tx)
+    }
+
+    /// Adds a directed edge between `from` and `to` with optional explicit `fromBlock`/`toBlock`
+    /// targets (`S3`: dropping a line onto a specific block/line inside a note card).
+    pub fn canvas_add_edge_with_blocks(
+        &mut self,
+        from: &str,
+        to: &str,
+        label: &str,
+        is_path: bool,
+        from_block: Option<canvas::BlockRef>,
+        to_block: Option<canvas::BlockRef>,
+        tx: &mut Tx,
+    ) -> Option<String> {
         if from == to || self.canvas.parse_error.is_some() {
             return None;
         }
         let before = self.canvas.doc.clone()?;
-        if before.edges.iter().any(|e| e.from == from && e.to == to) {
+        if before.edges.iter().any(|e| {
+            e.from == from
+                && e.to == to
+                && e.from_block() == from_block
+                && e.to_block() == to_block
+        }) {
             return None;
         }
         let id = next_edge_id(&before);
         let mut edge = CanvasEdge::new(id.clone(), from, to, label, is_path);
-        if let Some(b) = before.nodes.iter().find(|n| n.id == from).and_then(|n| n.blocks()).and_then(|mut v| v.drain(..).next())
+        let fb = from_block.or_else(|| {
+            before
+                .nodes
+                .iter()
+                .find(|n| n.id == from)
+                .and_then(|n| n.blocks())
+                .and_then(|mut v| v.drain(..).next())
+        });
+        if let Some(b) = fb
             && let Ok(val) = serde_json::to_value(&b)
         {
             edge.props.insert("fromBlock".into(), val);
         }
-        if let Some(b) = before.nodes.iter().find(|n| n.id == to).and_then(|n| n.blocks()).and_then(|mut v| v.drain(..).next())
+        let tb = to_block.or_else(|| {
+            before
+                .nodes
+                .iter()
+                .find(|n| n.id == to)
+                .and_then(|n| n.blocks())
+                .and_then(|mut v| v.drain(..).next())
+        });
+        if let Some(b) = tb
             && let Ok(val) = serde_json::to_value(&b)
         {
             edge.props.insert("toBlock".into(), val);
@@ -2292,6 +2330,38 @@ impl App {
         self.save_active_canvas();
         let _ = tx;
         Some(id)
+    }
+
+    /// Resolves which block inside whole-note card `target_id` sits under `world_pt` (`S3`).
+    fn canvas_block_at_world(&self, target_id: &str, world_pt: [f32; 2]) -> Option<canvas::BlockRef> {
+        let doc = self.canvas.doc.as_ref()?;
+        let node = doc.nodes.iter().find(|n| n.id == target_id && n.kind == "file")?;
+        if node.blocks().is_some() {
+            return None;
+        }
+        let rel = node.file.as_deref()?;
+        if !is_note_path(rel) || self.is_note_locked_file(rel) {
+            return None;
+        }
+        let header_h = 28.0f32;
+        let body_y = world_pt[1] - (node.y as f32 + header_h);
+        let body_h = (node.height as f32 - header_h).max(24.0);
+        if body_y < 0.0 {
+            return None;
+        }
+        let text = self.note_text_for(rel);
+        let blocks = canvas::index_note_blocks(text);
+        if blocks.is_empty() {
+            return None;
+        }
+        let scroll_y = self
+            .view_slots
+            .get(&ViewId::Card(target_id.to_string()))
+            .map(|sl| sl.reader.scroll.get()[0])
+            .unwrap_or(0.0);
+        let frac = ((body_y + scroll_y) / (body_h + scroll_y).max(1.0)).clamp(0.0, 0.999);
+        let idx = ((frac * blocks.len() as f32).floor() as usize).min(blocks.len() - 1);
+        Some(blocks[idx].block_ref.clone())
     }
 
     /// Drag gesture from one of a card's 4 `ConnectionDot` handles: connects to target card or
@@ -2350,7 +2420,8 @@ impl App {
                     return;
                 };
                 if let Some(target) = hover_target {
-                    self.canvas_add_edge(&from, &target, "", false, tx);
+                    let to_block = self.canvas_block_at_world(&target, cur_world);
+                    self.canvas_add_edge_with_blocks(&from, &target, "", false, None, to_block, tx);
                 } else {
                     self.open_menu(MenuOf::CanvasConnectDrop { from, world: cur_world }, (wp[0], wp[1]), tx);
                 }
@@ -2815,8 +2886,9 @@ impl App {
             self.keys_to_note(tx);
             return true;
         }
-        if self.canvas.editing_lifted.is_some() {
+        if self.canvas.lifted_edit_session.is_some() {
             self.canvas_commit_lifted_edit();
+            self.canvas.stepped_in = None;
             self.keys_to_note(tx);
             return true;
         }
@@ -3360,9 +3432,12 @@ impl App {
         self.canvas_remove_card(lifted_id, tx);
     }
 
-    /// Starts inline editing of the real `.md` lines backing lifted card `id`.
+    /// Starts editing a lifted block or section card using Quire's real `Mode::Edit` (`wysiwym`)
+    /// view scoped strictly to the lifted lines (`M8`).
     pub fn canvas_start_lifted_edit(&mut self, id: &str, tx: &mut Tx) {
-        let Some(node) = self.canvas.doc.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == id)) else {
+        self.canvas_commit_lifted_edit();
+        let Some(before_canvas) = self.canvas.doc.clone() else { return };
+        let Some(node) = before_canvas.nodes.iter().find(|n| n.id == id) else {
             return;
         };
         let Some(rel) = node.file.clone() else { return };
@@ -3376,31 +3451,89 @@ impl App {
         let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(&text, first) else {
             return;
         };
-        let mut ed = TextEdit::new(&ib.raw);
-        ed.set_selection(ib.raw.len(), ib.raw.len());
-        self.canvas.editing_lifted = Some((id.to_string(), ed, rel, ib.section_lines));
-        tx.focus(format!("canvas-lifted-edit:{id}"), false);
+        // Pick the last block inside the lifted section so typing/Enter at the end of a lifted
+        // section or lifted bullet appends cleanly inside Quire's real WYSIWYM editor.
+        let doc = self.doc_for(&rel);
+        let activate_range = doc
+            .blocks
+            .iter()
+            .rev()
+            .find(|b| b.lines.start < ib.section_lines.end && ib.section_lines.start < b.lines.end)
+            .map(|b| {
+                let s = b.lines.start.max(ib.section_lines.start);
+                let e = b.lines.end.min(ib.section_lines.end);
+                if s < e { s..e } else { ib.section_lines.clone() }
+            })
+            .unwrap_or_else(|| ib.section_lines.clone());
+
+        self.canvas.stepped_in = Some(id.to_string());
+        self.canvas.lifted_edit_session = Some((
+            id.to_string(),
+            before_canvas,
+            rel.clone(),
+            text,
+            ib.lines.start,
+        ));
+        if let Some(sc) = self.canvas_node_view_scope(id) {
+            self.canvas.suppress_auto_undo += 1;
+            self.in_view(&sc, |s| {
+                s.wysiwym_activate_block(activate_range, crate::wysiwym::CaretPos::End, tx);
+            });
+            self.canvas.suppress_auto_undo -= 1;
+        }
     }
 
-    pub fn canvas_lifted_edit_mut(&mut self) -> &mut TextEdit {
-        &mut self.canvas.editing_lifted.as_mut().expect("canvas editing_lifted").1
-    }
-
-    /// Commits inline edits from a lifted block card straight into the real `.md` file and
-    /// refreshes `props.blocks[0]`'s content fingerprint so the lifted card stays attached,
-    /// recording BOTH the note text and canvas doc atomically in one undo step (`M6`).
-    pub fn canvas_commit_lifted_edit(&mut self) {
-        let Some((id, ed, rel, range)) = self.canvas.editing_lifted.take() else { return };
-        let cur = self.note_text_for(&rel).to_string();
-        let next = canvas::replace_note_lines(&cur, range.clone(), &ed.text);
-        if next == cur {
+    /// Keeps a lifted card's `props.blocks[0]` fingerprint synchronized live while editing in
+    /// Quire's WYSIWYM view so typing or adding lines never triggers `"This line changed"`.
+    pub(crate) fn canvas_sync_lifted_edit_fingerprint(&mut self, card_id: &str) {
+        let Some((ref sid, _, ref rel, _, start_line)) = self.canvas.lifted_edit_session else {
+            return;
+        };
+        if sid != card_id {
             return;
         }
-        let before_canvas = self.canvas.doc.clone();
-        self.canvas_write_note_text(&rel, next.clone());
-        // Update the card's BlockRef fingerprint to match the newly edited line at `range.start`.
-        let blocks = canvas::index_note_blocks(&next);
-        let updated_canvas = if let Some(updated) = blocks.iter().find(|b| b.lines.start == range.start)
+        let rel = rel.clone();
+        let cur = self.note_text_for(&rel).to_string();
+        let blocks = canvas::index_note_blocks(&cur);
+        if let Some(updated) = blocks
+            .iter()
+            .find(|b| b.lines.start == start_line)
+            .or_else(|| blocks.iter().find(|b| b.section_lines.start <= start_line && start_line < b.section_lines.end))
+            && let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == card_id)
+            && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
+        {
+            n.props.insert("blocks".into(), val);
+        }
+    }
+
+    /// Commits an active lifted-card WYSIWYM edit session, saves the refreshed fingerprint to
+    /// `.canvas`, and pushes ONE atomic `UndoStep { canvas, notes }` (`M6`, `M8`).
+    pub fn canvas_commit_lifted_edit(&mut self) {
+        let Some((id, before_canvas, rel, before_note, start_line)) = self.canvas.lifted_edit_session.take() else {
+            return;
+        };
+        if self.canvas.stepped_in.as_deref() == Some(id.as_str()) {
+            self.canvas.stepped_in = None;
+        }
+        if let Some(sc) = self.canvas_node_view_scope(&id) {
+            self.canvas.suppress_auto_undo += 1;
+            self.in_view(&sc, |s| {
+                s.wysiwym_commit_active();
+                s.wysiwym.active = None;
+                s.flush_dirty_notes(true);
+            });
+            self.canvas.suppress_auto_undo -= 1;
+        }
+        let cur = self.note_text_for(&rel).to_string();
+        if cur == before_note {
+            return;
+        }
+        let blocks = canvas::index_note_blocks(&cur);
+        let updated_canvas = if let Some(updated) = blocks
+            .iter()
+            .find(|b| b.lines.start == start_line)
+            .or_else(|| blocks.iter().find(|b| b.section_lines.start <= start_line && start_line < b.section_lines.end))
             && let Some(doc) = &mut self.canvas.doc
             && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
             && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
@@ -3412,8 +3545,8 @@ impl App {
             false
         };
         self.push_undo_step(UndoStep {
-            canvas: if updated_canvas { before_canvas } else { None },
-            notes: vec![(rel, cur)],
+            canvas: if updated_canvas { Some(before_canvas) } else { None },
+            notes: vec![(rel, before_note)],
         });
     }
 

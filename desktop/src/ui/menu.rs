@@ -473,7 +473,7 @@ fn canvas_lift_picker_menu(v: V, id: &str) -> Vec<Entry> {
         return entries;
     }
     let blocks = crate::canvas::index_note_blocks(v.s.note_text_for(&rel));
-    for (idx, ib) in blocks.into_iter().take(24).enumerate() {
+    for (idx, ib) in blocks.into_iter().enumerate() {
         let src_id = id.to_string();
         let bref = ib.block_ref.clone();
         let icon = if ib.block_ref.kind == "heading" { &icons::ROWS } else { &icons::FILE_TEXT };

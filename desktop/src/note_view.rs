@@ -438,11 +438,18 @@ impl App {
 
         self.refresh_layers_context_from(prev_layers_len);
 
+        let is_lifted_edit = matches!(id, ViewId::Card(cid) if self.canvas.lifted_edit_session.as_ref().is_some_and(|(sid, ..)| sid == cid));
         if let Some(before) = before_note_text {
             let after = self.note_text_for(note);
             if after != before {
-                let coalesce = matches!(mode, Mode::Source | Mode::Edit);
-                self.push_canvas_note_undo(note.clone(), before, coalesce);
+                if is_lifted_edit {
+                    if let ViewId::Card(cid) = id {
+                        self.canvas_sync_lifted_edit_fingerprint(cid);
+                    }
+                } else {
+                    let coalesce = matches!(mode, Mode::Source | Mode::Edit);
+                    self.push_canvas_note_undo(note.clone(), before, coalesce);
+                }
             }
         }
 
@@ -559,7 +566,11 @@ impl App {
         if !crate::canvas_app::is_note_path(rel) {
             return None;
         }
-        let (mode, layout) = crate::canvas_app::node_view_and_layout(node);
+        let (mode, layout) = if node.blocks().is_some() {
+            (Mode::Edit, None)
+        } else {
+            crate::canvas_app::node_view_and_layout(node)
+        };
         let zoom = self.active_canvas_zoom();
         Some(ViewScope::Mounted {
             id: ViewId::Card(node.id.clone()),

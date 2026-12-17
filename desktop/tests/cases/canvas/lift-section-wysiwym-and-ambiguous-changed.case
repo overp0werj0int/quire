@@ -1,0 +1,37 @@
+Editing a lifted section uses Quire's real WYSIWYM Edit view with multi-line Enter continuation, and a rewritten line never silently rebinds to an identical line under a different heading (M8, M9).
+note: Brief.md
+state: {"left_open": true}
+at: 3.2
+events: tap:canvas:Canvases|L.canvas@0.2 tap:canvas-card:n1@0.6 key:l+shift@0.9 tap:canvas-lift-pick:1@1.2 key:Enter@1.6 key:Enter@1.9 type:Third@2.2 key:Escape@2.7
+expect: focus: canvas-stage (no ring)
+expect: text:canvas-lifted-changed:x0: 'This line changed Pick the line again: Done Third Ending TBD Brief Opening'
+--- before
+# Brief
+
+## Opening
+
+- Done
+
+## Ending
+
+- TBD
+--- file Canvases/L.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Brief.md","x":0,"y":0,"width":320,"height":320,"props":{"view":"preview"}},
+  {"id":"x0","type":"file","file":"Brief.md","x":0,"y":360,"width":260,"height":140,"props":{"blocks":[{"hash":"b5b0a6950b7e904d","kind":"item","nth":0,"under":"Opening"}]}}
+ ],
+ "edges": []
+}
+--- after
+# Brief
+
+## Opening
+
+- Done
+- Third
+
+## Ending
+
+- TBD

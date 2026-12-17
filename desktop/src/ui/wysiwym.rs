@@ -73,9 +73,17 @@ pub fn wysiwym(v: V) -> El {
         return wrap_wysiwym(v, &look, page_col);
     }
 
+    let only_lines = v.view.and_then(|sp| sp.only_lines.as_ref());
     let mut active_rendered = false;
+    let mut shown_idx = 0usize;
     for (i, bl) in doc.blocks.iter().enumerate() {
-        let gap = if !is_primary && i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+        if let Some(ranges) = only_lines
+            && !ranges.iter().any(|r| bl.lines.start < r.end && r.start < bl.lines.end)
+        {
+            continue;
+        }
+        let gap = if !is_primary && shown_idx == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+        shown_idx += 1;
 
         // If an empty/newly-split active block sits in the blank gap *before* this block, mount
         // it right here in source-line order so typing after Enter never jumps to the bottom.
@@ -102,7 +110,13 @@ pub fn wysiwym(v: V) -> El {
         }
 
         let line = bl.lines.start;
-        let click_lines = bl.lines.clone();
+        let click_lines = if let Some(ranges) = only_lines
+            && let Some(sub) = ranges.iter().find(|r| bl.lines.start < r.end && r.start < bl.lines.end)
+        {
+            sub.start.max(bl.lines.start)..sub.end.min(bl.lines.end)
+        } else {
+            bl.lines.clone()
+        };
         let raw_row_key = s.row_key_of(v.view, &doc, i);
         let sc_p = sc.clone();
         let sc_l = sc.clone();
@@ -542,7 +556,19 @@ fn on_wysiwym_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if s.active_view != crate::note_view::ViewId::Primary {
             s.wysiwym_commit_active();
-            return false;
+            s.wysiwym.active = None;
+            if s.canvas.lifted_edit_session.is_some() {
+                s.canvas_commit_lifted_edit();
+            }
+            if matches!(s.active_view, crate::note_view::ViewId::Card(_)) {
+                s.canvas.stepped_in = None;
+                tx.focus("canvas-stage", false);
+            } else if matches!(s.active_view, crate::note_view::ViewId::Peek) {
+                s.canvas_close_peek(tx);
+            } else if matches!(s.active_view, crate::note_view::ViewId::Beside) {
+                s.canvas_close_beside(tx);
+            }
+            return true;
         }
         return s.writer_escape(tx);
     }

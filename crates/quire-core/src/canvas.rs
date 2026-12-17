@@ -288,16 +288,29 @@ impl CanvasDoc {
         changed
     }
 
-    /// Ensures no locked note's body text or lifted block snippets are stored inside the canvas
-    /// file. Locked notes keep only their file path and view/layout geometry.
+    /// Ensures no locked note's body text or heading titles are stored inside the canvas file.
+    /// Plaintext fields (`text`, `snippet`, `preview`, `body`, `excerpt`) are removed, while
+    /// lifted `blocks` and edge `fromBlock`/`toBlock` references keep their opaque `(kind, hash, nth)`
+    /// identity with `"under"` scrubbed to `""` so a lifted card of a locked note never degenerates
+    /// into a whole-note card (`S13`).
     pub fn strip_locked_note_text(&mut self, is_locked: impl Fn(&str) -> bool) -> bool {
+        fn scrub_block_ref(v: &mut Value) -> bool {
+            let Some(obj) = v.as_object_mut() else { return false };
+            if let Some(under) = obj.get_mut("under")
+                && under.as_str().is_some_and(|s| !s.is_empty())
+            {
+                *under = Value::String(String::new());
+                return true;
+            }
+            false
+        }
         let mut changed = false;
         for node in &mut self.nodes {
             if node.kind == "file"
                 && let Some(file) = node.file.as_deref()
                 && is_locked(file)
             {
-                for forbidden in ["text", "blocks", "snippet", "preview", "body", "excerpt"] {
+                for forbidden in ["text", "snippet", "preview", "body", "excerpt"] {
                     if node.props.remove(forbidden).is_some() {
                         changed = true;
                     }
@@ -305,9 +318,19 @@ impl CanvasDoc {
                         changed = true;
                     }
                 }
+                if let Some(Value::Array(arr)) = node.props.get_mut("blocks") {
+                    for item in arr.iter_mut() {
+                        if scrub_block_ref(item) {
+                            changed = true;
+                        }
+                    }
+                }
+                if node.extra.remove("blocks").is_some() {
+                    changed = true;
+                }
             }
         }
-        // Also strip block references on edges touching a locked note.
+        // Scrub heading text (`under`) inside block references on edges touching a locked note.
         let locked_ids: std::collections::HashSet<&str> = self
             .nodes
             .iter()
@@ -316,10 +339,16 @@ impl CanvasDoc {
             .collect();
         if !locked_ids.is_empty() {
             for edge in &mut self.edges {
-                if locked_ids.contains(edge.from.as_str()) && edge.props.remove("fromBlock").is_some() {
+                if locked_ids.contains(edge.from.as_str())
+                    && let Some(v) = edge.props.get_mut("fromBlock")
+                    && scrub_block_ref(v)
+                {
                     changed = true;
                 }
-                if locked_ids.contains(edge.to.as_str()) && edge.props.remove("toBlock").is_some() {
+                if locked_ids.contains(edge.to.as_str())
+                    && let Some(v) = edge.props.get_mut("toBlock")
+                    && scrub_block_ref(v)
+                {
                     changed = true;
                 }
             }
@@ -827,29 +856,30 @@ pub fn index_note_blocks(markdown: &str) -> Vec<IndexedBlock> {
 }
 
 /// Resolves a `BlockRef` against `markdown` without adding IDs or comments to the note.
-/// Never guesses silently if the block was rewritten elsewhere.
+/// Never guesses silently: if the enclosing heading still exists (so only the block changed),
+/// or if more than one block could match after a heading rename, returns `Changed` (`M9`).
 pub fn resolve_block_ref(markdown: &str, bref: &BlockRef) -> ResolvedBlock {
     let blocks = index_note_blocks(markdown);
     if let Some(exact) = blocks.iter().find(|b| b.block_ref == *bref) {
         return ResolvedBlock::Exact(exact.clone());
     }
-    // Same kind + hash + nth even if enclosing heading was renamed or moved.
-    if let Some(moved) = blocks.iter().find(|b| {
-        b.block_ref.kind == bref.kind
-            && b.block_ref.hash == bref.hash
-            && b.block_ref.nth == bref.nth
-    }) {
-        return ResolvedBlock::Exact(moved.clone());
+    let heading_still_present = !bref.under.is_empty()
+        && blocks.iter().any(|b| {
+            b.block_ref.under == bref.under
+                || (b.block_ref.kind == "heading" && b.excerpt == make_excerpt(&bref.under, 44))
+        });
+    if !heading_still_present {
+        // Heading was renamed/removed (or scrubbed for a locked note): allow a match ONLY when
+        // `(kind, hash)` uniquely identifies a single block across the note.
+        let hash_matches: Vec<&IndexedBlock> = blocks
+            .iter()
+            .filter(|b| b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash)
+            .collect();
+        if hash_matches.len() == 1 {
+            return ResolvedBlock::Exact(hash_matches[0].clone());
+        }
     }
-    // Unique kind + hash match anywhere in the note.
-    let hash_matches: Vec<&IndexedBlock> = blocks
-        .iter()
-        .filter(|b| b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash)
-        .collect();
-    if hash_matches.len() == 1 {
-        return ResolvedBlock::Exact(hash_matches[0].clone());
-    }
-    // Otherwise: rewritten — rank blocks under the same heading first for user re-pick.
+    // Otherwise: rewritten or ambiguous — rank blocks under the same heading first for explicit user re-pick.
     let mut candidates = blocks;
     candidates.sort_by_key(|b| {
         let same_under = b.block_ref.under == bref.under;

@@ -1,0 +1,38 @@
+Dropping a line onto a note body attaches toBlock, and saving a canvas with a lifted card of a locked note preserves blocks with empty under instead of converting it to a whole-note card (S3, S13).
+note: Plan.md
+state: {"left_open": true}
+at: 2.4
+events: tap:canvas:Canvases|K.canvas@0.2 tap:canvas-card:t@0.6 drag:canvas-port-t-e>310,-320@1.1 tap:canvas-card:n2@1.6 key:Right@1.8 key:s+cmd@2.1
+expect: text:canvas-lifted-head:x1: 'from Diary Put back'
+expect: file:Canvases/K.canvas: Canvases/K.canvas (519 bytes)
+--- before
+# Plan
+
+## Goals
+
+- Keep it simple
+- Ship cleanly
+--- file Diary.md
+%QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 1000 MDEyMzQ1Njc4OWFiY2RlZg==
+
+This note is locked with a password. Open it in Quire to read it.
+
+UVVJUkUxuYsECSutmGY8MVrT44GXP+mqVNaRrkyLtnVcXqlJUQ/+AdtwaCyZUuSDFLdqVw==
+--- file Canvases/K.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Diary.md","x":0,"y":0,"width":320,"height":260,"props":{"view":"preview"}},
+  {"id":"x1","type":"file","file":"Diary.md","x":360,"y":0,"width":260,"height":112,"props":{"blocks":[{"hash":"beef","kind":"para","nth":0,"under":"Diary"}]}},
+  {"id":"n2","type":"file","file":"Plan.md","x":420,"y":160,"width":320,"height":260,"props":{"view":"preview"}},
+  {"id":"t","type":"text","x":0,"y":360,"width":200,"height":100,"props":{"text":"Hook"}}
+ ],
+ "edges": []
+}
+--- after
+# Plan
+
+## Goals
+
+- Keep it simple
+- Ship cleanly

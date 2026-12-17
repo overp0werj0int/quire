@@ -1482,7 +1482,7 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32, step_num
     // When NOT stepped in (and not inline-editing a text card), clicking selects, double-clicking
     // steps in, and dragging moves the card.
     let editing_this = s.canvas.editing_text.as_ref().is_some_and(|(eid, _, _)| eid == &id)
-        || s.canvas.editing_lifted.as_ref().is_some_and(|(eid, _, _, _)| eid == &id);
+        || s.canvas.lifted_edit_session.as_ref().is_some_and(|(eid, ..)| eid == &id);
     if !stepped_in && !editing_this {
         card = card
             .on_press(move |s: &mut App, tx: &mut Tx| {
@@ -1747,7 +1747,7 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
 
     // Stage 6: Lifted block or section card (`props.blocks: [BlockRef]`).
     if let Some(brefs) = node.blocks() {
-        return lifted_card_body(v, node, rel, &display_name, &brefs, nw, nh);
+        return lifted_card_body(v, node, rel, &display_name, &brefs, nw, nh, stepped_in);
     }
 
     // Live Quire note view (`Source`, `Edit`, `Preview`, `Map`, `Board` in any layout!).
@@ -1807,6 +1807,7 @@ fn lifted_card_body(
     brefs: &[canvas::BlockRef],
     nw: f32,
     nh: f32,
+    stepped_in: bool,
 ) -> El {
     let p = v.p;
     let s = v.s;
@@ -1855,46 +1856,6 @@ fn lifted_card_body(
             );
     }
 
-    // Active inline editing of the lifted block's real Markdown lines.
-    if let Some((eid, ed, _, _)) = &s.canvas.editing_lifted
-        && eid == &id
-    {
-        let input = text_input(ed, mono(scale::CONTROL, 1.5))
-            .key(format!("canvas-lifted-edit:{id}"))
-            .w_full()
-            .grow(1.0)
-            .px(space::PX_10)
-            .py(space::PX_8)
-            .color(c.text)
-            .caret(c.accent, c.selection)
-            .on_edit(|s: &mut App| s.canvas_lifted_edit_mut())
-            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
-                if matches!(ev.key, Key::Escape) && ev.mods == Mods::default() {
-                    s.canvas_commit_lifted_edit();
-                    s.keys_to_note(tx);
-                    return true;
-                }
-                if matches!(ev.key, Key::Enter) && (ev.mods.ctrl || ev.mods.cmd) {
-                    s.canvas_commit_lifted_edit();
-                    s.keys_to_note(tx);
-                    return true;
-                }
-                false
-            })
-            .on_focus_change(|s: &mut App, focused, _| {
-                if !focused {
-                    s.canvas_commit_lifted_edit();
-                }
-            });
-        return col()
-            .w_full()
-            .h_full()
-            .fill(c.bg)
-            .child(header)
-            .child(el().w_full().h(1.0).fill(c.hairline))
-            .child(input);
-    }
-
     let note_text = s.note_text_for(rel);
     let mut resolved_ranges = Vec::new();
     let mut changed_candidates = None;
@@ -1910,10 +1871,24 @@ fn lifted_card_body(
 
     if let Some(cands) = changed_candidates {
         // Explicit re-pick UI (`Behaviour.dc.html`: "the card says 'This line changed' and lets you pick it again. It never guesses silently.")
-        let mut picker = col()
+        let mut list = col().w_full().gap(space::PX_2);
+        for (idx, cand) in cands.into_iter().enumerate() {
+            let lid = id.clone();
+            let bref = cand.block_ref.clone();
+            list = list.child(
+                Button::ghost(p, format!("canvas-lifted-repick:{id}:{idx}"), cand.excerpt)
+                    .sm()
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        s.canvas_repick_lifted_block(&lid, bref.clone(), tx);
+                    }),
+            );
+        }
+        let picker = col()
             .key(format!("canvas-lifted-changed:{id}"))
             .w_full()
             .grow(1.0)
+            .shrink()
+            .min_h(0.0)
             .px(space::PX_12)
             .py(space::PX_8)
             .gap(space::PX_4)
@@ -1926,18 +1901,16 @@ fn lifted_card_body(
                 text("Pick the line again:")
                     .font(sans(scale::SMALL, weight::REGULAR))
                     .color(c.faint),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .shrink()
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec { stick_bottom: false })
+                    .child(list),
             );
-        for (idx, cand) in cands.into_iter().take(4).enumerate() {
-            let lid = id.clone();
-            let bref = cand.block_ref.clone();
-            picker = picker.child(
-                Button::ghost(p, format!("canvas-lifted-repick:{id}:{idx}"), cand.excerpt)
-                    .sm()
-                    .on_press(move |s: &mut App, tx: &mut Tx| {
-                        s.canvas_repick_lifted_block(&lid, bref.clone(), tx);
-                    }),
-            );
-        }
         return col()
             .w_full()
             .h_full()
@@ -1947,11 +1920,26 @@ fn lifted_card_body(
             .child(picker);
     }
 
+    let editing_this = stepped_in
+        && s.canvas.lifted_edit_session.as_ref().is_some_and(|(eid, ..)| eid == &id);
     let view_h = (nh - CARD_HEADER_H).max(36.0);
-    let mut spec = NoteViewSpec::card(id.clone(), rel.to_string(), Mode::Preview, None, [nw, view_h]);
-    spec.interactive = false;
+    let view_mode = if editing_this { Mode::Edit } else { Mode::Preview };
+    let mut spec = NoteViewSpec::card(id.clone(), rel.to_string(), view_mode, None, [nw, view_h]);
+    spec.interactive = editing_this;
     spec.only_lines = Some(resolved_ranges);
     let live = super::note_view::render(v, &spec);
+
+    let mut body = el()
+        .key(format!("canvas-lifted-body:{id}"))
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .clip_rounded(0.0)
+        .child(live);
+    if !editing_this {
+        body = body.inert();
+    }
 
     col()
         .w_full()
@@ -1959,16 +1947,7 @@ fn lifted_card_body(
         .fill(c.bg)
         .child(header)
         .child(el().w_full().h(1.0).fill(c.hairline))
-        .child(
-            el().key(format!("canvas-lifted-body:{id}"))
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .clip_rounded(0.0)
-                .inert()
-                .child(live),
-        )
+        .child(body)
 }
 
 /// Quiet top header strip on a canvas card (`Film brief.md` + optional view/layout chip).
