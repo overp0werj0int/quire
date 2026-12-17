@@ -1148,22 +1148,27 @@ fn run_canvas(args: &[String]) -> i32 {
             if res.get("isError").and_then(Value::as_bool).unwrap_or(false) {
                 return emit_tool_result(&res, as_json, None);
             }
-            let raw = res.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("");
-            let Ok(doc) = crate::canvas::parse(raw) else {
-                eprintln!("quire canvas export: failed to parse canvas");
-                return 1;
-            };
-            let png = crate::canvas::export_canvas_png(&doc, dark);
-            if let Err(e) = std::fs::write(&pos[1], &png) {
-                eprintln!("quire canvas export: {e}");
-                return 1;
+            let rel = res
+                .pointer("/structuredContent/path")
+                .and_then(Value::as_str)
+                .unwrap_or(&pos[0])
+                .to_string();
+            let out_path = std::path::Path::new(&pos[1]);
+            match crate::canvas_app::render_canvas_to_png(&ctx.root, &rel, dark, out_path) {
+                Ok((w, h)) => {
+                    let bytes = std::fs::metadata(out_path).map(|m| m.len()).unwrap_or(0);
+                    if as_json {
+                        println!("{}", json!({ "out": pos[1], "width": w, "height": h, "bytes": bytes }));
+                    } else {
+                        println!("Exported {} ({}x{}, {} bytes)", pos[1], w, h, bytes);
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("quire canvas export: {e}");
+                    1
+                }
             }
-            if as_json {
-                println!("{}", json!({ "out": pos[1], "bytes": png.len() }));
-            } else {
-                println!("Exported {} ({} bytes)", pos[1], png.len());
-            }
-            0
         }
         Some(other) => {
             eprintln!("quire canvas: unknown subcommand '{other}' (expected ls, read, create, add, connect, export)");

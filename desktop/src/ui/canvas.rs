@@ -206,6 +206,90 @@ pub(crate) fn dot_grid_shape(w: f32, h: f32, ox: f32, oy: f32, step: f32, r: f32
     shape
 }
 
+/// Clean chrome-free canvas view used by offscreen PNG export (`M12`): draws the exact same
+/// live cards (Preview, Map, Board, Source, Edit, stickies, shapes, ink, scenes, links, PDFs,
+/// nested canvases, piles), groups, edges, labels, and dot grid as the live window, without
+/// toolbar, minimap, zoom HUD, sidebar, or titlebar.
+pub(crate) fn export_view(s: &App, cx: &mut rune::Cx<App>) -> El {
+    crate::theme::set_scale(cx.env().scale);
+    let p = s.palette(cx.system_dark());
+    let sr = s.canvas.stage_rect.get();
+    let vw = sr[2].max(320.0);
+    let vh = sr[3].max(240.0);
+    let v = V {
+        s,
+        p,
+        dark: p.dark,
+        vw,
+        vh,
+        trailing: 0.0,
+        caret: None,
+        caret_view: None,
+        find_at: None,
+        place_at: None,
+        sel_bar: None,
+        view: None,
+    };
+    let Some(doc) = &s.canvas.doc else {
+        return el().w_full().h_full().fill(p.bg);
+    };
+    let cam = s.canvas_camera();
+    let bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.03 } else { 0.025 });
+    let dot_col = p.line.alpha(if p.dark { 0.48 } else { 0.85 });
+    let mut step = 24.0 * cam.zoom;
+    while step < 14.0 {
+        step *= 2.0;
+    }
+    while step > 56.0 {
+        step *= 0.5;
+    }
+    let dots = rune::canvas(dot_grid_shape(vw, vh, cam.pan[0], cam.pan[1], step, 1.2, dot_col))
+        .key("canvas-export-dots")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .inert();
+
+    let mut world = el()
+        .key("canvas-export-world")
+        .pin(Some(-WORLD_HALF), Some(-WORLD_HALF), None, None)
+        .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+        .live_offset(&s.canvas.live_pan)
+        .live_scale(&s.canvas.live_zoom);
+
+    for node in doc.nodes.iter().filter(|n| n.kind == "group") {
+        world = world.child(group_el(v, node, doc));
+    }
+    let path_order = s.canvas_path_order();
+    for node in doc.nodes.iter().filter(|n| n.kind != "group") {
+        let is_drawing = matches!(node.kind.as_str(), "shape" | "ink")
+            || (node.kind == "text" && node.prop_bool("sticky") == Some(true));
+        if is_drawing && !s.canvas.show.shapes_stickies {
+            continue;
+        }
+        let step_num = path_order.iter().position(|id| id == &node.id).map(|i| i + 1);
+        world = world.child(card_el(v, node, doc, cam.zoom, step_num));
+    }
+    let (lines_shape, edge_labels) = build_edges_layer(v, doc);
+    world = world.child(
+        rune::canvas(lines_shape)
+            .key("canvas-export-lines")
+            .pin(Some(0.0), Some(0.0), None, None)
+            .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+            .paint_order(8)
+            .inert(),
+    );
+    for lbl_el in edge_labels {
+        world = world.child(lbl_el);
+    }
+
+    el().key("canvas-export-stage")
+        .w(vw)
+        .h(vh)
+        .fill(bg)
+        .clip_rounded(0.0)
+        .child(dots)
+        .child(world)
+}
+
 /// Main canvas viewport. When the `.canvas` file cannot be parsed, renders a read-only text view
 /// with the failing line named (and never overwrites disk). Otherwise renders the infinite dotted
 /// table with live cards, toolbar, overview minimap, and zoom HUD.
@@ -306,13 +390,14 @@ pub(super) fn view(v: V) -> El {
     }
 
     // 3. Lines layer: auto-drawn [[wikilinks]], user-drawn edges + labels, and live connect rubber-band.
+    // Lines render behind cards (`paint_order(8)` < card `paint_order(10)`), while edge labels sit above.
     let (lines_shape, edge_labels) = build_edges_layer(v, doc);
     world = world.child(
         rune::canvas(lines_shape)
             .key("canvas-lines")
             .pin(Some(0.0), Some(0.0), None, None)
             .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
-            .paint_order(16)
+            .paint_order(8)
             .inert(),
     );
     for lbl_el in edge_labels {

@@ -122,7 +122,7 @@ fn scene_components(s: &mut App) {
 }
 
 /// Text rasterization. `QUIRE_SMOOTHING` picks another mode, for comparing renders.
-fn smoothing() -> rune::FontSmoothing {
+pub(crate) fn smoothing() -> rune::FontSmoothing {
     use rune::FontSmoothing as F;
     match std::env::var("QUIRE_SMOOTHING").as_deref() {
         Ok("windfoil-chromium") => F::WindfoilChromium,
