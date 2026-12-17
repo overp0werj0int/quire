@@ -185,12 +185,12 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     let avg = crate::page::avg_char(theme::resolve_editor_font(&s.settings().font).family);
     let measure = inner.min(r(avg * e * 66.0)).max(0.0);
 
-    let doc = s.doc();
-    let is_map = s.mode == crate::app::Mode::Map;
+    let doc = v.doc();
+    let is_map = v.view.map_or(s.mode, |sp| sp.mode) == crate::app::Mode::Map;
     let (tree, model) = if is_map {
-        (s.map_tree(), None)
+        (s.map_tree_of(v.view), None)
     } else {
-        let (t, m) = s.board_model();
+        let (t, m) = s.board_model_of(v.view);
         (t, Some(m))
     };
     let is_new = card.new_in_column.is_some();
@@ -361,6 +361,7 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     } else {
         c.readable_dim()
     };
+    let sc_status = v.scope();
     let status_pill = status_toggle(
         v.p,
         "card-sheet-task",
@@ -370,11 +371,13 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         status_col,
         status_col,
         move |s: &mut App, tx| {
-            if is_map {
-                s.map_toggle_task_id(nid, tx);
-            } else {
-                s.board_toggle_task(nid, tx);
-            }
+            s.in_view(&sc_status, |s| {
+                if is_map {
+                    s.map_toggle_task_id(nid, tx);
+                } else {
+                    s.board_toggle_task(nid, tx);
+                }
+            });
         },
     );
 
@@ -655,6 +658,8 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
     } else {
         node_idx.map_or_else(|| "Card details".to_string(), |i| tree.nodes[i].label.clone())
     };
+    let sc_drop = v.scope();
+    let sc_paste = sc_drop.clone();
     let mut frame = MiniCard::new(v.p, "sheet-pop", "sheet-chrome", aria)
         .card_key("card-sheet")
         .width(w)
@@ -664,14 +669,16 @@ fn card_sheet(v: V, sh: &Sheet, card: CardView) -> Card {
         .action(leading_btn)
         .close(close_btn)
         .build(header, body, footer)
-        .on_drop_files(|s: &mut App, files, tx| {
+        .on_drop_files(move |s: &mut App, files, tx| {
             s.drop_over = false;
-            s.insert_images(files, tx);
+            s.in_view(&sc_drop, |s| {
+                s.insert_images(files, tx);
+            });
         })
         .accepts_extensions(&crate::md::IMAGE_EXT);
     if !card.editing {
-        frame = frame.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {
-            s.paste_content(content, tx);
+        frame = frame.on_paste_content(move |s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {
+            s.in_view(&sc_paste, |s| s.paste_content(content, tx));
         });
     }
 

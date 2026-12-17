@@ -281,6 +281,11 @@ impl App {
     /// Switches an open Board card mini window from Preview mode into Edit mode, snapshotting the
     /// live node lines so conflict checks and undo stay exact.
     pub fn sheet_enter_edit(&mut self, tx: &mut Tx) {
+        let Some(view_scope) = self.sheet().map(|sh| sh.view_scope.clone()) else { return };
+        self.in_view(&view_scope, |s| s.sheet_enter_edit_inner(tx));
+    }
+
+    fn sheet_enter_edit_inner(&mut self, tx: &mut Tx) {
         let Some(node_id) = self.sheet().and_then(|sh| sh.card.filter(|c| !c.editing).map(|c| c.node)) else {
             return;
         };
@@ -347,31 +352,37 @@ impl App {
     /// for its card, under the pill and over the window, which stays open (BRD-027). On the map
     /// it is the heading picker for a task node.
     pub fn sheet_move_menu(&mut self, tx: &mut Tx) {
-        let Some(id) = self.sheet_task() else { return };
-        let r = self.sheet().map_or([0.0; 4], |sh| sh.pill.get());
-        let at = (r[0], r[1] + r[3] + crate::ui::tokens::space::PX_4);
-        match self.mode {
-            Mode::Board => self.board_open_move_menu(id, at, tx),
-            Mode::Map => self.map_open_move_menu(id, at, tx),
-            _ => {}
-        }
+        let Some(view_scope) = self.sheet().map(|sh| sh.view_scope.clone()) else { return };
+        self.in_view(&view_scope, |s| {
+            let Some(id) = s.sheet_task() else { return };
+            let r = s.sheet().map_or([0.0; 4], |sh| sh.pill.get());
+            let at = (r[0], r[1] + r[3] + crate::ui::tokens::space::PX_4);
+            match s.mode {
+                Mode::Board => s.board_open_move_menu(id, at, tx),
+                Mode::Map => s.map_open_move_menu(id, at, tx),
+                _ => {}
+            }
+        });
     }
 
     /// The `Tag` button, or `board.tags` in the card mini window: the Tag Picker for its card,
     /// over the window, which shows the tags it sets once it closes (BRD-027).
     pub fn sheet_tag_picker(&mut self, tx: &mut Tx) {
-        if self.mode != Mode::Board {
-            return;
-        }
-        if let Some(id) = self.sheet_task() {
-            let by_keys = tx.by_keys();
-            self.board_open_tag_picker_for(vec![id], tx);
-            // Opened by keys, the field shows the keyboard is there, so the window's control
-            // that opened it shows its ring again when the keyboard comes back.
-            if by_keys {
-                tx.focus("tag-picker-input", true);
+        let Some(view_scope) = self.sheet().map(|sh| sh.view_scope.clone()) else { return };
+        self.in_view(&view_scope, |s| {
+            if s.mode != Mode::Board {
+                return;
             }
-        }
+            if let Some(id) = s.sheet_task() {
+                let by_keys = tx.by_keys();
+                s.board_open_tag_picker_for(vec![id], tx);
+                // Opened by keys, the field shows the keyboard is there, so the window's control
+                // that opened it shows its ring again when the keyboard comes back.
+                if by_keys {
+                    tx.focus("tag-picker-input", true);
+                }
+            }
+        });
     }
 
     fn show_sheet(&mut self, pick: Pick, scope: Scope, tx: &mut Tx) {

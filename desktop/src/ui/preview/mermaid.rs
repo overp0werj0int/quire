@@ -126,7 +126,8 @@ pub(in crate::ui) fn expanded_card(v: V, em: &ExpandedMermaid) -> Card {
     const HEADER_H: f32 = 48.0;
     const FOOTER_H: f32 = 44.0;
 
-    let doc = v.s.doc();
+    let sc = v.scope();
+    let doc = v.doc();
     let Some((_, lang, src)) = crate::blocks::find_code_at(&doc.blocks, em.line) else {
         return Card { el: el(), plane: None };
     };
@@ -218,7 +219,7 @@ pub(in crate::ui) fn expanded_card(v: V, em: &ExpandedMermaid) -> Card {
 
     let card_w = (natural_w + 2.0 * PAD_X).max(520.0).min(max_card_w);
     let is_copied = copied(&cx, line_at);
-    let can_edit = !v.s.active_locked();
+    let can_edit = !v.note().is_some_and(|n| v.s.is_locked(n));
     let total_btns = if can_edit { 6 } else { 5 };
 
     let zoom_pct = format!("{}%", (zoom * 100.0).round() as i32);
@@ -281,8 +282,9 @@ pub(in crate::ui) fn expanded_card(v: V, em: &ExpandedMermaid) -> Card {
         (&icons::COPY, "Copy source", None)
     };
     let copy_src = super::code::expand_tabs(src);
+    let sc_copy = sc.clone();
     let copy_btn = mini_button(v.p, "mermaid-modal-copy", copy_glyph, copy_tip, copy_tint)
-        .control(move |s: &mut App, tx| s.copy_code(&copy_src, line_at, tx));
+        .control(move |s: &mut App, tx| s.in_view(&sc_copy, |s| s.copy_code(&copy_src, line_at, tx)));
 
     let close_btn = mini_button(v.p, "mermaid-modal-close", &icons::CLOSE, "Close", None)
         .control(|s: &mut App, tx| s.close_layer(tx));
@@ -299,7 +301,7 @@ pub(in crate::ui) fn expanded_card(v: V, em: &ExpandedMermaid) -> Card {
         .action(copy_btn);
     if can_edit {
         let edit_btn = mini_button(v.p, "mermaid-modal-edit", &icons::PENCIL, "Edit block", None)
-            .control(move |s: &mut App, tx| s.open_sheet_at(Some(line_at), crate::sheet::Scope::Block, tx));
+            .control(move |s: &mut App, tx| s.in_view(&sc, |s| s.open_sheet_at(Some(line_at), crate::sheet::Scope::Block, tx)));
         card = card.action(edit_btn);
     }
     let card = card.close(close_btn).build(header, body, footer);

@@ -328,7 +328,8 @@ pub(in crate::ui) fn expanded_card(v: V, et: &ExpandedTable) -> Card {
     const HEADER_H: f32 = 48.0;
     const FOOTER_H: f32 = 44.0;
 
-    let doc = v.s.doc();
+    let sc = v.scope();
+    let doc = v.doc();
     let Some((_, tbl, _)) = crate::blocks::find_table_at(&doc.blocks, et.line) else {
         return Card { el: el(), plane: None };
     };
@@ -366,7 +367,7 @@ pub(in crate::ui) fn expanded_card(v: V, et: &ExpandedTable) -> Card {
 
     let is_copied = copied(&cx, line_at);
     let menu_open = v.s.menu().is_some_and(|m| matches!(m.of, MenuOf::TableCopy(l) if l == line_at));
-    let can_edit = !v.s.active_locked();
+    let can_edit = !v.note().is_some_and(|n| v.s.is_locked(n));
     let total_btns = if can_edit { 3 } else { 2 };
 
     let header = row()
@@ -417,6 +418,7 @@ pub(in crate::ui) fn expanded_card(v: V, et: &ExpandedTable) -> Card {
     };
     let copy_rect = Live::new([0.0; 4]);
     let anchor = copy_rect.clone();
+    let sc_copy = sc.clone();
     let copy_btn = mini_button(v.p, "table-modal-copy", copy_glyph, copy_tip, copy_tint)
         .expanded(menu_open)
         .control(move |s: &mut App, tx| {
@@ -426,7 +428,7 @@ pub(in crate::ui) fn expanded_card(v: V, et: &ExpandedTable) -> Card {
             } else {
                 (s.view_w.get() * 0.5, s.view_h.get() * 0.2)
             };
-            s.open_table_copy_menu(line_at, pos, tx);
+            s.in_view(&sc_copy, |s| s.open_table_copy_menu(line_at, pos, tx));
         })
         .drawn_rect_into(&copy_rect);
 
@@ -442,7 +444,7 @@ pub(in crate::ui) fn expanded_card(v: V, et: &ExpandedTable) -> Card {
         .action(copy_btn);
     if can_edit {
         let edit_btn = mini_button(v.p, "table-modal-edit", &icons::PENCIL, "Edit block", None)
-            .control(move |s: &mut App, tx| s.open_sheet_at(Some(line_at), crate::sheet::Scope::Block, tx));
+            .control(move |s: &mut App, tx| s.in_view(&sc, |s| s.open_sheet_at(Some(line_at), crate::sheet::Scope::Block, tx)));
         card = card.action(edit_btn);
     }
     let card = card.close(close_btn).build(header, body, footer);

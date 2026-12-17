@@ -417,6 +417,8 @@ pub struct Open {
     /// The window's size as it opened: a menu closes when it changes, since the page under
     /// it reflows.
     size: (f32, f32),
+    /// Mounted view scope active when this layer opened (`Primary` for the main window, `N4`/`N5`).
+    pub view_scope: crate::note_view::ViewScope,
 }
 
 /// What the page shows: the screen, the folder, the note and how it shows. A light layer
@@ -750,6 +752,16 @@ impl App {
         }
     }
 
+    /// View scope associated with the topmost open layer of `kind`, or `Primary`.
+    pub fn layer_scope(&self, kind: Kind) -> crate::note_view::ViewScope {
+        self.layers
+            .iter()
+            .rev()
+            .find(|o| o.layer.kind() == kind)
+            .map(|o| o.view_scope.clone())
+            .unwrap_or(crate::note_view::ViewScope::Primary)
+    }
+
     /// The open edit sheet.
     pub fn sheet(&self) -> Option<&Sheet> {
         self.open_layers().find_map(|l| match l {
@@ -788,10 +800,26 @@ impl App {
     /// card's mini window and gives focus back inside it. Find closes too, keeping
     /// its query, and the layer gives the keyboard back to the note, not to find's field.
     pub fn open_layer(&mut self, mut layer: Layer, tx: &mut Tx) {
+        let mut view_scope = self.current_view_scope();
+        if view_scope.is_primary()
+            && matches!(layer, Layer::Menu(_) | Layer::TagPicker(_) | Layer::Sheet(_))
+            && let Some(parent_scope) = self
+                .layers
+                .iter()
+                .rev()
+                .find_map(|o| (!o.view_scope.is_primary()).then(|| o.view_scope.clone()))
+        {
+            view_scope = parent_scope;
+        }
         if let Layer::Menu(ref mut m) = layer
             && m.view_scope.is_primary()
         {
-            m.view_scope = self.current_view_scope();
+            m.view_scope = view_scope.clone();
+        }
+        if let Layer::Sheet(ref mut sh) = layer
+            && sh.view_scope.is_primary()
+        {
+            sh.view_scope = view_scope.clone();
         }
         let found = self.hide_find(tx);
         if found && !self.writing_note() {
@@ -860,7 +888,7 @@ impl App {
             // Rune's default 0.3 s fade.
             tx.instant();
         }
-        self.layers.push(Open { layer, opened_by, back, over: self.context(), size: self.window_size() });
+        self.layers.push(Open { layer, opened_by, back, over: self.context(), size: self.window_size(), view_scope });
         if self.drawer().is_some() {
             self.map_drawer_opened(tx);
         }
@@ -941,7 +969,7 @@ impl App {
         self.reader.bloom.reset();
         self.board_cancel_hold();
         self.board_clear_drafts();
-        self.layers.push(Open { layer, opened_by: crate::motion::InputSource::Pointer, back: None, over: self.context(), size: self.window_size() });
+        self.layers.push(Open { layer, opened_by: crate::motion::InputSource::Pointer, back: None, over: self.context(), size: self.window_size(), view_scope: self.current_view_scope() });
     }
 
     /// Where focus is as a layer opens: what had it, and in the writer, the note. A press on a

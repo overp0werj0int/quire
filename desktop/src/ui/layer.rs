@@ -35,19 +35,24 @@ fn layer(v: V, open: &Open, out: &mut Vec<El>) {
     let l = &open.layer;
     let source = open.opened_by;
     let kind = l.kind();
+    let scoped_spec = open.view_scope.to_spec();
+    let sv = match &scoped_spec {
+        Some(sp) => v.with_layer_view(sp),
+        None => v,
+    };
     let card = match l {
         Layer::Palette(pal) => super::palette::palette(v, pal),
-        Layer::TagPicker(tp) => Some(super::tag_picker::tag_picker(v, tp)),
+        Layer::TagPicker(tp) => Some(super::tag_picker::tag_picker(sv, tp)),
         Layer::Settings => Some(super::settings::settings(v)),
         Layer::Lock(dlg) => Some(super::lock::dialog(v, dlg)),
         Layer::Trash(m) => Some(super::trash::dialog(v, m)),
         Layer::Help(_) => Some(super::reader::help_sheet(v)),
-        Layer::Sheet(sh) => Some(super::sheet::sheet(v, sh)),
+        Layer::Sheet(sh) => Some(super::sheet::sheet(sv, sh)),
         Layer::Drawer(_) => super::drawer(v, source),
         Layer::Menu(m) => Some(super::menu::menu(v, m, source)),
-        Layer::Lightbox(lb) => Some(super::map::lightbox(v, lb)),
-        Layer::Table(et) => Some(super::preview::table::expanded_card(v, et)),
-        Layer::Mermaid(em) => Some(super::preview::mermaid::expanded_card(v, em)),
+        Layer::Lightbox(lb) => Some(super::map::lightbox(sv, lb)),
+        Layer::Table(et) => Some(super::preview::table::expanded_card(sv, et)),
+        Layer::Mermaid(em) => Some(super::preview::mermaid::expanded_card(sv, em)),
         Layer::Layouts => Some(super::layouts::layouts(v, source)),
     };
     let Some(card) = card else { return };

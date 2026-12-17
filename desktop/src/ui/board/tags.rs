@@ -39,20 +39,26 @@ pub(super) fn board_controls_el(rc: &RenderCtx, model: &board::Board) -> Option<
 pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
     let p = v.p;
     let s = v.s;
+    let sc = v.scope();
+    let b = v.board();
     let look = super::board_look(v, v.vw);
     let c = &look.c;
-    let (t, model) = s.board_model();
-    let ordered_tags = s.board_ordered_tags(&t, &model);
-    let filters = s.board_filters();
+    let (t, model) = s.board_model_of(v.view);
+    let ordered_tags = s.board_ordered_tags_of(v.view, &t, &model);
+    let filters = s.board_filters_of(v.view);
     let reduced = crate::motion::reduced();
     let glide = glide_spring(reduced);
     let outer_pad = page::r(s.settings().size as f32 * 16.0 / 14.0);
     let menu_w: f32 = 252.0;
 
-    // Kept inside the board's view.
+    // Kept inside the board's view (or window for non-Primary canvas/peek/beside views).
     let (left, top, max_h) = {
-        let view = s.board.layout.borrow().view;
-        let (vx, vy, vw, vh) = if view[2] > 0.0 { (view[0], view[1], view[2], view[3]) } else { (0.0, 0.0, v.vw, v.vh) };
+        let view = b.layout.borrow().view;
+        let (vx, vy, vw, vh) = if v.is_primary() && view[2] > 0.0 {
+            (view[0], view[1], view[2], view[3])
+        } else {
+            (0.0, 0.0, v.vw, v.vh)
+        };
         let x = (at.0 - menu_w).clamp(vx + outer_pad, (vx + vw - menu_w - outer_pad).max(vx + outer_pad));
         let y = (at.1 + space::PX_8).max(vy + space::PX_4);
         (x, y, (vy + vh - y - outer_pad).max(140.0))
@@ -70,34 +76,38 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
         && let Some(first) = ordered_tags.first()
     {
         let first_row = format!("board-tag-host:{first}");
+        let sc_reset = sc.clone();
         head_row = head_row.child(
             super::super::components::Button::ghost_accent(p, "board-tags-reset", "Show all")
                 .sm()
                 .aria_label("Show all tags")
                 .on_press(move |s: &mut App, tx| {
-                    s.board_reset_tag_filters();
+                    s.in_view(&sc_reset, |s| s.board_reset_tag_filters());
                     // The button goes as the filters clear: the first row keeps the keyboard.
                     tx.focus(first_row.clone(), tx.focus_visible());
                 }),
         );
     }
 
-    let active_drag = s.board.tag_drag.as_ref().filter(|td| td.moved);
+    let active_drag = b.tag_drag.as_ref().filter(|td| td.moved);
     let dragging_any = active_drag.is_some();
 
+    let sc_list = sc.clone();
     let mut order_list = col()
         .key("board-tags-order")
         .w_full()
         .gap(space::GAP_MICRO)
         .motion(glide)
         .child_exit(Transition::none())
-        .on_layout_tx(|s: &mut App, r, tx| s.board_tags_list_laid_out(r, tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_list, |s| s.board_tags_list_laid_out(r, tx)));
 
+    let sc_slot = sc.clone();
     let tag_slot_space = |h: f32| {
+        let sc_s = sc_slot.clone();
         el().key("board-tag-slot-space")
             .w_full()
             .h(h.max(size::MENU_ROW))
-            .on_layout_tx(|s: &mut App, r, tx| s.board_tag_slot_laid_out(r, tx))
+            .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_s, |s| s.board_tag_slot_laid_out(r, tx)))
             .inert()
     };
 
@@ -106,23 +116,26 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
     let mut held_overlay: Option<El> = None;
 
     for (idx, tag) in ordered_tags.iter().enumerate() {
-        let checked = s.board_tag_is_visible(tag);
+        let checked = s.board_tag_is_visible_of(v.view, tag);
         let card_n = model.tag_card_count(&t, Some(tag), filters.hide_done);
         let is_held = active_drag.is_some_and(|td| td.tag.eq_ignore_ascii_case(tag));
         let tg_drag = tag.clone();
 
         if is_held {
             let td = active_drag.expect("checked above");
+            let sc_hdrag = sc.clone();
             // Keep drag capture alive out of flow while the row lifts into the floating overlay.
             order_list = order_list.child(
                 el().key(format!("board-tag-host:{tag}"))
                     .focusable(true)
                     .pin(Some(0.0), Some(0.0), None, None)
                     .size(0.0, 0.0)
-                    .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx)),
+                    .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+                        s.in_view(&sc_hdrag, |s| s.board_tag_row_drag(&tg_drag, d, tx))
+                    }),
             );
 
-            let origin_y = s.board.layout.borrow().tag_list_origin[1];
+            let origin_y = b.layout.borrow().tag_list_origin[1];
             let base_y = td.start_y - td.grab_y - origin_y;
             let lifted = row()
                 .key("board-tag-held")
@@ -136,7 +149,7 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
                 .fill(p.bg)
                 .border(1.5, c.accent)
                 .border_layout()
-                .live_offset(&s.board.tag_drag_offset)
+                .live_offset(&b.tag_drag_offset)
                 .paint_order(20)
                 .inert()
                 .child(icon(&icons::GRIP, 12.0).color(c.accent))
@@ -188,6 +201,10 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             )
             .child(toggle_area);
 
+        let sc_row = sc.clone();
+        let sc_tog = sc.clone();
+        let sc_drg = sc.clone();
+        let sc_key = sc.clone();
         let row_el = row()
             .key(format!("board-tag-row:{tag}"))
             .w_full()
@@ -196,7 +213,7 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .gap(space::PX_6)
             .center_y()
             .radius(radius::CONTROL)
-            .on_layout_tx(move |s: &mut App, r, tx| s.board_tag_row_laid_out(&tg_layout, r, tx))
+            .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_row, |s| s.board_tag_row_laid_out(&tg_layout, r, tx)))
             .child(drag_area);
 
         // The host is the menu item: it takes the keyboard (the first one as the menu opens),
@@ -209,8 +226,8 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
             .role("checkbox")
             .checked(checked)
             .label(format!("Toggle {tag} tag"))
-            .on_press(move |s: &mut App| s.board_toggle_tag_visible(&tg_toggle))
-            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_tag_row_drag(&tg_drag, d, tx))
+            .on_press(move |s: &mut App| s.in_view(&sc_tog, |s| s.board_toggle_tag_visible(&tg_toggle)))
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc_drg, |s| s.board_tag_row_drag(&tg_drag, d, tx)))
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, _| {
                 let dir = match ev.key {
                     rune::Key::Up => -1,
@@ -220,7 +237,7 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
                 if ev.mods != (rune::Mods { alt: true, ..rune::Mods::default() }) {
                     return false;
                 }
-                s.board_move_tag_order(&tg_keys, dir);
+                s.in_view(&sc_key, |s| s.board_move_tag_order(&tg_keys, dir));
                 true
             })
             .child(row_el);
@@ -237,12 +254,12 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
         if !slot_placed {
             order_list = order_list.child(tag_slot_space(td.row_h));
         }
-        if let Some(sr) = s.board.layout.borrow().tag_slot_rel {
+        if let Some(sr) = b.layout.borrow().tag_slot_rel {
             order_list = order_list.child(
                 super::super::components::drop_zone(p, "board-tag-slot", radius::CONTROL, 0.10, 0.55)
                     .pin(Some(sr[0]), Some(sr[1]), None, None)
                     .size(sr[2], sr[3].max(size::MENU_ROW))
-                    .live_rect(s.board.tag_slot_live.smooth(glide))
+                    .live_rect(b.tag_slot_live.smooth(glide))
                     .transition(slot_transition(reduced))
                     .paint_order(6),
             );
@@ -259,11 +276,12 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
         .child(order_list);
 
     if model.has_untagged(&t) {
-        let untagged_checked = s.board_untagged_is_visible();
+        let untagged_checked = s.board_untagged_is_visible_of(v.view);
         let untagged_n = model.tag_card_count(&t, None, filters.hide_done);
         let untagged_badge = super::super::components::TagBadge::new(p, "Untagged")
             .tone(super::super::components::TagTone::Neutral)
             .el();
+        let sc_untagged = sc.clone();
         list = list
             .child(el().w_full().h(1.0).my(space::PX_4).fill(c.hairline))
             .child(Highlight::menu(p).apply(
@@ -280,7 +298,7 @@ pub(in crate::ui) fn tags_menu(v: V, key: &str, at: (f32, f32)) -> El {
                     .role("checkbox")
                     .checked(untagged_checked)
                     .label("Toggle untagged cards")
-                    .on_press(|s: &mut App| s.board_toggle_untagged_visible())
+                    .on_press(move |s: &mut App| s.in_view(&sc_untagged, |s| s.board_toggle_untagged_visible()))
                     .child(el().w(12.0))
                     .child(
                         row()

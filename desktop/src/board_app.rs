@@ -972,22 +972,34 @@ impl App {
         self.board_filters_of(None)
     }
 
-    /// True when `tag` is currently checked/visible in the Tags dropdown.
-    pub fn board_tag_is_visible(&self, tag: &str) -> bool {
-        let Some(rel) = self.active.as_deref() else { return true };
-        if let Some(solo) = self.board.tag_filter.get(rel) {
+    /// True when `tag` is currently checked/visible in the Tags dropdown for `view`.
+    pub fn board_tag_is_visible_of(&self, view: Option<&crate::note_view::NoteViewSpec>, tag: &str) -> bool {
+        let Some(rel) = self.note_of(view) else { return true };
+        let b = self.board_of(view);
+        if let Some(solo) = b.tag_filter.get(rel) {
             return solo.eq_ignore_ascii_case(tag);
         }
-        !self.board.hidden_tags.get(rel).is_some_and(|set| set.contains(&tag.to_ascii_lowercase()))
+        !b.hidden_tags.get(rel).is_some_and(|set| set.contains(&tag.to_ascii_lowercase()))
+    }
+
+    /// True when `tag` is currently checked/visible in the Tags dropdown.
+    pub fn board_tag_is_visible(&self, tag: &str) -> bool {
+        self.board_tag_is_visible_of(None, tag)
+    }
+
+    /// True when untagged cards are currently checked/visible in the Tags dropdown for `view`.
+    pub fn board_untagged_is_visible_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> bool {
+        let Some(rel) = self.note_of(view) else { return true };
+        let b = self.board_of(view);
+        if b.tag_filter.contains_key(rel) {
+            return false;
+        }
+        !b.hide_untagged.contains(rel)
     }
 
     /// True when untagged cards are currently checked/visible in the Tags dropdown.
     pub fn board_untagged_is_visible(&self) -> bool {
-        let Some(rel) = self.active.as_deref() else { return true };
-        if self.board.tag_filter.contains_key(rel) {
-            return false;
-        }
-        !self.board.hide_untagged.contains(rel)
+        self.board_untagged_is_visible_of(None)
     }
 
     pub fn board_ordered_tags_of(&self, view: Option<&crate::note_view::NoteViewSpec>, t: &map::Tree, model: &Board) -> Vec<String> {
@@ -1130,12 +1142,13 @@ impl App {
         // The title bar stays live over a drawer: the drawer closes rather than holding the menu.
         self.close_layers(tx);
         self.board_clear_tag_drag();
-        let at = {
+        let raw_at = {
             let mut l = self.board.layout.borrow_mut();
             l.tag_rows.clear();
             let [x, y, w, h] = l.tags_btn;
             (x + w, y + h)
         };
+        let at = self.view_layout_point_to_window(raw_at);
         self.open_menu(MenuOf::BoardTags, at, tx);
     }
 
@@ -1143,7 +1156,7 @@ impl App {
     /// its bottom-right corner.
     pub fn board_tags_btn_laid_out(&mut self, r: [f32; 4], tx: &mut Tx) {
         self.board.layout.borrow_mut().tags_btn = r;
-        let at = (r[0] + r[2], r[1] + r[3]);
+        let at = self.view_layout_point_to_window((r[0] + r[2], r[1] + r[3]));
         match self.menu_mut().filter(|m| matches!(m.of, MenuOf::BoardTags)) {
             Some(m) if (m.at.0 - at.0).abs() > 0.5 || (m.at.1 - at.1).abs() > 0.5 => m.at = at,
             _ => tx.live_only(),
@@ -2529,13 +2542,14 @@ impl App {
             .filter(|cur| cards.contains(cur))
             .unwrap_or(cards[0]);
         let id = t.nodes[anchor].id;
-        let pos = self
+        let raw_pos = self
             .board
             .layout
             .borrow()
             .cards
             .get(&id)
             .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0));
+        let pos = self.view_layout_point_to_window(raw_pos);
         self.board_open_move_menu(id, pos, tx);
     }
 
@@ -3872,12 +3886,14 @@ impl App {
             self.board_select(id);
         }
         let pos = at.unwrap_or_else(|| {
-            self.board
+            let raw = self
+                .board
                 .layout
                 .borrow()
                 .cards
                 .get(&id)
-                .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0))
+                .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0));
+            self.view_layout_point_to_window(raw)
         });
         self.open_menu(crate::layer::MenuOf::BoardCard(id), pos, tx);
     }
@@ -3898,12 +3914,14 @@ impl App {
             self.board_select(id);
         }
         let pos = at.unwrap_or_else(|| {
-            self.board
+            let raw = self
+                .board
                 .layout
                 .borrow()
                 .heads
                 .get(&id)
-                .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0))
+                .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0));
+            self.view_layout_point_to_window(raw)
         });
         self.open_menu(crate::layer::MenuOf::BoardColumn(id), pos, tx);
     }
@@ -4488,6 +4506,7 @@ impl App {
 
     /// Commits all Tag Picker selections to the target card(s) as one undo step and closes the modal.
     pub fn tag_picker_apply(&mut self, tx: &mut Tx) {
+        let scope = self.layer_scope(crate::layer::Kind::TagPicker);
         let Some((targets, initial, selected)) = self
             .tag_picker()
             .map(|tp| (tp.targets.clone(), tp.initial.clone(), tp.selected.clone()))
@@ -4510,12 +4529,14 @@ impl App {
         if add.is_empty() && remove.is_empty() {
             return;
         }
-        let t = self.map_tree();
-        let nodes: Vec<usize> = targets.iter().filter_map(|&id| t.find(id)).collect();
-        let src = self.active_text().to_string();
-        if let Some(sp) = board::set_cards_tags_splice(&src, &t, &nodes, &add, &remove) {
-            self.board_apply(&t, &sp, tx);
-        }
+        self.in_view(&scope, |s| {
+            let t = s.map_tree();
+            let nodes: Vec<usize> = targets.iter().filter_map(|&id| t.find(id)).collect();
+            let src = s.active_text().to_string();
+            if let Some(sp) = board::set_cards_tags_splice(&src, &t, &nodes, &add, &remove) {
+                s.board_apply(&t, &sp, tx);
+            }
+        });
     }
 }
 

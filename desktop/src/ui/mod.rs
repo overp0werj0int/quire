@@ -100,6 +100,21 @@ impl<'a> V<'a> {
         }
     }
 
+    /// Like `with_view`, but keeps window dimensions (`vw`, `vh`) for modal layers (`Sheet`,
+    /// `Menu`, `Table`, `Mermaid`, `Lightbox`) that render over the whole window while reading
+    /// state from a mounted view (`N4`, `N5`, `N13`).
+    pub(crate) fn with_layer_view(self, spec: &'a crate::note_view::NoteViewSpec) -> V<'a> {
+        V {
+            view: Some(spec),
+            caret: None,
+            caret_view: None,
+            find_at: None,
+            place_at: None,
+            sel_bar: None,
+            ..self
+        }
+    }
+
     pub fn is_primary(&self) -> bool {
         self.view.is_none()
     }

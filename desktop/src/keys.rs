@@ -431,8 +431,13 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.close_layer(tx);
             return true;
         }
+        let sheet_scope = s.layer_scope(Kind::Sheet);
+        let sheet_mode = match &sheet_scope {
+            crate::note_view::ViewScope::Primary => s.mode,
+            crate::note_view::ViewScope::Mounted { mode, .. } => *mode,
+        };
         // The card's own keys on the board or the map open its pickers over the window (BRD-027).
-        let ctx = if s.mode == crate::app::Mode::Map { Ctx::Map } else { Ctx::Board };
+        let ctx = if sheet_mode == crate::app::Mode::Map { Ctx::Map } else { Ctx::Board };
         for a in s.keymap.lookup(ctx, ev) {
             match a.id {
                 "board.tags" => s.sheet_tag_picker(tx),
@@ -458,11 +463,13 @@ fn layer_key(s: &mut App, kind: Kind, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     return true;
                 }
                 rune::Key::Text(t) if t == "x" => {
-                    if s.mode == crate::app::Mode::Map {
-                        s.map_toggle_task_id(card.node, tx);
-                    } else {
-                        s.board_toggle_task(card.node, tx);
-                    }
+                    s.in_view(&sheet_scope, |s| {
+                        if sheet_mode == crate::app::Mode::Map {
+                            s.map_toggle_task_id(card.node, tx);
+                        } else {
+                            s.board_toggle_task(card.node, tx);
+                        }
+                    });
                     return true;
                 }
                 rune::Key::Text(t) if t == " " => {

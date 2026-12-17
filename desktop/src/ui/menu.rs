@@ -100,7 +100,7 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
     let key = m.of.key();
     let scoped_spec = m.view_scope.to_spec();
     let mv = match &scoped_spec {
-        Some(sp) => v.with_view(sp),
+        Some(sp) => v.with_layer_view(sp),
         None => v,
     };
     let el = match &m.of {

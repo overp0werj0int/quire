@@ -2333,7 +2333,7 @@ impl App {
         let ([px, py], z) = self.map_camera();
         let [ox, oy] = self.map.origin.get();
         let [mx, my] = p.menu_at();
-        let under = (ox + px + mx * z, oy + py + my * z);
+        let under = self.view_layout_point_to_window((ox + px + mx * z, oy + py + my * z));
         self.open_menu(crate::layer::MenuOf::Node(id), at.unwrap_or(under), tx);
     }
 
@@ -2354,7 +2354,7 @@ impl App {
         let ([px, py], z) = self.map_camera();
         let [ox, oy] = self.map.origin.get();
         let [mx, my] = p.menu_at();
-        let under = (ox + px + mx * z, oy + py + my * z);
+        let under = self.view_layout_point_to_window((ox + px + mx * z, oy + py + my * z));
         self.map_open_move_menu(t.nodes[anchor].id, under, tx);
     }
 
@@ -2988,8 +2988,15 @@ impl App {
 
     /// The lightbox's Open externally: the image in the system's viewer or the browser.
     pub fn lightbox_open(&mut self, tx: &mut Tx) {
-        let Some(crate::layer::Layer::Lightbox(lb)) = self.layer() else { return };
-        let url = match self.image_source(lb.current()) {
+        let scope = self.layer_scope(crate::layer::Kind::Lightbox);
+        let Some(img) = self.layer().and_then(|l| match l {
+            crate::layer::Layer::Lightbox(lb) => Some(lb.current().clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let src = self.in_view(&scope, |s| s.image_source(&img));
+        let url = match src {
             crate::images::Source::File(p) => format!("file://{}", p.display()),
             crate::images::Source::Url(u) => u,
             crate::images::Source::Missing(src) => {
@@ -3004,9 +3011,14 @@ impl App {
 
     /// The lightbox's Edit Markdown: the Edit Sheet on the image's lines, in its place.
     pub fn lightbox_edit(&mut self, tx: &mut Tx) {
-        let Some(crate::layer::Layer::Lightbox(lb)) = self.layer() else { return };
-        let lines = lb.lines.clone();
-        self.open_sheet_lines(lines, crate::sheet::Scope::Block, tx);
+        let scope = self.layer_scope(crate::layer::Kind::Lightbox);
+        let Some(lines) = self.layer().and_then(|l| match l {
+            crate::layer::Layer::Lightbox(lb) => Some(lb.lines.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        self.in_view(&scope, |s| s.open_sheet_lines(lines, crate::sheet::Scope::Block, tx));
     }
 
     /// `E` (MAP-020): the Edit Sheet on the selected node's whole branch. Single node only

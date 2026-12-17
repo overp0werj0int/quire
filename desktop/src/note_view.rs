@@ -434,6 +434,10 @@ impl App {
         std::mem::swap(&mut self.wysiwym, &mut slot.wysiwym);
         std::mem::swap(&mut self.reader, &mut slot.reader);
         std::mem::swap(&mut self.wstate, &mut slot.wstate);
+        // Hoist any toast raised inside the mounted view onto the window's toast bar so it shows.
+        if let Some(t) = slot.reader.toast.take() {
+            self.reader.toast = Some(t);
+        }
         self.view_slots.insert(id.clone(), slot);
 
         self.refresh_layers_context_from(prev_layers_len);
@@ -457,6 +461,30 @@ impl App {
             self.pending_view_nav = Some(target);
         }
         out
+    }
+
+    /// Maps a point `(lx, ly)` from the current view's unscaled layout space (where `on_layout_tx`
+    /// reports `board.layout.*` and `map.origin`) into window points for anchoring popups/menus
+    /// (`N13`). Identity for `Primary`, `Peek`, and `Beside`.
+    pub(crate) fn view_layout_point_to_window(&self, pt: (f32, f32)) -> (f32, f32) {
+        if let ViewId::Card(ref cid) = self.active_view
+            && let Some(doc) = &self.canvas.doc
+            && let Some(node) = doc.nodes.iter().find(|n| n.id == *cid)
+        {
+            let origin = match self.mode {
+                Mode::Board => {
+                    let v = self.board.layout.borrow().view;
+                    [v[0], v[1]]
+                }
+                Mode::Map => self.map.origin.get(),
+                _ => [0.0, 0.0],
+            };
+            let card_local_x = pt.0 - origin[0];
+            let card_local_y = 28.0 + (pt.1 - origin[1]);
+            let win = self.canvas_world_to_win([node.x as f32 + card_local_x, node.y as f32 + card_local_y]);
+            return (win[0], win[1]);
+        }
+        pt
     }
 
     /// Direct mutable access to the Board inline card composer `TextEdit` for `scope`.
