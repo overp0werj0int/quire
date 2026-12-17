@@ -455,6 +455,10 @@ pub enum Action {
     Move { note: String, folder: String },
     CanvasInsertNote(String),
     CanvasInsertAttachment(String),
+    CanvasInsertCanvas(String),
+    CanvasInsertPileFolder(String),
+    CanvasInsertPileTag(String),
+    CanvasInsertPileSearch(String),
 }
 
 pub struct Item {
@@ -862,12 +866,113 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                     }
                 }
             }
-            total = note_total + att_items.len();
-            if total > 0 {
-                section_counts.push((PalSection::Notes, total));
+            let mut extra_items = Vec::new();
+            for cpath in s.canvases().keys() {
+                if s.active_canvas() == Some(cpath.as_str()) {
+                    continue;
+                }
+                let cname = crate::canvas::canvas_name(cpath).to_string();
+                let matched = if q.is_empty() {
+                    Some((0.0f32, Vec::new()))
+                } else {
+                    md::fuzzy(q, &cname)
+                };
+                if let Some((_, idxs)) = matched {
+                    extra_items.push(Item {
+                        section: PalSection::Folders,
+                        prefix: "Canvases / ".into(),
+                        segs: segs(&cname, &idxs),
+                        sub_prefix: String::new(),
+                        sub: "Canvas".into(),
+                        icon: CmdIcon::Folder,
+                        destructive: false,
+                        done: false,
+                        action: Action::CanvasInsertCanvas(cpath.clone()),
+                        locked: false,
+                        unlocked: false,
+                        conflict: false,
+                    });
+                }
+            }
+            if let Some(v) = &s.vault {
+                let mut fset: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                for f in &v.folders {
+                    if !f.is_empty() && f != crate::canvas::CANVASES_DIR {
+                        fset.insert(f.clone());
+                    }
+                }
+                for p in v.files().keys() {
+                    let d = md::dir(p);
+                    if !d.is_empty() {
+                        fset.insert(d.to_string());
+                    }
+                }
+                for folder in fset {
+                    let matched = if q.is_empty() {
+                        Some((0.0f32, Vec::new()))
+                    } else {
+                        md::fuzzy(q, &folder)
+                    };
+                    if let Some((_, idxs)) = matched {
+                        extra_items.push(Item {
+                            section: PalSection::Folders,
+                            prefix: String::new(),
+                            segs: segs(&folder, &idxs),
+                            sub_prefix: String::new(),
+                            sub: "Folder pile".into(),
+                            icon: CmdIcon::Folder,
+                            destructive: false,
+                            done: false,
+                            action: Action::CanvasInsertPileFolder(folder),
+                            locked: false,
+                            unlocked: false,
+                            conflict: false,
+                        });
+                    }
+                }
+            }
+            if let Some(tag_q) = q.strip_prefix('#').map(str::trim).filter(|t| !t.is_empty()) {
+                extra_items.push(Item {
+                    section: PalSection::Tags,
+                    prefix: String::new(),
+                    segs: vec![(format!("#{tag_q}"), true)],
+                    sub_prefix: String::new(),
+                    sub: "Tag pile".into(),
+                    icon: CmdIcon::Tag,
+                    destructive: false,
+                    done: false,
+                    action: Action::CanvasInsertPileTag(tag_q.to_string()),
+                    locked: false,
+                    unlocked: false,
+                    conflict: false,
+                });
+            } else if !q.is_empty() {
+                extra_items.push(Item {
+                    section: PalSection::Folders,
+                    prefix: String::new(),
+                    segs: vec![(format!("Pile matching \"{q}\""), false)],
+                    sub_prefix: String::new(),
+                    sub: "Search pile".into(),
+                    icon: CmdIcon::Folder,
+                    destructive: false,
+                    done: false,
+                    action: Action::CanvasInsertPileSearch(q.to_string()),
+                    locked: false,
+                    unlocked: false,
+                    conflict: false,
+                });
+            }
+            let primary_count = note_total + att_items.len();
+            total = primary_count + extra_items.len();
+            if primary_count > 0 {
+                section_counts.push((PalSection::Notes, primary_count));
+            }
+            if !extra_items.is_empty() {
+                section_counts.push((PalSection::Folders, extra_items.len()));
             }
             items = note_items;
             items.extend(att_items);
+            items.extend(extra_items);
         }
         PalMode::MoveFolder => {
             let note = move_path.unwrap_or_default();
@@ -1120,6 +1225,22 @@ pub fn run(s: &mut App, action: Action, tx: &mut Tx) {
             let center = s.canvas_view_center_world();
             s.canvas_place_attachment_at(&path, center, tx);
         }
+        Action::CanvasInsertCanvas(path) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_canvas_at(&path, center, tx);
+        }
+        Action::CanvasInsertPileFolder(folder) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_pile_at("folder", &folder, center, tx);
+        }
+        Action::CanvasInsertPileTag(tag) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_pile_at("tag", &tag, center, tx);
+        }
+        Action::CanvasInsertPileSearch(q) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_pile_at("query", &q, center, tx);
+        }
     }
 }
 
@@ -1144,6 +1265,22 @@ pub fn run_new_tab(s: &mut App, action: Action, tx: &mut Tx) {
         Action::CanvasInsertAttachment(path) => {
             let center = s.canvas_view_center_world();
             s.canvas_place_attachment_at(&path, center, tx);
+        }
+        Action::CanvasInsertCanvas(path) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_canvas_at(&path, center, tx);
+        }
+        Action::CanvasInsertPileFolder(folder) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_pile_at("folder", &folder, center, tx);
+        }
+        Action::CanvasInsertPileTag(tag) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_pile_at("tag", &tag, center, tx);
+        }
+        Action::CanvasInsertPileSearch(q) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_pile_at("query", &q, center, tx);
         }
     }
 }

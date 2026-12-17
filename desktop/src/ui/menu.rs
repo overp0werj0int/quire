@@ -335,6 +335,33 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                 }))
             }));
         }
+        "canvas" => {
+            if let Some(rel) = node.file.clone() {
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-enter-canvas"),
+                    keys: Some(keymap::label_of("Enter")),
+                    ..item(&icons::CANVAS, "Enter canvas", Box::new(move |s, tx| {
+                        s.canvas_enter_nested(&rel, tx);
+                    }))
+                }));
+            }
+        }
+        "pile" => {
+            let id_deal = id.to_string();
+            let id_gather = id.to_string();
+            entries.push(entry(Item {
+                key: Some("canvas-menu-deal"),
+                ..item(&icons::ROWS, "Deal out", Box::new(move |s, tx| {
+                    s.canvas_deal_pile(&id_deal, tx);
+                }))
+            }));
+            entries.push(entry(Item {
+                key: Some("canvas-menu-gather"),
+                ..item(&icons::FOLDER, "Gather", Box::new(move |s, tx| {
+                    s.canvas_gather_pile(&id_gather, tx);
+                }))
+            }));
+        }
         "group" => {
             let id_in = id.to_string();
             let id_ren = id.to_string();
@@ -377,16 +404,34 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
 }
 
 /// Context menu on a drawn canvas edge (`MenuOf::CanvasEdge`).
-fn canvas_edge_menu(_v: V, id: &str) -> Vec<Entry> {
+fn canvas_edge_menu(v: V, id: &str) -> Vec<Entry> {
+    let is_path = v
+        .s
+        .canvas
+        .doc
+        .as_ref()
+        .and_then(|d| d.edges.iter().find(|e| e.id == id))
+        .is_some_and(|e| e.is_path());
     let id1 = id.to_string();
     let id2 = id.to_string();
     let id3 = id.to_string();
+    let id4 = id.to_string();
     vec![
         entry(Item {
             key: Some("canvas-edge-menu-label"),
             ..item(&icons::PENCIL, "Edit label", Box::new(move |s, tx| {
                 s.canvas_start_edge_edit(&id1, tx);
             }))
+        }),
+        entry(Item {
+            key: Some("canvas-edge-menu-path"),
+            ..item(
+                &icons::PLAY,
+                if is_path { "Turn off path" } else { "Make a path" },
+                Box::new(move |s, _| {
+                    s.canvas_toggle_edge_path(&id4);
+                }),
+            )
         }),
         entry(Item {
             key: Some("canvas-edge-menu-reverse"),

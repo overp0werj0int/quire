@@ -1,0 +1,39 @@
+Live tag piles show matching note counts, Deal out lays them in a row, Gather pulls them back, and Nearby lists linked notes for one-click insert.
+note: Film brief.md
+state: {"left_open": true}
+at: 3.4
+events: tap:canvas:Canvases|Piles.canvas@0.2 tap:toggle-right@0.8 tap:canvas-nearby-add:0@1.15 tap:canvas-pile-deal:p1@1.65 tap:canvas-pile-gather:p1@2.25 key:s+cmd@2.75
+expect: text:canvas-pile-count:p1: '2 notes'
+expect: rect:canvas-pile-gather:p1: None
+expect: rect:canvas-card:n2: {any}
+--- before
+# Film brief
+
+#launch
+
+Ships with [[Press list]].
+--- file Beta survey.md
+# Beta survey
+
+#launch
+
+User feedback.
+--- file Press list.md
+# Press list
+
+Contacts for launch.
+--- file Canvases/Piles.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Film brief.md","x":40,"y":60,"width":260,"height":220,"props":{"view":"preview"}},
+  {"id":"p1","type":"pile","x":350,"y":60,"width":224,"height":152,"props":{"tag":"launch"}}
+ ],
+ "edges": []
+}
+--- after
+# Film brief
+
+#launch
+
+Ships with [[Press list]].

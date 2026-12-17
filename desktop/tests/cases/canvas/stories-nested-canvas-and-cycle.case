@@ -1,0 +1,29 @@
+Nested canvases render live miniatures, cycles show a safe link card, Enter enters with a clickable breadcrumb trail, and Esc returns to the parent canvas.
+note: Note.md
+state: {"left_open": true}
+at: 3.0
+events: tap:canvas:Canvases|Outer.canvas@0.2 tap:canvas-card:c1@0.8 key:Enter@1.1 tap:canvas-card:inner1@1.5 key:Escape@1.85 key:Escape@2.15
+expect: text:crumb-file: 'Outer'
+expect: rect:canvas-nested-mini:c1: {any}
+expect: rect:canvas-nested-cycle:c2: {any}
+--- before
+# Note
+--- file Canvases/Outer.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"c1","type":"canvas","file":"Canvases/Press kit.canvas","x":40,"y":60,"width":240,"height":168},
+  {"id":"c2","type":"canvas","file":"Canvases/Outer.canvas","x":340,"y":60,"width":240,"height":168}
+ ],
+ "edges": []
+}
+--- file Canvases/Press kit.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"inner1","type":"text","x":40,"y":60,"width":220,"height":120,"props":{"text":"Embargo times"}}
+ ],
+ "edges": []
+}
+--- after
+# Note

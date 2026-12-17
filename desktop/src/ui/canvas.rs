@@ -17,7 +17,7 @@ use super::components::{
 };
 use super::icons::{
     CANVAS, CIRCLE, COPY, CURSOR, DIAMOND, EXTERNAL, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND,
-    LINE_SEGMENT, MINUS, PLUS, RECTANGLE, ROWS, SCRIBBLE, SIDEBAR_RIGHT, STICKY, TRASH,
+    LINE_SEGMENT, MINUS, PLAY, PLUS, RECTANGLE, ROWS, SCRIBBLE, SIDEBAR_RIGHT, STICKY, TRASH,
 };
 use super::styles::{self, medium, mono, mono_line, sans, scale, weight};
 use super::tokens::{Elevation, Zone, radius, size, space};
@@ -113,7 +113,7 @@ pub(super) fn crumb(v: V) -> El {
             .on_press(|s: &mut App, tx| s.start_rename(tx))
             .no_window_drag()
     };
-    row()
+    let mut crumb_row = row()
         .key("crumb")
         .gap(space::PX_4)
         .center_y()
@@ -122,14 +122,45 @@ pub(super) fn crumb(v: V) -> El {
         .focus_group()
         .child(copy_btn)
         .child(folder)
-        .child(sep)
-        .child(title)
+        .child(sep);
+    // Stage 8: clickable ancestor trail when zoomed/stepped inside a nested canvas.
+    for (depth, (anc_rel, _)) in s.canvas.canvas_stack.iter().enumerate() {
+        let anc_name = canvas::canvas_name(anc_rel).to_string();
+        crumb_row = crumb_row
+            .child(
+                Button::ghost(p, format!("crumb-anc-{depth}"), anc_name)
+                    .sm()
+                    .zone(Zone::Chrome)
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_leave_nested(Some(depth), tx))
+                    .no_window_drag(),
+            )
+            .child(text("/").font(styles::control()).color(c.faint));
+    }
+    crumb_row.child(title)
 }
 
-/// Top-bar tools for a canvas tab (`Undo` when history is non-empty).
+/// Top-bar tools for a canvas tab (`Play` when a path exists, `Undo` when history is non-empty).
 pub(super) fn layout_tools(v: V, mut r: El) -> El {
     let p = v.p;
     let s = v.s;
+    let c = Roles::new(p);
+    if s.canvas.parse_error.is_none() && !s.canvas_path_order().is_empty() {
+        let playing = s.canvas.play.is_some();
+        r = r.child(
+            Button::ghost(p, "canvas-play-btn", if playing { "Stop" } else { "Play" })
+                .sm()
+                .zone(Zone::Chrome)
+                .leading(icon(&PLAY, 11.0).color(if playing { c.accent } else { c.dim }))
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    if s.canvas.play.is_some() {
+                        s.canvas_play_stop();
+                    } else {
+                        s.canvas_play_start(tx);
+                    }
+                })
+                .no_window_drag(),
+        );
+    }
     if s.canvas.parse_error.is_none() && s.canvas_can_undo() {
         r = r.child(
             Button::ghost(p, "canvas-undo", "Undo")
@@ -227,7 +258,8 @@ pub(super) fn view(v: V) -> El {
         world = world.child(group_el(v, node, doc));
     }
 
-    // 2. Non-group cards (respecting `Show -> Shapes and stickies`).
+    // 2. Non-group cards (respecting `Show -> Shapes and stickies` and Stage 8 path numbering).
+    let path_order = s.canvas_path_order();
     for node in doc.nodes.iter().filter(|n| n.kind != "group") {
         let is_drawing = matches!(node.kind.as_str(), "shape" | "ink")
             || (node.kind == "text" && node.prop_bool("sticky") == Some(true));
@@ -241,7 +273,8 @@ pub(super) fn view(v: V) -> El {
         if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
             continue;
         }
-        world = world.child(card_el(v, node, doc, cam.zoom));
+        let step_num = path_order.iter().position(|id| id == &node.id).map(|i| i + 1);
+        world = world.child(card_el(v, node, doc, cam.zoom, step_num));
     }
 
     // 2b. Live freehand pen stroke preview while dragging with Pen (`P`) tool.
@@ -542,6 +575,9 @@ pub(super) fn view(v: V) -> El {
                 BarAction::new("canvas-sel-connect", &LINE_SEGMENT, "Connect", String::new(), |s, tx| {
                     s.canvas_connect_selected(tx)
                 }),
+                BarAction::new("canvas-sel-path", &PLAY, "Path", String::new(), |s, tx| {
+                    s.canvas_path_selected(tx)
+                }),
             ],
             vec![BarAction::quiet("canvas-sel-remove", &TRASH, "Remove", |s, tx| {
                 s.canvas_delete_selected(tx)
@@ -564,7 +600,45 @@ pub(super) fn view(v: V) -> El {
             CanvasToolbarSize::Md
         })
         .el();
-    if narrow_bottom {
+    // Stage 8: Floating Play HUD (`← N of M →` + close) when playing a path (`Ctrl+Shift+P`).
+    if let Some(play) = &s.canvas.play {
+        let label = format!("{} of {}", play.idx + 1, play.steps.len());
+        let hud = popup_frame(row(), p)
+            .key("canvas-play-hud")
+            .px(space::PX_8)
+            .py(space::PX_4)
+            .gap(space::PX_6)
+            .center_y()
+            .radius(radius::PILL)
+            .child(
+                Button::ghost(p, "canvas-play-prev", "←")
+                    .sm()
+                    .on_press(|s: &mut App, _| s.canvas_play_step(-1)),
+            )
+            .child(
+                text(label)
+                    .key("canvas-play-counter")
+                    .font(sans(scale::CONTROL, weight::MEDIUM).features(styles::INTER_FEATURES_TNUM))
+                    .color(c.strong),
+            )
+            .child(
+                Button::ghost(p, "canvas-play-next", "→")
+                    .sm()
+                    .on_press(|s: &mut App, _| s.canvas_play_step(1)),
+            )
+            .child(
+                IconButton::close(p, "canvas-play-stop", "Exit play (Esc)")
+                    .size(IconButtonSize::Sm)
+                    .on_press(|s: &mut App, _| s.canvas_play_stop()),
+            );
+        stage = stage.child(
+            row()
+                .pin(Some(0.0), None, Some(0.0), Some(space::PX_16))
+                .justify_center()
+                .paint_order(60)
+                .child(hud),
+        );
+    } else if narrow_bottom {
         stage = stage.child(
             el().pin(Some(space::PX_16), None, None, Some(space::PX_16))
                 .paint_order(50)
@@ -1280,8 +1354,9 @@ fn edge_label_el(v: V, edge: &CanvasEdge, mid: [f32; 2], selected: bool) -> El {
         })
 }
 
-/// Renders one card on the canvas world plane (live note, text card, image, or missing note).
-fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
+/// Renders one card on the canvas world plane (live note, text card, image, shape, ink, scene,
+/// link, nested canvas, pile, or missing note).
+fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32, step_num: Option<usize>) -> El {
     let p = v.p;
     let s = v.s;
     let c = Roles::new(p);
@@ -1329,6 +1404,8 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
         "ink" => ink_card_body(v, node, nw, nh),
         "scene" => scene_card_body(v, node, nw, nh, zoom),
         "link" => link_card_body(v, node, nw, nh, zoom),
+        "canvas" => nested_canvas_card_body(v, node, nw, nh),
+        "pile" => pile_card_body(v, node, nw, nh),
         other => el()
             .w_full()
             .h_full()
@@ -1415,6 +1492,24 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
                 });
             card = card.child(h_el);
         }
+    }
+
+    if let Some(n) = step_num {
+        card = card.child(
+            el().key(format!("canvas-step-badge:{id}"))
+                .pin(Some(-8.0), Some(-8.0), None, None)
+                .size(20.0, 20.0)
+                .radius(10.0)
+                .fill(c.accent)
+                .center()
+                .paint_order(32)
+                .inert()
+                .child(
+                    text(n.to_string())
+                        .font(sans(scale::SMALL, weight::SEMIBOLD).features(styles::INTER_FEATURES_TNUM))
+                        .color(p.on_acc),
+                ),
+        );
     }
 
     card
@@ -2207,6 +2302,204 @@ fn link_card_body(v: V, node: &CanvasNode, _nw: f32, _nh: f32, _zoom: f32) -> El
         )
 }
 
+/// Renders a Stage 8 `type: "canvas"` nested canvas miniature (`Path.dc.html`), with automatic
+/// cycle protection so a self-containing canvas renders as a clean link card.
+fn nested_canvas_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let rel = node.file.as_deref().unwrap_or("");
+    let name = canvas::canvas_name(rel).to_string();
+    let is_cycle = s.canvas_is_cycle(rel);
+    let preview_h = (nh - 34.0).max(52.0);
+    let preview_w = (nw - 12.0).max(60.0);
+    let table_bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.07 } else { 0.04 });
+
+    let miniature = if is_cycle {
+        el().key(format!("canvas-nested-cycle:{}", node.id))
+            .w_full()
+            .h(preview_h)
+            .radius(radius::CONTROL)
+            .fill(table_bg)
+            .center()
+            .px(space::PX_10)
+            .child(
+                text("Loops back to an open canvas")
+                    .font(sans(scale::SMALL, weight::REGULAR))
+                    .color(c.faint)
+                    .wrap(),
+            )
+    } else if let Some(raw) = s.canvases().get(rel)
+        && let Ok(sub) = canvas::parse(raw)
+    {
+        let mut sh = Shape::new();
+        if !sub.nodes.is_empty() {
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = f32::MIN;
+            let mut max_y = f32::MIN;
+            for sn in &sub.nodes {
+                min_x = min_x.min(sn.x as f32);
+                min_y = min_y.min(sn.y as f32);
+                max_x = max_x.max((sn.x + sn.width) as f32);
+                max_y = max_y.max((sn.y + sn.height) as f32);
+            }
+            let pad = 10.0f32;
+            let span_w = (max_x - min_x).max(120.0);
+            let span_h = (max_y - min_y).max(80.0);
+            let scale_f = ((preview_w - pad * 2.0) / span_w).min((preview_h - pad * 2.0) / span_h);
+            let ox = (preview_w - span_w * scale_f) * 0.5 - min_x * scale_f;
+            let oy = (preview_h - span_h * scale_f) * 0.5 - min_y * scale_f;
+            for sn in &sub.nodes {
+                let x = ox + sn.x as f32 * scale_f;
+                let y = oy + sn.y as f32 * scale_f;
+                let w = (sn.width as f32 * scale_f).max(4.0);
+                let h = (sn.height as f32 * scale_f).max(4.0);
+                let col = if sn.kind == "group" {
+                    p.ink.alpha(0.08)
+                } else if sn.prop_bool("sticky") == Some(true) {
+                    sticky_tint(p, sn.prop_str("color").unwrap_or("sand"))
+                } else {
+                    p.bg
+                };
+                sh = sh.rounded_rect([x, y, w, h], 2.0, col);
+            }
+        }
+        el().key(format!("canvas-nested-mini:{}", node.id))
+            .w_full()
+            .h(preview_h)
+            .radius(radius::CONTROL)
+            .fill(table_bg)
+            .child(rune::canvas(sh).size(preview_w, preview_h).inert())
+    } else {
+        el().w_full()
+            .h(preview_h)
+            .radius(radius::CONTROL)
+            .fill(table_bg)
+            .center()
+            .child(text("Missing canvas").font(sans(scale::SMALL, weight::REGULAR)).color(c.faint))
+    };
+
+    col()
+        .key(format!("canvas-nested:{}", node.id))
+        .w_full()
+        .h_full()
+        .fill(c.bg)
+        .px(space::PX_6)
+        .py(space::PX_6)
+        .gap(space::PX_6)
+        .child(miniature)
+        .child(
+            row()
+                .w_full()
+                .px(space::PX_4)
+                .gap(space::PX_6)
+                .center_y()
+                .child(icon(&CANVAS, 12.0).color(c.dim))
+                .child(
+                    text(name)
+                        .font(sans(scale::CONTROL, weight::SEMIBOLD))
+                        .color(c.strong)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        )
+}
+
+/// Renders a Stage 8 `type: "pile"` live stacked note collection (`Objects.dc.html`).
+fn pile_card_body(v: V, node: &CanvasNode, _nw: f32, _nh: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let id = node.id.clone();
+    let id_deal = id.clone();
+    let id_gather = id.clone();
+    let label = s.pile_label(node);
+    let matches = s.canvas_pile_matches(node);
+    let count = matches.len();
+    let has_dealt = s
+        .canvas
+        .doc
+        .as_ref()
+        .is_some_and(|d| d.nodes.iter().any(|n| n.prop_str("fromPile") == Some(id.as_str())));
+    let preview_names = if matches.is_empty() {
+        "No matching notes".to_string()
+    } else {
+        let shown: Vec<&str> = matches.iter().take(3).map(|r| md::base(r)).collect();
+        if count > 3 {
+            format!("{} and {} more", shown.join(", "), count - 3)
+        } else {
+            shown.join(", ")
+        }
+    };
+    let badge_bg = c.accent.alpha(if p.dark { 0.22 } else { 0.14 });
+    let stack_bar = crate::roles::mix(p.bg, p.ink, if p.dark { 0.12 } else { 0.08 });
+
+    col()
+        .key(format!("canvas-pile:{id}"))
+        .w_full()
+        .h_full()
+        .fill(c.bg)
+        .child(el().w_full().h(3.0).fill(stack_bar))
+        .child(el().w_full().h(1.0).fill(c.hairline))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .px(space::PX_12)
+                .py(space::PX_10)
+                .gap(space::PX_6)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(space::PX_6)
+                        .child(
+                            el().px(space::PX_6)
+                                .py(2.0)
+                                .radius(radius::CONTROL)
+                                .fill(badge_bg)
+                                .child(
+                                    text(label)
+                                        .font(sans(scale::SMALL, weight::MEDIUM))
+                                        .color(c.accent),
+                                ),
+                        )
+                        .child(el().grow(1.0))
+                        .child(
+                            text(format!("{count} {}", if count == 1 { "note" } else { "notes" }))
+                                .key(format!("canvas-pile-count:{id}"))
+                                .font(sans(scale::SMALL, weight::MEDIUM).features(styles::INTER_FEATURES_TNUM))
+                                .color(c.strong),
+                        ),
+                )
+                .child(
+                    text(preview_names)
+                        .key(format!("canvas-pile-names:{id}"))
+                        .font(sans(scale::SMALL, weight::REGULAR))
+                        .color(c.dim)
+                        .wrap()
+                        .grow(1.0),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::PX_6)
+                        .child(
+                            Button::outline(p, format!("canvas-pile-deal:{id}"), "Deal out")
+                                .sm()
+                                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_deal_pile(&id_deal, tx)),
+                        )
+                        .children(has_dealt.then(|| {
+                            Button::ghost(p, format!("canvas-pile-gather:{id}"), "Gather")
+                                .sm()
+                                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_gather_pile(&id_gather, tx))
+                        })),
+                ),
+        )
+}
+
 /// Read-only view for an unparseable `.canvas` file: names the failing line and displays the raw
 /// file text without allowing writes.
 fn parse_error_view(v: V, rel: &str, err: &canvas::CanvasParseError) -> El {
@@ -2283,14 +2576,16 @@ fn parse_error_view(v: V, rel: &str, err: &canvas::CanvasParseError) -> El {
         )
 }
 
-/// Right panel for a canvas tab (`Show` layer toggles with live counts; `Nearby` and
-/// `The path reads as` added in Stage 8).
+/// Right panel for a canvas tab (`Show` layer toggles, `The path reads as` + `Save as a note`,
+/// and `Nearby` linked vault notes).
 pub(super) fn panel(v: V) -> El {
     let p = v.p;
     let s = v.s;
     let c = Roles::panel(p);
     let counts = s.canvas_show_counts();
     let show = s.canvas.show;
+    let path_order = s.canvas_path_order();
+    let nearby = s.canvas_nearby_notes();
 
     let show_row = |key: &'static str, name: &'static str, on: bool, count: usize, toggle: fn(&mut App)| -> El {
         row()
@@ -2320,10 +2615,8 @@ pub(super) fn panel(v: V) -> El {
             )
     };
 
-    col()
-        .key("canvas-panel")
-        .w(super::OUTLINE_W)
-        .h_full()
+    let mut body = col()
+        .w_full()
         .px(space::PX_12)
         .py(space::PX_12)
         .gap(space::PX_4)
@@ -2339,5 +2632,115 @@ pub(super) fn panel(v: V) -> El {
         }))
         .child(show_row("canvas-show-shapes", "Shapes and stickies", show.shapes_stickies, counts[3], |s| {
             s.canvas.show.shapes_stickies = !s.canvas.show.shapes_stickies;
-        }))
+        }));
+
+    // Stage 8: "THE PATH READS AS" live reading list + "Save as a note".
+    if !path_order.is_empty()
+        && let Some(doc) = &s.canvas.doc
+    {
+        body = body
+            .child(el().h(space::PX_12))
+            .child(section_header(p, "THE PATH READS AS", false));
+        for (idx, nid) in path_order.iter().enumerate() {
+            let Some(node) = doc.nodes.iter().find(|n| &n.id == nid) else { continue };
+            let (step_txt, _) = s.canvas_path_step_text(node);
+            let nid_c = nid.clone();
+            body = body.child(
+                row()
+                    .key(format!("canvas-path-read:{idx}"))
+                    .w_full()
+                    .px(space::PX_6)
+                    .py(space::PX_4)
+                    .gap(space::PX_8)
+                    .radius(radius::CONTROL)
+                    .hover(c.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.canvas_focus_card(&nid_c))
+                    .child(
+                        text(format!("{}.", idx + 1))
+                            .font(sans(scale::SMALL, weight::SEMIBOLD).features(styles::INTER_FEATURES_TNUM))
+                            .color(c.accent),
+                    )
+                    .child(
+                        text(step_txt)
+                            .font(sans(scale::CONTROL, weight::REGULAR))
+                            .color(c.text)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
+        }
+        body = body.child(
+            row()
+                .pt(space::PX_6)
+                .gap(space::PX_6)
+                .child(
+                    Button::outline(p, "canvas-path-save-note", "Save as a note")
+                        .sm()
+                        .on_press(|s: &mut App, tx: &mut Tx| {
+                            s.canvas_path_save_as_note(tx);
+                        }),
+                )
+                .child(
+                    Button::ghost(p, "canvas-path-play", "Play")
+                        .sm()
+                        .leading(icon(&PLAY, 11.0).color(c.accent))
+                        .on_press(|s: &mut App, tx: &mut Tx| {
+                            s.canvas_play_start(tx);
+                        }),
+                ),
+        );
+    }
+
+    // Stage 8: "NEARBY" — vault notes linking to/from notes currently on the canvas.
+    if !nearby.is_empty() {
+        body = body
+            .child(el().h(space::PX_12))
+            .child(section_header(p, "NEARBY", false));
+        for (idx, (rel, reason)) in nearby.into_iter().take(12).enumerate() {
+            let name = md::base(&rel).to_string();
+            let rel_c = rel.clone();
+            body = body.child(
+                row()
+                    .key(format!("canvas-nearby-add:{idx}"))
+                    .w_full()
+                    .px(space::PX_6)
+                    .py(space::PX_4)
+                    .gap(space::PX_6)
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .hover(c.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        let center = s.canvas_view_center_world();
+                        s.canvas_place_note_at(&rel_c, center, false, tx);
+                    })
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(
+                                text(name)
+                                    .font(sans(scale::CONTROL, weight::REGULAR))
+                                    .color(c.text)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(reason)
+                                    .font(sans(scale::SMALL, weight::REGULAR))
+                                    .color(c.faint)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(icon(&PLUS, 12.0).color(c.dim)),
+            );
+        }
+    }
+
+    el().key("canvas-panel")
+        .w(super::OUTLINE_W)
+        .h_full()
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(body)
 }

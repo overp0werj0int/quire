@@ -1,0 +1,28 @@
+Paths number steps 1..N, Play HUD steps through them with Ctrl+Shift+P and Right/Esc, and The path reads as saves a Markdown draft note.
+note: Note.md
+state: {"left_open": true}
+at: 3.6
+events: tap:canvas:Canvases|Storyboard.canvas@0.2 tap:toggle-right@0.8 key:p+cmd+shift@1.1 key:Right@1.45 key:Escape@1.8 tap:canvas-path-save-note@2.2
+expect: text:crumb-file: 'Storyboard draft'
+expect: file:Storyboard draft.md: {any}
+--- before
+# Note
+--- file Brief.md
+# Brief
+
+Main brief.
+--- file Canvases/Storyboard.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"sc1","type":"scene","x":40,"y":60,"width":220,"height":176,"props":{"text":"A folder on a desk."}},
+  {"id":"sc2","type":"scene","x":310,"y":60,"width":220,"height":176,"props":{"text":"Point Quire at it."}},
+  {"id":"n1","type":"file","file":"Brief.md","x":580,"y":60,"width":260,"height":200,"props":{"view":"preview"}}
+ ],
+ "edges": [
+  {"id":"l1","from":"sc1","to":"sc2","label":"","props":{"path":true}},
+  {"id":"l2","from":"sc2","to":"n1","label":"","props":{"path":true}}
+ ]
+}
+--- after
+# Note
