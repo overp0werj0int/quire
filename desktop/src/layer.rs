@@ -24,6 +24,8 @@ pub enum LockDialog {
     Change(Option<String>),
     /// Confirming removing the password and saving the note as plain text on disk.
     ConfirmRemove,
+    /// Unlocking a locked note in place (e.g. from a canvas card) without leaving the current tab.
+    UnlockNote { rel: String, error: Option<String> },
 }
 
 /// Kind of reversible Trash action represented by an inline draining `UndoRow` (`P-MOT-05`).

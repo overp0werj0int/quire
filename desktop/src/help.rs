@@ -362,6 +362,49 @@ const ATTACHMENTS: &[Group] = &[
     SIDEBAR,
 ];
 
+const CANVAS: &[Group] = &[
+    (
+        "Cards & notes",
+        &[
+            s("Step into note / edit card", &[&["Enter"]]),
+            s("Peek note (hold + drag to pan)", &[&["Space"]]),
+            s("Open note beside canvas", &[&["Ctrl+Enter"]]),
+            s("Open note in tab", &[&["Ctrl+Shift+Enter"]]),
+            s("Switch view (Source … Board)", &[&["1"], &["5"]]),
+            s("Choose view & layout", &[&["L"]]),
+            s("Heading depth (less / more)", &[&["-"], &["+"]]),
+            s("Lift block or section", &[&["Shift+L"]]),
+            s("Remove selected", &[&["Delete"], &["Backspace"]]),
+        ],
+    ),
+    (
+        "Tools & drawing",
+        &[
+            s("Select / Hand / Insert", &[&["V"], &["H"], &["I"]]),
+            s("New note / Text card / Sticky", &[&["N"], &["T"], &["S"]]),
+            s("Rect / Ellipse / Diamond", &[&["R"], &["O"], &["D"]]),
+            s("Freehand pen / Connect", &[&["P"], &["C"]]),
+            s("Group / Ungroup", &[&["Ctrl+G"], &["Ctrl+Shift+G"]]),
+            s("Copy / Paste cards or group", &[&["Ctrl+C"], &["Ctrl+V"]]),
+        ],
+    ),
+    (
+        "Navigate & play",
+        &[
+            s("Fit all cards", &[&["F"]]),
+            s("Find across cards", &[&["Ctrl+F"]]),
+            s("Play / stop story path", &[&["Ctrl+Shift+P"]]),
+            s("Nudge / big nudge", &[&["←", "→"], &["Shift+←", "Shift+→"]]),
+            s("Follow line / next card", &[&["Tab"]]),
+            s("Undo / Redo", &[&["Ctrl+Z"], &["Ctrl+Shift+Z"]]),
+            s("Step out / close", &[&["Esc"]]),
+            s("This sheet", &[&["?", "F1"]]),
+        ],
+    ),
+    APP,
+    SIDEBAR,
+];
+
 /// A layout's groups, and how many of them make the left column on a wide window (WR-163).
 pub fn groups_for(layout: Layout) -> (&'static [Group], usize) {
     match layout {
@@ -369,7 +412,7 @@ pub fn groups_for(layout: Layout) -> (&'static [Group], usize) {
         Layout::File(Mode::Source | Mode::Edit) => (WRITER, 2),
         Layout::File(Mode::Map) => (MAP, 3),
         Layout::File(Mode::Board) => (BOARD, 2),
-        Layout::Canvas => (ATTACHMENTS, 2),
+        Layout::Canvas => (CANVAS, 3),
         Layout::Folder(FolderLayout::Attachments) => (ATTACHMENTS, 2),
     }
 }

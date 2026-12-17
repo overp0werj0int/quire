@@ -180,6 +180,7 @@ fn main() {
             s.board_touchpad_hold();
         })
         .on_key_capture(keys::on_key_capture)
+        .on_key_up_capture(keys::on_key_up_capture)
         .run();
 }
 

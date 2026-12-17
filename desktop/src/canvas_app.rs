@@ -2,8 +2,9 @@
 //! note cards in every view & layout, text cards & images, select/marquee/move/resize/snap,
 //! step-in/out, layout picker, insert palette, sidebar drop, unified undo/redo).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 use rune::{Drag, Key, KeyEvent, Live, MagnifyEvent, Mods, Phase, TextEdit, Tx, WheelEvent};
 
@@ -32,6 +33,25 @@ pub enum CanvasTool {
     Hand,
     Connect,
     Pen,
+    Shape(&'static str),
+}
+
+/// Active smooth camera glide (`S8`: Play, Find, Fit, nested canvas enter/leave; instant under
+/// reduced motion).
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasGlide {
+    pub from: CanvasCamera,
+    pub to: CanvasCamera,
+    pub start: f64,
+    pub duration: f64,
+}
+
+/// Cached miniature rectangle for a nested `type: "canvas"` card (`S18`).
+#[derive(Clone, Debug)]
+pub struct NestedMiniRect {
+    pub rect: [f32; 4],
+    pub is_group: bool,
+    pub sticky_color: Option<String>,
 }
 
 /// Which connection port side a line drag originates from.
@@ -132,6 +152,11 @@ pub enum CanvasDrag {
     },
     Pen {
         points: Vec<[f32; 2]>,
+    },
+    Shape {
+        kind: &'static str,
+        start_world: [f32; 2],
+        cur_world: [f32; 2],
     },
 }
 
@@ -245,6 +270,30 @@ pub struct CanvasState {
     /// Nesting guard preventing `in_view` auto-undo capture while applying undo/redo or compound
     /// atomic canvas+note mutations.
     pub(crate) suppress_auto_undo: usize,
+
+    /// S4: Floating canvas-wide find bar state (`Ctrl+F`).
+    pub find_open: bool,
+    pub find_query: TextEdit,
+    pub find_hits: Vec<String>,
+    pub find_cur: usize,
+
+    /// S8: Smooth camera glide state (stepped in `App::poll`).
+    pub glide: Option<CanvasGlide>,
+
+    /// S12: Internal canvas clipboard for copying/pasting cards and groups as a unit (`Ctrl+C`/`V`).
+    pub clipboard: Option<(Vec<CanvasNode>, Vec<CanvasEdge>)>,
+
+    /// S20: Hold Space + drag to pan (`on_key_up_capture` clears).
+    pub space_held: bool,
+    pub space_opened_peek: bool,
+
+    /// S18: Per-frame caches invalidated by `(vault_id, vault_writes, doc_gen)` so builders never
+    /// read PDF files, parse nested canvases, or scan the vault on every frame.
+    pub doc_gen: u64,
+    pdf_pages_cache: RefCell<HashMap<(u64, u64, String), Option<usize>>>,
+    nested_mini_cache: RefCell<HashMap<(u64, u64, String), Option<Vec<NestedMiniRect>>>>,
+    pile_matches_cache: RefCell<HashMap<(u64, u64, String), Vec<String>>>,
+    wikilinks_cache: RefCell<Option<((u64, u64, u64), Vec<(String, String)>)>>,
 }
 
 impl Default for CanvasState {
@@ -285,6 +334,19 @@ impl Default for CanvasState {
             picker_anchor: None,
             history: HashMap::new(),
             suppress_auto_undo: 0,
+            find_open: false,
+            find_query: TextEdit::new(""),
+            find_hits: Vec::new(),
+            find_cur: 0,
+            glide: None,
+            clipboard: None,
+            space_held: false,
+            space_opened_peek: false,
+            doc_gen: 0,
+            pdf_pages_cache: RefCell::new(HashMap::new()),
+            nested_mini_cache: RefCell::new(HashMap::new()),
+            pile_matches_cache: RefCell::new(HashMap::new()),
+            wikilinks_cache: RefCell::new(None),
         }
     }
 }
@@ -313,6 +375,13 @@ impl CanvasState {
         self.drop_hover = None;
         self.picker_node = None;
         self.picker_anchor = None;
+        self.find_open = false;
+        self.find_hits.clear();
+        self.find_cur = 0;
+        self.glide = None;
+        self.space_held = false;
+        self.space_opened_peek = false;
+        self.doc_gen = self.doc_gen.wrapping_add(1);
     }
 
     pub fn is_selected(&self, id: &str) -> bool {
@@ -654,11 +723,13 @@ impl App {
             Ok(doc) => {
                 self.canvas.doc = Some(doc);
                 self.canvas.parse_error = None;
+                self.canvas.doc_gen = self.canvas.doc_gen.wrapping_add(1);
                 self.canvas_ensure_view_slots();
             }
             Err(err) => {
                 self.canvas.doc = None;
                 self.canvas.parse_error = Some(err);
+                self.canvas.doc_gen = self.canvas.doc_gen.wrapping_add(1);
             }
         }
         let cam = self.canvas_camera();
@@ -696,6 +767,31 @@ impl App {
             };
         }
         self.sync_active_canvas_parse();
+        // m3: hydrate remembered last view/layout from persisted state.
+        if let Some(ref v_str) = self.persist.canvas_last_view {
+            let m = match v_str.to_ascii_lowercase().as_str() {
+                "source" => Mode::Source,
+                "edit" => Mode::Edit,
+                "map" => Mode::Map,
+                "board" => Mode::Board,
+                _ => Mode::Preview,
+            };
+            self.canvas.last_view = m;
+            self.canvas.last_layout = ViewLayout::from_mode_str(m, self.persist.canvas_last_layout.as_deref());
+        }
+        // m7: restore remembered per-card scroll positions when returning to a canvas tab.
+        if let Some(doc) = &self.canvas.doc {
+            for n in &doc.nodes {
+                if n.kind == "file"
+                    && let Some(sl) = self.view_slots.get(&ViewId::Card(n.id.clone()))
+                {
+                    let y = sl.reader.scroll.get()[0];
+                    if y > 0.5 {
+                        tx.scroll_to_instant(ViewId::Card(n.id.clone()).key(crate::reader::SCROLL), 0.0, y);
+                    }
+                }
+            }
+        }
         self.close_drawer(tx);
         self.keys_to_note(tx);
         self.persist_later();
@@ -914,6 +1010,7 @@ impl App {
         doc.strip_locked_note_text(|p| self.note_locked(p) || self.note_unlocked(p));
         let raw = canvas::serialize(&doc);
         self.canvas.doc = Some(doc);
+        self.canvas.doc_gen = self.canvas.doc_gen.wrapping_add(1);
         self.canvas_ensure_view_slots();
         self.canvas.loaded_path = Some(rel.clone());
         self.canvas.loaded_raw = raw.clone();
@@ -934,11 +1031,64 @@ impl App {
     // Camera: Pan, Zoom, Fit, Overview
     // -------------------------------------------------------------------------
 
+    /// S8: Glides the canvas camera smoothly to `to` over 240 ms ease-out cubic, or jumps
+    /// immediately under reduced motion.
+    pub fn canvas_glide_to(&mut self, to: CanvasCamera, tx: Option<&mut Tx>) {
+        if crate::motion::reduced() {
+            self.canvas.glide = None;
+            self.set_canvas_camera(to);
+            return;
+        }
+        let from = self.canvas_camera();
+        let dp = (from.pan[0] - to.pan[0]).abs() + (from.pan[1] - to.pan[1]).abs();
+        let dz = (from.zoom - to.zoom).abs();
+        if dp < 1.0 && dz < 0.003 {
+            self.canvas.glide = None;
+            self.set_canvas_camera(to);
+            return;
+        }
+        self.canvas.glide = Some(CanvasGlide {
+            from,
+            to,
+            start: self.now.get(),
+            duration: 0.24,
+        });
+        if let Some(tx) = tx {
+            tx.wake_after(Duration::from_millis(16));
+        }
+    }
+
+    /// S8: Steps any active canvas camera glide (called from `App::poll`).
+    pub(crate) fn poll_canvas_glide(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let Some(g) = self.canvas.glide else { return false };
+        if crate::motion::reduced() {
+            self.canvas.glide = None;
+            self.set_canvas_camera(g.to);
+            return true;
+        }
+        let u = ((t - g.start) / g.duration).clamp(0.0, 1.0) as f32;
+        let e = 1.0 - (1.0 - u).powi(3);
+        let lerp = |a: f32, b: f32| a + (b - a) * e;
+        let cur = CanvasCamera {
+            pan: [lerp(g.from.pan[0], g.to.pan[0]), lerp(g.from.pan[1], g.to.pan[1])],
+            zoom: lerp(g.from.zoom, g.to.zoom),
+            fitted: g.to.fitted,
+        };
+        self.set_canvas_camera(cur);
+        if u < 1.0 {
+            tx.wake_after(Duration::from_millis(16));
+        } else {
+            self.canvas.glide = None;
+        }
+        true
+    }
+
     pub fn canvas_wheel(&mut self, ev: &WheelEvent, tx: &mut Tx) -> bool {
         // When Peek is open, never pan/zoom the canvas behind it; let Peek scroll itself.
         if self.canvas.peek.is_some() {
             return false;
         }
+        self.canvas.glide = None;
         let mut cam = self.canvas_camera();
         if ev.mods.ctrl || ev.mods.cmd {
             let factor = (1.0 + ev.dy * 0.008).clamp(0.75, 1.33);
@@ -975,6 +1125,7 @@ impl App {
     }
 
     pub fn canvas_zoom_about_local(&mut self, lx: f32, ly: f32, factor: f32, tx: &mut Tx) {
+        self.canvas.glide = None;
         let mut cam = self.canvas_camera();
         let old_z = cam.zoom;
         let new_z = (old_z * factor).clamp(MIN_ZOOM, MAX_ZOOM);
@@ -1066,11 +1217,26 @@ impl App {
             zoom,
             fitted: true,
         };
-        self.set_canvas_camera(cam);
+        if prefer_selection {
+            self.canvas_glide_to(cam, None);
+        } else {
+            self.set_canvas_camera(cam);
+        }
+    }
+
+    /// Fits with an animated glide (used by the `F` key and toolbar Fit button).
+    pub fn canvas_fit_glide(&mut self, prefer_selection: bool, tx: &mut Tx) {
+        let before = self.canvas_camera();
+        let was_fitted = before.fitted;
+        self.canvas_fit_all(prefer_selection);
+        if was_fitted && self.canvas.glide.is_some() {
+            tx.wake_after(Duration::from_millis(16));
+        }
     }
 
     /// Pans the canvas so world coordinate `[wx, wy]` sits at the center of the viewport (from Overview).
     pub fn canvas_center_on_world(&mut self, world: [f32; 2], tx: &mut Tx) {
+        self.canvas.glide = None;
         let sr = self.canvas.stage_rect.get();
         let mut cam = self.canvas_camera();
         cam.pan[0] = sr[2] * 0.5 - world[0] * cam.zoom;
@@ -1080,7 +1246,7 @@ impl App {
         tx.live_only();
     }
 
-    /// Focuses and selects a specific card by ID (used by lifted-block placeholders & navigation).
+    /// Focuses and selects a specific card by ID (used by lifted-block placeholders & Find).
     pub fn canvas_focus_card_impl(&mut self, card_id: &str) {
         let Some(doc) = &self.canvas.doc else { return };
         let Some(n) = doc.nodes.iter().find(|n| n.id == card_id) else { return };
@@ -1091,7 +1257,7 @@ impl App {
         cam.pan[0] = sr[2] * 0.5 - center[0] * cam.zoom;
         cam.pan[1] = sr[3] * 0.5 - center[1] * cam.zoom;
         cam.fitted = true;
-        self.set_canvas_camera(cam);
+        self.canvas_glide_to(cam, None);
     }
 
     // -------------------------------------------------------------------------
@@ -1102,6 +1268,7 @@ impl App {
         if self.canvas.parse_error.is_some() {
             return;
         }
+        self.canvas.glide = None;
         let wp = d.window_point();
         match d.phase {
             Phase::Down => {
@@ -1111,13 +1278,25 @@ impl App {
                 self.canvas.selected_edge = None;
                 self.canvas.connect_from = None;
                 self.canvas.stepped_in = None;
-                let pan_mode = middle || self.canvas.tool == CanvasTool::Hand;
+                let pan_mode = middle || self.canvas.space_held || self.canvas.tool == CanvasTool::Hand;
                 if pan_mode {
+                    if self.canvas.space_opened_peek {
+                        self.canvas.peek = None;
+                        self.canvas.space_opened_peek = false;
+                    }
                     self.canvas.drag = Some(CanvasDrag::Pan { last: wp });
                 } else if self.canvas.tool == CanvasTool::Pen {
                     let world = self.canvas_win_to_world(wp);
                     self.canvas.selected.clear();
                     self.canvas.drag = Some(CanvasDrag::Pen { points: vec![world] });
+                } else if let CanvasTool::Shape(kind) = self.canvas.tool {
+                    let world = self.canvas_win_to_world(wp);
+                    self.canvas.selected.clear();
+                    self.canvas.drag = Some(CanvasDrag::Shape {
+                        kind,
+                        start_world: world,
+                        cur_world: world,
+                    });
                 } else {
                     let additive = tx.mods().shift;
                     let base = if additive { self.canvas.selected.clone() } else { Vec::new() };
@@ -1171,15 +1350,38 @@ impl App {
                     }
                     self.canvas.drag = Some(CanvasDrag::Pen { points });
                 }
+                Some(CanvasDrag::Shape { kind, start_world, .. }) => {
+                    let world = self.canvas_win_to_world(wp);
+                    self.canvas.drag = Some(CanvasDrag::Shape {
+                        kind,
+                        start_world,
+                        cur_world: world,
+                    });
+                }
                 _ => {}
             },
             Phase::Up => {
-                if let Some(CanvasDrag::Pen { points }) = self.canvas.drag.take() {
-                    if points.len() >= 2 {
-                        self.canvas_finish_ink_stroke(points, tx);
+                match self.canvas.drag.take() {
+                    Some(CanvasDrag::Pen { points }) => {
+                        if points.len() >= 2 {
+                            self.canvas_finish_ink_stroke(points, tx);
+                        }
                     }
-                } else {
-                    self.canvas.drag = None;
+                    Some(CanvasDrag::Shape { kind, start_world, cur_world }) => {
+                        let dx = (cur_world[0] - start_world[0]).abs();
+                        let dy = (cur_world[1] - start_world[1]).abs();
+                        if dx >= 14.0 || dy >= 14.0 {
+                            let x0 = start_world[0].min(cur_world[0]) as f64;
+                            let y0 = start_world[1].min(cur_world[1]) as f64;
+                            let w = (dx as f64).max(if kind == "line" { 24.0 } else { 40.0 });
+                            let h = (dy as f64).max(if kind == "line" { 24.0 } else { 32.0 });
+                            let flip = (cur_world[0] < start_world[0]) != (cur_world[1] < start_world[1]);
+                            self.canvas_new_shape_rect(kind, x0, y0, w, h, flip, tx);
+                        } else {
+                            self.canvas_new_shape(kind, start_world, tx);
+                        }
+                    }
+                    _ => {}
                 }
                 self.canvas.snap_guides.clear();
             }
@@ -1245,8 +1447,12 @@ impl App {
         if self.canvas.parse_error.is_some() {
             return;
         }
-        if self.canvas.tool == CanvasTool::Hand {
+        if self.canvas.space_held || self.canvas.tool == CanvasTool::Hand {
             self.canvas_stage_drag(d, true, tx);
+            return;
+        }
+        if matches!(self.canvas.tool, CanvasTool::Pen | CanvasTool::Shape(_)) {
+            self.canvas_stage_drag(d, false, tx);
             return;
         }
         if self.canvas.tool == CanvasTool::Connect {
@@ -1861,7 +2067,20 @@ impl App {
                 t.year, t.month, t.day, t.hour, t.minute, t.second
             );
             if let Some(rel) = self.save_attachment_bytes(&name, img.png()) {
-                self.canvas_place_attachment_at(&rel, center, tx);
+                // S16: if a single scene card is selected, attach the pasted image to it.
+                if self.canvas.selected.len() == 1
+                    && let Some(sid) = self.canvas.selected.first().cloned()
+                    && self
+                        .canvas
+                        .doc
+                        .as_ref()
+                        .and_then(|d| d.nodes.iter().find(|n| n.id == sid))
+                        .is_some_and(|n| n.kind == "scene")
+                {
+                    self.canvas_set_scene_image(&sid, &rel);
+                } else {
+                    self.canvas_place_attachment_at(&rel, center, tx);
+                }
                 return true;
             }
             return false;
@@ -1880,11 +2099,24 @@ impl App {
                         .and_then(|n| n.to_str())
                         .unwrap_or("image.png");
                     if let Some(rel) = self.save_attachment_bytes(fname, &bytes) {
-                        self.canvas_place_attachment_at(
-                            &rel,
-                            [center[0] + idx as f32 * 24.0, center[1] + idx as f32 * 24.0],
-                            tx,
-                        );
+                        if idx == 0
+                            && self.canvas.selected.len() == 1
+                            && let Some(sid) = self.canvas.selected.first().cloned()
+                            && self
+                                .canvas
+                                .doc
+                                .as_ref()
+                                .and_then(|d| d.nodes.iter().find(|n| n.id == sid))
+                                .is_some_and(|n| n.kind == "scene")
+                        {
+                            self.canvas_set_scene_image(&sid, &rel);
+                        } else {
+                            self.canvas_place_attachment_at(
+                                &rel,
+                                [center[0] + idx as f32 * 24.0, center[1] + idx as f32 * 24.0],
+                                tx,
+                            );
+                        }
                     }
                 }
             }
@@ -1995,6 +2227,9 @@ impl App {
         });
         self.canvas.last_view = mode;
         self.canvas.last_layout = layout;
+        self.persist.canvas_last_view = Some(mode.id().to_string());
+        self.persist.canvas_last_layout = layout.map(|l| l.id().to_string());
+        self.persist_later();
         if changed {
             self.push_canvas_undo(before);
             self.save_active_canvas();
@@ -2743,8 +2978,68 @@ impl App {
         }
     }
 
-    /// Computes live `[[wikilink]]` connections between Markdown notes currently on the active canvas.
+    fn canvas_cache_epoch(&self) -> (u64, u64) {
+        self.vault.as_ref().map_or((0, 0), |v| (v.id(), v.writes()))
+    }
+
+    /// S18: Cached PDF page count keyed by `(vault_id, vault_writes, rel)` — never calls
+    /// `std::fs::read` on every frame.
+    pub fn canvas_pdf_pages(&self, rel: &str) -> Option<usize> {
+        let (vid, vw) = self.canvas_cache_epoch();
+        let key = (vid, vw, rel.to_string());
+        if let Some(&cached) = self.canvas.pdf_pages_cache.borrow().get(&key) {
+            return cached;
+        }
+        let pages = self
+            .vault
+            .as_ref()
+            .and_then(|v| std::fs::read(v.path.join(rel)).ok())
+            .and_then(|bytes| canvas::scan_pdf_page_count(&bytes));
+        let mut cache = self.canvas.pdf_pages_cache.borrow_mut();
+        if cache.len() > 64 {
+            cache.clear();
+        }
+        cache.insert(key, pages);
+        pages
+    }
+
+    /// S18: Cached nested-canvas miniature rectangles keyed by `(vault_id, vault_writes, rel)` —
+    /// never calls `canvas::parse` on every frame.
+    pub fn canvas_nested_mini(&self, rel: &str) -> Option<Vec<NestedMiniRect>> {
+        let (vid, vw) = self.canvas_cache_epoch();
+        let key = (vid, vw, rel.to_string());
+        if let Some(cached) = self.canvas.nested_mini_cache.borrow().get(&key) {
+            return cached.clone();
+        }
+        let parsed = self.canvases().get(rel).and_then(|raw| canvas::parse(raw).ok()).map(|sub| {
+            sub.nodes
+                .into_iter()
+                .map(|sn| NestedMiniRect {
+                    rect: [sn.x as f32, sn.y as f32, sn.width as f32, sn.height as f32],
+                    is_group: sn.kind == "group",
+                    sticky_color: (sn.prop_bool("sticky") == Some(true))
+                        .then(|| sn.prop_str("color").unwrap_or("sand").to_string()),
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut cache = self.canvas.nested_mini_cache.borrow_mut();
+        if cache.len() > 64 {
+            cache.clear();
+        }
+        cache.insert(key, parsed.clone());
+        parsed
+    }
+
+    /// Computes live `[[wikilink]]` connections between Markdown notes currently on the active canvas
+    /// (S18: cached per `(vault_id, vault_writes, doc_gen)`).
     pub fn canvas_wikilinks(&self) -> Vec<(String, String)> {
+        let (vid, vw) = self.canvas_cache_epoch();
+        let epoch = (vid, vw, self.canvas.doc_gen);
+        if let Some((cached_epoch, ref list)) = *self.canvas.wikilinks_cache.borrow()
+            && cached_epoch == epoch
+        {
+            return list.clone();
+        }
         let Some(doc) = &self.canvas.doc else { return Vec::new() };
         let mut by_file: HashMap<&str, Vec<&str>> = HashMap::new();
         for n in &doc.nodes {
@@ -2762,7 +3057,7 @@ impl App {
                 continue;
             }
             let Some(rel) = n.file.as_deref() else { continue };
-            if !is_note_path(rel) || self.is_locked(rel) {
+            if !is_note_path(rel) || self.note_locked(rel) {
                 continue;
             }
             let txt = self.note_text_for(rel);
@@ -2779,7 +3074,258 @@ impl App {
                 }
             }
         }
+        *self.canvas.wikilinks_cache.borrow_mut() = Some((epoch, out.clone()));
         out
+    }
+
+    /// S12: Toggles `props.folded` on a `type: "group"` node (folds/unfolds members as a unit).
+    pub fn canvas_toggle_group_fold(&mut self, id: &str) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(g) = doc.nodes.iter_mut().find(|n| n.id == id && n.kind == "group")
+        {
+            let now_folded = g.prop_bool("folded") == Some(true);
+            if now_folded {
+                g.props.remove("folded");
+            } else {
+                g.props.insert("folded".into(), serde_json::Value::Bool(true));
+                self.canvas.group_scope.retain(|gid| gid != id);
+            }
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    /// S12: Returns all node IDs hidden because an ancestor group has `props.folded: true`.
+    pub fn canvas_folded_member_ids(&self) -> HashSet<String> {
+        let mut hidden = HashSet::new();
+        let Some(doc) = &self.canvas.doc else { return hidden };
+        for n in &doc.nodes {
+            if n.kind == "group" && n.prop_bool("folded") == Some(true) {
+                hidden.extend(group_descendants(doc, &n.id));
+            }
+        }
+        hidden
+    }
+
+    /// S12: Copies selected cards/groups (including all recursive group members and internal edges).
+    pub fn canvas_copy_selected(&mut self, tx: &mut Tx) -> bool {
+        if self.canvas.selected.is_empty() {
+            return false;
+        }
+        let Some(doc) = &self.canvas.doc else { return false };
+        let mut ids: HashSet<String> = self.canvas.selected.iter().cloned().collect();
+        for sid in &self.canvas.selected {
+            ids.extend(group_descendants(doc, sid));
+        }
+        let nodes: Vec<CanvasNode> = doc
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .cloned()
+            .collect();
+        if nodes.is_empty() {
+            return false;
+        }
+        let edges: Vec<CanvasEdge> = doc
+            .edges
+            .iter()
+            .filter(|e| ids.contains(&e.from) && ids.contains(&e.to))
+            .cloned()
+            .collect();
+        self.canvas.clipboard = Some((nodes, edges));
+        self.toast("Copied", tx);
+        true
+    }
+
+    /// S12: Pastes copied cards/groups (with remapped IDs and internal edges/members) in one undo step.
+    pub fn canvas_paste_cards(&mut self, tx: &mut Tx) -> bool {
+        if self.canvas.parse_error.is_some() {
+            return false;
+        }
+        let Some((src_nodes, src_edges)) = self.canvas.clipboard.clone() else {
+            return false;
+        };
+        let Some(before) = self.canvas.doc.clone() else { return false };
+        let Some(doc) = &mut self.canvas.doc else { return false };
+        let mut id_map: HashMap<String, String> = HashMap::new();
+        let mut new_nodes: Vec<CanvasNode> = Vec::with_capacity(src_nodes.len());
+        let mut top_ids: Vec<String> = Vec::new();
+        let mut member_set: HashSet<String> = HashSet::new();
+        for n in &src_nodes {
+            if n.kind == "group" {
+                for m in n.members() {
+                    member_set.insert(m);
+                }
+            }
+        }
+        for n in &src_nodes {
+            let prefix = match n.kind.as_str() {
+                "group" => "g",
+                "text" => "t",
+                "shape" => "sh",
+                "ink" => "k",
+                "scene" => "sc",
+                "link" => "w",
+                "canvas" => "c",
+                "pile" => "p",
+                _ => "n",
+            };
+            let nid = {
+                let mut k = 1usize;
+                loop {
+                    let cand = format!("{prefix}{k}");
+                    if !doc.nodes.iter().any(|x| x.id == cand)
+                        && !id_map.values().any(|x| x == &cand)
+                    {
+                        break cand;
+                    }
+                    k += 1;
+                }
+            };
+            if !member_set.contains(&n.id) {
+                top_ids.push(nid.clone());
+            }
+            id_map.insert(n.id.clone(), nid);
+        }
+        for mut n in src_nodes {
+            let old_id = n.id.clone();
+            n.id = id_map[&old_id].clone();
+            n.x += 32.0;
+            n.y += 32.0;
+            if n.kind == "group" {
+                let remapped: Vec<serde_json::Value> = n
+                    .members()
+                    .into_iter()
+                    .map(|m| serde_json::Value::String(id_map.get(&m).cloned().unwrap_or(m)))
+                    .collect();
+                n.props.insert("members".into(), serde_json::Value::Array(remapped));
+            }
+            new_nodes.push(n);
+        }
+        for n in new_nodes {
+            doc.nodes.push(n);
+        }
+        for mut e in src_edges {
+            if let (Some(nf), Some(nt)) = (id_map.get(&e.from), id_map.get(&e.to)) {
+                e.id = next_edge_id(doc);
+                e.from = nf.clone();
+                e.to = nt.clone();
+                doc.edges.push(e);
+            }
+        }
+        self.canvas.selected = top_ids;
+        self.push_canvas_undo(before);
+        self.save_active_canvas();
+        let _ = tx;
+        true
+    }
+
+    /// S4: Opens and focuses the floating canvas-wide find bar (`Ctrl+F`).
+    pub fn canvas_open_find(&mut self, tx: &mut Tx) {
+        self.canvas.find_open = true;
+        self.canvas_find_refresh(false, None);
+        tx.focus("canvas-find-input", false);
+    }
+
+    /// S4: Closes the floating canvas-wide find bar.
+    pub fn canvas_close_find(&mut self, tx: &mut Tx) {
+        self.canvas.find_open = false;
+        self.canvas.find_hits.clear();
+        self.canvas.find_cur = 0;
+        self.keys_to_note(tx);
+    }
+
+    pub fn canvas_find_query_mut(&mut self) -> &mut TextEdit {
+        &mut self.canvas.find_query
+    }
+
+    /// S4: Recomputes matching card IDs across every card on the active canvas.
+    pub fn canvas_find_refresh(&mut self, jump: bool, tx: Option<&mut Tx>) {
+        let q = self.canvas.find_query.text.trim().to_lowercase();
+        self.canvas.find_hits.clear();
+        if q.is_empty() {
+            self.canvas.find_cur = 0;
+            return;
+        }
+        let Some(doc) = self.canvas.doc.clone() else { return };
+        let mut hits: Vec<(f64, f64, String)> = Vec::new();
+        for n in &doc.nodes {
+            let matched = match n.kind.as_str() {
+                "file" => {
+                    let rel = n.file.as_deref().unwrap_or("");
+                    let name_hit = rel.to_lowercase().contains(&q) || md::base(rel).to_lowercase().contains(&q);
+                    if name_hit {
+                        true
+                    } else if is_note_path(rel) && !self.is_note_locked_file(rel) {
+                        let txt = self.note_text_for(rel);
+                        if let Some(brefs) = n.blocks() {
+                            brefs.iter().any(|br| match canvas::resolve_block_ref(txt, br) {
+                                canvas::ResolvedBlock::Exact(ib) => ib.raw.to_lowercase().contains(&q),
+                                _ => false,
+                            })
+                        } else {
+                            txt.to_lowercase().contains(&q)
+                        }
+                    } else {
+                        false
+                    }
+                }
+                "group" => n.prop_str("name").unwrap_or("").to_lowercase().contains(&q),
+                "link" => {
+                    n.prop_str("url").unwrap_or("").to_lowercase().contains(&q)
+                        || node_text(n).to_lowercase().contains(&q)
+                }
+                "canvas" => n
+                    .file
+                    .as_deref()
+                    .map(canvas::canvas_name)
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&q),
+                "pile" => {
+                    self.pile_label(n).to_lowercase().contains(&q)
+                        || self
+                            .canvas_pile_matches(n)
+                            .iter()
+                            .any(|r| r.to_lowercase().contains(&q))
+                }
+                _ => node_text(n).to_lowercase().contains(&q),
+            };
+            if matched {
+                hits.push((n.y, n.x, n.id.clone()));
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        self.canvas.find_hits = hits.into_iter().map(|(_, _, id)| id).collect();
+        if self.canvas.find_cur >= self.canvas.find_hits.len() {
+            self.canvas.find_cur = 0;
+        }
+        if jump && let Some(id) = self.canvas.find_hits.get(self.canvas.find_cur).cloned() {
+            self.canvas_focus_card_impl(&id);
+            if let Some(tx) = tx
+                && self.canvas.glide.is_some()
+            {
+                tx.wake_after(Duration::from_millis(16));
+            }
+        }
+    }
+
+    /// S4: Jumps to the next/previous matching card in canvas find.
+    pub fn canvas_find_step(&mut self, delta: i32, tx: &mut Tx) {
+        if self.canvas.find_hits.is_empty() {
+            self.canvas_find_refresh(false, None);
+        }
+        let len = self.canvas.find_hits.len();
+        if len == 0 {
+            return;
+        }
+        self.canvas.find_cur = (self.canvas.find_cur as isize + delta as isize).rem_euclid(len as isize) as usize;
+        let id = self.canvas.find_hits[self.canvas.find_cur].clone();
+        self.canvas_focus_card_impl(&id);
+        if self.canvas.glide.is_some() {
+            tx.wake_after(Duration::from_millis(16));
+        }
     }
 
     /// Counts for the right-panel `Show` list: `[drawn_lines, note_links, lifted_blocks, shapes_stickies]`.
@@ -2864,7 +3410,11 @@ impl App {
     /// non-Select tool -> entered group -> selection).
     pub fn canvas_esc(&mut self, tx: &mut Tx) -> bool {
         if self.canvas.play.is_some() {
-            self.canvas_play_stop();
+            self.canvas_play_stop(tx);
+            return true;
+        }
+        if self.canvas.find_open {
+            self.canvas_close_find(tx);
             return true;
         }
         if self.canvas.peek.is_some() {
@@ -2946,20 +3496,36 @@ impl App {
         // Stage 8: While playing a path (`Ctrl+Shift+P`), arrows / Space step along it.
         if self.canvas.play.is_some() && !ctrl && !m.alt && !m.logo {
             match &ev.key {
-                Key::Right | Key::Down => { self.canvas_play_step(1); return true; }
-                Key::Left | Key::Up => { self.canvas_play_step(-1); return true; }
-                Key::Text(t) if t == " " => { self.canvas_play_step(1); return true; }
+                Key::Right | Key::Down => { self.canvas_play_step(1, tx); return true; }
+                Key::Left | Key::Up => { self.canvas_play_step(-1, tx); return true; }
+                Key::Text(t) if t == " " => { self.canvas_play_step(1, tx); return true; }
                 _ => {}
             }
         }
 
-        // Undo / Redo (`Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y`).
+        // Undo / Redo (`Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y`), Find (`Ctrl+F`), Copy/Paste (`Ctrl+C`/`V`).
         if ctrl && !m.alt && !m.logo {
+            let is_f = matches!(&ev.key, Key::Command('f'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("f"));
+            if is_f && !m.shift && self.canvas.stepped_in.is_none() {
+                self.canvas_open_find(tx);
+                return true;
+            }
+            let is_c = matches!(&ev.key, Key::Command('c'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("c"));
+            if is_c && !m.shift && self.canvas.stepped_in.is_none() && !self.canvas.selected.is_empty() {
+                return self.canvas_copy_selected(tx);
+            }
+            let is_v = matches!(&ev.key, Key::Command('v'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("v"));
+            if is_v && !m.shift && self.canvas.stepped_in.is_none() && self.canvas.clipboard.is_some() {
+                return self.canvas_paste_cards(tx);
+            }
             let is_p = matches!(&ev.key, Key::Command('p'))
                 || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("p"));
             if is_p && m.shift {
                 if self.canvas.play.is_some() {
-                    self.canvas_play_stop();
+                    self.canvas_play_stop(tx);
                 } else {
                     self.canvas_play_start(tx);
                 }
@@ -3049,6 +3615,11 @@ impl App {
                 return true;
             }
         }
+        // `?`: open Canvas keyboard help sheet (`S9`).
+        if !ctrl && !m.alt && !m.logo && matches!(&ev.key, Key::Text(t) if t == "?") {
+            self.toggle_help(tx);
+            return true;
+        }
         // Shift+L: open Lift block or section picker for the selected note card (Stage 6).
         if m.shift && !ctrl && !m.alt && !m.logo
             && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("l"))
@@ -3082,10 +3653,15 @@ impl App {
                 }
                 Key::Text(t) => match t.to_ascii_lowercase().as_str() {
                     " " => {
+                        self.canvas.space_held = true;
                         if self.canvas.peek.is_some() || !self.canvas.selected.is_empty() {
+                            let was_open = self.canvas.peek.is_some();
                             self.canvas_toggle_peek(tx);
-                            return true;
+                            self.canvas.space_opened_peek = !was_open && self.canvas.peek.is_some();
+                        } else {
+                            self.canvas.space_opened_peek = false;
                         }
+                        return true;
                     }
                     "v" => { self.canvas.tool = CanvasTool::Select; self.canvas.connect_from = None; return true; }
                     "h" => { self.canvas.tool = CanvasTool::Hand; self.canvas.connect_from = None; return true; }
@@ -3096,28 +3672,28 @@ impl App {
                     }
                     "n" => { self.canvas_new_note(tx); return true; }
                     "t" => {
-                        let c = self.canvas_view_center_world();
+                        let c = self.canvas_free_spot(self.canvas_view_center_world(), 260.0, 140.0);
                         self.canvas_new_text_card(c, "", true, tx);
                         return true;
                     }
                     "s" => {
-                        let c = self.canvas_view_center_world();
+                        let c = self.canvas_free_spot(self.canvas_view_center_world(), 210.0, 156.0);
                         self.canvas_new_sticky(c, "sand", true, tx);
                         return true;
                     }
                     "r" => {
-                        let c = self.canvas_view_center_world();
-                        self.canvas_new_shape("rect", c, tx);
+                        self.canvas.tool = CanvasTool::Shape("rect");
+                        self.canvas.connect_from = None;
                         return true;
                     }
                     "o" => {
-                        let c = self.canvas_view_center_world();
-                        self.canvas_new_shape("ellipse", c, tx);
+                        self.canvas.tool = CanvasTool::Shape("ellipse");
+                        self.canvas.connect_from = None;
                         return true;
                     }
                     "d" => {
-                        let c = self.canvas_view_center_world();
-                        self.canvas_new_shape("diamond", c, tx);
+                        self.canvas.tool = CanvasTool::Shape("diamond");
+                        self.canvas.connect_from = None;
                         return true;
                     }
                     "p" => {
@@ -3126,7 +3702,7 @@ impl App {
                         return true;
                     }
                     "i" => { self.canvas_open_insert(tx); return true; }
-                    "f" => { self.canvas_fit_all(true); return true; }
+                    "f" => { self.canvas_fit_glide(true, tx); return true; }
                     "l" => {
                         if let Some(id) = self.canvas.selected.last().cloned() {
                             self.canvas_open_layout_picker(&id, tx);
@@ -3646,8 +4222,65 @@ impl App {
         Some(id)
     }
 
-    /// Creates a vector shape (`rect`, `ellipse`, or `diamond`) with optional centered label.
-    pub fn canvas_new_shape(&mut self, shape_kind: &str, world_pt: [f32; 2], _tx: &mut Tx) -> Option<String> {
+    /// Finds a nearby non-overlapping center point so stamped cards/shapes never pile directly
+    /// on top of existing cards or each other (`S7`).
+    pub fn canvas_free_spot(&self, base_pt: [f32; 2], w: f64, h: f64) -> [f32; 2] {
+        let Some(doc) = &self.canvas.doc else { return base_pt };
+        let mut pt = base_pt;
+        for step in 0..24 {
+            let x0 = pt[0] as f64 - w * 0.5;
+            let y0 = pt[1] as f64 - h * 0.5;
+            let x1 = x0 + w;
+            let y1 = y0 + h;
+            let overlaps = doc.nodes.iter().any(|n| {
+                n.kind != "group"
+                    && x0 < n.x + n.width - 8.0
+                    && x1 > n.x + 8.0
+                    && y0 < n.y + n.height - 8.0
+                    && y1 > n.y + 8.0
+            });
+            if !overlaps {
+                return pt;
+            }
+            let col = ((step + 1) % 6) as f32;
+            let row = ((step + 1) / 6) as f32;
+            pt = [base_pt[0] + col * (w as f32 * 0.45 + 32.0), base_pt[1] + row * (h as f32 * 0.65 + 32.0)];
+        }
+        pt
+    }
+
+    /// Creates a vector shape (`rect`, `ellipse`, `diamond`, or `line`) at a non-overlapping spot.
+    pub fn canvas_new_shape(&mut self, shape_kind: &str, world_pt: [f32; 2], tx: &mut Tx) -> Option<String> {
+        let (w, h) = match shape_kind {
+            "diamond" => (180.0, 128.0),
+            "ellipse" => (190.0, 112.0),
+            "line" => (200.0, 40.0),
+            _ => (200.0, 120.0),
+        };
+        let free = self.canvas_free_spot(world_pt, w, h);
+        self.canvas_new_shape_rect(
+            shape_kind,
+            (free[0] as f64 - w * 0.5).round(),
+            (free[1] as f64 - h * 0.5).round(),
+            w,
+            h,
+            false,
+            tx,
+        )
+    }
+
+    /// Creates a vector shape (`rect`, `ellipse`, `diamond`, or `line`) with explicit world bounds
+    /// (from drag-to-draw, `S7`).
+    pub fn canvas_new_shape_rect(
+        &mut self,
+        shape_kind: &str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        flip: bool,
+        _tx: &mut Tx,
+    ) -> Option<String> {
         if self.canvas.parse_error.is_some() {
             return None;
         }
@@ -3656,19 +4289,17 @@ impl App {
         let mut props = BTreeMap::new();
         props.insert("shape".into(), serde_json::Value::String(shape_kind.into()));
         props.insert("text".into(), serde_json::Value::String(String::new()));
-        let (w, h) = match shape_kind {
-            "diamond" => (180.0, 128.0),
-            "ellipse" => (190.0, 112.0),
-            _ => (200.0, 120.0),
-        };
+        if shape_kind == "line" && flip {
+            props.insert("flip".into(), serde_json::Value::Bool(true));
+        }
         let node = CanvasNode {
             id: id.clone(),
             kind: "shape".into(),
             file: None,
-            x: (world_pt[0] as f64 - w * 0.5).round(),
-            y: (world_pt[1] as f64 - h * 0.5).round(),
-            width: w,
-            height: h,
+            x: x.round(),
+            y: y.round(),
+            width: width.round(),
+            height: height.round(),
             props,
             extra: BTreeMap::new(),
         };
@@ -3680,6 +4311,21 @@ impl App {
         self.canvas.tool = CanvasTool::Select;
         self.save_active_canvas();
         Some(id)
+    }
+
+    /// S16: Attaches an existing vault image (`Attachments/...`) to a `type: "scene"` card.
+    pub fn canvas_set_scene_image(&mut self, id: &str, rel: &str) {
+        if self.canvas.parse_error.is_some() {
+            return;
+        }
+        let Some(before) = self.canvas.doc.clone() else { return };
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id && n.kind == "scene")
+        {
+            n.props.insert("image".into(), serde_json::Value::String(rel.to_string()));
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
     }
 
     /// Commits a freehand pen stroke as a `type: "ink"` node with normalized relative points.
@@ -3959,26 +4605,26 @@ impl App {
         self.canvas.selected.clear();
         self.canvas.stepped_in = None;
         self.canvas.play = Some(CanvasPlay { steps, idx: 0, saved_cam });
-        self.canvas_play_focus_current();
+        self.canvas_play_focus_current(Some(tx));
     }
 
-    pub fn canvas_play_step(&mut self, delta: i32) {
+    pub fn canvas_play_step(&mut self, delta: i32, tx: &mut Tx) {
         let Some(play) = &mut self.canvas.play else { return };
         if play.steps.is_empty() {
             return;
         }
         let next = (play.idx as isize + delta as isize).clamp(0, (play.steps.len() - 1) as isize) as usize;
         play.idx = next;
-        self.canvas_play_focus_current();
+        self.canvas_play_focus_current(Some(tx));
     }
 
-    pub fn canvas_play_stop(&mut self) {
+    pub fn canvas_play_stop(&mut self, tx: &mut Tx) {
         if let Some(play) = self.canvas.play.take() {
-            self.set_canvas_camera(play.saved_cam);
+            self.canvas_glide_to(play.saved_cam, Some(tx));
         }
     }
 
-    fn canvas_play_focus_current(&mut self) {
+    fn canvas_play_focus_current(&mut self, tx: Option<&mut Tx>) {
         let Some((nid, sr)) = self.canvas.play.as_ref().and_then(|p| p.steps.get(p.idx).cloned()).map(|id| (id, self.canvas.stage_rect.get())) else {
             return;
         };
@@ -3993,11 +4639,14 @@ impl App {
         let zoom = zx.min(zy).clamp(0.45, 1.45);
         let cx = (node.x + node.width * 0.5) as f32;
         let cy = (node.y + node.height * 0.5) as f32;
-        self.set_canvas_camera(CanvasCamera {
-            pan: [sw * 0.5 - cx * zoom, sh * 0.5 - cy * zoom],
-            zoom,
-            fitted: true,
-        });
+        self.canvas_glide_to(
+            CanvasCamera {
+                pan: [sw * 0.5 - cx * zoom, sh * 0.5 - cy * zoom],
+                zoom,
+                fitted: true,
+            },
+            tx,
+        );
     }
 
     /// `"Save as a note"` from `"The path reads as"` (`Path.dc.html`): writes a new Markdown draft
@@ -4100,6 +4749,23 @@ impl App {
         self.active = Some(target_rel.to_string());
         self.canvas.clear();
         self.sync_active_canvas_parse();
+        // S8: start slightly zoomed out and glide smoothly into the nested canvas's fitted camera.
+        self.canvas_fit_all(false);
+        let target_cam = self.canvas_camera();
+        if !crate::motion::reduced() {
+            let sr = self.canvas.stage_rect.get();
+            let start_z = (target_cam.zoom * 0.72).max(MIN_ZOOM);
+            let k = start_z / target_cam.zoom.max(0.05);
+            let cx = sr[2] * 0.5;
+            let cy = sr[3] * 0.5;
+            let start_cam = CanvasCamera {
+                pan: [cx - (cx - target_cam.pan[0]) * k, cy - (cy - target_cam.pan[1]) * k],
+                zoom: start_z,
+                fitted: true,
+            };
+            self.set_canvas_camera(start_cam);
+            self.canvas_glide_to(target_cam, Some(tx));
+        }
         self.keys_to_note(tx);
     }
 
@@ -4125,7 +4791,22 @@ impl App {
         self.active = Some(parent_rel.clone());
         self.canvas.clear();
         self.sync_active_canvas_parse();
-        self.set_canvas_camera(parent_cam);
+        if !crate::motion::reduced() {
+            let sr = self.canvas.stage_rect.get();
+            let start_z = (parent_cam.zoom * 1.35).min(MAX_ZOOM);
+            let k = start_z / parent_cam.zoom.max(0.05);
+            let cx = sr[2] * 0.5;
+            let cy = sr[3] * 0.5;
+            let start_cam = CanvasCamera {
+                pan: [cx - (cx - parent_cam.pan[0]) * k, cy - (cy - parent_cam.pan[1]) * k],
+                zoom: start_z,
+                fitted: true,
+            };
+            self.set_canvas_camera(start_cam);
+            self.canvas_glide_to(parent_cam, Some(tx));
+        } else {
+            self.set_canvas_camera(parent_cam);
+        }
         self.keys_to_note(tx);
     }
 
@@ -4217,8 +4898,23 @@ impl App {
         }
     }
 
-    /// Computes live vault notes matching a `type: "pile"` node (folder, `#tag`, or search query).
+    /// Computes live vault notes matching a `type: "pile"` node (folder, `#tag`, or search query)
+    /// (S18: cached per `(vault_id, vault_writes, pile_key)` so builders don't rescan every frame).
     pub fn canvas_pile_matches(&self, node: &CanvasNode) -> Vec<String> {
+        let pile_key = if let Some(folder) = node.prop_str("folder") {
+            format!("f:{folder}")
+        } else if let Some(tag) = node.prop_str("tag") {
+            format!("t:{tag}")
+        } else if let Some(q) = node.prop_str("query") {
+            format!("q:{q}")
+        } else {
+            return Vec::new();
+        };
+        let (vid, vw) = self.canvas_cache_epoch();
+        let cache_key = (vid, vw, pile_key);
+        if let Some(cached) = self.canvas.pile_matches_cache.borrow().get(&cache_key) {
+            return cached.clone();
+        }
         let mut out: Vec<String> = Vec::new();
         if let Some(folder) = node.prop_str("folder") {
             let prefix = if folder.is_empty() { String::new() } else { format!("{folder}/") };
@@ -4228,15 +4924,16 @@ impl App {
                 }
             }
         } else if let Some(tag) = node.prop_str("tag") {
-            let needle = tag.trim_start_matches('#').to_lowercase();
-            let hash_needle = format!("#{needle}");
-            for (rel, raw) in self.files() {
-                if crate::lock::is_locked(raw) {
-                    continue;
-                }
-                let text = self.note_text_for(rel).to_lowercase();
-                if text.contains(&hash_needle) {
-                    out.push(rel.clone());
+            let needle = tag.trim_start_matches('#').trim();
+            if !needle.is_empty() {
+                for (rel, raw) in self.files() {
+                    if crate::lock::is_locked(raw) {
+                        continue;
+                    }
+                    let text = self.note_text_for(rel);
+                    if md::all_tags(text).iter().any(|t| t.eq_ignore_ascii_case(needle)) {
+                        out.push(rel.clone());
+                    }
                 }
             }
         } else if let Some(q) = node.prop_str("query") {
@@ -4252,6 +4949,11 @@ impl App {
             }
         }
         out.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        let mut cache = self.canvas.pile_matches_cache.borrow_mut();
+        if cache.len() > 64 {
+            cache.clear();
+        }
+        cache.insert(cache_key, out.clone());
         out
     }
 

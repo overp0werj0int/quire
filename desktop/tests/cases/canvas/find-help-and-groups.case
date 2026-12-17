@@ -1,0 +1,32 @@
+Ctrl+F finds across canvas cards, ? opens Canvas keyboard help, and groups support click-name focus, fold/unfold, Ctrl+C/V unit copy, and Delete (S4, S9, S12).
+note: Alpha.md
+state: {"left_open": true}
+at: 4.2
+events: tap:canvas:Canvases|Work.canvas@0.2 key:f+cmd@0.5 type:Beta@0.7 key:Escape@1.0 key:Escape@1.15 key:f@1.3 tap:canvas-group-name:g1@1.75 key:c+cmd@2.0 key:v+cmd@2.25 tap:canvas-group-fold:g1@2.55 tap:canvas-group-name:g2@2.9 key:Delete@3.15 type:?@3.45
+expect: rect:canvas-card:g2: None
+expect: rect:canvas-card:a: None
+expect: text:canvas-group-name:g1: 'Core · 2'
+expect: rect:help-Cards & notes: [110.0, 140.0, 510.0, 297.0]
+expect: rect:help-mode-canvas: [488.19, 46.0, 55.0, 24.0]
+--- before
+# Alpha
+
+Alpha body.
+--- file Beta.md
+# Beta
+
+Beta target word.
+--- file Canvases/Work.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"g1","type":"group","x":0,"y":0,"width":740,"height":340,"props":{"name":"Core","members":["a","b"]}},
+  {"id":"a","type":"file","file":"Alpha.md","x":24,"y":44,"width":320,"height":260,"props":{"view":"preview"}},
+  {"id":"b","type":"file","file":"Beta.md","x":384,"y":44,"width":320,"height":260,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Alpha
+
+Alpha body.

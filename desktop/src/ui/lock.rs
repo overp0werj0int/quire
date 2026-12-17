@@ -16,7 +16,10 @@ pub use crate::focus::UNLOCK_PASS as PASS;
 
 fn password(v: V, key: &'static str, ph: &'static str, bad: bool, submit: fn(&mut App, &mut Tx)) -> El {
     let on_change: fn(&mut App) = if key == PASS {
-        |s| s.unlock_error = None
+        |s| {
+            s.unlock_error = None;
+            s.clear_lock_dialog_error();
+        }
     } else {
         |s| s.clear_lock_dialog_error()
     };
@@ -89,10 +92,46 @@ pub(super) fn dialog(v: V, dlg: &LockDialog) -> Card {
             );
         return Card { el: panel, plane: Some(dialog_plane()) };
     }
+    if let LockDialog::UnlockNote { rel, error } = dlg {
+        let name = crate::md::base(rel).to_string();
+        let busy = v.s.lock_busy() == Some(crate::lock_app::LockJobKind::Unlocking);
+        let submit = Button::primary(p, "unlock-dialog-ok", if busy { "Unlocking…" } else { "Unlock" })
+            .busy(busy)
+            .busy_label_key("lock-busy")
+            .on_press(|s: &mut App, tx| s.unlock_dialog_submit(tx));
+        let mut body = col()
+            .w_full()
+            .padding(space::PAD_DIALOG)
+            .gap(space::GAP_SECTION)
+            .child(
+                col()
+                    .gap(space::GAP_FIELD)
+                    .child(label(format!("Unlock {name}"), styles::title(), p.ink))
+                    .child(label("Enter the password to view this note on the canvas.", styles::desc(), p.mute).wrap()),
+            )
+            .child(password(v, PASS, "Password", error.is_some(), |s, tx| s.unlock_dialog_submit(tx)));
+        if let Some(e) = error {
+            body = body.child(error_line(p, e.clone()));
+        }
+        body = body.child(
+            row()
+                .w_full()
+                .gap(space::GAP_CONTROL)
+                .mt(space::PX_4)
+                .child(el().grow(1.0))
+                .child(Button::outline(p, "unlock-dialog-cancel", "Cancel").on_press(|s, tx| s.close_layer(tx)))
+                .child(submit),
+        );
+        let panel = dialog_frame(p, "unlock-note-dialog", Some(size::DIALOG_W_SM))
+            .role("dialog")
+            .label(format!("Unlock {name}"))
+            .child(body);
+        return Card { el: panel, plane: Some(dialog_plane()) };
+    }
     let (changing, err) = match dlg {
         LockDialog::Set(e) => (false, e.as_deref()),
         LockDialog::Change(e) => (true, e.as_deref()),
-        LockDialog::ConfirmRemove => (false, None),
+        LockDialog::ConfirmRemove | LockDialog::UnlockNote { .. } => (false, None),
     };
     let title = if changing { "Change password" } else { "Lock this note" };
     let desc = if changing {

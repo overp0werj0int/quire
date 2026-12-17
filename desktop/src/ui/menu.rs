@@ -339,6 +339,35 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                     s.canvas_start_text_edit(&id1, tx);
                 }))
             }));
+            // S16: allow attaching any vault image to a storyboard scene card directly from its menu.
+            if node.kind == "scene"
+                && let Some(vault) = &v.s.vault
+            {
+                let imgs: Vec<String> = crate::images::list(&vault.path)
+                    .into_iter()
+                    .filter(|r| crate::md::is_image(r))
+                    .collect();
+                if !imgs.is_empty() {
+                    push_sep(&mut entries);
+                    for img_rel in imgs {
+                        let id_img = id.to_string();
+                        let rel_pick = img_rel.clone();
+                        let fname = std::path::Path::new(&img_rel)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&img_rel)
+                            .to_string();
+                        let active = node.prop_str("image") == Some(img_rel.as_str());
+                        entries.push(entry(Item {
+                            dyn_key: Some(format!("canvas-menu-scene-img-{fname}")),
+                            check: Some(super::components::MenuCheck::Radio(active)),
+                            ..item(&icons::IMAGE, format!("Picture: {fname}"), Box::new(move |s, _| {
+                                s.canvas_set_scene_image(&id_img, &rel_pick);
+                            }))
+                        }));
+                    }
+                }
+            }
         }
         "canvas" => {
             if let Some(rel) = node.file.clone() {
@@ -369,8 +398,10 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
         }
         "group" => {
             let id_in = id.to_string();
+            let id_fold = id.to_string();
             let id_ren = id.to_string();
             let id_ung = id.to_string();
+            let folded = node.prop_bool("folded") == Some(true);
             entries.push(entry(Item {
                 key: Some("canvas-menu-group-enter"),
                 keys: Some(keymap::label_of("Enter")),
@@ -378,6 +409,16 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                     s.canvas.selected = vec![id_in.clone()];
                     s.canvas_step_in(tx);
                 }))
+            }));
+            entries.push(entry(Item {
+                key: Some("canvas-menu-group-fold"),
+                ..item(
+                    if folded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT },
+                    if folded { "Unfold group" } else { "Fold group" },
+                    Box::new(move |s, _| {
+                        s.canvas_toggle_group_fold(&id_fold);
+                    }),
+                )
             }));
             entries.push(entry(Item {
                 key: Some("canvas-menu-group-rename"),
@@ -582,6 +623,12 @@ fn canvas_empty_menu(world: [f32; 2]) -> Vec<Entry> {
             }))
         }),
         entry(Item {
+            key: Some("canvas-menu-new-line"),
+            ..item(&icons::LINE_SEGMENT, "New line shape", Box::new(move |s, tx| {
+                s.canvas_new_shape("line", world, tx);
+            }))
+        }),
+        entry(Item {
             key: Some("canvas-menu-new-note"),
             keys: Some("N".into()),
             ..item(&icons::FILE_PLUS, "New note here", Box::new(|s, tx| {
@@ -600,8 +647,8 @@ fn canvas_empty_menu(world: [f32; 2]) -> Vec<Entry> {
         entry(Item {
             key: Some("canvas-menu-fit"),
             keys: Some("F".into()),
-            ..item(&icons::FIT, "Fit to view", Box::new(|s, _| {
-                s.canvas_fit_all(false);
+            ..item(&icons::FIT, "Fit to view", Box::new(|s, tx| {
+                s.canvas_fit_glide(false, tx);
             }))
         }),
     ]

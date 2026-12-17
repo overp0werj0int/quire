@@ -880,6 +880,7 @@ Usage:\n  \
   quire search <query> [--folder <vault>] [--json]\n  \
   quire edit <note> [--content <text> | --file <path> | --stdin] [--section <ref>] [--mode replace|append] [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]\n  \
   quire move <from> <to> [--expect-rev <rev>] [--dry-run] [--folder <vault>] [--json]\n  \
+  quire canvas <ls|read|create|add|connect|export> [...] [--folder <vault>] [--json]\n  \
   quire open <note | quire://...> [--heading <heading>] [--folder <vault>] [--dry-run] [--json]\n  \
   quire mcp --folder <path>    Serve a folder to AI apps over MCP (stdio)\n  \
   quire --components           Open the live native Rune component gallery"

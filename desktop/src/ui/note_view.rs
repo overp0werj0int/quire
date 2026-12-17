@@ -18,7 +18,7 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
     let s = v.s;
     let c = Roles::new(v.p);
 
-    if s.is_locked(&spec.note) {
+    if s.note_locked(&spec.note) {
         let title = crate::md::base(&spec.note).to_string();
         let rel = spec.note.clone();
         return col()
@@ -43,7 +43,7 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
             )
             .children(spec.interactive.then(|| {
                 Button::outline(v.p, spec.id.key("unlock-btn"), "Unlock")
-                    .on_press(move |s: &mut App, tx: &mut rune::Tx| s.open_file(&rel, None, tx))
+                    .on_press(move |s: &mut App, tx: &mut rune::Tx| s.open_unlock_dialog(&rel, tx))
             }));
     }
 

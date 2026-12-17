@@ -1698,6 +1698,7 @@ impl App {
         self.poll_writer(t, tx);
         changed |= self.poll_map(t, tx);
         changed |= self.poll_board(t, tx);
+        changed |= self.poll_canvas_glide(t, tx);
         changed |= self.poll_canvas_views(t, tx);
         self.write_probe_state();
         if self.want_editor_focus && self.laid_out.get() {
@@ -3939,7 +3940,7 @@ impl App {
                         if let Some(rel) = open_rel {
                             if crate::canvas::is_canvas(&rel) {
                                 self.open_canvas(&rel, tx);
-                            } else {
+                            } else if !self.is_canvas_tab() {
                                 self.open_file(&rel, None, tx);
                             }
                         }

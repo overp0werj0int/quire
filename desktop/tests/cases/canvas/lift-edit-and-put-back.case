@@ -4,7 +4,7 @@ state: {"left_open": true}
 at: 3.8
 events: tap:canvas:Canvases|Lift.canvas@0.2 tap:canvas-card:n1@0.8 key:l+shift@1.05 tap:canvas-lift-pick:2@1.35 key:Enter@1.65 type:_Really@1.9 key:Escape@2.45 tap:canvas-put-back:x1@2.9 key:s+cmd@3.3
 expect: rect:canvas-card:x1: None
-expect: text:cv:n1:preview: '{any}There is no import. Really{any}'
+expect: text:cv:n1:preview: 'Film brief What it must say There is no import. Really One note, three shapes.'
 --- before
 # Film brief
 

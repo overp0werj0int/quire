@@ -2,7 +2,7 @@ An unparseable .canvas file opens read-only naming the failing line and is never
 note: Note.md
 state: {"left_open": true}
 events: tap:canvas:Canvases|Broken.canvas@0.3
-expect: text:canvas-parse-error: 'Could not read canvas (read-only) — line 4: {any}'
+expect: text:canvas-parse-error: 'Could not read canvas (read-only) — line 4: key must be a string at line 4 column 14'
 expect: file:Canvases/Broken.canvas: Canvases/Broken.canvas (52 bytes)
 --- before
 # Note

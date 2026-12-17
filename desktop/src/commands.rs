@@ -459,6 +459,8 @@ pub enum Action {
     CanvasInsertPileFolder(String),
     CanvasInsertPileTag(String),
     CanvasInsertPileSearch(String),
+    CanvasInsertScene,
+    CanvasInsertLink(String),
 }
 
 pub struct Item {
@@ -931,6 +933,40 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                     }
                 }
             }
+            if q.is_empty() || md::fuzzy(q, "New scene").is_some() {
+                let idxs = if q.is_empty() { Vec::new() } else { md::fuzzy(q, "New scene").map(|(_, v)| v).unwrap_or_default() };
+                extra_items.push(Item {
+                    section: PalSection::Folders,
+                    prefix: String::new(),
+                    segs: segs("New scene", &idxs),
+                    sub_prefix: String::new(),
+                    sub: "Storyboard".into(),
+                    icon: CmdIcon::Image,
+                    destructive: false,
+                    done: false,
+                    action: Action::CanvasInsertScene,
+                    locked: false,
+                    unlocked: false,
+                    conflict: false,
+                });
+            }
+            if q.is_empty() || md::fuzzy(q, "New web link").is_some() {
+                let idxs = if q.is_empty() { Vec::new() } else { md::fuzzy(q, "New web link").map(|(_, v)| v).unwrap_or_default() };
+                extra_items.push(Item {
+                    section: PalSection::Folders,
+                    prefix: String::new(),
+                    segs: segs("New web link", &idxs),
+                    sub_prefix: String::new(),
+                    sub: "Web link".into(),
+                    icon: CmdIcon::FileText,
+                    destructive: false,
+                    done: false,
+                    action: Action::CanvasInsertLink("https://".to_string()),
+                    locked: false,
+                    unlocked: false,
+                    conflict: false,
+                });
+            }
             if let Some(tag_q) = q.strip_prefix('#').map(str::trim).filter(|t| !t.is_empty()) {
                 extra_items.push(Item {
                     section: PalSection::Tags,
@@ -942,6 +978,21 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
                     destructive: false,
                     done: false,
                     action: Action::CanvasInsertPileTag(tag_q.to_string()),
+                    locked: false,
+                    unlocked: false,
+                    conflict: false,
+                });
+            } else if q.starts_with("http://") || q.starts_with("https://") {
+                extra_items.push(Item {
+                    section: PalSection::Folders,
+                    prefix: String::new(),
+                    segs: vec![(q.to_string(), true)],
+                    sub_prefix: String::new(),
+                    sub: "Web link".into(),
+                    icon: CmdIcon::FileText,
+                    destructive: false,
+                    done: false,
+                    action: Action::CanvasInsertLink(q.to_string()),
                     locked: false,
                     unlocked: false,
                     conflict: false,
@@ -1241,6 +1292,26 @@ pub fn run(s: &mut App, action: Action, tx: &mut Tx) {
             let center = s.canvas_view_center_world();
             s.canvas_place_pile_at("query", &q, center, tx);
         }
+        Action::CanvasInsertScene => {
+            let center = s.canvas_free_spot(s.canvas_view_center_world(), 232.0, 188.0);
+            s.canvas_new_scene(center, "", None, tx);
+        }
+        Action::CanvasInsertLink(url) => {
+            let center = s.canvas_free_spot(s.canvas_view_center_world(), 248.0, 116.0);
+            let title = url
+                .split("://")
+                .nth(1)
+                .unwrap_or(&url)
+                .split('/')
+                .next()
+                .filter(|h| !h.is_empty())
+                .unwrap_or("Link");
+            if let Some(id) = s.canvas_new_link(center, &url, title, tx)
+                && url == "https://"
+            {
+                s.canvas_start_text_edit(&id, tx);
+            }
+        }
     }
 }
 
@@ -1281,6 +1352,26 @@ pub fn run_new_tab(s: &mut App, action: Action, tx: &mut Tx) {
         Action::CanvasInsertPileSearch(q) => {
             let center = s.canvas_view_center_world();
             s.canvas_place_pile_at("query", &q, center, tx);
+        }
+        Action::CanvasInsertScene => {
+            let center = s.canvas_free_spot(s.canvas_view_center_world(), 232.0, 188.0);
+            s.canvas_new_scene(center, "", None, tx);
+        }
+        Action::CanvasInsertLink(url) => {
+            let center = s.canvas_free_spot(s.canvas_view_center_world(), 248.0, 116.0);
+            let title = url
+                .split("://")
+                .nth(1)
+                .unwrap_or(&url)
+                .split('/')
+                .next()
+                .filter(|h| !h.is_empty())
+                .unwrap_or("Link");
+            if let Some(id) = s.canvas_new_link(center, &url, title, tx)
+                && url == "https://"
+            {
+                s.canvas_start_text_edit(&id, tx);
+            }
         }
     }
 }

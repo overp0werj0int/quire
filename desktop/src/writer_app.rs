@@ -790,6 +790,10 @@ impl App {
 
     /// Ctrl+S (WR-64).
     pub fn save_now(&mut self, tx: &mut Tx) {
+        if self.is_canvas_tab() && self.canvas.parse_error.is_some() {
+            self.toast("Cannot save unreadable canvas", tx);
+            return;
+        }
         self.flush_notes();
         self.toast("Saved", tx);
     }

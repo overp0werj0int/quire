@@ -39,6 +39,15 @@ pub fn on_key_capture(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     pane_key && s.screen == Screen::Vault && s.layer().is_none() && on_key(s, ev, tx)
 }
 
+/// Releases hold-to-pan (`Space`) on canvas tabs (`S20`) regardless of focus.
+pub fn on_key_up_capture(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    if matches!(&ev.key, rune::Key::Text(t) if t == " ") && s.canvas.space_held {
+        s.canvas.space_held = false;
+        s.canvas.space_opened_peek = false;
+    }
+    false
+}
+
 /// A key for the page, with the stop that holds the keyboard, if one does.
 fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool {
     let vault = s.screen == Screen::Vault;
@@ -193,6 +202,19 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
             }
         }
         if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() && s.canvas_esc(tx) {
+            return true;
+        }
+        // S4: Ctrl+F on a canvas (outside a stepped-in card) opens/focuses canvas-wide find even
+        // when the canvas find input itself is already focused.
+        if (ev.mods.ctrl || ev.mods.cmd)
+            && !ev.mods.shift
+            && !ev.mods.alt
+            && !ev.mods.logo
+            && s.canvas.stepped_in.is_none()
+            && (matches!(&ev.key, rune::Key::Command('f'))
+                || matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case("f")))
+        {
+            s.canvas_open_find(tx);
             return true;
         }
         if !field && s.canvas_key(ev, tx) {

@@ -311,6 +311,7 @@ pub(super) fn help_sheet(v: V) -> Card {
             layout_item(Layout::File(crate::app::Mode::Preview), "help-mode-preview", "Preview"),
             layout_item(Layout::File(crate::app::Mode::Map), "help-mode-map", "Map"),
             layout_item(Layout::File(crate::app::Mode::Board), "help-mode-board", "Board"),
+            layout_item(Layout::Canvas, "help-mode-canvas", "Canvas"),
             layout_item(Layout::Folder(FolderLayout::Attachments), "help-mode-attachments", "Attachments"),
         ],
     );

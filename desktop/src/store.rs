@@ -295,6 +295,11 @@ pub struct Persist {
     pub seeded: bool,
     /// The sidebar's fold and handle, once for every folder (SB-46, SB-47).
     pub sidebar: crate::sidebar::Layout,
+    /// Remembered last view & layout for newly placed canvas notes (`m3`).
+    #[serde(default)]
+    pub canvas_last_view: Option<String>,
+    #[serde(default)]
+    pub canvas_last_layout: Option<String>,
     /// True when loaded from an existing `state.json` on disk (not fresh default state).
     #[serde(skip)]
     pub loaded_from_disk: bool,
@@ -314,6 +319,8 @@ impl Default for Persist {
             settings: Settings::default(),
             seeded: false,
             sidebar: crate::sidebar::Layout::default(),
+            canvas_last_view: None,
+            canvas_last_layout: None,
             loaded_from_disk: false,
         }
     }

@@ -696,6 +696,23 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                             updated_files.push(target);
                         }
                     }
+                    // Stage 9 / S10: Update every parseable .canvas file referencing the moved note.
+                    let locked_set: std::collections::HashSet<String> = files
+                        .iter()
+                        .filter(|(_, t)| crate::lock::is_locked(t))
+                        .map(|(p, _)| if p == &from { to.clone() } else { p.clone() })
+                        .collect();
+                    for (cpath, craw) in vault.canvases() {
+                        let Ok(mut cdoc) = crate::canvas::parse(craw) else { continue };
+                        if cdoc.rewrite_file_refs(&from, &to) {
+                            cdoc.strip_locked_note_text(|p| locked_set.contains(p));
+                            let next_c = crate::canvas::serialize(&cdoc);
+                            if crate::vault::write_note(&ctx.root, cpath, &next_c).is_ok() {
+                                changed += 1;
+                                updated_files.push(cpath.clone());
+                            }
+                        }
+                    }
                     text_structured(
                         format!("Moved {from} to {to}. Updated links in {changed} notes. (rev {rev})"),
                         json!({
@@ -836,11 +853,53 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                     .filter(|s| !s.is_empty() && !doc.nodes.iter().any(|n| n.id == *s))
                     .map(str::to_string)
                     .unwrap_or_else(|| doc.next_id(prefix));
-                let file = add.get("file").and_then(Value::as_str).map(str::to_string);
-                let x = add.get("x").and_then(Value::as_f64).unwrap_or(40.0);
-                let y = add.get("y").and_then(Value::as_f64).unwrap_or(60.0);
+                let file = match add.get("file").and_then(Value::as_str) {
+                    Some(raw_f) => {
+                        let cleaned = raw_f.trim().replace('\\', "/");
+                        if cleaned.is_empty()
+                            || cleaned.starts_with('/')
+                            || cleaned.split('/').any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+                        {
+                            return fail(format!("Invalid file path '{raw_f}' (must stay inside the folder without hidden segments)"));
+                        }
+                        if has_symlink_component(&ctx.root, &cleaned) {
+                            return fail(format!("Not a safe path inside the folder: {cleaned}"));
+                        }
+                        if kind == "file" && !ctx.root.join(&cleaned).is_file() {
+                            return fail(format!("File not found in folder: {cleaned}"));
+                        }
+                        if kind == "canvas" && !vault.canvases().contains_key(&cleaned) {
+                            return fail(format!("Canvas not found in folder: {cleaned}"));
+                        }
+                        Some(cleaned)
+                    }
+                    None => {
+                        if kind == "file" || kind == "canvas" {
+                            return fail(format!("add_node of type '{kind}' requires a 'file' path"));
+                        }
+                        None
+                    }
+                };
                 let width = add.get("width").and_then(Value::as_f64).unwrap_or(if kind == "file" { 340.0 } else { 240.0 });
                 let height = add.get("height").and_then(Value::as_f64).unwrap_or(if kind == "file" { 380.0 } else { 140.0 });
+                if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+                    return fail("add_node width and height must be positive finite numbers");
+                }
+                let (default_x, default_y) = if doc.nodes.is_empty() {
+                    (40.0, 60.0)
+                } else {
+                    let max_r = doc
+                        .nodes
+                        .iter()
+                        .map(|n| n.x + n.width.max(40.0))
+                        .fold(0.0f64, f64::max);
+                    (max_r + 40.0, 60.0)
+                };
+                let x = add.get("x").and_then(Value::as_f64).unwrap_or(default_x);
+                let y = add.get("y").and_then(Value::as_f64).unwrap_or(default_y);
+                if !x.is_finite() || !y.is_finite() {
+                    return fail("add_node x and y must be finite numbers");
+                }
                 let mut props = std::collections::BTreeMap::new();
                 if let Some(pobj) = add.get("props").and_then(Value::as_object) {
                     for (k, v) in pobj {
@@ -851,12 +910,16 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                     props.insert("text".into(), Value::String(t.to_string()));
                 }
                 if let Some(v) = add.get("view").and_then(Value::as_str) {
-                    props.insert("view".into(), Value::String(v.to_string()));
+                    let vl = v.to_ascii_lowercase();
+                    if !matches!(vl.as_str(), "source" | "edit" | "preview" | "map" | "board") {
+                        return fail(format!("Invalid view '{v}' (expected source, edit, preview, map, or board)"));
+                    }
+                    props.insert("view".into(), Value::String(vl));
                 } else if kind == "file" && !props.contains_key("view") {
                     props.insert("view".into(), Value::String("preview".into()));
                 }
                 if let Some(l) = add.get("layout").and_then(Value::as_str) {
-                    props.insert("layout".into(), Value::String(l.to_string()));
+                    props.insert("layout".into(), Value::String(l.to_ascii_lowercase()));
                 }
                 doc.nodes.push(crate::canvas::CanvasNode {
                     id: id.clone(),
@@ -875,6 +938,16 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 let Some(id) = mv.get("id").and_then(Value::as_str) else {
                     return fail("move_node requires 'id'");
                 };
+                if let Some(w) = mv.get("width").and_then(Value::as_f64)
+                    && (!w.is_finite() || w <= 0.0)
+                {
+                    return fail("move_node width must be a positive number");
+                }
+                if let Some(h) = mv.get("height").and_then(Value::as_f64)
+                    && (!h.is_finite() || h <= 0.0)
+                {
+                    return fail("move_node height must be a positive number");
+                }
                 let Some(node) = doc.nodes.iter_mut().find(|n| n.id == id) else {
                     return fail(format!("No node with id '{id}' in {rel}"));
                 };
@@ -900,11 +973,17 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 let Some(to) = ae.get("to").and_then(Value::as_str) else {
                     return fail("add_edge requires 'to'");
                 };
+                if from == to {
+                    return fail("add_edge cannot connect a node to itself");
+                }
                 if !doc.nodes.iter().any(|n| n.id == from) || !doc.nodes.iter().any(|n| n.id == to) {
                     return fail(format!("add_edge endpoints '{from}' -> '{to}' must exist in {rel}"));
                 }
                 let label = ae.get("label").and_then(Value::as_str).unwrap_or("");
                 let is_path = ae.get("path").and_then(Value::as_bool).unwrap_or(false);
+                if doc.edges.iter().any(|e| e.from == from && e.to == to && e.label == label) {
+                    return fail(format!("Duplicate edge '{from}' -> '{to}' already exists in {rel}"));
+                }
                 let eid = doc.next_id("l");
                 doc.edges.push(crate::canvas::CanvasEdge::new(eid.clone(), from, to, label, is_path));
                 summary_parts.push(format!("added edge {eid}"));

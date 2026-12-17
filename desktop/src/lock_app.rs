@@ -234,7 +234,12 @@ impl App {
 
     /// Clears any inline validation error on the Lock Password dialog once the user edits either field.
     pub(crate) fn clear_lock_dialog_error(&mut self) {
-        if let Some(Layer::Lock(LockDialog::Set(err) | LockDialog::Change(err))) = self.layers.last_mut().map(|o| &mut o.layer) {
+        if let Some(Layer::Lock(
+            LockDialog::Set(err)
+            | LockDialog::Change(err)
+            | LockDialog::UnlockNote { error: err, .. },
+        )) = self.layers.last_mut().map(|o| &mut o.layer)
+        {
             *err = None;
         }
     }
@@ -262,19 +267,51 @@ impl App {
         }
     }
 
+    /// Opens the modal unlock dialog for `rel` without leaving the current tab (e.g. canvas card, `S14`).
+    pub fn open_unlock_dialog(&mut self, rel: &str, tx: &mut Tx) {
+        if !self.note_locked(rel) {
+            return;
+        }
+        self.fields.remove(crate::focus::UNLOCK_PASS);
+        self.reveal.remove(crate::focus::UNLOCK_PASS);
+        self.unlock_error = None;
+        self.open_layer(
+            Layer::Lock(LockDialog::UnlockNote {
+                rel: rel.to_string(),
+                error: None,
+            }),
+            tx,
+        );
+        tx.focus(crate::focus::UNLOCK_PASS, false);
+    }
+
+    /// Submits the password in `LockDialog::UnlockNote` for `rel` off the UI thread (`S14`).
+    pub fn unlock_dialog_submit(&mut self, tx: &mut Tx) {
+        let Some(Layer::Lock(LockDialog::UnlockNote { rel, .. })) = self.layer() else {
+            return;
+        };
+        let rel = rel.clone();
+        self.unlock_note_by_path(&rel, tx);
+    }
+
     /// Opens the active locked note with the password in the lock panel, running PBKDF2 off the
     /// UI thread so frames stay responsive.
     pub fn unlock(&mut self, tx: &mut Tx) {
+        let Some(rel) = self.active.clone() else { return };
+        self.unlock_note_by_path(&rel, tx);
+    }
+
+    fn unlock_note_by_path(&mut self, rel: &str, tx: &mut Tx) {
         if self.lock_job.is_some() {
             return;
         }
-        let Some(rel) = self.active.clone() else { return };
-        let Some(text) = self.files().get(&rel).cloned() else { return };
+        let Some(text) = self.files().get(rel).cloned() else { return };
         let pass = self.fields.get("unlock-pass").map(|e| e.text.clone()).unwrap_or_default();
         self.unlock_error = None;
+        self.clear_lock_dialog_error();
         let (tx_res, rx) = mpsc::channel();
         let waker = self.waker.clone();
-        let rel_w = rel.clone();
+        let rel_w = rel.to_string();
         self.lock_job_seq = self.lock_job_seq.wrapping_add(1);
         let id = self.lock_job_seq;
         let _ = std::thread::Builder::new().name("quire-kdf".into()).spawn(move || {
@@ -367,12 +404,19 @@ impl App {
                     return;
                 }
                 let is_active = self.active.as_deref() == Some(rel.as_str());
+                let is_dialog = matches!(
+                    self.layer(),
+                    Some(Layer::Lock(LockDialog::UnlockNote { rel: drel, .. })) if drel == &rel
+                );
                 match res {
                     Ok((plain, key)) => {
-                        if is_active {
+                        if is_active || is_dialog {
                             self.unlock_error = None;
                             self.fields.remove("unlock-pass");
                             self.reveal.remove("unlock-pass");
+                        }
+                        if is_dialog {
+                            self.close_layer(tx);
                         }
                         self.edits.remove(&rel);
                         self.unlocked.insert(rel, Unlocked::new(key, plain));
@@ -387,7 +431,19 @@ impl App {
                         }
                     }
                     Err(e) => {
-                        if is_active {
+                        if is_dialog {
+                            if let Some(Layer::Lock(LockDialog::UnlockNote { error, .. })) =
+                                self.layers.last_mut().map(|o| &mut o.layer)
+                            {
+                                *error = Some(e);
+                            }
+                            if let Some(ed) = self.fields.get_mut(crate::focus::UNLOCK_PASS) {
+                                let n = ed.text.len();
+                                ed.set_selection(0, n);
+                                ed.focused = true;
+                            }
+                            tx.focus(crate::focus::UNLOCK_PASS, false);
+                        } else if is_active {
                             self.unlock_error = Some(e);
                             // Select the wrong password so the user can immediately type a fresh one.
                             if let Some(ed) = self.fields.get_mut(crate::focus::UNLOCK_PASS) {

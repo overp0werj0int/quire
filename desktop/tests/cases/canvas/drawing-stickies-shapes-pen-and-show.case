@@ -1,15 +1,15 @@
-S creates a sticky, R/O/D create shapes with editable labels, P draws freehand ink, and Show Shapes and stickies hides and restores them.
+S creates a sticky, R/O/D drag-draw custom-sized shapes with editable labels, P draws freehand ink (even over cards), and Show Shapes and stickies hides and restores them.
 note: Note.md
 state: {"left_open": true}
-at: 4.5
-events: tap:canvas:Canvases|Draw.canvas@0.2 key:s@0.7 type:Hold_longer@0.95 key:Escape@1.45 key:r@1.65 key:o@1.85 key:d@2.05 key:Enter@2.25 type:Under_40s@2.45 key:Enter@2.95 key:p@3.15 drag:420,220>140,60,0.2@3.35 tap:toggle-right@3.7 tap:canvas-show-shapes@3.95 tap:canvas-show-shapes@4.2
-expect: rect:canvas-card:s1: {any}
+at: 5.0
+events: tap:canvas:Canvases|Draw.canvas@0.2 key:s@0.6 type:Hold_longer@0.85 key:Escape@1.25 key:r@1.45 drag:420,160>160,90,0.15@1.6 key:o@1.95 drag:640,160>150,90,0.15@2.1 key:d@2.45 drag:850,160>130,110,0.15@2.6 key:Enter@2.95 type:Under_40s@3.15 key:Enter@3.55 key:p@3.75 drag:460,200>140,60,0.15@3.95 tap:toggle-right@4.3 tap:canvas-show-shapes@4.55 tap:canvas-show-shapes@4.8
+expect: rect:canvas-card:s1: [660.0, 347.0, 210.0, 156.0]
 expect: text:canvas-text-md:s1: 'Hold longer'
-expect: rect:canvas-shape:sh1: {any}
-expect: rect:canvas-shape:sh2: {any}
-expect: rect:canvas-shape:sh3: {any}
+expect: rect:canvas-shape:sh1: [420.0, 160.0, 160.0, 90.0]
+expect: rect:canvas-shape:sh2: [640.0, 160.0, 150.0, 90.0]
+expect: rect:canvas-shape:sh3: [850.0, 160.0, 130.0, 110.0]
 expect: text:canvas-shape-label:sh3: 'Under 40s'
-expect: rect:canvas-ink:k1: {any}
+expect: rect:canvas-ink:k1: [451.0, 191.0, 159.0, 79.0]
 --- before
 # Note
 --- file Canvases/Draw.canvas
