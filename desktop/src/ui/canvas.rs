@@ -161,6 +161,18 @@ pub(super) fn layout_tools(v: V, mut r: El) -> El {
                 .no_window_drag(),
         );
     }
+    if s.canvas.parse_error.is_none() && s.canvas.doc.is_some() {
+        let dark = v.dark;
+        r = r.child(
+            Button::ghost(p, "canvas-export-png", "Export")
+                .sm()
+                .zone(Zone::Chrome)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.canvas_export_png(dark, tx);
+                })
+                .no_window_drag(),
+        );
+    }
     if s.canvas.parse_error.is_none() && s.canvas_can_undo() {
         r = r.child(
             Button::ghost(p, "canvas-undo", "Undo")
@@ -1588,7 +1600,70 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
         return col().w_full().h_full().child(header).child(body);
     }
 
-    // Non-Markdown attachment card (PDF, audio, CSV, etc.).
+    // Stage 9: Dedicated PDF file card (`Objects.dc.html`: PDF badge, filename, page count, Open).
+    if rel.len() >= 4 && rel[rel.len() - 4..].eq_ignore_ascii_case(".pdf") {
+        let full_path = s.vault.as_ref().map(|vault| vault.path.join(rel));
+        let pages = full_path
+            .as_ref()
+            .and_then(|fp| std::fs::read(fp).ok())
+            .and_then(|bytes| canvas::scan_pdf_page_count(&bytes));
+        let sub = match pages {
+            Some(1) => "1 page".to_string(),
+            Some(n) => format!("{n} pages"),
+            None => "PDF document".to_string(),
+        };
+        let open_url = full_path.map(|fp| format!("file://{}", fp.display()));
+        let badge_bg = c.accent.alpha(if p.dark { 0.24 } else { 0.14 });
+        return row()
+            .key(format!("canvas-pdf:{}", node.id))
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .px(space::PX_12)
+            .py(space::PX_10)
+            .gap(space::PX_10)
+            .center_y()
+            .child(
+                el().size(34.0, 42.0)
+                    .radius(4.0)
+                    .fill(badge_bg)
+                    .center()
+                    .child(
+                        text("PDF")
+                            .font(sans(scale::SMALL, weight::SEMIBOLD))
+                            .color(c.accent),
+                    ),
+            )
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(space::PX_2)
+                    .child(
+                        text(display_name)
+                            .key(format!("canvas-pdf-name:{}", node.id))
+                            .font(medium(scale::CONTROL))
+                            .color(c.strong)
+                            .truncate(),
+                    )
+                    .child(
+                        text(sub)
+                            .key(format!("canvas-pdf-pages:{}", node.id))
+                            .font(sans(scale::SMALL, weight::REGULAR))
+                            .color(c.faint),
+                    ),
+            )
+            .children(open_url.map(|u| {
+                Button::ghost(p, format!("canvas-pdf-open:{}", node.id), "Open")
+                    .sm()
+                    .on_press(move |_s: &mut App, tx: &mut Tx| {
+                        let _ = tx.open_url(&u);
+                    })
+            }));
+    }
+
+    // Non-Markdown attachment card (audio, CSV, etc.).
     if !is_note_path(rel) {
         let ext = std::path::Path::new(rel)
             .extension()

@@ -54,6 +54,23 @@ fn tool_schema(id: &str) -> Value {
         "update_note" => json!({ "type": "object", "properties": { "path": path, "content": { "type": "string" }, "mode": { "type": "string", "enum": ["replace", "append"] }, "section": section, "ref": section_ref, "expect_rev": expect_rev, "dry_run": dry_run }, "required": ["path", "content"] }),
         "rename_note" => json!({ "type": "object", "properties": { "path": path, "new_name": { "type": "string", "description": "The new file name, without a folder" }, "expect_rev": expect_rev, "dry_run": dry_run }, "required": ["path", "new_name"] }),
         "move_note" => json!({ "type": "object", "properties": { "path": path, "to": { "type": "string", "description": "Destination vault-relative note path (e.g. Archive/Plan.md) or destination folder ending with '/'" }, "expect_rev": expect_rev, "dry_run": dry_run }, "required": ["path", "to"] }),
+        "list_canvases" => json!({ "type": "object", "properties": {} }),
+        "read_canvas" => json!({ "type": "object", "properties": { "path": { "type": "string", "description": "Canvas name or vault-relative path (e.g. Board or Canvases/Board.canvas)" } }, "required": ["path"] }),
+        "create_canvas" => json!({ "type": "object", "properties": { "name": { "type": "string", "description": "Canvas name (saved in Canvases/<name>.canvas)" }, "dry_run": dry_run }, "required": ["name"] }),
+        "update_canvas" => json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Canvas name or Canvases/<name>.canvas" },
+                "add_node": { "type": "object", "description": "Node to add ({type, file?, text?, x?, y?, width?, height?, view?, layout?, props?})" },
+                "move_node": { "type": "object", "description": "Move/resize node ({id, x?, y?, width?, height?})" },
+                "remove_node": { "type": "string", "description": "Node id to remove (also drops attached edges)" },
+                "add_edge": { "type": "object", "description": "Edge to add ({from, to, label?, path?})" },
+                "remove_edge": { "type": "string", "description": "Edge id to remove" },
+                "expect_rev": expect_rev,
+                "dry_run": dry_run
+            },
+            "required": ["path"]
+        }),
         _ => json!({ "type": "object" }),
     }
 }
@@ -70,6 +87,26 @@ fn clean_path(p: &str) -> Result<String, String> {
         return Err(format!("Not a note path inside the folder: {p}"));
     }
     Ok(if p.to_lowercase().ends_with(".md") { p } else { format!("{p}.md") })
+}
+
+/// Resolves a canvas name or path safely inside `Canvases/*.canvas`.
+fn clean_canvas_path(raw: &str) -> Result<String, String> {
+    let p = raw.trim().trim_start_matches("./").replace('\\', "/");
+    if p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == ".." || c.is_empty() || c.starts_with('.') || c == "node_modules") {
+        return Err(format!("Not a safe canvas path: {p}"));
+    }
+    let with_dir = if p.starts_with(&format!("{}/", crate::canvas::CANVASES_DIR)) {
+        p
+    } else if !p.contains('/') {
+        format!("{}/{p}", crate::canvas::CANVASES_DIR)
+    } else {
+        return Err(format!("Canvases must live in {}/: {p}", crate::canvas::CANVASES_DIR));
+    };
+    Ok(if crate::canvas::is_canvas(&with_dir) {
+        with_dir
+    } else {
+        format!("{with_dir}.canvas")
+    })
 }
 
 /// True if any path component from `root` through `rel` is a symlink (matches `vault::load`,
@@ -672,6 +709,237 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 }
                 Err(e) => e,
             }
+        }
+        "list_canvases" => {
+            let mut list: Vec<Value> = Vec::new();
+            let mut lines = Vec::new();
+            for (rel, raw) in vault.canvases() {
+                if !visible(&ctx.mcp, rel) {
+                    continue;
+                }
+                let cname = crate::canvas::canvas_name(rel).to_string();
+                match crate::canvas::parse(raw) {
+                    Ok(doc) => {
+                        lines.push(format!("{rel} ({} nodes, {} edges)", doc.nodes.len(), doc.edges.len()));
+                        list.push(json!({
+                            "path": rel,
+                            "name": cname,
+                            "nodes": doc.nodes.len(),
+                            "edges": doc.edges.len(),
+                            "rev": crate::vault::content_rev(raw),
+                        }));
+                    }
+                    Err(err) => {
+                        lines.push(format!("{rel} (parse error: {err})"));
+                        list.push(json!({
+                            "path": rel,
+                            "name": cname,
+                            "parse_error": err.to_string(),
+                        }));
+                    }
+                }
+            }
+            text_structured(
+                if lines.is_empty() { "No canvases.".into() } else { lines.join("\n") },
+                json!({ "canvases": list }),
+            )
+        }
+        "read_canvas" => {
+            let rel = match clean_canvas_path(arg(a, "path")) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            if !visible(&ctx.mcp, &rel) {
+                return fail(format!("No canvas at {rel}"));
+            }
+            let Some(raw) = vault.canvases().get(&rel) else {
+                return fail(format!("No canvas at {rel}"));
+            };
+            match crate::canvas::parse(raw) {
+                Ok(mut doc) => {
+                    doc.strip_locked_note_text(|p| vault.files().get(p).is_some_and(|t| crate::lock::is_locked(t)));
+                    let clean_json = crate::canvas::serialize(&doc);
+                    let parsed_val: Value = serde_json::from_str(&clean_json).unwrap_or_else(|_| json!({}));
+                    let rev = crate::vault::content_rev(raw);
+                    text_structured(clean_json, json!({ "path": rel, "rev": rev, "canvas": parsed_val }))
+                }
+                Err(err) => fail(format!("Cannot parse {rel} (read-only): {err}")),
+            }
+        }
+        "create_canvas" => {
+            let dry = match bool_arg(a, "dry_run") {
+                Ok(v) => v,
+                Err(e) => return e,
+            };
+            let rel = match clean_canvas_path(arg(a, "name")) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            if vault.canvases().contains_key(&rel) || ctx.root.join(&rel).exists() {
+                return fail(format!("Canvas already exists: {rel}"));
+            }
+            if has_symlink_component(&ctx.root, &rel) {
+                return fail(format!("Not a safe canvas path: {rel}"));
+            }
+            let doc = crate::canvas::CanvasDoc::empty();
+            let serialized = crate::canvas::serialize(&doc);
+            let rev = crate::vault::content_rev(&serialized);
+            if dry {
+                return text_structured(
+                    format!("[dry run] Would create {rel}"),
+                    json!({ "path": rel, "dry_run": true, "rev": rev }),
+                );
+            }
+            if let Err(e) = crate::vault::write_note(&ctx.root, &rel, &serialized) {
+                return fail(e.to_string());
+            }
+            text_structured(format!("Created {rel} (rev {rev})"), json!({ "path": rel, "rev": rev }))
+        }
+        "update_canvas" => {
+            let dry = match bool_arg(a, "dry_run") {
+                Ok(v) => v,
+                Err(e) => return e,
+            };
+            let rel = match clean_canvas_path(arg(a, "path")) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            if !visible(&ctx.mcp, &rel) {
+                return fail(format!("No canvas at {rel}"));
+            }
+            let Some(raw) = vault.canvases().get(&rel) else {
+                return fail(format!("No canvas at {rel}"));
+            };
+            if let Err(e) = check_expect_rev(a, &rel, raw) {
+                return e;
+            }
+            let mut doc = match crate::canvas::parse(raw) {
+                Ok(d) => d,
+                Err(err) => return fail(format!("Refusing to overwrite unparseable canvas {rel}: {err}")),
+            };
+            let mut summary_parts: Vec<String> = Vec::new();
+            if let Some(add) = a.get("add_node").and_then(Value::as_object) {
+                let kind = add.get("type").and_then(Value::as_str).unwrap_or("text").to_string();
+                let prefix = match kind.as_str() {
+                    "file" => "n",
+                    "group" => "g",
+                    "shape" => "sh",
+                    "scene" => "sc",
+                    "canvas" => "c",
+                    "pile" => "p",
+                    "link" => "w",
+                    _ => "t",
+                };
+                let id = add
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty() && !doc.nodes.iter().any(|n| n.id == *s))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| doc.next_id(prefix));
+                let file = add.get("file").and_then(Value::as_str).map(str::to_string);
+                let x = add.get("x").and_then(Value::as_f64).unwrap_or(40.0);
+                let y = add.get("y").and_then(Value::as_f64).unwrap_or(60.0);
+                let width = add.get("width").and_then(Value::as_f64).unwrap_or(if kind == "file" { 340.0 } else { 240.0 });
+                let height = add.get("height").and_then(Value::as_f64).unwrap_or(if kind == "file" { 380.0 } else { 140.0 });
+                let mut props = std::collections::BTreeMap::new();
+                if let Some(pobj) = add.get("props").and_then(Value::as_object) {
+                    for (k, v) in pobj {
+                        props.insert(k.clone(), v.clone());
+                    }
+                }
+                if let Some(t) = add.get("text").and_then(Value::as_str) {
+                    props.insert("text".into(), Value::String(t.to_string()));
+                }
+                if let Some(v) = add.get("view").and_then(Value::as_str) {
+                    props.insert("view".into(), Value::String(v.to_string()));
+                } else if kind == "file" && !props.contains_key("view") {
+                    props.insert("view".into(), Value::String("preview".into()));
+                }
+                if let Some(l) = add.get("layout").and_then(Value::as_str) {
+                    props.insert("layout".into(), Value::String(l.to_string()));
+                }
+                doc.nodes.push(crate::canvas::CanvasNode {
+                    id: id.clone(),
+                    kind,
+                    file,
+                    x,
+                    y,
+                    width,
+                    height,
+                    props,
+                    extra: std::collections::BTreeMap::new(),
+                });
+                summary_parts.push(format!("added node {id}"));
+            }
+            if let Some(mv) = a.get("move_node").and_then(Value::as_object) {
+                let Some(id) = mv.get("id").and_then(Value::as_str) else {
+                    return fail("move_node requires 'id'");
+                };
+                let Some(node) = doc.nodes.iter_mut().find(|n| n.id == id) else {
+                    return fail(format!("No node with id '{id}' in {rel}"));
+                };
+                if let Some(x) = mv.get("x").and_then(Value::as_f64) { node.x = x; }
+                if let Some(y) = mv.get("y").and_then(Value::as_f64) { node.y = y; }
+                if let Some(w) = mv.get("width").and_then(Value::as_f64) { node.width = w.max(28.0); }
+                if let Some(h) = mv.get("height").and_then(Value::as_f64) { node.height = h.max(28.0); }
+                summary_parts.push(format!("moved node {id}"));
+            }
+            if let Some(rid) = a.get("remove_node").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let before_n = doc.nodes.len();
+                doc.nodes.retain(|n| n.id != rid);
+                if doc.nodes.len() == before_n {
+                    return fail(format!("No node with id '{rid}' in {rel}"));
+                }
+                doc.edges.retain(|e| e.from != rid && e.to != rid);
+                summary_parts.push(format!("removed node {rid}"));
+            }
+            if let Some(ae) = a.get("add_edge").and_then(Value::as_object) {
+                let Some(from) = ae.get("from").and_then(Value::as_str) else {
+                    return fail("add_edge requires 'from'");
+                };
+                let Some(to) = ae.get("to").and_then(Value::as_str) else {
+                    return fail("add_edge requires 'to'");
+                };
+                if !doc.nodes.iter().any(|n| n.id == from) || !doc.nodes.iter().any(|n| n.id == to) {
+                    return fail(format!("add_edge endpoints '{from}' -> '{to}' must exist in {rel}"));
+                }
+                let label = ae.get("label").and_then(Value::as_str).unwrap_or("");
+                let is_path = ae.get("path").and_then(Value::as_bool).unwrap_or(false);
+                let eid = doc.next_id("l");
+                doc.edges.push(crate::canvas::CanvasEdge::new(eid.clone(), from, to, label, is_path));
+                summary_parts.push(format!("added edge {eid}"));
+            }
+            if let Some(reid) = a.get("remove_edge").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let before_e = doc.edges.len();
+                doc.edges.retain(|e| e.id != reid);
+                if doc.edges.len() == before_e {
+                    return fail(format!("No edge with id '{reid}' in {rel}"));
+                }
+                summary_parts.push(format!("removed edge {reid}"));
+            }
+            if summary_parts.is_empty() {
+                return fail("update_canvas requires at least one operation (add_node, move_node, remove_node, add_edge, remove_edge)");
+            }
+            doc.strip_locked_note_text(|p| vault.files().get(p).is_some_and(|t| crate::lock::is_locked(t)));
+            let next = crate::canvas::serialize(&doc);
+            let next_rev = crate::vault::content_rev(&next);
+            let summary = summary_parts.join(", ");
+            if dry {
+                return text_structured(
+                    format!("[dry run] Would update {rel}: {summary}"),
+                    json!({ "path": rel, "dry_run": true, "summary": summary, "rev": next_rev }),
+                );
+            }
+            if has_symlink_component(&ctx.root, &rel) {
+                return fail(format!("Not a safe canvas path: {rel}"));
+            }
+            if let Err(e) = crate::vault::write_note(&ctx.root, &rel, &next) {
+                return fail(e.to_string());
+            }
+            text_structured(
+                format!("Updated {rel}: {summary} (rev {next_rev})"),
+                json!({ "path": rel, "summary": summary, "rev": next_rev }),
+            )
         }
         _ => fail("Unknown tool"),
     }

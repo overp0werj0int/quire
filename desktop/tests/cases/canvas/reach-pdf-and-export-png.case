@@ -1,0 +1,31 @@
+PDF attachments render as dedicated PDF file cards with scanned page counts and Open button, and Export writes a PNG to Attachments.
+note: Note.md
+state: {"left_open": true}
+at: 2.2
+events: tap:canvas:Canvases|Reach.canvas@0.2 tap:canvas-export-png@1.0
+expect: rect:canvas-pdf:f1: {any}
+expect: text:canvas-pdf-name:f1: 'Shot list.pdf'
+expect: text:canvas-pdf-pages:f1: '3 pages'
+expect: rect:canvas-pdf-open:f1: {any}
+expect: file:Attachments/Reach.png: {any}
+--- before
+# Note
+--- file Attachments/Shot list.pdf
+%PDF-1.4
+1 0 obj << /Type /Page >> endobj
+2 0 obj << /Type /Page >> endobj
+3 0 obj << /Type /Page >> endobj
+%%EOF
+--- file Canvases/Reach.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"f1","type":"file","file":"Attachments/Shot list.pdf","x":40,"y":60,"width":260,"height":88},
+  {"id":"t1","type":"text","x":350,"y":60,"width":220,"height":120,"props":{"text":"Production notes"}}
+ ],
+ "edges": [
+  {"id":"l1","from":"f1","to":"t1","label":"ref"}
+ ]
+}
+--- after
+# Note

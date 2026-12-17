@@ -585,6 +585,14 @@ fn canvas_empty_menu(world: [f32; 2]) -> Vec<Entry> {
         }),
         Entry::Sep,
         entry(Item {
+            key: Some("canvas-menu-export-png"),
+            ..item(&icons::IMAGE, "Export canvas as PNG", Box::new(|s, tx| {
+                let dark = s.is_dark(s.sys_dark.get());
+                s.canvas_export_png(dark, tx);
+            }))
+        }),
+        Entry::Sep,
+        entry(Item {
             key: Some("canvas-menu-fit"),
             keys: Some("F".into()),
             ..item(&icons::FIT, "Fit to view", Box::new(|s, _| {

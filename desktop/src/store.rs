@@ -177,7 +177,7 @@ pub struct Mcp {
     pub tools: BTreeMap<String, bool>,
 }
 
-pub const MCP_TOOLS: [(&str, &str, bool); 10] = [
+pub const MCP_TOOLS: [(&str, &str, bool); 14] = [
     ("list_notes", "List notes and folders", false),
     ("outline_note", "List headings and section refs for a note", false),
     ("read_note", "Read a note or section as Markdown", false),
@@ -188,11 +188,28 @@ pub const MCP_TOOLS: [(&str, &str, bool); 10] = [
     ("rename_note", "Rename a note and update links", true),
     ("move_note", "Move a note and rewrite wiki links", true),
     ("delete_note", "Move a note to the trash", true),
+    ("list_canvases", "List canvases in Canvases/", false),
+    ("read_canvas", "Read a canvas file as structured JSON", false),
+    ("create_canvas", "Create a new empty canvas", true),
+    ("update_canvas", "Add, move, remove, or connect items on a canvas", true),
 ];
 
 impl Default for Mcp {
     fn default() -> Self {
-        let on = ["list_notes", "outline_note", "read_note", "search_notes", "get_backlinks", "create_note", "update_note", "move_note"];
+        let on = [
+            "list_notes",
+            "outline_note",
+            "read_note",
+            "search_notes",
+            "get_backlinks",
+            "create_note",
+            "update_note",
+            "move_note",
+            "list_canvases",
+            "read_canvas",
+            "create_canvas",
+            "update_canvas",
+        ];
         Mcp {
             enabled: false,
             transport: "stdio".into(),

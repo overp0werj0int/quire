@@ -949,6 +949,13 @@ pub fn run_subcommand() -> bool {
             }
             true
         }
+        Some("canvas") => {
+            let code = run_canvas(&args[1..]);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            true
+        }
         Some("open") => match run_open(&args[1..]) {
             OpenOutcome::Exit(code) => {
                 if code != 0 {
@@ -988,6 +995,180 @@ pub fn run_subcommand() -> bool {
             true
         }
         _ => false,
+    }
+}
+
+fn run_canvas(args: &[String]) -> i32 {
+    let sub = args.first().map(String::as_str);
+    let rest = if args.is_empty() { &args[..] } else { &args[1..] };
+    let mut folder: Option<PathBuf> = None;
+    let mut as_json = false;
+    let mut dry_run = false;
+    let mut expect_rev: Option<String> = None;
+    let mut file_arg: Option<String> = None;
+    let mut text_arg: Option<String> = None;
+    let mut view_arg: Option<String> = None;
+    let mut layout_arg: Option<String> = None;
+    let mut label_arg = String::new();
+    let mut is_path = false;
+    let mut dark = false;
+    let mut x_arg: Option<f64> = None;
+    let mut y_arg: Option<f64> = None;
+    let mut pos: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--folder" | "-f" => match take_opt_val(rest, &mut i) {
+                Ok(v) => folder = Some(PathBuf::from(v)),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--json" => as_json = true,
+            "--dry-run" => dry_run = true,
+            "--path" => is_path = true,
+            "--dark" => dark = true,
+            "--expect-rev" => match take_opt_val(rest, &mut i) {
+                Ok(v) => expect_rev = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--file" => match take_opt_val(rest, &mut i) {
+                Ok(v) => file_arg = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--text" => match take_opt_val(rest, &mut i) {
+                Ok(v) => text_arg = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--view" => match take_opt_val(rest, &mut i) {
+                Ok(v) => view_arg = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--layout" => match take_opt_val(rest, &mut i) {
+                Ok(v) => layout_arg = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--label" => match take_opt_val(rest, &mut i) {
+                Ok(v) => label_arg = v,
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--x" => match take_opt_val(rest, &mut i).and_then(|v| v.parse::<f64>().map_err(|_| "invalid --x".into())) {
+                Ok(v) => x_arg = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "--y" => match take_opt_val(rest, &mut i).and_then(|v| v.parse::<f64>().map_err(|_| "invalid --y".into())) {
+                Ok(v) => y_arg = Some(v),
+                Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+            },
+            "-h" | "--help" => {
+                println!("Usage: quire canvas <ls|read|create|add|connect|export> [...] [--folder <vault>] [--json]");
+                return 0;
+            }
+            s if s.starts_with('-') => {
+                eprintln!("quire canvas: unknown option {s}");
+                return 2;
+            }
+            s => pos.push(s.to_string()),
+        }
+        i += 1;
+    }
+    let root = match resolve_vault_folder(folder) {
+        Ok(r) => r,
+        Err(e) => { eprintln!("quire canvas: {e}"); return 2; }
+    };
+    let ctx = crate::mcp::cli_ctx(root.clone());
+    match sub {
+        Some("ls") | None => {
+            let res = crate::mcp::exec_tool(&ctx, "list_canvases", &json!({}));
+            emit_tool_result(&res, as_json, None)
+        }
+        Some("read") => {
+            let Some(name) = pos.first() else {
+                eprintln!("Usage: quire canvas read <name> [--folder <vault>] [--json]");
+                return 2;
+            };
+            let res = crate::mcp::exec_tool(&ctx, "read_canvas", &json!({ "path": name }));
+            emit_tool_result(&res, as_json, None)
+        }
+        Some("create") => {
+            let Some(name) = pos.first() else {
+                eprintln!("Usage: quire canvas create <name> [--folder <vault>] [--json] [--dry-run]");
+                return 2;
+            };
+            let res = crate::mcp::exec_tool(&ctx, "create_canvas", &json!({ "name": name, "dry_run": dry_run }));
+            emit_tool_result(&res, as_json, None)
+        }
+        Some("add") => {
+            let Some(name) = pos.first() else {
+                eprintln!("Usage: quire canvas add <name> (--file <note.md> | --text <str>) [--x N --y N --view V --layout L]");
+                return 2;
+            };
+            let mut node = serde_json::Map::new();
+            if let Some(f) = file_arg {
+                node.insert("type".into(), json!("file"));
+                node.insert("file".into(), json!(f));
+            } else if let Some(t) = text_arg {
+                node.insert("type".into(), json!("text"));
+                node.insert("text".into(), json!(t));
+            } else {
+                eprintln!("quire canvas add: pass --file <note.md> or --text <str>");
+                return 2;
+            }
+            if let Some(x) = x_arg { node.insert("x".into(), json!(x)); }
+            if let Some(y) = y_arg { node.insert("y".into(), json!(y)); }
+            if let Some(v) = view_arg { node.insert("view".into(), json!(v)); }
+            if let Some(l) = layout_arg { node.insert("layout".into(), json!(l)); }
+            let mut body = json!({ "path": name, "add_node": Value::Object(node), "dry_run": dry_run });
+            if let Some(rev) = expect_rev {
+                body["expect_rev"] = json!(rev);
+            }
+            let res = crate::mcp::exec_tool(&ctx, "update_canvas", &body);
+            emit_tool_result(&res, as_json, None)
+        }
+        Some("connect") => {
+            if pos.len() < 3 {
+                eprintln!("Usage: quire canvas connect <name> <from_id> <to_id> [--label L] [--path]");
+                return 2;
+            }
+            let mut body = json!({
+                "path": pos[0],
+                "add_edge": { "from": pos[1], "to": pos[2], "label": label_arg, "path": is_path },
+                "dry_run": dry_run,
+            });
+            if let Some(rev) = expect_rev {
+                body["expect_rev"] = json!(rev);
+            }
+            let res = crate::mcp::exec_tool(&ctx, "update_canvas", &body);
+            emit_tool_result(&res, as_json, None)
+        }
+        Some("export") => {
+            if pos.len() < 2 {
+                eprintln!("Usage: quire canvas export <name> <out.png> [--dark] [--folder <vault>]");
+                return 2;
+            }
+            let res = crate::mcp::exec_tool(&ctx, "read_canvas", &json!({ "path": pos[0] }));
+            if res.get("isError").and_then(Value::as_bool).unwrap_or(false) {
+                return emit_tool_result(&res, as_json, None);
+            }
+            let raw = res.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("");
+            let Ok(doc) = crate::canvas::parse(raw) else {
+                eprintln!("quire canvas export: failed to parse canvas");
+                return 1;
+            };
+            let png = crate::canvas::export_canvas_png(&doc, dark);
+            if let Err(e) = std::fs::write(&pos[1], &png) {
+                eprintln!("quire canvas export: {e}");
+                return 1;
+            }
+            if as_json {
+                println!("{}", json!({ "out": pos[1], "bytes": png.len() }));
+            } else {
+                println!("Exported {} ({} bytes)", pos[1], png.len());
+            }
+            0
+        }
+        Some(other) => {
+            eprintln!("quire canvas: unknown subcommand '{other}' (expected ls, read, create, add, connect, export)");
+            2
+        }
     }
 }
 

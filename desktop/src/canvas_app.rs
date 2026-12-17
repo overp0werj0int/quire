@@ -4101,6 +4101,21 @@ impl App {
         }
         self.save_active_canvas();
     }
+
+    // -------------------------------------------------------------------------
+    // Stage 9: Image export (PNG)
+    // -------------------------------------------------------------------------
+
+    /// Exports the active canvas to `Attachments/<CanvasName>.png` (zero external deps).
+    pub fn canvas_export_png(&mut self, dark: bool, tx: &mut Tx) -> Option<String> {
+        let doc = self.canvas.doc.as_ref()?;
+        let cname = self.active_canvas().map(canvas::canvas_name).unwrap_or("Canvas");
+        let bytes = canvas::export_canvas_png(doc, dark);
+        let filename = format!("{}.png", md::clean_name(cname));
+        let rel = self.save_attachment_bytes(&filename, &bytes)?;
+        self.toast(&format!("Exported {rel}"), tx);
+        Some(rel)
+    }
 }
 
 /// Pushes overlapping non-group neighbour cards outward with `gutter` clearance after `anchor_id`
