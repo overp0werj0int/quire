@@ -1601,7 +1601,7 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
     }
 
     // Stage 9: Dedicated PDF file card (`Objects.dc.html`: PDF badge, filename, page count, Open).
-    if rel.len() >= 4 && rel[rel.len() - 4..].eq_ignore_ascii_case(".pdf") {
+    if canvas::is_pdf(rel) {
         let full_path = s.vault.as_ref().map(|vault| vault.path.join(rel));
         let pages = full_path
             .as_ref()

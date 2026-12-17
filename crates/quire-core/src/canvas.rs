@@ -16,14 +16,25 @@ pub const CANVASES_DIR: &str = "Canvases";
 /// Current canvas file format version.
 pub const VERSION: u32 = 1;
 
-/// Returns true when `path` ends with `.canvas` (case-insensitive).
+/// Returns true when `path` ends with `.canvas` (case-insensitive, UTF-8 safe).
 pub fn is_canvas(path: &str) -> bool {
-    path.len() >= 7 && path[path.len() - 7..].eq_ignore_ascii_case(".canvas")
+    let b = path.as_bytes();
+    b.len() >= 7 && b[b.len() - 7..].eq_ignore_ascii_case(b".canvas")
+}
+
+/// Returns true when `path` ends with `.pdf` (case-insensitive, UTF-8 safe).
+pub fn is_pdf(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() >= 4 && b[b.len() - 4..].eq_ignore_ascii_case(b".pdf")
 }
 
 /// Strips a trailing `.canvas` suffix (case-insensitive) if present.
 pub fn strip_canvas(path: &str) -> &str {
-    if is_canvas(path) { &path[..path.len() - 7] } else { path }
+    if is_canvas(path) {
+        path.get(..path.len() - 7).unwrap_or(path)
+    } else {
+        path
+    }
 }
 
 /// Display name of a canvas path: filename without its folder and without `.canvas`.

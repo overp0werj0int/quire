@@ -1,0 +1,31 @@
+Non-ASCII file names (Øl.docx, 日本語.md, Blå.md) and non-ASCII canvas names open without panicking on UTF-8 byte boundaries.
+note: 日本語.md
+state: {"left_open": true}
+at: 1.5
+events: tap:canvas:Canvases|Blå.canvas@0.3
+expect: text:canvas-head:n1: 'Blå.md Preview'
+expect: text:canvas-head:n2: '日本語.md Preview'
+expect: text:canvas-zoom-pct: '125%'
+--- before
+# 日本語
+
+本文です。
+--- file Øl.docx
+not a canvas
+--- file Blå.md
+# Blå
+
+Hej verden.
+--- file Canvases/Blå.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Blå.md","x":40,"y":60,"width":260,"height":180,"props":{"view":"preview"}},
+  {"id":"n2","type":"file","file":"日本語.md","x":340,"y":60,"width":260,"height":180,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# 日本語
+
+本文です。
