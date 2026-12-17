@@ -16,8 +16,8 @@ use super::components::{
     selection_overlay,
 };
 use super::icons::{
-    CANVAS, COPY, CURSOR, EXTERNAL, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND, LINE_SEGMENT, MINUS,
-    PLUS, ROWS, SIDEBAR_RIGHT, TRASH,
+    CANVAS, CIRCLE, COPY, CURSOR, DIAMOND, EXTERNAL, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND,
+    LINE_SEGMENT, MINUS, PLUS, RECTANGLE, ROWS, SCRIBBLE, SIDEBAR_RIGHT, STICKY, TRASH,
 };
 use super::styles::{self, medium, mono, mono_line, sans, scale, weight};
 use super::tokens::{Elevation, Zone, radius, size, space};
@@ -227,16 +227,37 @@ pub(super) fn view(v: V) -> El {
         world = world.child(group_el(v, node, doc));
     }
 
-    // 2. Non-group cards.
+    // 2. Non-group cards (respecting `Show -> Shapes and stickies`).
     for node in doc.nodes.iter().filter(|n| n.kind != "group") {
+        let is_drawing = matches!(node.kind.as_str(), "shape" | "ink")
+            || (node.kind == "text" && node.prop_bool("sticky") == Some(true));
+        if is_drawing && !s.canvas.show.shapes_stickies {
+            continue;
+        }
         let nx0 = node.x as f32;
         let ny0 = node.y as f32;
-        let nw = (node.width as f32).max(40.0);
-        let nh = (node.height as f32).max(40.0);
+        let nw = (node.width as f32).max(28.0);
+        let nh = (node.height as f32).max(28.0);
         if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
             continue;
         }
         world = world.child(card_el(v, node, doc, cam.zoom));
+    }
+
+    // 2b. Live freehand pen stroke preview while dragging with Pen (`P`) tool.
+    if let Some(CanvasDrag::Pen { points }) = &s.canvas.drag
+        && points.len() >= 2
+    {
+        let pts: Vec<[f32; 2]> = points.iter().map(|pt| [pt[0] + WORLD_HALF, pt[1] + WORLD_HALF]).collect();
+        let pen_shape = Shape::new().stroke(pts, 2.2, c.accent);
+        world = world.child(
+            rune::canvas(pen_shape)
+                .key("canvas-pen-live")
+                .pin(Some(0.0), Some(0.0), None, None)
+                .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+                .paint_order(24)
+                .inert(),
+        );
     }
 
     // 3. Lines layer: auto-drawn [[wikilinks]], user-drawn edges + labels, and live connect rubber-band.
@@ -389,6 +410,61 @@ pub(super) fn view(v: V) -> El {
             on_press: Box::new(|s, tx| {
                 let center = s.canvas_view_center_world();
                 s.canvas_new_text_card(center, "", true, tx);
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-sticky".into(),
+            glyph: &STICKY,
+            label: "Sticky note".into(),
+            shortcut: "S",
+            active: false,
+            on_press: Box::new(|s, tx| {
+                let center = s.canvas_view_center_world();
+                s.canvas_new_sticky(center, "sand", true, tx);
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-rect".into(),
+            glyph: &RECTANGLE,
+            label: "Rectangle".into(),
+            shortcut: "R",
+            active: false,
+            on_press: Box::new(|s, tx| {
+                let center = s.canvas_view_center_world();
+                s.canvas_new_shape("rect", center, tx);
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-ellipse".into(),
+            glyph: &CIRCLE,
+            label: "Ellipse".into(),
+            shortcut: "O",
+            active: false,
+            on_press: Box::new(|s, tx| {
+                let center = s.canvas_view_center_world();
+                s.canvas_new_shape("ellipse", center, tx);
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-diamond".into(),
+            glyph: &DIAMOND,
+            label: "Diamond".into(),
+            shortcut: "D",
+            active: false,
+            on_press: Box::new(|s, tx| {
+                let center = s.canvas_view_center_world();
+                s.canvas_new_shape("diamond", center, tx);
+            }),
+        },
+        CanvasToolItem {
+            key: "canvas-tool-pen".into(),
+            glyph: &SCRIBBLE,
+            label: "Freehand pen".into(),
+            shortcut: "P",
+            active: s.canvas.tool == CanvasTool::Pen,
+            on_press: Box::new(|s, _| {
+                s.canvas.tool = CanvasTool::Pen;
+                s.canvas.connect_from = None;
             }),
         },
         CanvasToolItem {
@@ -887,7 +963,62 @@ fn route_bezier(a: &CanvasNode, b: &CanvasNode) -> ([f32; 2], [f32; 2], [f32; 2]
 }
 
 /// Samples a cubic Bézier curve + arrowhead into `shape` in world-plane coordinates (`+ WORLD_HALF`).
-fn push_bezier_arrow(shape: Shape, p0: [f32; 2], c0: [f32; 2], c1: [f32; 2], p1: [f32; 2], width: f32, col: Color) -> (Shape, [f32; 2]) {
+/// Deterministic seeded hand-drawn polyline stroke (`SPEC.md` decision 5: Settings -> Appearance).
+fn stroke_styled(
+    mut s: Shape,
+    pts: Vec<[f32; 2]>,
+    width: f32,
+    col: Color,
+    sketchy: bool,
+    seed: u64,
+) -> Shape {
+    if !sketchy || pts.len() < 2 {
+        return s.stroke(pts, width, col);
+    }
+    let jitter = |i: usize, pass: u64| -> [f32; 2] {
+        let mut h = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ ((i as u64).wrapping_mul(0x517c_c1b7_2722_0a95)) ^ (pass.wrapping_mul(0x2545_f491_4f6c_dd1d));
+        h ^= h >> 30;
+        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 27;
+        let a = ((h & 0xffff) as f32 / 65535.0) * 2.0 - 1.0;
+        let b = (((h >> 16) & 0xffff) as f32 / 65535.0) * 2.0 - 1.0;
+        [a * 1.4, b * 1.4]
+    };
+    let p1: Vec<[f32; 2]> = pts
+        .iter()
+        .enumerate()
+        .map(|(i, pt)| {
+            let j = jitter(i, 1);
+            [pt[0] + j[0], pt[1] + j[1]]
+        })
+        .collect();
+    let p2: Vec<[f32; 2]> = pts
+        .iter()
+        .enumerate()
+        .map(|(i, pt)| {
+            let j = jitter(i, 2);
+            [pt[0] + j[0] * 0.85, pt[1] + j[1] * 0.85]
+        })
+        .collect();
+    s = s.stroke(p1, width, col);
+    s.stroke(p2, (width * 0.72).max(0.8), col.alpha(0.55))
+}
+
+fn id_seed(id: &str) -> u64 {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+fn push_bezier_arrow_styled(
+    shape: Shape,
+    p0: [f32; 2],
+    c0: [f32; 2],
+    c1: [f32; 2],
+    p1: [f32; 2],
+    width: f32,
+    col: Color,
+    sketchy: bool,
+    seed: u64,
+) -> (Shape, [f32; 2]) {
     let steps = 22usize;
     let mut pts = Vec::with_capacity(steps + 1);
     let mut mid = p0;
@@ -901,8 +1032,7 @@ fn push_bezier_arrow(shape: Shape, p0: [f32; 2], c0: [f32; 2], c1: [f32; 2], p1:
         }
         pts.push([x + WORLD_HALF, y + WORLD_HALF]);
     }
-    let mut s = shape.stroke(pts, width, col);
-    // Arrowhead at p1 aligned with tangent (p1 - c1)
+    let mut s = stroke_styled(shape, pts, width, col, sketchy, seed);
     let tx = p1[0] - c1[0];
     let ty = p1[1] - c1[1];
     let len = tx.hypot(ty).max(1e-3);
@@ -915,6 +1045,10 @@ fn push_bezier_arrow(shape: Shape, p0: [f32; 2], c0: [f32; 2], c1: [f32; 2], p1:
     let right = [tip[0] - ux * head + uy * wing, tip[1] - uy * head - ux * wing];
     s = s.stroke(vec![left, tip, right], width, col);
     (s, mid)
+}
+
+fn push_bezier_arrow(shape: Shape, p0: [f32; 2], c0: [f32; 2], c1: [f32; 2], p1: [f32; 2], width: f32, col: Color) -> (Shape, [f32; 2]) {
+    push_bezier_arrow_styled(shape, p0, c0, c1, p1, width, col, false, 0)
 }
 
 /// Draws a subtle dashed cubic bezier curve (used for Stage 6 lifted-block trails home).
@@ -1030,7 +1164,9 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
         }
     }
 
-    // 2. User-drawn edges + interactive labels (supporting block-anchored `fromBlock`/`toBlock`).
+    // 2. User-drawn edges + interactive labels (supporting block-anchored `fromBlock`/`toBlock`
+    // and Settings -> Appearance Crisp vs Hand-drawn style).
+    let sketchy = s.settings().canvas_sketchy;
     if s.canvas.show.drawn_lines {
         for edge in &doc.edges {
             let (Some(a), Some(b)) = (
@@ -1047,7 +1183,7 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
             let tb = edge.to_block();
             let (p0, p1, c0, c1) = route_bezier_blocks(s, a, b, fb.as_ref(), tb.as_ref());
             let mid;
-            (shape, mid) = push_bezier_arrow(shape, p0, c0, c1, p1, lw, col);
+            (shape, mid) = push_bezier_arrow_styled(shape, p0, c0, c1, p1, lw, col, sketchy, id_seed(&edge.id));
             labels.push(edge_label_el(v, edge, mid, is_sel));
         }
     }
@@ -1152,20 +1288,47 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
     let id = node.id.clone();
     let nx = node.x as f32;
     let ny = node.y as f32;
-    let nw = (node.width as f32).max(60.0);
-    let nh = (node.height as f32).max(48.0);
+    let is_sticky = node.kind == "text" && node.prop_bool("sticky") == Some(true);
+    let is_frameless = matches!(node.kind.as_str(), "shape" | "ink");
+    let nw = (node.width as f32).max(if is_frameless { 28.0 } else { 60.0 });
+    let nh = (node.height as f32).max(if is_frameless { 28.0 } else { 48.0 });
     let selected = s.canvas.is_selected(&id);
     let single_sel = selected && s.canvas.selected.len() == 1;
     let stepped_in = s.canvas.stepped_in.as_deref() == Some(id.as_str());
     let connect_src = s.canvas.connect_from.as_deref() == Some(id.as_str());
     let connect_hover = matches!(&s.canvas.drag, Some(CanvasDrag::Connect { hover_target: Some(t), .. }) if t == &id);
     let in_scope = in_group_scope(doc, &id, &s.canvas.group_scope);
-    let border_col = if stepped_in || selected || connect_src || connect_hover { c.accent } else { c.hairline };
-    let border_w = if stepped_in || connect_hover { 2.0 } else if selected || connect_src { 1.5 } else { 1.0 };
+    let border_col = if stepped_in || selected || connect_src || connect_hover {
+        c.accent
+    } else if is_frameless || is_sticky {
+        Color::TRANSPARENT
+    } else {
+        c.hairline
+    };
+    let border_w = if stepped_in || connect_hover {
+        2.0
+    } else if selected || connect_src {
+        1.5
+    } else if is_frameless || is_sticky {
+        0.0
+    } else {
+        1.0
+    };
+    let card_fill = if is_frameless {
+        Color::TRANSPARENT
+    } else if is_sticky {
+        sticky_tint(p, node.prop_str("color").unwrap_or("sand"))
+    } else {
+        c.bg
+    };
 
     let inner = match node.kind.as_str() {
         "file" => file_card_body(v, node, doc, nw, nh, zoom, stepped_in),
         "text" => text_card_body(v, node, nw, nh, zoom),
+        "shape" => shape_card_body(v, node, nw, nh, zoom),
+        "ink" => ink_card_body(v, node, nw, nh),
+        "scene" => scene_card_body(v, node, nw, nh, zoom),
+        "link" => link_card_body(v, node, nw, nh, zoom),
         other => el()
             .w_full()
             .h_full()
@@ -1183,28 +1346,30 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
     let id_drag = id.clone();
     let id_menu = id.clone();
 
-    let mut card = Elevation::Card.apply(
-        el().key(format!("canvas-card:{id}"))
-            .pin(Some(nx + WORLD_HALF), Some(ny + WORLD_HALF), None, None)
-            .size(nw, nh)
-            .radius(radius::FIELD)
-            .fill(c.bg)
-            .border(border_w, border_col)
-            .border_layout()
-            .opacity(if in_scope { 1.0 } else { 0.32 })
-            .paint_order(if stepped_in { 25 } else if selected { 18 } else { 10 })
-            .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
-                s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
-            })
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .radius(radius::FIELD)
-                    .clip_rounded(radius::FIELD)
-                    .child(inner),
-            ),
-        p,
-        1.0,
-    );
+    let card_base = el()
+        .key(format!("canvas-card:{id}"))
+        .pin(Some(nx + WORLD_HALF), Some(ny + WORLD_HALF), None, None)
+        .size(nw, nh)
+        .radius(if is_sticky { 4.0 } else { radius::FIELD })
+        .fill(card_fill)
+        .border(border_w, border_col)
+        .border_layout()
+        .opacity(if in_scope { 1.0 } else { 0.32 })
+        .paint_order(if stepped_in { 25 } else if selected { 18 } else { 10 })
+        .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
+            s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
+        })
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(if is_sticky { 4.0 } else { radius::FIELD })
+                .clip_rounded(if is_frameless { 0.0 } else if is_sticky { 4.0 } else { radius::FIELD })
+                .child(inner),
+        );
+    let mut card = if is_frameless {
+        card_base
+    } else {
+        Elevation::Card.apply(card_base, p, 1.0)
+    };
 
     // When NOT stepped in (and not inline-editing a text card), clicking selects, double-clicking
     // steps in, and dragging moves the card.
@@ -1736,6 +1901,310 @@ fn text_card_body(v: V, node: &CanvasNode, nw: f32, _nh: f32, zoom: f32) -> El {
             raw,
             (nw - 24.0).max(80.0),
         ))
+}
+
+/// Five muted theme-aware sticky-note paper tints (`Objects.dc.html`).
+fn sticky_tint(p: &crate::theme::Pal, name: &str) -> Color {
+    let hex = if p.dark {
+        match name {
+            "sage" => "#2a3629",
+            "sky" => "#253240",
+            "blush" => "#3b2a30",
+            "lavender" => "#312a3e",
+            _ => "#3c3420",
+        }
+    } else {
+        match name {
+            "sage" => "#dbe9d5",
+            "sky" => "#d8e4f0",
+            "blush" => "#f2d9de",
+            "lavender" => "#e6dcf2",
+            _ => "#f3e3b4",
+        }
+    };
+    rune::color::hex(hex).unwrap_or(p.bg)
+}
+
+/// Renders a Stage 7 `type: "shape"` (`rect`, `ellipse`, `diamond`), crisp or hand-drawn per Settings.
+fn shape_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, _zoom: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let kind = node.prop_str("shape").unwrap_or("rect");
+    let sketchy = s.settings().canvas_sketchy;
+    let seed = id_seed(&node.id);
+    let fill_col = node
+        .prop_str("color")
+        .map(|col| sticky_tint(p, col))
+        .unwrap_or(c.bg);
+    let stroke_col = c.dim;
+    let pad = 3.0f32;
+    let x0 = pad;
+    let y0 = pad;
+    let x1 = (nw - pad).max(pad + 8.0);
+    let y1 = (nh - pad).max(pad + 8.0);
+    let cx = (x0 + x1) * 0.5;
+    let cy = (y0 + y1) * 0.5;
+
+    let mut shape = Shape::new();
+    let pts: Vec<[f32; 2]> = match kind {
+        "diamond" => vec![[cx, y0], [x1, cy], [cx, y1], [x0, cy], [cx, y0]],
+        "ellipse" => {
+            let rx = (x1 - x0) * 0.5;
+            let ry = (y1 - y0) * 0.5;
+            const SEG: usize = 36;
+            (0..=SEG)
+                .map(|i| {
+                    let a = (i as f32 / SEG as f32) * std::f32::consts::TAU;
+                    [cx + rx * a.cos(), cy + ry * a.sin()]
+                })
+                .collect()
+        }
+        _ => vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]],
+    };
+    if pts.len() >= 4 {
+        shape = shape.fill(pts[..pts.len() - 1].to_vec(), fill_col);
+    }
+    shape = stroke_styled(shape, pts, 1.5, stroke_col, sketchy, seed);
+
+    let label_el = if let Some((eid, ed, _)) = &s.canvas.editing_text
+        && eid == &node.id
+    {
+        text_input(ed, sans(scale::CONTROL, weight::MEDIUM))
+            .key(format!("canvas-text-edit:{}", node.id))
+            .w((nw - 36.0).max(40.0))
+            .color(c.strong)
+            .hint("Label…", c.faint)
+            .caret(c.accent, c.selection)
+            .on_edit(|s: &mut App| s.canvas_text_edit_mut())
+            .on_input_change(|s: &mut App, _| s.canvas_sync_text_edit())
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if matches!(ev.key, Key::Escape | Key::Enter) && ev.mods == Mods::default() {
+                    s.canvas_commit_text_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.canvas_commit_text_edit();
+                }
+            })
+    } else {
+        let lbl = node_text(node);
+        text(lbl.to_string())
+            .key(format!("canvas-shape-label:{}", node.id))
+            .font(sans(scale::CONTROL, weight::MEDIUM))
+            .color(c.strong)
+            .wrap()
+    };
+
+    el().key(format!("canvas-shape:{}", node.id))
+        .w_full()
+        .h_full()
+        .child(
+            rune::canvas(shape)
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert(),
+        )
+        .child(
+            el().pin(Some(14.0), Some(8.0), Some(14.0), Some(8.0))
+                .center()
+                .child(label_el),
+        )
+}
+
+/// Renders a Stage 7 `type: "ink"` freehand pen stroke saved in `props.points`.
+fn ink_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32) -> El {
+    let c = Roles::new(v.p);
+    let mut pts = Vec::new();
+    if let Some(arr) = node.props.get("points").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(pair) = item.as_array()
+                && pair.len() >= 2
+                && let (Some(x), Some(y)) = (pair[0].as_f64(), pair[1].as_f64())
+            {
+                pts.push([x as f32, y as f32]);
+            }
+        }
+    }
+    let mut shape = Shape::new();
+    if pts.len() >= 2 {
+        shape = shape.stroke(pts, 2.2, c.accent);
+    }
+    el().key(format!("canvas-ink:{}", node.id))
+        .size(nw, nh)
+        .child(rune::canvas(shape).size(nw, nh).inert())
+}
+
+/// Renders a Stage 7 `type: "scene"` storyboard card (`Objects.dc.html`: picture + caption).
+fn scene_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, _zoom: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let frame_h = (nh * 0.62).clamp(56.0, nh - 38.0);
+    let frame_bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.08 } else { 0.05 });
+
+    let picture = if let Some(rel) = node.prop_str("image")
+        && let Some(img) = s.vault.as_ref().and_then(|vault| s.images.file(&vault.path.join(rel)))
+        && let Some([iw, ih]) = img.size().filter(|[w, h]| *w > 0 && *h > 0)
+    {
+        let k = (nw / iw as f32).min(frame_h / ih as f32);
+        let w = (iw as f32 * k).round().clamp(1.0, nw);
+        let h = (ih as f32 * k).round().clamp(1.0, frame_h);
+        el().w_full()
+            .h(frame_h)
+            .fill(frame_bg)
+            .center()
+            .child(el().pixels(img.pixels()).size(w, h))
+    } else {
+        let mut sh = Shape::new();
+        sh = sh.stroke(vec![[0.0, frame_h - 14.0], [nw, frame_h - 14.0]], 1.0, c.hairline);
+        let fx = (nw - 52.0) * 0.5;
+        let fy = (frame_h - 38.0) * 0.5;
+        sh = sh.stroke(
+            vec![[fx, fy + 6.0], [fx + 18.0, fy + 6.0], [fx + 24.0, fy + 12.0], [fx + 52.0, fy + 12.0], [fx + 52.0, fy + 38.0], [fx, fy + 38.0], [fx, fy + 6.0]],
+            1.3,
+            c.dim,
+        );
+        el().w_full()
+            .h(frame_h)
+            .fill(frame_bg)
+            .child(rune::canvas(sh).size(nw, frame_h).inert())
+    };
+
+    let caption = if let Some((eid, ed, _)) = &s.canvas.editing_text
+        && eid == &node.id
+    {
+        text_input(ed, sans(scale::CONTROL, weight::REGULAR))
+            .key(format!("canvas-text-edit:{}", node.id))
+            .w_full()
+            .color(c.strong)
+            .hint("Scene caption…", c.faint)
+            .caret(c.accent, c.selection)
+            .on_edit(|s: &mut App| s.canvas_text_edit_mut())
+            .on_input_change(|s: &mut App, _| s.canvas_sync_text_edit())
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if matches!(ev.key, Key::Escape | Key::Enter) && ev.mods == Mods::default() {
+                    s.canvas_commit_text_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.canvas_commit_text_edit();
+                }
+            })
+    } else {
+        let cap = node_text(node);
+        text(if cap.trim().is_empty() { "Double-click to caption…".to_string() } else { cap.to_string() })
+            .key(format!("canvas-scene-caption:{}", node.id))
+            .font(sans(scale::CONTROL, weight::REGULAR))
+            .color(if cap.trim().is_empty() { c.faint } else { c.strong })
+            .wrap()
+    };
+
+    col()
+        .key(format!("canvas-scene:{}", node.id))
+        .w_full()
+        .h_full()
+        .fill(c.bg)
+        .child(picture)
+        .child(el().w_full().h(1.0).fill(c.hairline))
+        .child(el().w_full().grow(1.0).px(space::PX_10).py(space::PX_8).child(caption))
+}
+
+/// Renders a Stage 7 `type: "link"` web link card (purely local metadata, zero network fetch).
+fn link_card_body(v: V, node: &CanvasNode, _nw: f32, _nh: f32, _zoom: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let url = node.prop_str("url").unwrap_or("");
+    let domain = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_string();
+    let title = node_text(node);
+    let url_open = url.to_string();
+
+    let title_el = if let Some((eid, ed, _)) = &s.canvas.editing_text
+        && eid == &node.id
+    {
+        text_input(ed, medium(scale::CONTROL))
+            .key(format!("canvas-text-edit:{}", node.id))
+            .w_full()
+            .color(c.strong)
+            .hint("Link title…", c.faint)
+            .caret(c.accent, c.selection)
+            .on_edit(|s: &mut App| s.canvas_text_edit_mut())
+            .on_input_change(|s: &mut App, _| s.canvas_sync_text_edit())
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if matches!(ev.key, Key::Escape | Key::Enter) && ev.mods == Mods::default() {
+                    s.canvas_commit_text_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.canvas_commit_text_edit();
+                }
+            })
+    } else {
+        text(if title.trim().is_empty() { domain.clone() } else { title.to_string() })
+            .key(format!("canvas-link-title:{}", node.id))
+            .font(medium(scale::CONTROL))
+            .color(c.strong)
+            .wrap()
+    };
+
+    col()
+        .key(format!("canvas-link:{}", node.id))
+        .w_full()
+        .h_full()
+        .fill(c.bg)
+        .px(space::PX_12)
+        .py(space::PX_10)
+        .gap(space::PX_6)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(space::PX_6)
+                .child(icon(&EXTERNAL, 12.0).color(c.faint))
+                .child(
+                    text(domain)
+                        .font(sans(scale::SMALL, weight::REGULAR))
+                        .color(c.faint)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    Button::ghost(p, format!("canvas-link-open:{}", node.id), "Open")
+                        .sm()
+                        .on_press(move |_s: &mut App, tx: &mut Tx| {
+                            if !url_open.is_empty() {
+                                let _ = tx.open_url(&url_open);
+                            }
+                        }),
+                ),
+        )
+        .child(title_el)
+        .child(
+            text(url.to_string())
+                .font(sans(scale::SMALL, weight::REGULAR))
+                .color(c.dim)
+                .truncate(),
+        )
 }
 
 /// Read-only view for an unparseable `.canvas` file: names the failing line and displays the raw

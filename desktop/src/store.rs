@@ -82,6 +82,8 @@ pub struct Settings {
     pub quiet_while_typing: bool,
     /// Render a soft inner accent edge glow on selection outlines; off keeps outlines crisp.
     pub outline_blur: bool,
+    /// Render canvas shapes and drawn lines in a subtle hand-drawn style instead of crisp vectors.
+    pub canvas_sketchy: bool,
     /// The caret line stays at the middle of the view (WR-85).
     pub typewriter_scroll: bool,
     /// The formatting toolbar above the note, in source mode.
@@ -117,6 +119,7 @@ impl Default for Settings {
             paragraph_focus: false,
             quiet_while_typing: true,
             outline_blur: false,
+            canvas_sketchy: false,
             typewriter_scroll: false,
             toolbar: true,
             update_links: true,

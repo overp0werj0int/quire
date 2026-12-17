@@ -31,6 +31,7 @@ pub enum CanvasTool {
     Select,
     Hand,
     Connect,
+    Pen,
 }
 
 /// Which connection port side a line drag originates from.
@@ -128,6 +129,9 @@ pub enum CanvasDrag {
         from_world: [f32; 2],
         cur_world: [f32; 2],
         hover_target: Option<String>,
+    },
+    Pen {
+        points: Vec<[f32; 2]>,
     },
 }
 
@@ -988,6 +992,10 @@ impl App {
                 let pan_mode = middle || self.canvas.tool == CanvasTool::Hand;
                 if pan_mode {
                     self.canvas.drag = Some(CanvasDrag::Pan { last: wp });
+                } else if self.canvas.tool == CanvasTool::Pen {
+                    let world = self.canvas_win_to_world(wp);
+                    self.canvas.selected.clear();
+                    self.canvas.drag = Some(CanvasDrag::Pen { points: vec![world] });
                 } else {
                     let additive = tx.mods().shift;
                     let base = if additive { self.canvas.selected.clone() } else { Vec::new() };
@@ -1029,10 +1037,28 @@ impl App {
                     self.canvas.selected = sel;
                     self.canvas.drag = Some(CanvasDrag::Marquee { start, cur: wp, base });
                 }
+                Some(CanvasDrag::Pen { mut points }) => {
+                    let world = self.canvas_win_to_world(wp);
+                    let far = points.last().is_none_or(|p| {
+                        let dx = world[0] - p[0];
+                        let dy = world[1] - p[1];
+                        dx * dx + dy * dy >= 9.0
+                    });
+                    if far {
+                        points.push(world);
+                    }
+                    self.canvas.drag = Some(CanvasDrag::Pen { points });
+                }
                 _ => {}
             },
             Phase::Up => {
-                self.canvas.drag = None;
+                if let Some(CanvasDrag::Pen { points }) = self.canvas.drag.take() {
+                    if points.len() >= 2 {
+                        self.canvas_finish_ink_stroke(points, tx);
+                    }
+                } else {
+                    self.canvas.drag = None;
+                }
                 self.canvas.snap_guides.clear();
             }
         }
@@ -1587,10 +1613,16 @@ impl App {
         Some(id)
     }
 
-    /// Opens inline editing on a `type: "text"` card.
+    /// Opens inline editing on a `type: "text"`, `"shape"`, `"scene"`, or `"link"` card.
     pub fn canvas_start_text_edit(&mut self, id: &str, tx: &mut Tx) {
         let Some(before) = self.canvas.doc.clone() else { return };
-        let Some(node) = before.nodes.iter().find(|n| n.id == id && n.kind == "text") else { return };
+        let Some(node) = before
+            .nodes
+            .iter()
+            .find(|n| n.id == id && matches!(n.kind.as_str(), "text" | "shape" | "scene" | "link"))
+        else {
+            return;
+        };
         let txt = node_text(node);
         let mut ed = TextEdit::new(txt);
         ed.set_selection(txt.len(), txt.len());
@@ -1732,8 +1764,22 @@ impl App {
             return true;
         }
         let txt = content.text();
-        if !txt.trim().is_empty() {
-            self.canvas_new_text_card(center, txt, false, tx);
+        let trimmed = txt.trim();
+        if !trimmed.is_empty() {
+            if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+                && !trimmed.contains(char::is_whitespace)
+            {
+                let host = trimmed
+                    .split("://")
+                    .nth(1)
+                    .unwrap_or(trimmed)
+                    .split('/')
+                    .next()
+                    .unwrap_or(trimmed);
+                self.canvas_new_link(center, trimmed, host, tx);
+            } else {
+                self.canvas_new_text_card(center, txt, false, tx);
+            }
             return true;
         }
         false
@@ -2033,7 +2079,7 @@ impl App {
                 }
                 self.canvas.selected.clear();
             }
-            "text" => self.canvas_start_text_edit(&id, tx),
+            "text" | "shape" | "scene" | "link" => self.canvas_start_text_edit(&id, tx),
             "file" => {
                 if node.blocks().is_some() {
                     self.canvas_start_lifted_edit(&id, tx);
@@ -2824,6 +2870,31 @@ impl App {
                         self.canvas_new_text_card(c, "", true, tx);
                         return true;
                     }
+                    "s" => {
+                        let c = self.canvas_view_center_world();
+                        self.canvas_new_sticky(c, "sand", true, tx);
+                        return true;
+                    }
+                    "r" => {
+                        let c = self.canvas_view_center_world();
+                        self.canvas_new_shape("rect", c, tx);
+                        return true;
+                    }
+                    "o" => {
+                        let c = self.canvas_view_center_world();
+                        self.canvas_new_shape("ellipse", c, tx);
+                        return true;
+                    }
+                    "d" => {
+                        let c = self.canvas_view_center_world();
+                        self.canvas_new_shape("diamond", c, tx);
+                        return true;
+                    }
+                    "p" => {
+                        self.canvas.tool = CanvasTool::Pen;
+                        self.canvas.connect_from = None;
+                        return true;
+                    }
                     "i" => { self.canvas_open_insert(tx); return true; }
                     "f" => { self.canvas_fit_all(true); return true; }
                     "l" => {
@@ -3218,6 +3289,217 @@ impl App {
         self.canvas_write_note_text(&dst_rel, new_dst);
         self.canvas_remove_card(lifted_id, tx);
         self.toast(&format!("Moved text to {}", crate::md::base(&dst_rel)), tx);
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 7: Drawing (stickies, shapes, freehand pen ink, scenes, web links)
+    // -------------------------------------------------------------------------
+
+    /// Creates a sticky note (`type: "text"` with `props.sticky: true` and `props.color`).
+    pub fn canvas_new_sticky(&mut self, world_pt: [f32; 2], color: &str, edit_now: bool, tx: &mut Tx) -> Option<String> {
+        if self.canvas.parse_error.is_some() {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        let id = next_node_id(&before, "s");
+        let mut props = BTreeMap::new();
+        props.insert("sticky".into(), serde_json::Value::Bool(true));
+        props.insert("color".into(), serde_json::Value::String(color.into()));
+        props.insert("text".into(), serde_json::Value::String(String::new()));
+        let w = 210.0;
+        let h = 156.0;
+        let node = CanvasNode {
+            id: id.clone(),
+            kind: "text".into(),
+            file: None,
+            x: (world_pt[0] as f64 - w * 0.5).round(),
+            y: (world_pt[1] as f64 - h * 0.5).round(),
+            width: w,
+            height: h,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.push(node);
+        }
+        self.canvas.selected = vec![id.clone()];
+        self.canvas.tool = CanvasTool::Select;
+        self.save_active_canvas();
+        if edit_now {
+            self.canvas_start_text_edit(&id, tx);
+        }
+        Some(id)
+    }
+
+    /// Creates a vector shape (`rect`, `ellipse`, or `diamond`) with optional centered label.
+    pub fn canvas_new_shape(&mut self, shape_kind: &str, world_pt: [f32; 2], _tx: &mut Tx) -> Option<String> {
+        if self.canvas.parse_error.is_some() {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        let id = next_node_id(&before, "sh");
+        let mut props = BTreeMap::new();
+        props.insert("shape".into(), serde_json::Value::String(shape_kind.into()));
+        props.insert("text".into(), serde_json::Value::String(String::new()));
+        let (w, h) = match shape_kind {
+            "diamond" => (180.0, 128.0),
+            "ellipse" => (190.0, 112.0),
+            _ => (200.0, 120.0),
+        };
+        let node = CanvasNode {
+            id: id.clone(),
+            kind: "shape".into(),
+            file: None,
+            x: (world_pt[0] as f64 - w * 0.5).round(),
+            y: (world_pt[1] as f64 - h * 0.5).round(),
+            width: w,
+            height: h,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.push(node);
+        }
+        self.canvas.selected = vec![id.clone()];
+        self.canvas.tool = CanvasTool::Select;
+        self.save_active_canvas();
+        Some(id)
+    }
+
+    /// Commits a freehand pen stroke as a `type: "ink"` node with normalized relative points.
+    pub fn canvas_finish_ink_stroke(&mut self, points: Vec<[f32; 2]>, _tx: &mut Tx) -> Option<String> {
+        if self.canvas.parse_error.is_some() || points.len() < 2 {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        let mut min_x = f32::MAX;
+        let mut min_y = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut max_y = f32::MIN;
+        for pt in &points {
+            min_x = min_x.min(pt[0]);
+            min_y = min_y.min(pt[1]);
+            max_x = max_x.max(pt[0]);
+            max_y = max_y.max(pt[1]);
+        }
+        let pad = 10.0f32;
+        let ox = (min_x - pad).round();
+        let oy = (min_y - pad).round();
+        let w = (max_x - min_x + pad * 2.0).max(28.0).round();
+        let h = (max_y - min_y + pad * 2.0).max(28.0).round();
+        let rel_pts: Vec<serde_json::Value> = points
+            .iter()
+            .map(|p| {
+                serde_json::json!([
+                    ((p[0] - ox) * 10.0).round() / 10.0,
+                    ((p[1] - oy) * 10.0).round() / 10.0
+                ])
+            })
+            .collect();
+        let id = next_node_id(&before, "k");
+        let mut props = BTreeMap::new();
+        props.insert("points".into(), serde_json::Value::Array(rel_pts));
+        let node = CanvasNode {
+            id: id.clone(),
+            kind: "ink".into(),
+            file: None,
+            x: ox as f64,
+            y: oy as f64,
+            width: w as f64,
+            height: h as f64,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.push(node);
+        }
+        self.canvas.selected = vec![id.clone()];
+        self.save_active_canvas();
+        Some(id)
+    }
+
+    /// Creates a storyboard `type: "scene"` card (picture frame + caption).
+    pub fn canvas_new_scene(&mut self, world_pt: [f32; 2], caption: &str, image: Option<&str>, tx: &mut Tx) -> Option<String> {
+        if self.canvas.parse_error.is_some() {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        let id = next_node_id(&before, "sc");
+        let mut props = BTreeMap::new();
+        props.insert("text".into(), serde_json::Value::String(caption.into()));
+        if let Some(img) = image {
+            props.insert("image".into(), serde_json::Value::String(img.into()));
+        }
+        let w = 232.0;
+        let h = 188.0;
+        let node = CanvasNode {
+            id: id.clone(),
+            kind: "scene".into(),
+            file: None,
+            x: (world_pt[0] as f64 - w * 0.5).round(),
+            y: (world_pt[1] as f64 - h * 0.5).round(),
+            width: w,
+            height: h,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.push(node);
+        }
+        self.canvas.selected = vec![id.clone()];
+        self.save_active_canvas();
+        if caption.is_empty() {
+            self.canvas_start_text_edit(&id, tx);
+        }
+        Some(id)
+    }
+
+    /// Creates a `type: "link"` web link card (purely local, zero network fetch).
+    pub fn canvas_new_link(&mut self, world_pt: [f32; 2], url: &str, title: &str, _tx: &mut Tx) -> Option<String> {
+        if self.canvas.parse_error.is_some() {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        let id = next_node_id(&before, "w");
+        let mut props = BTreeMap::new();
+        props.insert("url".into(), serde_json::Value::String(url.into()));
+        props.insert("text".into(), serde_json::Value::String(title.into()));
+        let w = 248.0;
+        let h = 116.0;
+        let node = CanvasNode {
+            id: id.clone(),
+            kind: "link".into(),
+            file: None,
+            x: (world_pt[0] as f64 - w * 0.5).round(),
+            y: (world_pt[1] as f64 - h * 0.5).round(),
+            width: w,
+            height: h,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.push(node);
+        }
+        self.canvas.selected = vec![id.clone()];
+        self.save_active_canvas();
+        Some(id)
+    }
+
+    /// Updates a sticky note or shape's tint (`sand`, `sage`, `sky`, `blush`, `lavender`).
+    pub fn canvas_set_node_color(&mut self, id: &str, color: &str) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
+        {
+            n.props.insert("color".into(), serde_json::Value::String(color.into()));
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
     }
 }
 

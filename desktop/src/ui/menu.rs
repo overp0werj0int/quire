@@ -307,10 +307,31 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                     s.canvas_start_text_edit(&id1, tx);
                 }))
             }));
+            if node.prop_bool("sticky") == Some(true) {
+                for (cid, cname) in [("sand", "Sand"), ("sage", "Sage"), ("sky", "Sky"), ("blush", "Blush"), ("lavender", "Lavender")] {
+                    let id_c = id.to_string();
+                    entries.push(entry(Item {
+                        dyn_key: Some(format!("canvas-menu-color-{cid}")),
+                        check: Some(super::components::MenuCheck::Radio(node.prop_str("color").unwrap_or("sand") == cid)),
+                        ..item(&icons::STICKY, format!("Tint: {cname}"), Box::new(move |s, _| {
+                            s.canvas_set_node_color(&id_c, cid);
+                        }))
+                    }));
+                }
+            }
             entries.push(entry(Item {
                 key: Some("canvas-menu-make-note"),
                 ..item(&icons::FILE_PLUS, "Make it a note", Box::new(move |s, tx| {
                     s.canvas_make_card_a_note(&id2, tx);
+                }))
+            }));
+        }
+        "shape" | "scene" | "link" => {
+            entries.push(entry(Item {
+                key: Some("canvas-menu-edit"),
+                keys: Some(keymap::label_of("Enter")),
+                ..item(&icons::PENCIL, "Edit label", Box::new(move |s, tx| {
+                    s.canvas_start_text_edit(&id1, tx);
                 }))
             }));
         }
@@ -488,6 +509,26 @@ fn canvas_empty_menu(world: [f32; 2]) -> Vec<Entry> {
             keys: Some("T".into()),
             ..item(&icons::FILE_TEXT, "New text card", Box::new(move |s, tx| {
                 s.canvas_new_text_card(world, "", true, tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-menu-new-sticky"),
+            keys: Some("S".into()),
+            ..item(&icons::STICKY, "New sticky note", Box::new(move |s, tx| {
+                s.canvas_new_sticky(world, "sand", true, tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-menu-new-scene"),
+            ..item(&icons::IMAGE, "New scene", Box::new(move |s, tx| {
+                s.canvas_new_scene(world, "", None, tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-menu-new-rect"),
+            keys: Some("R".into()),
+            ..item(&icons::RECTANGLE, "New rectangle", Box::new(move |s, tx| {
+                s.canvas_new_shape("rect", world, tx);
             }))
         }),
         entry(Item {

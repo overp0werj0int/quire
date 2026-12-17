@@ -1,0 +1,25 @@
+Scene and web link cards render locally without network fetches, and Settings toggles Canvas shapes and lines between Crisp and Hand-drawn.
+note: Note.md
+state: {"left_open": true}
+at: 3.1
+events: tap:canvas:Canvases|Objects.canvas@0.2 key:,+cmd@0.8 scroll:-600,640,420@1.15 tap:canvas-style-1@1.5 key:Escape@1.85 tap:canvas-card:sc1@2.1 key:Enter@2.3 type:_extra@2.5 key:Enter@2.85
+expect: rect:canvas-scene:sc1: {any}
+expect: rect:canvas-link:w1: {any}
+expect: text:canvas-link-title:w1: 'Reference for the toolbar'
+expect: rect:canvas-shape:sh1: {any}
+--- before
+# Note
+--- file Canvases/Objects.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"sc1","type":"scene","x":40,"y":60,"width":232,"height":188,"props":{"text":"A folder on a desk."}},
+  {"id":"w1","type":"link","x":320,"y":60,"width":248,"height":116,"props":{"text":"Reference for the toolbar","url":"https://paper.design/canvas"}},
+  {"id":"sh1","type":"shape","x":320,"y":210,"width":190,"height":112,"props":{"shape":"ellipse","text":"Decision"}}
+ ],
+ "edges": [
+  {"id":"l1","from":"sc1","to":"sh1","label":"checks"}
+ ]
+}
+--- after
+# Note

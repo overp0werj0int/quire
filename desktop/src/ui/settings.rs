@@ -244,6 +244,24 @@ fn appearance(v: V) -> El {
                 s.settings_mut().outline_blur = !on;
             }),
         ))
+        .child(row_(
+            v,
+            "canvas-sketchy",
+            "Canvas shapes and lines",
+            Some("Draw shapes and lines on every canvas crisply or with a hand-drawn stroke."),
+            settings_seg(
+                v,
+                "canvas-style",
+                vec![
+                    seg("Crisp", !set.canvas_sketchy, |s: &mut App, _| {
+                        s.settings_mut().canvas_sketchy = false;
+                    }),
+                    seg("Hand-drawn", set.canvas_sketchy, |s: &mut App, _| {
+                        s.settings_mut().canvas_sketchy = true;
+                    }),
+                ],
+            ),
+        ))
 }
 
 /// Inline searchable system font picker for Preview or Source mode (`P-MD-08`).
