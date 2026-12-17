@@ -68,10 +68,17 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
         // first (so Board/Map/Preview/Edit/Source behave identically to the main window).
         if let Some(nid) = s.canvas.stepped_in.clone()
             && let Some(scope) = s.canvas_node_view_scope(&nid)
-            && matches!(scope, crate::note_view::ViewScope::Mounted { mode: crate::app::Mode::Board | crate::app::Mode::Map, .. })
+            && matches!(
+                scope,
+                crate::note_view::ViewScope::Mounted {
+                    mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
+                    ..
+                }
+            )
         {
             if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() {
                 let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
+                s.flush_pending_view_nav(tx);
                 if consumed {
                     return true;
                 }
@@ -80,6 +87,7 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
                 }
             } else if !field {
                 let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
+                s.flush_pending_view_nav(tx);
                 if consumed {
                     return true;
                 }

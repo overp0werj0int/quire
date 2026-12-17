@@ -1,0 +1,30 @@
+Inside a stepped-in Preview card on a canvas, ticking a task checkbox updates the note on disk and clicking a wikilink opens the linked note.
+note: Tasks.md
+state: {"left_open": true}
+size: 1280x800
+events: tap:canvas:Canvases|Board.canvas@0.2 tap:canvas-card:n1@0.5 key:Enter@0.7 tap:marker@1.0 key:s+cmd@1.3 tap:wiki:Target@1.6
+expect: text:crumb-file: 'Target'
+--- before
+# Tasks
+
+- [ ] Ship preview card
+
+See [[Target]] for details.
+--- file Target.md
+# Target
+
+Linked note content.
+--- file Canvases/Board.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Tasks.md","x":40,"y":40,"width":420,"height":320,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Tasks
+
+- [x] Ship preview card
+
+See [[Target]] for details.

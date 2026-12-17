@@ -156,6 +156,11 @@ const TYPESET_SN_EDGE: f32 = 24.0;
 ///   entire spread is centered so left prose margin == right sidenote margin; on narrow viewports
 ///   the column stays dead-centered and footnotes fall back to classic LaTeX `\footnoterule`.
 pub fn column(v: V) -> page::Column {
+    if let Some(sp) = v.view {
+        let pad_x = (sp.size[0] * 0.06).clamp(12.0, 28.0);
+        let width = (sp.size[0] - 2.0 * pad_x).max(80.0);
+        return page::Column { width, gutter: pad_x };
+    }
     let set = v.s.settings();
     let (left, right) = super::editor::docked(v);
     let doc_w = v.vw - left - right;
@@ -209,6 +214,8 @@ pub(super) struct Rich {
     /// Main Preview page rich text wires hover and `Space` bloom handlers for footnotes and
     /// wikilinks (`P-PRV-05`).
     bloom: bool,
+    /// Execution scope for link clicks inside mounted views (Primary = no swap).
+    scope: crate::note_view::ViewScope,
 }
 
 impl Rich {
@@ -622,7 +629,11 @@ impl Rich {
         if let Some(bg) = sel {
             e = e.selectable(true).selection_color(bg);
         }
-        let mut e = e.on_link(on_link);
+        let sc = self.scope;
+        let mut e = e.on_link(move |s: &mut App, id: &str, tx: &mut Tx| {
+            s.in_view(&sc, |s| on_link(s, id, tx));
+            s.flush_pending_view_nav(tx);
+        });
         if has_bloom_link {
             e = e
                 .on_link_hover(|s: &mut App, id, rect, tx| s.bloom_link_hover(id, rect, tx))
@@ -739,7 +750,9 @@ pub(super) fn look_for(v: V, width: f32, layout: crate::front_matter::PreviewLay
 
 /// The page's look at the reader's size and column.
 pub(super) fn look(v: V) -> Look {
-    let layout = if v.s.mode == crate::app::Mode::Preview {
+    let layout = if v.view.is_some() {
+        v.s.preview_layout_of(v.view)
+    } else if v.s.mode == crate::app::Mode::Preview {
         v.s.preview_layout()
     } else {
         crate::front_matter::PreviewLayout::Default
@@ -782,174 +795,71 @@ pub(super) fn render_markdown(v: V, key: String, src: &str, width: f32) -> El {
     col_el
 }
 
-/// Renders any note's live Preview (`Default` or `Typeset`) inside an explicit viewport size
-/// (`spec.size`) with non-clashing keys (`spec.id`), heading-depth filtering, lifted-block
-/// filtering, and inline lifted-out placeholders. Reuses the exact real `Cx::top_block` renderer.
-pub(super) fn preview_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
-    let s = v.s;
-    let text_str = s.note_text_for(&spec.note);
-    let doc = s.doc_for(&spec.note);
-    let layout = spec.preview_layout(text_str);
-    let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
-    let col_w = (spec.size[0] - 2.0 * pad_x).max(80.0);
-    let look = look_for(v, col_w, layout);
-    let gaps = if look.typeset {
-        page::typeset_gaps(look.b, look.lead, &doc.blocks)
-    } else {
-        page::gaps(look.b, &doc.blocks)
-    };
-    let ts_plan = if look.typeset { TypesetPlan::build(&doc) } else { TypesetPlan::default() };
-    let cx = Cx {
-        v,
-        look: &look,
-        doc: Some(&doc),
-        find: None,
-        selectable: spec.interactive,
-        page_chrome: false,
-        link_line: false,
-        diagrams: true,
-        tags: None,
-        sidenotes_active: false,
-        note_path: Some(&spec.note),
-    };
-    let tone = Tone::top(look.c.text, look.b, look.lead);
-    let mut rows_col = col()
-        .key(spec.id.key("preview"))
-        .w_full()
-        .px(pad_x)
-        .pt(12.0)
-        .pb(16.0);
-
-    let mut cur_heading_level = 0usize;
-    let mut shown_any = false;
-    for (i, bl) in doc.blocks.iter().enumerate() {
-        if let Kind::Heading { level, .. } = bl.kind {
-            cur_heading_level = level as usize;
-        }
-        if let Some(only) = &spec.only_lines {
-            let matches = only.iter().any(|r| bl.lines.start < r.end && r.start < bl.lines.end);
-            if !matches {
-                continue;
-            }
-        }
-        if let Some(max_lv) = spec.max_level {
-            match bl.kind {
-                Kind::Heading { level, .. } if (level as usize) > max_lv => continue,
-                Kind::Heading { .. } => {}
-                _ if cur_heading_level > max_lv => continue,
-                _ => {}
-            }
-        }
-        let gap = if !shown_any { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
-        shown_any = true;
-        // If this block is lifted out onto the canvas (Stage 6), render the quiet inline placeholder.
-        if let Some((_, excerpt, target_id)) = spec
-            .lifted_out
-            .iter()
-            .find(|(r, _, _)| bl.lines.start < r.end && r.start < bl.lines.end)
-        {
-            let target_c = target_id.clone();
-            let note_c = spec.note.clone();
-            let placeholder = el()
-                .key(spec.id.key(&format!("lifted:{i}")))
-                .w_full()
-                .pt(gap)
-                .child(
-                    text(format!("↗ {excerpt} is out on the canvas"))
-                        .font(look.prose(page::r(look.b * 0.9), 1.45).italic())
-                        .color(look.c.faint)
-                        .wrap(),
-                )
-                .cursor(rune::Cursor::Pointer)
-                .on_press(move |s: &mut App| {
-                    s.canvas_focus_card(&target_c);
-                    let _ = &note_c;
-                });
-            rows_col = rows_col.child(placeholder);
-            continue;
-        }
-        let rendered = cx.top_block_at(bl, i, &ts_plan, tone);
-        rows_col = rows_col.child(
-            el().key(spec.id.key(&format!("blk:{i}")))
-                .w_full()
-                .pt(gap)
-                .child(rendered.w_full()),
-        );
-    }
-
-    if spec.interactive {
-        let live_scroll = s.note_views.with_instance(&spec.id, |st| st.scroll.clone());
-        col()
-            .key(spec.id.key("preview-scroll"))
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .on_scroll_offset(move |at| {
-                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
-            })
-            .child(rows_col)
-    } else {
-        el().key(spec.id.key("preview-clip"))
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .clip_rounded(0.0)
-            .child(rows_col)
-    }
-}
-
 /// The page (VER-32): a virtual list of the note's top-level blocks, so only the rows near the
 /// view exist. Each row is its block with the rhythm's gap above it (PAGE-54 to PAGE-67), keyed
 /// by the block's content key, so the outline and links can scroll to it and the page holds its
 /// place when lines above it change (RD-11).
 pub fn preview(v: V) -> El {
     let s = v.s;
-    let doc = s.doc();
-    let find = match s.find_matcher() {
-        Ok(Some(matcher)) => {
-            let cur = s.find_matches().get(s.reader.find.cur).map(|m| (m.pid, m.k));
-            Some(Hl { matcher, cur, place: s.reader.reveal.place_n() })
+    let is_primary = v.is_primary();
+    let sc = v.scope();
+    let spec_owned = v.view.cloned();
+    let doc = v.doc();
+    let reader = v.reader();
+    let find = if is_primary {
+        match s.find_matcher() {
+            Ok(Some(matcher)) => {
+                let cur = s.find_matches().get(s.reader.find.cur).map(|m| (m.pid, m.k));
+                Some(Hl { matcher, cur, place: s.reader.reveal.place_n() })
+            }
+            _ => None,
         }
-        _ => None,
+    } else {
+        None
     };
     // A row is built again only when something it draws from changes.
     let set = s.settings();
     let col_geom = column(v);
-    let doc_w = super::editor::doc_width(v);
-    let folds = Rc::new(s.page_folds());
-    let fm_expanded = s.front_matter_expanded();
+    let doc_w = match v.view {
+        Some(sp) => sp.size[0],
+        None => super::editor::doc_width(v),
+    };
+    let layout = s.preview_layout_of(v.view);
+    let folds = Rc::new(s.page_folds_of(v.view));
+    let fm_expanded = s.front_matter_expanded_of(v.view);
     let table_copy_open = s.menu().and_then(|m| match m.of {
         crate::layer::MenuOf::TableCopy(l) => Some(l),
         _ => None,
     });
+    let doc_hash = s.doc_hash_of(v.view);
+    let note_rel = v.note();
     let version = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (
-            s.doc_hash(),
-            s.active.as_deref(),
+            doc_hash,
+            note_rel,
             s.vault.as_ref().map(|v| &v.path),
-            (set.size, set.line_height, &set.preview_font, &set.code_font, s.sys_fonts_ready, s.preview_layout()),
+            (set.size, set.line_height, &set.preview_font, &set.code_font, s.sys_fonts_ready, layout),
             v.p as *const crate::theme::Pal as usize,
             (col_geom.width.to_bits(), col_geom.gutter.to_bits(), doc_w.to_bits()),
             find.as_ref().map(|f| (s.find_query(), s.find_opts(), f.cur, f.place)),
             s.names_gen,
             s.images.epoch.get(),
-            s.reader.copied.map(|(l, _)| l),
+            reader.copied.map(|(l, _)| l),
             (folds.sig, s.note_mode(), crate::motion::reduced()),
+            spec_owned.as_ref().map(|sp| (sp.interactive, sp.max_level, sp.only_lines.as_ref().map(Vec::len), sp.lifted_out.len())),
         )
             .hash(&mut h);
         h.finish()
     };
     let look = Rc::new(look(v));
+    let page_bg = look.c.bg;
     let find = Rc::new(find);
     let gaps = if look.typeset {
         Rc::new(page::typeset_gaps(look.b, look.lead, &doc.blocks))
     } else {
-        let cached_gaps = s.reader.map.borrow().gaps();
+        let cached_gaps = reader.map.borrow().gaps();
         if cached_gaps.len() == doc.blocks.len() { cached_gaps } else { Rc::new(page::gaps(look.b, &doc.blocks)) }
     };
     let ts_plan = Rc::new(if look.typeset { TypesetPlan::build(&doc) } else { TypesetPlan::default() });
@@ -961,7 +871,7 @@ pub fn preview(v: V) -> El {
     let has_notes = look.typeset && doc_has_cited_footnotes(&doc);
     let right_free = (doc_w - col_geom.gutter - col_geom.width).max(0.0);
     let sidenote_gap = TYPESET_SN_GAP;
-    let sidenotes_active = has_notes && !v.s.wide() && right_free >= sidenote_gap + TYPESET_SN_MIN_W + TYPESET_SN_EDGE;
+    let sidenotes_active = is_primary && has_notes && !v.s.wide() && right_free >= sidenote_gap + TYPESET_SN_MIN_W + TYPESET_SN_EDGE;
     let sidenote_w = if sidenotes_active {
         (right_free - sidenote_gap - TYPESET_SN_EDGE).clamp(TYPESET_SN_MIN_W, TYPESET_SN_TARGET_W)
     } else {
@@ -969,8 +879,8 @@ pub fn preview(v: V) -> El {
     };
     let bar_w = super::components::mini_bar_w(1);
     let bridge = 10.0;
-    let in_margin = !sidenotes_active && right_free >= bar_w + 16.0;
-    let gutter_l = col_geom.gutter.min(r(look.b * 4.0).max(48.0));
+    let in_margin = is_primary && !sidenotes_active && right_free >= bar_w + 16.0;
+    let gutter_l = if is_primary { col_geom.gutter.min(r(look.b * 4.0).max(48.0)) } else { 0.0 };
     let gutter_r = if sidenotes_active {
         (sidenote_gap + sidenote_w).min(right_free)
     } else if in_margin {
@@ -983,26 +893,88 @@ pub fn preview(v: V) -> El {
     } else {
         super::tokens::motion::layout_glide_spring()
     };
-    col()
-        .key("preview")
+    // Precompute heading levels per block when a mounted card applies a max_level depth cap.
+    let block_levels: Rc<Vec<usize>> = Rc::new(if spec_owned.as_ref().is_some_and(|sp| sp.max_level.is_some()) {
+        let mut lv = 0usize;
+        doc.blocks
+            .iter()
+            .map(|b| {
+                if let Kind::Heading { level, .. } = b.kind {
+                    lv = level as usize;
+                }
+                lv
+            })
+            .collect()
+    } else {
+        Vec::new()
+    });
+    let key_spec = spec_owned.clone();
+    let row_spec = spec_owned.clone();
+    let row_sc = sc.clone();
+    let sel_sc = sc.clone();
+    let list_col = col()
+        .key(v.key("preview"))
         .w_full()
         .selection_group(true)
-        .on_selection_change(|s: &mut App, ch, tx| s.on_preview_selection_change(ch, tx))
+        .on_selection_change(move |s: &mut App, ch, tx| s.in_view(&sel_sc, |s| s.on_preview_selection_change(ch, tx)))
         .growth(rune::GrowthSpec { spring: glide, ..rune::GrowthSpec::default() })
         .virtual_rows(
             doc.blocks.len(),
             estimate,
-            move |s: &App, i| Cow::Owned(s.row_key(&doc, i)),
             move |s: &App, i| {
-                let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None, view: None };
+                let raw = s.row_key_of(key_spec.as_ref(), &doc, i);
+                match &key_spec {
+                    Some(sp) => Cow::Owned(sp.id.key(&raw)),
+                    None => Cow::Owned(raw),
+                }
+            },
+            move |s: &App, i| {
+                let v = V { s, p, dark, vw, vh, trailing, caret: None, caret_view: None, find_at: None, place_at: None, sel_bar: None, view: row_spec.as_ref() };
                 let doc = rows.clone();
                 let Some(bl) = doc.blocks.get(i) else { return el() };
                 if folds.hidden.get(i) == Some(&true) {
                     return el();
                 }
+                if let Some(sp) = row_spec.as_ref() {
+                    if let Some(only) = &sp.only_lines
+                        && !only.iter().any(|r| bl.lines.start < r.end && r.start < bl.lines.end)
+                    {
+                        return el();
+                    }
+                    if let Some(max_lv) = sp.max_level {
+                        match bl.kind {
+                            Kind::Heading { level, .. } if (level as usize) > max_lv => return el(),
+                            Kind::Heading { .. } => {}
+                            _ if block_levels.get(i).copied().unwrap_or(0) > max_lv => return el(),
+                            _ => {}
+                        }
+                    }
+                    if let Some((_, excerpt, target_id)) = sp
+                        .lifted_out
+                        .iter()
+                        .find(|(r, _, _)| bl.lines.start < r.end && r.start < bl.lines.end)
+                    {
+                        let gap = if i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+                        let target_c = target_id.clone();
+                        return el()
+                            .key(v.key(&format!("lifted:{i}")))
+                            .w_full()
+                            .pt(gap)
+                            .px(col_geom.gutter)
+                            .child(
+                                text(format!("↗ {excerpt} is out on the canvas"))
+                                    .font(look.prose(page::r(look.b * 0.9), 1.45).italic())
+                                    .color(look.c.faint)
+                                    .wrap(),
+                            )
+                            .cursor(rune::Cursor::Pointer)
+                            .on_press(move |s: &mut App| s.canvas_focus_card(&target_c));
+                    }
+                }
                 let fold = folds.heads.get(&i).copied();
-                let gap = gaps.get(i).copied().unwrap_or(0.0);
-                let key = s.row_key(&doc, i);
+                let gap = if !is_primary && i == 0 { 12.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+                let raw_key = s.row_key_of(v.view, &doc, i);
+                let key = v.key(&raw_key);
                 let mut row_ver = if matches!(bl.kind, Kind::FrontMatter { .. }) {
                     version ^ (fm_expanded as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 } else if table_copy_open.is_some_and(|l| bl.lines.start <= l && l < bl.lines.end) {
@@ -1010,32 +982,34 @@ pub fn preview(v: V) -> El {
                 } else {
                     version
                 };
-                if let Some(active) = s.active.as_deref() {
-                    for ((p_path, l), &open) in &s.reader.details_open {
+                let rdr = v.reader();
+                if let Some(active) = v.note() {
+                    for ((p_path, l), &open) in &rdr.details_open {
                         if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
                             row_ver ^= ((*l as u64) + 1)
                                 .wrapping_mul(0x2545_f491_4f6c_dd1d)
                                 .wrapping_add(u64::from(open));
                         }
                     }
-                    for (p_path, l) in &s.reader.mermaid_source {
+                    for (p_path, l) in &rdr.mermaid_source {
                         if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
                             row_ver ^= ((*l as u64) + 1).wrapping_mul(0x94d0_49bb_1331_11eb);
                         }
                     }
-                    for (p_path, l) in &s.reader.code_expanded {
+                    for (p_path, l) in &rdr.code_expanded {
                         if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
                             row_ver ^= ((*l as u64) + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9);
                         }
                     }
-                    for (p_path, l) in &s.reader.code_wrapped {
+                    for (p_path, l) in &rdr.code_wrapped {
                         if p_path == active && bl.lines.start <= *l && *l < bl.lines.end {
                             row_ver ^= ((*l as u64) + 1).wrapping_mul(0x6c62_272e_07bb_0142);
                         }
                     }
                 }
+                let sc_row = row_sc.clone();
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true, tags: None, sidenotes_active, note_path: None };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: is_primary, link_line: false, diagrams: true, tags: None, sidenotes_active, note_path: v.view.map(|sp| sp.note.as_str()) };
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -1044,14 +1018,15 @@ pub fn preview(v: V) -> El {
                     // and right margin (`block-actions`), so moving the pointer from text onto a
                     // margin control never leaves the hover area.
                     let has_headings = doc.blocks.iter().any(|b| matches!(b.kind, Kind::Heading { .. }));
-                    let is_section = matches!(bl.kind, Kind::Heading { .. }) || (!has_headings && i == 0);
+                    let is_section = is_primary && (matches!(bl.kind, Kind::Heading { .. }) || (!has_headings && i == 0));
                     let block_el = if is_section {
-                        let sec_key = format!("preview-sec:{line}");
+                        let sec_key = v.key(&format!("preview-sec:{line}"));
                         let sec_label = match &bl.kind {
                             Kind::Heading { text: t, .. } if !t.is_empty() => t.clone(),
                             _ => "Note".to_string(),
                         };
                         let fold_idx = fold.map(|(n, _, _)| n);
+                        let sc_k = sc_row.clone();
                         super::components::Highlight::chrome(p, super::tokens::Zone::Page)
                             .hover_fill(Color::TRANSPARENT)
                             .apply(
@@ -1067,82 +1042,84 @@ pub fn preview(v: V) -> El {
                                     .role("group")
                                     .label(sec_label)
                                     .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                                        if crate::focus::chord(ev) {
-                                            return false;
-                                        }
-                                        let shift = ev.mods.shift;
-                                        match &ev.key {
-                                            rune::Key::Tab => s.preview_tab_section(line, shift, tx),
-                                            rune::Key::Down if !shift => {
-                                                s.scroll_lines(true, tx);
-                                                true
+                                        s.in_view(&sc_k, |s| {
+                                            if crate::focus::chord(ev) {
+                                                return false;
                                             }
-                                            rune::Key::Up if !shift => {
-                                                s.scroll_lines(false, tx);
-                                                true
-                                            }
-                                            rune::Key::PageDown if !shift => {
-                                                s.scroll_page(true, tx);
-                                                true
-                                            }
-                                            rune::Key::PageUp if !shift => {
-                                                s.scroll_page(false, tx);
-                                                true
-                                            }
-                                            rune::Key::Home if !shift => {
-                                                s.scroll_top(tx);
-                                                true
-                                            }
-                                            rune::Key::End if !shift => {
-                                                s.scroll_bottom(tx);
-                                                true
-                                            }
-                                            rune::Key::Text(t) if t == " " => {
-                                                s.scroll_page(!shift, tx);
-                                                true
-                                            }
-                                            rune::Key::Enter if !shift && !s.active_locked() => {
-                                                s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx);
-                                                true
-                                            }
-                                            rune::Key::Left if !shift => {
-                                                if let Some(n) = fold_idx
-                                                    && !s.page_folds().heads.get(&i).is_some_and(|&(_, folded, _)| folded)
-                                                {
-                                                    s.toggle_page_fold(n);
-                                                }
-                                                true
-                                            }
-                                            rune::Key::Right if !shift => {
-                                                if let Some(n) = fold_idx
-                                                    && s.page_folds().heads.get(&i).is_some_and(|&(_, folded, _)| folded)
-                                                {
-                                                    s.toggle_page_fold(n);
-                                                }
-                                                true
-                                            }
-                                            rune::Key::Escape => {
-                                                if !s.esc_takes_notice() && !s.dismiss_bloom(tx) {
-                                                    s.keys_to_note(tx);
-                                                }
-                                                true
-                                            }
-                                            _ => {
-                                                if s.layer().is_none()
-                                                    && let Some(run) = s
-                                                        .keymap
-                                                        .lookup(crate::keymap::Ctx::Reader, ev)
-                                                        .into_iter()
-                                                        .filter(|a| matches!(a.id, "reader.mode-preview" | "reader.mode-map" | "reader.mode-board"))
-                                                        .find_map(|a| crate::keys::handler(a.id))
-                                                {
-                                                    run(s, tx);
+                                            let shift = ev.mods.shift;
+                                            match &ev.key {
+                                                rune::Key::Tab => s.preview_tab_section(line, shift, tx),
+                                                rune::Key::Down if !shift => {
+                                                    s.scroll_lines(true, tx);
                                                     true
-                                                } else {
-                                                    false
+                                                }
+                                                rune::Key::Up if !shift => {
+                                                    s.scroll_lines(false, tx);
+                                                    true
+                                                }
+                                                rune::Key::PageDown if !shift => {
+                                                    s.scroll_page(true, tx);
+                                                    true
+                                                }
+                                                rune::Key::PageUp if !shift => {
+                                                    s.scroll_page(false, tx);
+                                                    true
+                                                }
+                                                rune::Key::Home if !shift => {
+                                                    s.scroll_top(tx);
+                                                    true
+                                                }
+                                                rune::Key::End if !shift => {
+                                                    s.scroll_bottom(tx);
+                                                    true
+                                                }
+                                                rune::Key::Text(t) if t == " " => {
+                                                    s.scroll_page(!shift, tx);
+                                                    true
+                                                }
+                                                rune::Key::Enter if !shift && !s.active_locked() => {
+                                                    s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx);
+                                                    true
+                                                }
+                                                rune::Key::Left if !shift => {
+                                                    if let Some(n) = fold_idx
+                                                        && !s.page_folds().heads.get(&i).is_some_and(|&(_, folded, _)| folded)
+                                                    {
+                                                        s.toggle_page_fold(n);
+                                                    }
+                                                    true
+                                                }
+                                                rune::Key::Right if !shift => {
+                                                    if let Some(n) = fold_idx
+                                                        && s.page_folds().heads.get(&i).is_some_and(|&(_, folded, _)| folded)
+                                                    {
+                                                        s.toggle_page_fold(n);
+                                                    }
+                                                    true
+                                                }
+                                                rune::Key::Escape => {
+                                                    if !s.esc_takes_notice() && !s.dismiss_bloom(tx) {
+                                                        s.keys_to_note(tx);
+                                                    }
+                                                    true
+                                                }
+                                                _ => {
+                                                    if s.layer().is_none()
+                                                        && let Some(run) = s
+                                                            .keymap
+                                                            .lookup(crate::keymap::Ctx::Reader, ev)
+                                                            .into_iter()
+                                                            .filter(|a| matches!(a.id, "reader.mode-preview" | "reader.mode-map" | "reader.mode-board"))
+                                                            .find_map(|a| crate::keys::handler(a.id))
+                                                    {
+                                                        run(s, tx);
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
                                                 }
                                             }
-                                        }
+                                        })
                                     })
                                     .child(cx.top_block_at(bl, i, &ts_plan, tone).w(col_geom.width)),
                             )
@@ -1172,23 +1149,49 @@ pub fn preview(v: V) -> El {
                         .hover_motion(hover, hover)
                         .child(block_el)
                         .children(sidenotes_el)
-                        .children(cx.heading_anchor(bl, fold, gutter_l))
-                        .children(fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l)));
+                        .children(is_primary.then(|| cx.heading_anchor(bl, fold, gutter_l)).flatten())
+                        .children(is_primary.then(|| fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l))).flatten());
                     if sidenote_min_h > 0.0 {
                         band = band.min_h(sidenote_min_h);
                     }
+                    let sc_lay = sc_row.clone();
+                    let sc_sec = sc_row;
+                    let raw_key_lay = raw_key;
                     el().w_full()
                         .pt(gap)
+                        .pb(if !is_primary && i + 1 == doc.blocks.len() { 16.0 } else { 0.0 })
                         .fold_glide(glide)
                         .child(band)
                         .on_layout_tx(move |s: &mut App, rect, tx| {
-                            s.row_laid_out(&key, [rect[0] + col_geom.gutter, rect[1], col_geom.width, rect[3]], tx)
+                            s.in_view(&sc_lay, |s| {
+                                s.row_laid_out(&raw_key_lay, [rect[0] + col_geom.gutter, rect[1], col_geom.width, rect[3]], tx)
+                            })
                         })
-                        .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Block(line), (at.x, at.y), tx))
+                        .on_secondary_press(move |s: &mut App, at, tx| {
+                            s.in_view(&sc_sec, |s| s.open_menu(crate::layer::MenuOf::Block(line), (at.x, at.y), tx))
+                        })
                 })
             },
         )
-        .virtual_rows_version(s.doc_hash())
+        .virtual_rows_version(doc_hash);
+
+    if is_primary {
+        list_col
+    } else {
+        let live_scroll = reader.scroll.clone();
+        col()
+            .key(v.key(crate::reader::SCROLL))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .fill(page_bg)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |at| {
+                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .child(list_col)
+    }
 }
 
 /// Top-level block `i` of `doc` drawn by the page's renderer in the dim tier, for the edit
@@ -1342,7 +1345,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn rich(&self, runs: &[Run], tone: Tone) -> Rich {
-        let mut r = Rich { bloom: self.page_chrome, ..Rich::default() };
+        let mut r = Rich { bloom: self.page_chrome, scope: self.v.scope(), ..Rich::default() };
         r.runs(runs, self, tone);
         r
     }
@@ -1355,7 +1358,7 @@ impl Cx<'_> {
     }
 
     fn rich_at_opts(&self, runs: &[Run], tone: Tone, pid: Option<usize>, allow_small_caps: bool, opening_lead: bool) -> Rich {
-        let mut r = Rich { bloom: self.page_chrome, ..Rich::default() };
+        let mut r = Rich { bloom: self.page_chrome, scope: self.v.scope(), ..Rich::default() };
         r.runs_with(runs, self, tone, allow_small_caps, opening_lead);
         r.marks = self.marks(pid, &r.text, 0).0;
         r
@@ -1909,7 +1912,8 @@ impl Cx<'_> {
         let c = &look.c;
         let b = look.b;
         let interactive = self.selectable && self.doc.is_some();
-        let is_open = if interactive { self.v.s.details_is_open(at, default_open) } else { default_open };
+        let is_open = if interactive { self.v.s.details_is_open_of(self.v.view, at, default_open) } else { default_open };
+        let sc = self.v.scope();
         let pad_x = r(b * 0.85);
         let pad_y = r(b * 0.5);
         let summary_style = if look.typeset {
@@ -1922,13 +1926,15 @@ impl Cx<'_> {
 
         let head = if interactive {
             let tip = if is_open { "Collapse details" } else { "Expand details" };
-            let chev = IconButton::disclosure(self.v.p, format!("details-toggle:{at}"), is_open, tip)
+            let sc1 = sc.clone();
+            let sc2 = sc;
+            let chev = IconButton::disclosure(self.v.p, self.v.key(&format!("details-toggle:{at}")), is_open, tip)
                 .zone(Zone::Page)
                 .cursor_pointer(true)
                 .focus_stop()
-                .on_press(move |s: &mut App, _| s.toggle_details(at, default_open));
+                .on_press(move |s: &mut App, _| s.in_view(&sc1, |s| s.toggle_details(at, default_open)));
             row()
-                .key(format!("details-head:{at}"))
+                .key(self.v.key(&format!("details-head:{at}")))
                 .w_full()
                 .px(pad_x)
                 .py(pad_y)
@@ -1936,11 +1942,11 @@ impl Cx<'_> {
                 .center_y()
                 .child(chev)
                 .child(
-                    el().key(format!("details-summary:{at}"))
+                    el().key(self.v.key(&format!("details-summary:{at}")))
                         .grow(1.0)
                         .min_w(0.0)
                         .cursor(rune::Cursor::Pointer)
-                        .on_press(move |s: &mut App| s.toggle_details(at, default_open))
+                        .on_press(move |s: &mut App| s.in_view(&sc2, |s| s.toggle_details(at, default_open)))
                         .child(summary_text),
                 )
         } else {
@@ -2496,13 +2502,14 @@ impl Cx<'_> {
                 Some(n) => format!("page-img:{}-{n}", lines.start),
                 None => format!("page-img:{}", lines.start),
             };
+            let sc = self.v.scope();
             pic = el()
-                .key(key)
+                .key(self.v.key(&key))
                 .cursor(rune::Cursor::Pointer)
                 .role("button")
                 .label(tip.clone())
                 .help(tip)
-                .on_press(move |s: &mut App, tx: &mut Tx| s.open_image_lightbox(vec![img_c.clone()], 0, lines.clone(), tx))
+                .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc, |s| s.open_image_lightbox(vec![img_c.clone()], 0, lines.clone(), tx)))
                 .child(pic);
         }
         let mut c = col().w_full().items_center().child(pic);
@@ -2558,13 +2565,14 @@ impl Cx<'_> {
                 let imgs_c = all_imgs.clone();
                 let lines_c = lines.clone();
                 let full_tip = if tip.is_empty() { "Click to expand".to_string() } else { format!("{tip} · Click to expand") };
+                let sc = self.v.scope();
                 el()
-                    .key(format!("page-img:{}-{i}", lines.start))
+                    .key(self.v.key(&format!("page-img:{}-{i}", lines.start)))
                     .cursor(rune::Cursor::Pointer)
                     .role("button")
                     .label(full_tip.clone())
                     .help(full_tip)
-                    .on_press(move |s: &mut App, tx: &mut Tx| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx))
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc, |s| s.open_image_lightbox(imgs_c.clone(), i, lines_c.clone(), tx)))
                     .child(pic)
             } else if !tip.is_empty() {
                 pic.help(tip.to_string())
@@ -2661,7 +2669,8 @@ impl Cx<'_> {
                 .color(if look.typeset { c.dim } else { c.readable_link() })
                 .w(r(b * 1.8));
             if let Some(l) = cite.filter(|_| f.refs > 0) {
-                num = num.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.jump(l, tx));
+                let sc = self.v.scope();
+                num = num.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc, |s| s.jump(l, tx)));
             }
             out = out.child(row().key(format!("fn-{}", f.number)).w_full().items_start().child(num).child(self.stack(&blocks, tone, false).key("body").grow(1.0).min_w(0.0)));
         }

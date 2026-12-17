@@ -91,7 +91,7 @@ pub(in crate::ui) fn highlight(cx: &Cx, lang: &str, src: &str) -> Vec<Span> {
 
 /// The block at line `at` was copied a moment ago (BLK-51).
 pub(in crate::ui) fn copied(cx: &Cx, at: usize) -> bool {
-    cx.v.s.reader.copied.is_some_and(|(l, _)| l == at)
+    cx.v.reader().copied.is_some_and(|(l, _)| l == at)
 }
 
 pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize) -> El {
@@ -145,9 +145,9 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
     let full_spans = highlight(cx, lang, &full_src);
     let n = full_src.split('\n').count();
     let collapsible = cx.page_chrome && n > CODE_COLLAPSE_LINES;
-    let expanded = !collapsible || cx.v.s.code_is_expanded(at);
+    let expanded = !collapsible || cx.v.s.code_is_expanded_of(cx.v.view, at);
     let collapsed = collapsible && !expanded;
-    let wrapped = cx.page_chrome && cx.v.s.code_is_wrapped(at);
+    let wrapped = cx.page_chrome && cx.v.s.code_is_wrapped_of(cx.v.view, at);
 
     let shown_str = if collapsed { prefix_lines(&full_src, CODE_COLLAPSE_LINES) } else { full_src.as_str() };
     let shown_n = if collapsed { CODE_COLLAPSE_LINES } else { n };
@@ -259,7 +259,8 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
             "Collapse code block".to_string()
         };
         let chev = if collapsed { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_UP };
-        let expand_btn = Button::ghost(cx.v.p, format!("code-expand:{at}"), toggle_label)
+        let sc = cx.v.scope();
+        let expand_btn = Button::ghost(cx.v.p, cx.v.key(&format!("code-expand:{at}")), toggle_label)
             .sm()
             .zone(Zone::Page)
             .focus_stop()
@@ -267,9 +268,9 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
             .leading(icon(chev, 11.0).color(c.readable_dim()))
             .aria_label(aria.clone())
             .help(aria)
-            .on_press(move |s: &mut crate::app::App, _| s.toggle_code_expand(at));
+            .on_press(move |s: &mut crate::app::App, _| s.in_view(&sc, |s| s.toggle_code_expand(at)));
         let toggle_bar = row()
-            .key(format!("code-collapse-bar:{at}"))
+            .key(cx.v.key(&format!("code-collapse-bar:{at}")))
             .w_full()
             .py(space::PX_4)
             .justify_center()

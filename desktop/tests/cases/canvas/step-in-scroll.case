@@ -2,7 +2,7 @@ Stepping into a tall note card with Enter mounts its live scroll viewport so whe
 note: Long.md
 state: {"left_open": true}
 events: tap:canvas:Canvases|Scroll.canvas@0.2 tap:canvas-card:n1@0.5 key:Enter@0.8 wheel:0,-160,400,240@1.1
-expect: rect:cv:n1:preview-scroll: {any}
+expect: rect:cv:n1:doc-scroll: {any}
 expect: rect:canvas-card:n1: {any}
 --- before
 # Long note

@@ -79,7 +79,7 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
         return panel(cx, drawing, inner_w, r(b * 1.1), at);
     }
 
-    if cx.v.s.mermaid_shows_source(at) {
+    if cx.v.s.mermaid_shows_source_of(cx.v.view, at) {
         return super::code::code_raw(cx, "mermaid", src, pid, at);
     }
 

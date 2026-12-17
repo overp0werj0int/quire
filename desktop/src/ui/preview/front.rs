@@ -88,7 +88,7 @@ pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
     let c = &cx.look.c;
     let meta_sz = r(cx.look.b * 0.78);
     let interactive = cx.selectable && cx.doc.is_some();
-    let expanded = interactive && cx.v.s.front_matter_expanded();
+    let expanded = interactive && cx.v.s.front_matter_expanded_of(cx.v.view);
     let clickable_tags = interactive && !cx.v.s.note_mode();
 
     let mut bar = row()
@@ -101,7 +101,7 @@ pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
         bar = bar.justify_center();
     }
     if interactive {
-        bar = bar.key("fm-bar");
+        bar = bar.key(cx.v.key("fm-bar"));
     }
 
     let mut need_dot = false;
@@ -116,7 +116,7 @@ pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
             badge = badge.typeset(meta_sz);
         }
         if interactive {
-            badge = badge.key(format!("fm-tag:{tag}"));
+            badge = badge.key(cx.v.key(&format!("fm-tag:{tag}")));
         }
         bar = bar.child(if clickable_tags {
             let click_tag = tag.clone();
@@ -202,7 +202,8 @@ pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
                     if summary.more == 1 { "property" } else { "properties" }
                 )
             };
-            let mut btn = Button::ghost(cx.v.p, "fm-toggle", more_label)
+            let sc = cx.v.scope();
+            let mut btn = Button::ghost(cx.v.p, cx.v.key("fm-toggle"), more_label)
                 .sm()
                 .zone(Zone::Page)
                 .focus_stop()
@@ -212,7 +213,7 @@ pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
             if typeset {
                 btn = btn.typeset(meta_sz);
             }
-            bar = bar.child(btn.on_press(|s: &mut crate::app::App, _tx| s.toggle_front_matter()));
+            bar = bar.child(btn.on_press(move |s: &mut crate::app::App, _tx| s.in_view(&sc, |s| s.toggle_front_matter())));
         } else {
             let lbl_font = if typeset {
                 TextStyle::new(meta_sz, 400.0)

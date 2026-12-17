@@ -1812,6 +1812,9 @@ impl App {
                             }
                             tx.focus("canvas-stage", false);
                         }
+                        Mode::Preview => {
+                            tx.focus("canvas-stage", false);
+                        }
                         _ => {}
                     }
                 }

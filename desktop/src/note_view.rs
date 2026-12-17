@@ -102,8 +102,9 @@ impl ViewLayout {
 
 /// Cloneable execution scope captured by view event handlers so `App::in_view` runs the exact
 /// existing controller method against the right note, layout, viewport size, and per-view state.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub enum ViewScope {
+    #[default]
     Primary,
     Mounted {
         id: ViewId,
@@ -452,14 +453,20 @@ impl App {
         }
     }
 
+    /// Flushes any cross-note navigation queued while executing inside a mounted view (`in_view`).
+    pub fn flush_pending_view_nav(&mut self, tx: &mut rune::Tx) -> bool {
+        if let Some(target) = self.pending_view_nav.take() {
+            self.open_file(&target, None, tx);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Ticks active mounted note views on the current canvas (drag settle, glides, radial throw,
     /// inline undo expiry) and applies any deferred cross-note navigation from a clicked link.
     pub fn poll_canvas_views(&mut self, t: f64, tx: &mut rune::Tx) -> bool {
-        let mut changed = false;
-        if let Some(target) = self.pending_view_nav.take() {
-            self.open_file(&target, None, tx);
-            changed = true;
-        }
+        let mut changed = self.flush_pending_view_nav(tx);
         let scopes: Vec<ViewScope> = match self.active_canvas_doc() {
             Some(doc) => {
                 let zoom = self.active_canvas_zoom();
@@ -545,23 +552,6 @@ impl App {
         let doc = Rc::new(blocks::build(text));
         self.note_views.docs.borrow_mut().insert(rel.to_string(), (h, doc.clone()));
         doc
-    }
-
-    /// Toggles a task checkbox on 0-based `line` in note `rel` as one undo step.
-    /// Updates the real Markdown note so every view of `rel` refreshes immediately.
-    pub fn toggle_task_in(&mut self, rel: &str, line: usize, done: bool) {
-        if self.note_locked(rel) {
-            return;
-        }
-        let text = self.note_text_for(rel).to_string();
-        if let Some((r, with)) = blocks::toggle_task_splice(&text, line, done) {
-            let is_active_preview = self.active.as_deref() == Some(rel) && self.mode == Mode::Preview;
-            let old_len = is_active_preview.then(|| self.doc().blocks.len());
-            self.splice_note(rel, r, with);
-            if let Some(n) = old_len {
-                self.carry_preview_row_keys(n);
-            }
-        }
     }
 
     /// Ensures a live `TextEdit` exists in `self.edits` for `rel` (never clobbering in-flight

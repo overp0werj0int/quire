@@ -3192,6 +3192,10 @@ impl App {
         if self.files().get(path).is_none() {
             return;
         }
+        if self.active_view != crate::note_view::ViewId::Primary {
+            self.pending_view_nav = Some(path.to_string());
+            return;
+        }
         self.search_opened_sidebar = false;
         let old_idx = self.active.as_ref().and_then(|a| self.tabs.iter().position(|t| t == a));
         if !self.tabs.iter().any(|t| t == path) {

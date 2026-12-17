@@ -1176,6 +1176,14 @@ impl App {
         d
     }
 
+    /// The version of the text `doc_of(view)` was parsed from.
+    pub fn doc_hash_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<u64> {
+        match view {
+            None | Some(crate::note_view::NoteViewSpec { id: crate::note_view::ViewId::Primary, .. }) => self.doc_hash(),
+            Some(_) => Some(crate::note_view::text_hash(self.text_of(view))),
+        }
+    }
+
     /// The version of the text `doc` was parsed from: it names the blocks' version.
     pub fn doc_hash(&self) -> Option<u64> {
         self.reader.doc.borrow().as_ref().map(|(_, v, _)| *v)
@@ -1192,6 +1200,17 @@ impl App {
 
     pub fn toggle_wide(&mut self) {
         self.reader.wide = Some(!self.wide());
+    }
+
+    /// Active Preview reading layout (`Default` or `Typeset`) for `view` (`None` = `Primary`).
+    pub fn preview_layout_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> crate::front_matter::PreviewLayout {
+        if let Some(sp) = view {
+            return sp.preview_layout(self.text_of(view));
+        }
+        if let Some(crate::note_view::ViewLayout::Preview(l)) = self.active_layout_override {
+            return l;
+        }
+        self.preview_layout()
     }
 
     /// Active Preview reading layout (`Default` or `Typeset`), read from `preview-layout` front matter.
@@ -1226,14 +1245,18 @@ impl App {
     /// Stable element key for Preview block `i` of `doc`, reading reconciled row keys for the
     /// current document version so unchanged siblings never shift keys and edited blocks resize in
     /// place (`P-PRV-02`).
-    pub fn row_key(&self, doc: &Doc, i: usize) -> String {
-        if let Some((ver, keys)) = &self.reader.row_keys
-            && Some(*ver) == self.doc_hash()
+    pub fn row_key_of(&self, view: Option<&crate::note_view::NoteViewSpec>, doc: &Doc, i: usize) -> String {
+        if let Some((ver, keys)) = &self.reader_of(view).row_keys
+            && Some(*ver) == self.doc_hash_of(view)
             && let Some(k) = keys.get(i)
         {
             return k.clone();
         }
         doc.blocks.get(i).map_or_else(String::new, block_key)
+    }
+
+    pub fn row_key(&self, doc: &Doc, i: usize) -> String {
+        self.row_key_of(None, doc, i)
     }
 
     /// Snapshot of every current Preview row key for `doc`.
@@ -1288,10 +1311,11 @@ impl App {
         let now = self.now.get();
         let to = (glide_from(offset, self.reader.glide, now) + dy).clamp(0.0, max.max(0.0));
         self.reader.glide = Some((to, now));
+        let sk = self.vk(SCROLL);
         if crate::motion::reduced() {
-            tx.scroll_to_instant(SCROLL, 0.0, to);
+            tx.scroll_to_instant(sk, 0.0, to);
         } else {
-            tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.16, 0.0));
+            tx.scroll_to_with(sk, 0.0, to, Spring::new(0.16, 0.0));
         }
         tx.live_only();
     }
@@ -1320,13 +1344,14 @@ impl App {
         let [offset, max, vh, _] = self.reader.scroll.get();
         let to = to.clamp(0.0, max.max(0.0));
         self.reader.glide = None;
+        let sk = self.vk(SCROLL);
         if crate::motion::reduced() {
-            tx.scroll_to_instant(SCROLL, 0.0, to);
+            tx.scroll_to_instant(sk, 0.0, to);
         } else {
             if (to - offset).abs() > 1.5 * vh {
-                tx.scroll_to_instant(SCROLL, 0.0, if to > offset { to - 0.8 * vh } else { to + 0.8 * vh });
+                tx.scroll_to_instant(sk.clone(), 0.0, if to > offset { to - 0.8 * vh } else { to + 0.8 * vh });
             }
-            tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.24, 0.0));
+            tx.scroll_to_with(sk, 0.0, to, Spring::new(0.24, 0.0));
         }
         if live_only {
             tx.live_only();
@@ -1420,12 +1445,12 @@ impl App {
         if has_stop_between {
             return false;
         }
-        let key = format!("preview-sec:{next_line}");
+        let key = self.vk(&format!("preview-sec:{next_line}"));
         if let Some(i) = self.block_at_line(next_line) {
             self.land(i, false, tx);
         }
         tx.focus(key.clone(), true);
-        tx.scroll_into_view_in(SCROLL, key);
+        tx.scroll_into_view_in(self.vk(SCROLL), key);
         true
     }
 
@@ -1458,18 +1483,19 @@ impl App {
         };
         let to = (top - 20.0).clamp(0.0, max.max(0.0));
         let near = top > offset - vh && top < offset + 2.0 * vh;
+        let sk = self.vk(SCROLL);
         if !travel {
             if near {
-                return tx.scroll_key_to(key, 20.0 - gap);
+                return tx.scroll_key_to(self.vk(&key), 20.0 - gap);
             }
-            tx.scroll_to_instant(SCROLL, 0.0, to);
+            tx.scroll_to_instant(sk, 0.0, to);
             return map.wait(key, Arrive::Jump { at: 20.0 - gap }, now);
         }
         let far = (to - offset).abs() > 1.5 * vh;
         if far {
-            tx.scroll_to_instant(SCROLL, 0.0, if to > offset { to - 0.8 * vh } else { to + 0.8 * vh });
+            tx.scroll_to_instant(sk.clone(), 0.0, if to > offset { to - 0.8 * vh } else { to + 0.8 * vh });
         }
-        tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.24, 0.0));
+        tx.scroll_to_with(sk, 0.0, to, Spring::new(0.24, 0.0));
         if !near {
             map.wait(key, if far { Arrive::Cut { gap } } else { Arrive::Glide { to } }, now);
         }
@@ -1633,13 +1659,14 @@ impl App {
         }
         let arrival = map.arrive(key, now, self.now.get());
         drop(map);
+        let sk = self.vk(SCROLL);
         match arrival {
-            Some(Arrival::Key(at)) => tx.scroll_key_to(key.to_owned(), at),
+            Some(Arrival::Key(at)) => tx.scroll_key_to(self.vk(key), at),
             Some(Arrival::CutKey(at, to)) => {
-                tx.scroll_key_to(key.to_owned(), at);
-                tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.24, 0.0));
+                tx.scroll_key_to(self.vk(key), at);
+                tx.scroll_to_with(sk, 0.0, to, Spring::new(0.24, 0.0));
             }
-            Some(Arrival::Glide(to)) => tx.scroll_to_with(SCROLL, 0.0, to, Spring::new(0.24, 0.0)),
+            Some(Arrival::Glide(to)) => tx.scroll_to_with(sk, 0.0, to, Spring::new(0.24, 0.0)),
             None => tx.live_only(),
         }
     }
@@ -2996,8 +3023,12 @@ impl App {
 
     /// Whether the active note's top front-matter block is unfolded to the full tonal property
     /// grid (`P-PRV-01`). Defaults to `false` (collapsed single-line metadata bar).
+    pub fn front_matter_expanded_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> bool {
+        self.note_of(view).is_some_and(|a| self.reader_of(view).fm_expanded.contains(a))
+    }
+
     pub fn front_matter_expanded(&self) -> bool {
-        self.active.as_deref().is_some_and(|a| self.reader.fm_expanded.contains(a))
+        self.front_matter_expanded_of(None)
     }
 
     /// Toggles the active note's top front-matter between its borderless 24 pt metadata line and
@@ -3009,14 +3040,19 @@ impl App {
         }
     }
 
-    /// Whether the `<details>` block starting at `line` in the active note is currently open (`P-MD-06`).
-    pub fn details_is_open(&self, line: usize, default_open: bool) -> bool {
-        let Some(active) = self.active.as_deref() else { return default_open };
-        self.reader
+    /// Whether the `<details>` block starting at `line` in `view` is currently open (`P-MD-06`).
+    pub fn details_is_open_of(&self, view: Option<&crate::note_view::NoteViewSpec>, line: usize, default_open: bool) -> bool {
+        let Some(active) = self.note_of(view) else { return default_open };
+        self.reader_of(view)
             .details_open
             .iter()
             .find(|((p, l), _)| p == active && *l == line)
             .map_or(default_open, |(_, &v)| v)
+    }
+
+    /// Whether the `<details>` block starting at `line` in the active note is currently open (`P-MD-06`).
+    pub fn details_is_open(&self, line: usize, default_open: bool) -> bool {
+        self.details_is_open_of(None, line, default_open)
     }
 
     /// Toggles the `<details>` block starting at `line` in the active note (`P-MD-06`).
@@ -3030,10 +3066,15 @@ impl App {
         }
     }
 
+    /// Whether the ```` ```mermaid ```` block starting at `line` in `view` is toggled to raw source view (`P-MD-06`).
+    pub fn mermaid_shows_source_of(&self, view: Option<&crate::note_view::NoteViewSpec>, line: usize) -> bool {
+        let Some(active) = self.note_of(view) else { return false };
+        self.reader_of(view).mermaid_source.iter().any(|(p, l)| p == active && *l == line)
+    }
+
     /// Whether the ```` ```mermaid ```` block starting at `line` is toggled to raw source view (`P-MD-06`).
     pub fn mermaid_shows_source(&self, line: usize) -> bool {
-        let Some(active) = self.active.as_deref() else { return false };
-        self.reader.mermaid_source.iter().any(|(p, l)| p == active && *l == line)
+        self.mermaid_shows_source_of(None, line)
     }
 
     /// Toggles the ```` ```mermaid ```` block starting at `line` between diagram and raw source (`P-MD-06`).
@@ -3045,10 +3086,15 @@ impl App {
         }
     }
 
+    /// Whether the long fenced code block (>24 lines) starting at `line` in `view` is expanded (`P-PRV-07`).
+    pub fn code_is_expanded_of(&self, view: Option<&crate::note_view::NoteViewSpec>, line: usize) -> bool {
+        let Some(active) = self.note_of(view) else { return false };
+        self.reader_of(view).code_expanded.iter().any(|(p, l)| p == active && *l == line)
+    }
+
     /// Whether the long fenced code block (>24 lines) starting at `line` is expanded (`P-PRV-07`).
     pub fn code_is_expanded(&self, line: usize) -> bool {
-        let Some(active) = self.active.as_deref() else { return false };
-        self.reader.code_expanded.iter().any(|(p, l)| p == active && *l == line)
+        self.code_is_expanded_of(None, line)
     }
 
     /// Toggles expansion of the long fenced code block starting at `line` (`P-PRV-07`).
@@ -3067,10 +3113,15 @@ impl App {
         self.reader.code_expanded.insert((active, line))
     }
 
+    /// Whether the fenced code block starting at `line` in `view` has line-wrap enabled (`P-PRV-07`).
+    pub fn code_is_wrapped_of(&self, view: Option<&crate::note_view::NoteViewSpec>, line: usize) -> bool {
+        let Some(active) = self.note_of(view) else { return false };
+        self.reader_of(view).code_wrapped.iter().any(|(p, l)| p == active && *l == line)
+    }
+
     /// Whether the fenced code block starting at `line` has line-wrap enabled (`P-PRV-07`).
     pub fn code_is_wrapped(&self, line: usize) -> bool {
-        let Some(active) = self.active.as_deref() else { return false };
-        self.reader.code_wrapped.iter().any(|(p, l)| p == active && *l == line)
+        self.code_is_wrapped_of(None, line)
     }
 
     /// Toggles soft line-wrap on the fenced code block starting at `line` (`P-PRV-07`).
@@ -3219,12 +3270,12 @@ pub struct PageFolds {
 }
 
 impl App {
-    pub fn page_folds(&self) -> PageFolds {
+    pub fn page_folds_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> PageFolds {
         use std::hash::{Hash, Hasher};
-        let doc = self.doc();
-        let t = self.map_tree();
+        let doc = self.doc_of(view);
+        let t = self.map_tree_of(view);
         let opening;
-        let folds = match self.map_view() {
+        let folds = match self.map_view_of(view) {
             Some(v) => &v.folds,
             None => {
                 opening = t.initial_folds().into_iter().collect();
@@ -3255,6 +3306,10 @@ impl App {
         }
         out.sig = h.finish();
         out
+    }
+
+    pub fn page_folds(&self) -> PageFolds {
+        self.page_folds_of(None)
     }
 
     /// Folds or unfolds the heading whose map node is `n`, on the page and on the map.
