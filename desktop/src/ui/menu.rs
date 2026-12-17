@@ -98,18 +98,23 @@ fn push_sep(entries: &mut Vec<Entry>) {
 /// instantly (`Transition::none()`); pointer clicks keep `modal_spring()` feedback (`P-MOT-01`).
 pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
     let key = m.of.key();
+    let scoped_spec = m.view_scope.to_spec();
+    let mv = match &scoped_spec {
+        Some(sp) => v.with_view(sp),
+        None => v,
+    };
     let el = match &m.of {
         MenuOf::Folder => folder(v, key, m.at),
         MenuOf::Tree(on) => list(v, key, m.at, 208.0, None, 0.0, tree(v, on, m.at)),
         MenuOf::DeleteFolder(f) => confirm_delete_folder(v, key, f, m.at),
-        MenuOf::Edit(_) => list(v, key, m.at, 208.0, None, 0.0, edit(v)),
-        MenuOf::Block(line) => list(v, key, m.at, 208.0, None, 0.0, block(v, *line)),
-        MenuOf::Node(id) => list(v, key, m.at, 224.0, None, 0.0, node(v, *id)),
-        MenuOf::MapMove(id) => map_move(v, key, *id, m.at),
-        MenuOf::BoardCard(id) => list(v, key, m.at, 216.0, None, 0.0, board_card(v, *id)),
-        MenuOf::BoardColumn(id) => list(v, key, m.at, 208.0, None, 0.0, board_column(v, *id)),
-        MenuOf::BoardMove(id) => board_move(v, key, *id, m.at),
-        MenuOf::BoardTags => super::board::tags_menu(v, key, m.at),
+        MenuOf::Edit(_) => list(v, key, m.at, 208.0, None, 0.0, edit(mv)),
+        MenuOf::Block(line) => list(v, key, m.at, 208.0, None, 0.0, block(mv, *line)),
+        MenuOf::Node(id) => list(v, key, m.at, 224.0, None, 0.0, node(mv, *id)),
+        MenuOf::MapMove(id) => map_move(mv, key, *id, m.at),
+        MenuOf::BoardCard(id) => list(v, key, m.at, 216.0, None, 0.0, board_card(mv, *id)),
+        MenuOf::BoardColumn(id) => list(v, key, m.at, 208.0, None, 0.0, board_column(mv, *id)),
+        MenuOf::BoardMove(id) => board_move(mv, key, *id, m.at),
+        MenuOf::BoardTags => super::board::tags_menu(mv, key, m.at),
         MenuOf::RecentVault(path) => list(v, key, m.at, 196.0, None, 0.0, recent_vault(path)),
         MenuOf::Tab(t) => list(v, key, m.at, 208.0, None, 0.0, tab_menu(v, t, m.at)),
         MenuOf::TableCopy(line) => list(v, key, m.at, 168.0, None, 0.0, table_copy(*line)),
@@ -979,7 +984,8 @@ fn edit(v: V) -> Vec<Entry> {
         entry(Item { keys: Some(keymap::label_of("Ctrl+Shift+Z")), ..item(&icons::REDO, "Redo", send('z', true)) }),
         entry(Item { keys: Some(keymap::cmd_label('a')), ..item(&icons::SELECTION_ALL, "Select all", send('a', false)) }),
     ]);
-    let in_source_editor = v.s.sheet().is_none() && v.s.mode == crate::app::Mode::Source;
+    let in_source_editor = v.s.sheet().is_none()
+        && v.view.map_or(v.s.mode, |sp| sp.mode) == crate::app::Mode::Source;
     if in_source_editor {
         let key_of = |id: &str| Some(v.s.keymap.label(id)).filter(|k| !k.is_empty());
         let st = v.s.settings();
@@ -998,7 +1004,7 @@ fn edit(v: V) -> Vec<Entry> {
         }));
     }
     let has_link = in_source_editor
-        && v.s.active.as_deref().and_then(|a| v.s.edits.get(a)).is_some_and(|e| {
+        && v.note().and_then(|a| v.s.edits.get(a)).is_some_and(|e| {
             crate::writer::link_at_caret(&e.text, e.focus.min(e.text.len())).is_some()
         });
     if has_link {
@@ -1025,8 +1031,12 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         with(&icons::COPY, "Copy Markdown", keys("reader.copy-block-under-pointer"), Box::new(move |s, tx| s.copy_block(line, tx))),
         with(&icons::FILE_TEXT, "Copy text", None, Box::new(move |s, tx| s.copy_block_text(line, tx))),
     ];
-    if v.s.is_canvas_tab()
-        && let Some(nid) = v.s.canvas.stepped_in.clone()
+    let lift_card_id = v.view.and_then(|sp| match &sp.id {
+        crate::note_view::ViewId::Card(cid) => Some(cid.clone()),
+        _ => None,
+    }).or_else(|| v.s.is_canvas_tab().then(|| v.s.canvas.stepped_in.clone()).flatten());
+    if let Some(nid) = lift_card_id
+        && v.note().is_some_and(|rel| !v.s.is_note_locked_file(rel))
     {
         entries.insert(
             0,
@@ -1038,7 +1048,7 @@ fn block(v: V, line: usize) -> Vec<Entry> {
             }),
         );
     }
-    let doc = v.s.doc();
+    let doc = v.doc();
     let kind = doc.blocks.iter().find(|b| b.lines.start == line).map(|b| &b.kind);
     match kind {
         Some(Kind::Heading { slug, .. }) => {
@@ -1048,7 +1058,8 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         Some(Kind::Code { lang, text }) => {
             let src = super::preview::code::expand_tabs(text);
             let is_mermaid = super::preview::mermaid::is_mermaid(lang);
-            let show_source = is_mermaid && v.s.mermaid_shows_source(line);
+            let show_source = is_mermaid
+                && v.note().is_some_and(|a| v.reader().mermaid_source.contains(&(a.to_string(), line)));
             entries.push(entry(Item {
                 key: Some("menu-copy-code"),
                 ..item(
@@ -1073,7 +1084,7 @@ fn block(v: V, line: usize) -> Vec<Entry> {
                 }));
             }
             if !is_mermaid || show_source {
-                let wrapped = v.s.code_is_wrapped(line);
+                let wrapped = v.note().is_some_and(|a| v.reader().code_wrapped.contains(&(a.to_string(), line)));
                 if !is_mermaid {
                     push_sep(&mut entries);
                 }
@@ -1112,7 +1123,7 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         }
         _ => {}
     }
-    if v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a)) {
+    if v.note().is_some_and(|a| !v.s.note_locked(a)) {
         push_sep(&mut entries);
         entries.push(with(&icons::PENCIL, "Edit block", keys("reader.edit-block"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Block, tx))));
         entries.push(with(&icons::EXPAND, "Edit section", keys("reader.edit-section"), Box::new(move |s, tx| s.edit_block_at(line, Scope::Section, tx))));
@@ -1313,9 +1324,11 @@ fn attachment_tile_menu(v: V, rel: &str) -> Vec<Entry> {
 fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
     use crate::map::NodeKind;
     use crate::map_app::Place;
-    let t = v.s.map_tree();
+    let t = v.s.map_tree_of(v.view);
     let Some(i) = t.find(id) else { return Vec::new() };
     let n = &t.nodes[i];
+    let locked = v.note().is_some_and(|a| v.s.note_locked(a));
+    let mv = v.note().and_then(|a| v.map().views.get(a));
     let on = |key: &'static str, ic: &'static Icon, label: &'static str, keymap_id: &str, enabled: bool, destructive: bool, run: fn(&mut App, usize, &mut rune::Tx)| Item {
         key: Some(key),
         keys: Some(v.s.keymap.label(keymap_id)).filter(|k| !k.is_empty()),
@@ -1323,8 +1336,8 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         destructive,
         ..item(ic, label, Box::new(move |s, tx| if let Some(i) = s.map_pick(id, tx) { run(s, i, tx) }))
     };
-    let in_multi = v.s.map_view().is_some_and(|m| m.multi_sel.contains(&id));
-    let folded = v.s.map_view().is_some_and(|m| m.folds.whole(id));
+    let in_multi = mv.is_some_and(|m| m.multi_sel.contains(&id));
+    let folded = mv.is_some_and(|m| m.folds.whole(id));
     let fold_icon = if folded { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
     let fold = (!n.children.is_empty()).then(|| {
         if in_multi {
@@ -1358,7 +1371,7 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             }
             if let NodeKind::Item { task, .. } = n.kind
                 && task != crate::blocks::Task::None
-                && !v.s.active_locked()
+                && !locked
             {
                 let done = task == crate::blocks::Task::Done;
                 entries.push(entry(on(
@@ -1380,7 +1393,7 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
                     crate::blocks::Kind::Code { lang, text } => {
                         let is_mermaid = super::preview::mermaid::is_mermaid(lang);
                         if !is_mermaid {
-                            let wrapped = v.s.code_is_wrapped(at);
+                            let wrapped = v.note().is_some_and(|a| v.reader().code_wrapped.contains(&(a.to_string(), at)));
                             entries.push(entry(Item {
                                 key: Some("menu-code-wrap"),
                                 check: Some(super::components::MenuCheck::Checkbox(wrapped)),
@@ -1444,7 +1457,7 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
                     )));
                 }
             }
-            if !root && !v.s.active_locked() && crate::map::can_convert(&t, i) {
+            if !root && !locked && crate::map::can_convert(&t, i) {
                 use crate::blocks::Task;
                 use crate::map::{BlockKind, NewKind};
                 let mut conv = Vec::new();
@@ -1469,12 +1482,12 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
                 }
             }
             push_sep(&mut entries);
-            if !root && !v.s.active_locked() {
+            if !root && !locked {
                 entries.push(entry(on("menu-cut", &icons::SCISSORS, "Cut", "map.cut", true, false, |s, _, tx| s.map_cut(tx))));
             }
             entries.push(entry(copy));
             entries.push(entry(on("menu-copy-branch", &icons::MAP, "Copy branch", "map.copy-subtree", true, false, |s, _, tx| s.map_copy(true, tx))));
-            if !v.s.active_locked() {
+            if !locked {
                 entries.push(entry(on("menu-paste", &icons::CLIPBOARD, "Paste", "map.paste", true, false, |s, _, tx| s.map_paste_menu(tx))));
             }
             if !root {
@@ -1489,12 +1502,13 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
 /// A board card's menu (BRD-028, decision 0016): View & Edit (single-card on `id`), Tags, a
 /// `Move to ›` submenu of columns, Copy, and Delete (batch-aware when `id` is in `multi_sel`).
 fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
-    let (t, model) = v.s.board_model();
+    let (t, model) = v.s.board_model_of(v.view);
     let Some(i) = t.find(id) else { return Vec::new() };
     let Some(card) = model.card(i) else { return Vec::new() };
-    let in_multi = v.s.board.multi_sel.contains(&id);
+    let b = v.board();
+    let in_multi = b.multi_sel.contains(&id);
     let targets: Vec<usize> = if in_multi {
-        let sel = v.s.board_selected_cards(&t, &model);
+        let sel: Vec<usize> = b.multi_sel.iter().filter_map(|&mid| t.find(mid)).filter(|&ti| model.card(ti).is_some()).collect();
         if sel.is_empty() { vec![i] } else { sel }
     } else {
         vec![i]
@@ -1545,7 +1559,7 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         }),
     ];
     if !card.subtasks.is_empty() {
-        let expanded = v.s.board_is_expanded(id);
+        let expanded = v.note().and_then(|a| b.expanded.get(a)).is_some_and(|set| set.contains(&id));
         let ic = if expanded { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_DOWN };
         entries.push(entry(Item {
             key: Some("menu-board-fold"),
@@ -1602,19 +1616,20 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
 /// A board column header's (or folded rail's) right-click context menu: New task, Open, Edit
 /// column, Fold/Unfold column, and Delete column (batch-aware when `id` is in `multi_sel`).
 fn board_column(v: V, id: crate::map::NodeId) -> Vec<Entry> {
-    let (t, model) = v.s.board_model();
+    let (t, model) = v.s.board_model_of(v.view);
     let Some(i) = t.find(id) else { return Vec::new() };
     if !model.columns.iter().any(|c| c.heading == i) {
         return Vec::new();
     }
-    let folded = v.s.board_is_col_folded(id);
-    let in_multi = v.s.board.multi_sel.contains(&id);
+    let b = v.board();
+    let folded = v.s.board_is_col_folded_of(v.view, id);
+    let in_multi = b.multi_sel.contains(&id);
     let targets: Vec<crate::map::NodeId> = if in_multi {
         let mut cols: Vec<_> = model
             .columns
             .iter()
             .map(|c| t.nodes[c.heading].id)
-            .filter(|cid| v.s.board.multi_sel.contains(cid))
+            .filter(|cid| b.multi_sel.contains(cid))
             .collect();
         if cols.is_empty() {
             cols.push(id);
@@ -1678,7 +1693,7 @@ fn picker_head(title: &str, p: &crate::theme::Pal) -> (Option<El>, f32) {
 /// is left out; one no target may enter shows disabled.
 fn board_move_entries(v: V, id: crate::map::NodeId, targets: &[usize], key_prefix: &str) -> Vec<Entry> {
     let c = crate::roles::Roles::new(v.p);
-    let (t, model) = v.s.board_model();
+    let (t, model) = v.s.board_model_of(v.view);
     let mut entries = Vec::new();
     for (ci, col_data) in model.columns.iter().enumerate() {
         let any_movable = targets.iter().any(|&ti| {
@@ -1719,9 +1734,10 @@ fn board_move_entries(v: V, id: crate::map::NodeId, targets: &[usize], key_prefi
 /// column's branch-colour bar and `1`..`9` single-key shortcuts.
 fn board_move(v: V, key: &str, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
-    let (t, model) = v.s.board_model();
-    let targets: Vec<usize> = if !v.s.board.multi_sel.is_empty() && v.s.board.multi_sel.contains(&id) {
-        v.s.board_selected_cards(&t, &model)
+    let (t, model) = v.s.board_model_of(v.view);
+    let b = v.board();
+    let targets: Vec<usize> = if !b.multi_sel.is_empty() && b.multi_sel.contains(&id) {
+        b.multi_sel.iter().filter_map(|&mid| t.find(mid)).filter(|&ti| model.card(ti).is_some()).collect()
     } else {
         t.find(id).filter(|&i| model.card(i).is_some()).into_iter().collect()
     };
@@ -1740,9 +1756,13 @@ fn board_move(v: V, key: &str, id: crate::map::NodeId, at: (f32, f32)) -> El {
 fn map_move(v: V, key: &str, id: crate::map::NodeId, at: (f32, f32)) -> El {
     let p = v.p;
     let c = crate::roles::Roles::new(p);
-    let t = v.s.map_tree();
-    let targets: Vec<usize> = if v.s.map_view().is_some_and(|mv| !mv.multi_sel.is_empty() && mv.multi_sel.contains(&id)) {
-        v.s.map_selected_group(&t)
+    let t = v.s.map_tree_of(v.view);
+    let mv = v.note().and_then(|a| v.map().views.get(a));
+    let targets: Vec<usize> = if let Some(mv) = mv
+        && !mv.multi_sel.is_empty()
+        && mv.multi_sel.contains(&id)
+    {
+        mv.multi_sel.iter().filter_map(|&mid| t.find(mid)).collect()
     } else {
         t.find(id).into_iter().collect()
     };

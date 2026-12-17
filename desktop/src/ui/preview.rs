@@ -157,7 +157,7 @@ const TYPESET_SN_EDGE: f32 = 24.0;
 ///   the column stays dead-centered and footnotes fall back to classic LaTeX `\footnoterule`.
 pub fn column(v: V) -> page::Column {
     if let Some(sp) = v.view {
-        let pad_x = (sp.size[0] * 0.06).clamp(12.0, 28.0);
+        let pad_x = (sp.size[0] * 0.08).clamp(24.0, 32.0);
         let width = (sp.size[0] - 2.0 * pad_x).max(80.0);
         return page::Column { width, gutter: pad_x };
     }
@@ -1165,12 +1165,49 @@ pub fn preview(v: V) -> El {
                     } else {
                         (None, 0.0)
                     };
+                    let lift_grip = if !is_primary
+                        && v.interactive()
+                        && let Some(sp) = v.view
+                        && sp.only_lines.is_none()
+                        && let crate::note_view::ViewId::Card(ref cid) = sp.id
+                        && v.note().is_some_and(|rel| !v.s.is_note_locked_file(rel))
+                    {
+                        let cid_p = cid.clone();
+                        let cid_d = cid.clone();
+                        Some(
+                            el().pin(Some(2.0), Some(0.0), None, None)
+                                .group_opacity(0.0, 1.0)
+                                .child(
+                                    super::components::IconButton::new(
+                                        v.p,
+                                        format!("canvas-lift-grip:{cid}:{line}"),
+                                        &super::icons::EXTERNAL,
+                                        "Lift onto canvas",
+                                    )
+                                    .size(super::components::IconButtonSize::Sm)
+                                    .on_press(move |s: &mut App, tx: &mut rune::Tx| {
+                                        s.canvas_lift_line(&cid_p, line, tx);
+                                    }),
+                                )
+                                .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut rune::Tx| {
+                                    if matches!(d.phase, rune::Phase::Up) {
+                                        let dist = d.dx.hypot(d.dy);
+                                        if dist >= 16.0 {
+                                            s.canvas_lift_line(&cid_d, line, tx);
+                                        }
+                                    }
+                                }),
+                        )
+                    } else {
+                        None
+                    };
                     let mut band = el()
                         .ml(col_geom.gutter - gutter_l)
                         .w(gutter_l + col_geom.width + gutter_r)
                         .hover_group()
                         .hover_motion(hover, hover)
                         .child(block_el)
+                        .children(lift_grip)
                         .children(sidenotes_el)
                         .children(is_primary.then(|| cx.heading_anchor(bl, fold, gutter_l)).flatten())
                         .children(is_primary.then(|| fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l))).flatten());

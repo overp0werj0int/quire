@@ -337,7 +337,7 @@ fn canvas_layouts(v: V, card_id: &str, source: motion::InputSource) -> Card {
                     s.close_layers(tx);
                 }),
         );
-    let foot = text("Keys 1 to 5 change the view, arrows the layout. This canvas remembers it.")
+    let foot = text("Keys 1 to 5 or arrows pick the layout. This canvas remembers it.")
         .font(sans(scale::SMALL, weight::REGULAR))
         .color(v.p.mute)
         .wrap();
@@ -366,14 +366,35 @@ fn canvas_layouts(v: V, card_id: &str, source: motion::InputSource) -> Card {
                     s.close_layers(tx);
                     true
                 }
-                rune::Key::Text(t) => match t.as_str() {
-                    "1" => { s.canvas_set_card_view(&cid_key, Mode::Source, None, tx); true }
-                    "2" => { s.canvas_set_card_view(&cid_key, Mode::Edit, None, tx); true }
-                    "3" => { s.canvas_set_card_view(&cid_key, Mode::Preview, None, tx); true }
-                    "4" => { s.canvas_set_card_view(&cid_key, Mode::Map, None, tx); true }
-                    "5" => { s.canvas_set_card_view(&cid_key, Mode::Board, None, tx); true }
-                    _ => false,
-                },
+                rune::Key::Text(t) => {
+                    let Ok(n) = t.parse::<usize>() else { return false };
+                    let Some(idx) = n.checked_sub(1) else { return false };
+                    let cur = s
+                        .canvas
+                        .doc
+                        .as_ref()
+                        .and_then(|d| d.nodes.iter().find(|nd| nd.id == cid_key))
+                        .map(node_view_and_layout);
+                    let Some((m, _)) = cur else { return false };
+                    match m {
+                        Mode::Preview => {
+                            let Some(&l) = PreviewLayout::ALL.get(idx) else { return false };
+                            s.canvas_set_card_view(&cid_key, Mode::Preview, Some(ViewLayout::Preview(l)), tx);
+                            true
+                        }
+                        Mode::Map => {
+                            let Some(&l) = MapLayout::ALL.get(idx) else { return false };
+                            s.canvas_set_card_view(&cid_key, Mode::Map, Some(ViewLayout::Map(l)), tx);
+                            true
+                        }
+                        Mode::Board => {
+                            let Some(&l) = BoardLayout::ALL.get(idx) else { return false };
+                            s.canvas_set_card_view(&cid_key, Mode::Board, Some(ViewLayout::Board(l)), tx);
+                            true
+                        }
+                        _ => false,
+                    }
+                }
                 rune::Key::Left | rune::Key::Right => {
                     let dir: i32 = if ev.key == rune::Key::Right { 1 } else { -1 };
                     let cur = s

@@ -75,11 +75,66 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
         Mode::Board => board::board(cv),
     };
 
+    // Real per-view keyboard anchor (`cv:<id>:note-keys`, `peek:note-keys`, `beside:note-keys`),
+    // mirroring the primary window's `ui::focus::note_anchor()`. Putting `.on_key` on the anchor
+    // ensures keys like `Tab` in Map run `map.add-child` BEFORE Rune's focus traversal, and
+    // `Delete` / `F2` / `Alt+arrows` / `Space` / `L` route cleanly through `App::in_view`.
+    let anchor_key = spec.id.key(crate::focus::NOTE);
+    let sc_key = spec.scope();
+    let vid_key = spec.id.clone();
+    let anchor = el()
+        .key(anchor_key.clone())
+        .absolute(0.0, 0.0)
+        .size(1.0, 1.0)
+        .focusable(true)
+        .tab_index(-1)
+        .no_focus_ring()
+        .focus_return(anchor_key)
+        .label("Note")
+        .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
+            // In Peek, Space closes Peek unless inside a text field or Map/Board handles it?
+            // Wait: in Map, Space folds a node; in Preview, Space peeks/scrolls; Peek Esc closes Peek.
+            let is_esc = matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default();
+            if matches!(vid_key, crate::note_view::ViewId::Peek)
+                && matches!(&ev.key, rune::Key::Text(t) if t == " ")
+                && ev.mods == rune::Mods::default()
+                && !matches!(sc_key, crate::note_view::ViewScope::Mounted { mode: Mode::Map | Mode::Board, .. })
+            {
+                s.canvas_close_peek(tx);
+                return true;
+            }
+            let consumed = s.in_view(&sc_key, |s| crate::keys::on_key(s, ev, tx));
+            s.flush_pending_view_nav(tx);
+            if consumed {
+                return true;
+            }
+            if is_esc {
+                match &vid_key {
+                    crate::note_view::ViewId::Peek => {
+                        s.canvas_close_peek(tx);
+                        return true;
+                    }
+                    crate::note_view::ViewId::Beside => {
+                        s.canvas_close_beside(tx);
+                        return true;
+                    }
+                    crate::note_view::ViewId::Card(_) => {
+                        if s.canvas_esc(tx) {
+                            return true;
+                        }
+                    }
+                    crate::note_view::ViewId::Primary => {}
+                }
+            }
+            false
+        });
+
     el().key(spec.id.key("view-root"))
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
         .clip_rounded(0.0)
+        .child(anchor)
         .child(body)
 }

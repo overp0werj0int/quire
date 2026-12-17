@@ -344,6 +344,10 @@ pub(super) fn view(v: V) -> El {
     let cursor = if s.canvas.tool == CanvasTool::Hand { Cursor::Grab } else { Cursor::Default };
     let mut stage = el()
         .key("canvas-stage")
+        .focusable(true)
+        .tab_index(-1)
+        .no_focus_ring()
+        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| crate::keys::on_key(s, ev, tx))
         .grow(1.0)
         .w_full()
         .h_full()
@@ -355,8 +359,7 @@ pub(super) fn view(v: V) -> El {
         .on_layout_tx(|s: &mut App, r, tx| s.canvas_stage_laid_out(r, tx))
         .on_wheel(|s: &mut App, ev: WheelEvent, tx: &mut Tx| {
             s.touch_activity();
-            s.canvas_wheel(&ev, tx);
-            true
+            s.canvas_wheel(&ev, tx)
         })
         .on_magnify(|s: &mut App, ev: MagnifyEvent, tx: &mut Tx| {
             s.touch_activity();
@@ -702,11 +705,20 @@ pub(super) fn view(v: V) -> El {
             .child(zoom_hud),
     );
 
-    // Stage 5: Modal Peek overlay (`Space` on a selected note card) via shared `dialog_frame`
-    // and the real live `ui::note_view::render` (`ViewId::Peek`).
-    if let Some(pv) = &s.canvas.peek {
-        stage = stage.child(peek_overlay(v, pv, sw, sh));
-    }
+    // Stage 5: Modal Peek overlay (`Space` on a selected note card) sits as a sibling of `stage`
+    // so wheel events inside Peek scroll the live note directly without ever reaching `stage`.
+    let stage_or_peek = if let Some(pv) = &s.canvas.peek {
+        el().key("canvas-stage-wrap")
+            .grow(1.0)
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(stage)
+            .child(peek_overlay(v, pv, sw, sh))
+    } else {
+        stage
+    };
 
     // Stage 5: Open-beside side pane (`Ctrl+Enter` on a selected note card) docked cleanly beside
     // the canvas stage using the real live `ui::note_view::render` (`ViewId::Beside`).
@@ -716,11 +728,11 @@ pub(super) fn view(v: V) -> El {
             .key("canvas-split")
             .w_full()
             .h_full()
-            .child(stage)
+            .child(stage_or_peek)
             .child(beside_pane(v, bv, beside_w, sh));
     }
 
-    stage
+    stage_or_peek
 }
 
 /// Modal Peek card (`Space`): renders the note's real live view at comfortable reading/editing
@@ -815,12 +827,17 @@ fn peek_overlay(v: V, pv: &crate::canvas_app::CanvasSideView, sw: f32, sh: f32) 
         );
 
     let scrim = Color::BLACK.alpha(if p.dark { 0.48 } else { 0.24 });
-    el().key("canvas-peek-backdrop")
+    el().key("canvas-peek-layer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(scrim)
         .center()
         .paint_order(80)
-        .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_peek(tx))
+        .child(
+            el().key("canvas-peek-backdrop")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(scrim)
+                .on_wheel(|_s: &mut App, _ev: WheelEvent, _tx: &mut Tx| true)
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_peek(tx)),
+        )
         .child(card.on_press(|_s: &mut App| {}))
 }
 
@@ -1435,7 +1452,7 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32, step_num
     let id_drag = id.clone();
     let id_menu = id.clone();
 
-    let card_base = el()
+    let mut card_base = el()
         .key(format!("canvas-card:{id}"))
         .pin(Some(nx + WORLD_HALF), Some(ny + WORLD_HALF), None, None)
         .size(nw, nh)
@@ -1445,15 +1462,17 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32, step_num
         .border_layout()
         .opacity(if in_scope { 1.0 } else { 0.32 })
         .paint_order(if stepped_in { 25 } else if selected { 18 } else { 10 })
-        .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
-            s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
-        })
         .child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .radius(if is_sticky { 4.0 } else { radius::FIELD })
                 .clip_rounded(if is_frameless { 0.0 } else if is_sticky { 4.0 } else { radius::FIELD })
                 .child(inner),
         );
+    if !stepped_in {
+        card_base = card_base.on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
+            s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
+        });
+    }
     let mut card = if is_frameless {
         card_base
     } else {

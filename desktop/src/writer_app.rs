@@ -11,7 +11,7 @@ use std::rc::Rc;
 use rune::{Color, ParagraphStyle, Span, TextEdit, Tx};
 
 use crate::app::{App, Mode, TextKey};
-use crate::layer::{Menu, MenuOf};
+use crate::layer::MenuOf;
 use crate::format::Edit;
 use crate::md;
 use crate::writer::{self, Count, Ink, State, Styled};
@@ -235,15 +235,33 @@ fn spans_by(text: &str, cap: (usize, usize, usize), style: impl FnMut(usize, &st
 impl App {
     /// Whether the edit menu's field has text selected, for Cut and Copy.
     pub fn edit_menu_selected(&self) -> bool {
-        let Some(Menu { of: MenuOf::Edit(field), .. }) = self.menu() else { return false };
-        let edit = if *field == crate::sheet::EDITOR {
+        let Some(menu) = self.menu() else { return false };
+        let MenuOf::Edit(field) = &menu.of else { return false };
+        let base = crate::focus::strip_view_prefix(field);
+        let edit = if base == crate::sheet::EDITOR {
             self.sheet().map(|s| &s.edit)
-        } else if *field == crate::map_app::FIELD {
-            self.map.inline.as_ref().map(|e| &e.edit)
-        } else if self.mode == Mode::Edit {
-            self.wysiwym_active_edit()
+        } else if base == crate::map_app::FIELD {
+            match &menu.view_scope {
+                crate::note_view::ViewScope::Primary => self.map.inline.as_ref().map(|e| &e.edit),
+                crate::note_view::ViewScope::Mounted { id, .. } => self.view_slots.get(id).and_then(|sl| sl.map.inline.as_ref()).map(|e| &e.edit),
+            }
         } else {
-            self.active.as_ref().and_then(|a| self.edits.get(a))
+            match &menu.view_scope {
+                crate::note_view::ViewScope::Primary => {
+                    if self.mode == Mode::Edit {
+                        self.wysiwym_active_edit()
+                    } else {
+                        self.active.as_ref().and_then(|a| self.edits.get(a))
+                    }
+                }
+                crate::note_view::ViewScope::Mounted { id, note, mode, .. } => {
+                    if *mode == Mode::Edit {
+                        self.view_slots.get(id).and_then(|sl| sl.wysiwym.active.as_ref()).map(|a| &a.edit)
+                    } else {
+                        self.edits.get(note)
+                    }
+                }
+            }
         };
         edit.is_some_and(|e| e.anchor != e.focus)
     }

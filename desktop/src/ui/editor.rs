@@ -1346,7 +1346,7 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
     let sc_c = sc.clone();
     let sc_p = sc.clone();
     let sc_k = sc.clone();
-    let sc_l = sc;
+    let sc_l = sc.clone();
     let input = text_input(edit.unwrap_or(&fallback), style)
         .key(v.key("editor"))
         .w_full()
@@ -1383,7 +1383,8 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
         .on_input_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.in_view(&sc_k, |s| on_editor_key(s, ev, tx)));
     // Each line is laid out on its own, so a keystroke reshapes only its line (WR-224), in the
     // direction of its own first strong character.
-    let input = if is_primary { with_edit_menu(input, "editor") } else { input }
+    let sc_menu = sc.clone();
+    let input = with_edit_menu_in(input, v.key("editor"), sc_menu)
         .paragraph_styles(para_styles)
         .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_l, |s| s.field_laid_out(r, tx)));
     let inner_child = if is_primary {
@@ -1399,10 +1400,18 @@ pub(crate) use crate::writer::{hang_gutter, paragraph_styles};
 /// Quire's own menu on a right-click in field `key` where Rune has no native one, as on Linux
 /// (WR-135, SHEET-032). Elsewhere the field keeps Rune's menu, spelling included.
 pub fn with_edit_menu(input: rune::El, key: &'static str) -> rune::El {
+    with_edit_menu_in(input, key.to_string(), crate::note_view::ViewScope::Primary)
+}
+
+/// Scoped variant of [`with_edit_menu`] for both Primary and mounted canvas/Peek/Beside editors.
+pub fn with_edit_menu_in(input: rune::El, key: String, scope: crate::note_view::ViewScope) -> rune::El {
     if rune::popup_menu_supported() {
         return input;
     }
-    input.on_secondary_press(move |s: &mut App, at, tx| s.open_menu(crate::layer::MenuOf::Edit(key), (at.x, at.y), tx))
+    input.on_secondary_press(move |s: &mut App, at, tx| {
+        let k = key.clone();
+        s.in_view(&scope, |s| s.open_menu(crate::layer::MenuOf::Edit(k), (at.x, at.y), tx));
+    })
 }
 
 /// The writer's caret and selection, shared with the edit sheet: an accent caret in Rune's own

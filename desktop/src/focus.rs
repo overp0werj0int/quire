@@ -260,7 +260,7 @@ pub fn on_note(tx: &Tx) -> bool {
         None | Some(NOTE) | Some("canvas-stage") => true,
         Some(k) => {
             (k.starts_with("cv:") || k.starts_with("peek:") || k.starts_with("beside:"))
-                && matches!(strip_view_prefix(k), "board-columns" | "map-canvas" | "preview" | "editor")
+                && matches!(strip_view_prefix(k), NOTE | "board-columns" | "map-canvas" | "preview" | "editor")
         }
     }
 }

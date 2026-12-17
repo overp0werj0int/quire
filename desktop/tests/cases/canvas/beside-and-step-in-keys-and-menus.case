@@ -1,0 +1,28 @@
+Open beside Map Delete deletes the node not the canvas card, stepped-in Map Tab adds a child, and canvas cards stay intact (M10, M11, S1).
+note: Long.md
+state: {"left_open": true}
+at: 4.0
+events: tap:canvas:Canvases|Keys.canvas@0.2 tap:canvas-card:m@0.5 key:Enter@0.8 key:Tab@1.1 type:Child@1.4 key:Enter@1.9 key:Escape@2.2 tap:canvas-card:p@2.5 key:Enter+cmd@2.8 tap:canvas-beside-mode-map@3.0 tap:beside:map-node:5@3.2 key:Delete@3.4 key:s+cmd@3.7
+expect: focus: beside:note-keys (no ring)
+expect: file:Canvases/Keys.canvas: Canvases/Keys.canvas (263 bytes)
+--- before
+# Root
+
+## Branch A
+
+## Branch B
+--- file Canvases/Keys.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"m","type":"file","file":"Long.md","x":0,"y":0,"width":460,"height":320,"props":{"view":"map"}},
+  {"id":"p","type":"file","file":"Long.md","x":500,"y":0,"width":360,"height":320,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Root
+
+## Branch A
+
+## Child

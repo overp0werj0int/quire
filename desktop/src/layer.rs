@@ -242,7 +242,7 @@ pub enum MenuOf {
     /// The tree menu's second step for a folder with notes: delete it or not.
     DeleteFolder(String),
     /// A text field, by key: the source editor or the edit sheet's (WR-135, SHEET-032).
-    Edit(&'static str),
+    Edit(String),
     /// A block of the page, by its first source line (RD-68).
     Block(usize),
     /// A map node (MAP-062).
@@ -867,6 +867,15 @@ impl App {
     /// Opens the layout picker for Map or Board mode and puts the keyboard on the tile of the
     /// note's active layout, ringed when opened by keys (MAP-089). Closes it when already open.
     pub fn open_layouts(&mut self, tx: &mut Tx) {
+        if let crate::note_view::ViewId::Card(cid) = self.active_view.clone() {
+            if self.layer_is(Kind::Layouts) {
+                self.canvas.picker_node = None;
+                self.close_layer(tx);
+            } else {
+                self.canvas_open_layout_picker(&cid, tx);
+            }
+            return;
+        }
         if self.layer_is(Kind::Layouts) {
             self.close_layer(tx);
             return;
@@ -955,10 +964,13 @@ impl App {
     pub fn keys_to_note(&mut self, tx: &mut Tx) {
         if self.active_view != crate::note_view::ViewId::Primary {
             match self.mode {
-                Mode::Board => tx.focus(self.vk("board-columns"), false),
                 Mode::Source | Mode::Edit => tx.focus(self.vk("editor"), false),
-                _ => tx.focus("canvas-stage", false),
+                _ => tx.focus(self.vk(crate::focus::NOTE), false),
             }
+            return;
+        }
+        if self.is_canvas_tab() {
+            tx.focus("canvas-stage", false);
             return;
         }
         if self.writing_note() {
@@ -1033,8 +1045,10 @@ impl App {
     pub(crate) fn refresh_layers_context_from(&mut self, from: usize) {
         if self.layers.len() > from {
             let ctx = self.context();
+            let size = self.window_size();
             for open in &mut self.layers[from..] {
                 open.over = ctx.clone();
+                open.size = size;
             }
         }
     }

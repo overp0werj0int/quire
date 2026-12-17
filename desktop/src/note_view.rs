@@ -66,20 +66,20 @@ pub enum ViewLayout {
 
 impl ViewLayout {
     pub fn from_mode_str(mode: Mode, layout: Option<&str>) -> Option<Self> {
-        let s = layout?;
+        let s = layout?.to_ascii_lowercase();
         match mode {
-            Mode::Preview => Some(ViewLayout::Preview(match s {
+            Mode::Preview => Some(ViewLayout::Preview(match s.as_str() {
                 "typeset" => PreviewLayout::Typeset,
                 _ => PreviewLayout::Default,
             })),
-            Mode::Map => Some(ViewLayout::Map(match s {
+            Mode::Map => Some(ViewLayout::Map(match s.as_str() {
                 "right" => map::Layout::Right,
                 "left" => map::Layout::Left,
                 "down" => map::Layout::Down,
                 "up" => map::Layout::Up,
                 _ => map::Layout::Both,
             })),
-            Mode::Board => Some(ViewLayout::Board(match s {
+            Mode::Board => Some(ViewLayout::Board(match s.as_str() {
                 "dither" => board::Layout::Dither,
                 "amoeba" => board::Layout::Amoeba,
                 _ => board::Layout::Columns,
@@ -92,8 +92,14 @@ impl ViewLayout {
         match self {
             ViewLayout::Preview(PreviewLayout::Default) => "default",
             ViewLayout::Preview(PreviewLayout::Typeset) => "typeset",
-            ViewLayout::Map(l) => l.name(),
-            ViewLayout::Board(l) => l.name(),
+            ViewLayout::Map(map::Layout::Both) => "both",
+            ViewLayout::Map(map::Layout::Right) => "right",
+            ViewLayout::Map(map::Layout::Left) => "left",
+            ViewLayout::Map(map::Layout::Down) => "down",
+            ViewLayout::Map(map::Layout::Up) => "up",
+            ViewLayout::Board(board::Layout::Columns) => "columns",
+            ViewLayout::Board(board::Layout::Dither) => "dither",
+            ViewLayout::Board(board::Layout::Amoeba) => "amoeba",
         }
     }
 }
@@ -117,6 +123,25 @@ pub enum ViewScope {
 impl ViewScope {
     pub fn is_primary(&self) -> bool {
         matches!(self, ViewScope::Primary)
+    }
+
+    /// Reconstructs a `NoteViewSpec` from a `Mounted` scope (for scoped menus/popups).
+    pub fn to_spec(&self) -> Option<NoteViewSpec> {
+        match self {
+            ViewScope::Primary => None,
+            ViewScope::Mounted { id, note, mode, layout, size, zoom } => Some(NoteViewSpec {
+                id: id.clone(),
+                note: note.clone(),
+                mode: *mode,
+                layout: *layout,
+                size: *size,
+                zoom: *zoom,
+                interactive: true,
+                max_level: None,
+                only_lines: None,
+                lifted_out: Vec::new(),
+            }),
+        }
     }
 
     pub fn view_id(&self) -> &ViewId {

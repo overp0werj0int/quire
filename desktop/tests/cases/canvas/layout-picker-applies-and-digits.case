@@ -1,0 +1,52 @@
+Picking Map and Board layouts in the layout picker writes lowercase layout IDs and renders the live layout, and digit keys pick the numbered layout tile instead of switching views (M3, S5).
+note: Long.md
+state: {"left_open": true}
+at: 3.4
+events: tap:canvas:Canvases|Layouts.canvas@0.2 tap:canvas-view-btn:m@0.6 tap:layout-down@0.9 key:Escape@1.2 tap:canvas-view-btn:k@1.5 tap:layout-dither@1.8 key:Escape@2.1 tap:canvas-view-btn:p@2.4 type:2@2.7 key:Escape@3.0
+expect: text:canvas-head:m: 'Long.md Map'
+expect: text:canvas-head:k: 'Kan.md Board'
+expect: text:canvas-head:p: 'Long.md Preview'
+expect: rect:cv:k:dither-static: [902.17, 187.02, 266.47, 266.47]
+expect: file:Canvases/Layouts.canvas: Canvases/Layouts.canvas (424 bytes)
+--- before
+# Long
+
+## Branch A
+
+- Leaf 1
+
+## Branch B
+
+- Leaf 2
+--- file Kan.md
+---
+kanban-plugin: board
+---
+
+## Todo
+
+- [ ] First task
+
+## Done
+
+- [x] Second task
+--- file Canvases/Layouts.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"m","type":"file","file":"Long.md","x":0,"y":0,"width":480,"height":320,"props":{"view":"map"}},
+  {"id":"k","type":"file","file":"Kan.md","x":520,"y":0,"width":480,"height":320,"props":{"view":"board"}},
+  {"id":"p","type":"file","file":"Long.md","x":0,"y":360,"width":360,"height":280,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Long
+
+## Branch A
+
+- Leaf 1
+
+## Branch B
+
+- Leaf 2

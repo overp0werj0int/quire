@@ -65,9 +65,19 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
     }
     if vault && s.is_canvas_tab() && stop.is_none() {
         // Modal Peek (`Space`) takes top priority over canvas shortcuts and routes keys to its
-        // mounted real view (`ViewId::Peek`), with `Space` (outside text fields) or `Esc` closing it.
+        // mounted real view (`ViewId::Peek`).
         if let Some(scope) = s.canvas_peek_scope() {
-            if !field && matches!(&ev.key, rune::Key::Text(t) if t == " ") && ev.mods == rune::Mods::default() {
+            if !field
+                && matches!(&ev.key, rune::Key::Text(t) if t == " ")
+                && ev.mods == rune::Mods::default()
+                && !matches!(
+                    scope,
+                    crate::note_view::ViewScope::Mounted {
+                        mode: crate::app::Mode::Map | crate::app::Mode::Board,
+                        ..
+                    }
+                )
+            {
                 s.canvas_close_peek(tx);
                 return true;
             }
@@ -106,33 +116,48 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
                     return true;
                 }
             }
-            return false;
+            return true;
         }
-        // When focus is inside the docked Open-beside pane (`beside:*`), route view keys there.
+        // When focus is inside the docked Open-beside pane (`beside:*`), route view keys there
+        // and never let unhandled keys leak through to delete/modify canvas cards.
         if tx.focused().is_some_and(|k| k.starts_with("beside:"))
             && let Some(scope) = s.canvas_beside_scope()
-            && matches!(
-                scope,
-                crate::note_view::ViewScope::Mounted {
-                    mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
-                    ..
-                }
-            )
         {
             if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() {
-                let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
-                s.flush_pending_view_nav(tx);
-                if consumed {
-                    return true;
+                if matches!(
+                    scope,
+                    crate::note_view::ViewScope::Mounted {
+                        mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
+                        ..
+                    }
+                ) {
+                    let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
+                    s.flush_pending_view_nav(tx);
+                    if consumed {
+                        return true;
+                    }
                 }
                 s.canvas_close_beside(tx);
                 return true;
-            } else if !field {
+            }
+            if !field
+                && matches!(
+                    scope,
+                    crate::note_view::ViewScope::Mounted {
+                        mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
+                        ..
+                    }
+                )
+            {
                 let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
                 s.flush_pending_view_nav(tx);
                 if consumed {
                     return true;
                 }
+            }
+            // Don't leak destructive canvas keys (Delete/Backspace/etc.) while focused in Beside.
+            if matches!(ev.key, rune::Key::Delete | rune::Key::Backspace) && !crate::focus::chord(ev) {
+                return true;
             }
         }
         // When stepped into a live note card, route keys to that mounted view's real handlers
@@ -162,6 +187,9 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
                 if consumed {
                     return true;
                 }
+            }
+            if matches!(ev.key, rune::Key::Delete | rune::Key::Backspace) && !crate::focus::chord(ev) {
+                return true;
             }
         }
         if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() && s.canvas_esc(tx) {

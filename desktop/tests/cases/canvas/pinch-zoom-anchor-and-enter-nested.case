@@ -1,0 +1,26 @@
+Pinch zoom stays anchored under the pointer with the sidebar open and enters a nested canvas at high zoom (M13).
+note: Note.md
+state: {"left_open": true}
+at: 1.8
+events: tap:canvas:Canvases|Outer.canvas@0.2 pinch:0.5,764,425@0.6 pinch:0.5,764,425@1.0 pinch:0.5,764,425@1.4
+expect: text:crumb-anc-0: 'Outer'
+--- before
+# Note
+--- file Canvases/Outer.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"sub","type":"canvas","file":"Canvases/Inner.canvas","x":0,"y":0,"width":320,"height":220}
+ ],
+ "edges": []
+}
+--- file Canvases/Inner.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"t1","type":"text","x":20,"y":20,"width":200,"height":100,"props":{"text":"Inside nested"}}
+ ],
+ "edges": []
+}
+--- after
+# Note

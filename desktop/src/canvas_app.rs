@@ -754,7 +754,13 @@ impl App {
     }
 
     fn push_canvas_undo(&mut self, before: CanvasDoc) {
-        let Some(rel) = self.active_canvas().map(str::to_string) else { return };
+        let Some(rel) = self
+            .active_canvas()
+            .map(str::to_string)
+            .or_else(|| self.canvas.loaded_path.clone().filter(|p| self.canvases().contains_key(p)))
+        else {
+            return;
+        };
         let hist = self.canvas.history.entry(rel).or_default();
         hist.undo.push(UndoStep::Canvas(before));
         if hist.undo.len() > UNDO_MAX {
@@ -850,7 +856,13 @@ impl App {
         if self.canvas.parse_error.is_some() {
             return;
         }
-        let Some(rel) = self.active_canvas().map(str::to_string) else { return };
+        let Some(rel) = self
+            .active_canvas()
+            .map(str::to_string)
+            .or_else(|| self.canvas.loaded_path.clone().filter(|p| self.canvases().contains_key(p)))
+        else {
+            return;
+        };
         let Some(mut doc) = self.canvas.doc.clone() else { return };
         doc.strip_locked_note_text(|p| self.note_locked(p) || self.note_unlocked(p));
         let raw = canvas::serialize(&doc);
@@ -875,24 +887,44 @@ impl App {
     // Camera: Pan, Zoom, Fit, Overview
     // -------------------------------------------------------------------------
 
-    pub fn canvas_wheel(&mut self, ev: &WheelEvent, tx: &mut Tx) {
+    pub fn canvas_wheel(&mut self, ev: &WheelEvent, tx: &mut Tx) -> bool {
+        // When Peek is open, never pan/zoom the canvas behind it; let Peek scroll itself.
+        if self.canvas.peek.is_some() {
+            return false;
+        }
         let mut cam = self.canvas_camera();
         if ev.mods.ctrl || ev.mods.cmd {
             let factor = (1.0 + ev.dy * 0.008).clamp(0.75, 1.33);
-            let sr = self.canvas.stage_rect.get();
-            self.canvas_zoom_about_local(ev.x - sr[0], ev.y - sr[1], factor, tx);
-            return;
+            self.canvas_zoom_about_local(ev.x, ev.y, factor, tx);
+            return true;
+        }
+        // When stepped into a card and the wheel is over that card, let the card's own scroll
+        // viewport (Preview, Edit, Source, Board) consume the wheel instead of panning the canvas.
+        if let Some(nid) = &self.canvas.stepped_in
+            && let Some(doc) = &self.canvas.doc
+            && let Some(n) = doc.nodes.iter().find(|n| &n.id == nid)
+        {
+            let cx = cam.pan[0] + n.x as f32 * cam.zoom;
+            let cy = cam.pan[1] + n.y as f32 * cam.zoom;
+            let cw = n.width as f32 * cam.zoom;
+            let ch = n.height as f32 * cam.zoom;
+            if ev.x >= cx && ev.x <= cx + cw && ev.y >= cy && ev.y <= cy + ch {
+                return false;
+            }
         }
         cam.pan[0] += ev.dx;
         cam.pan[1] += ev.dy;
         cam.fitted = true;
         self.set_canvas_camera(cam);
         tx.live_only();
+        true
     }
 
     pub fn canvas_magnify(&mut self, ev: &MagnifyEvent, tx: &mut Tx) {
-        let sr = self.canvas.stage_rect.get();
-        self.canvas_zoom_about_local(ev.x - sr[0], ev.y - sr[1], 1.0 + ev.delta, tx);
+        if self.canvas.peek.is_some() {
+            return;
+        }
+        self.canvas_zoom_about_local(ev.x, ev.y, 1.0 + ev.delta, tx);
     }
 
     pub fn canvas_zoom_about_local(&mut self, lx: f32, ly: f32, factor: f32, tx: &mut Tx) {
@@ -1934,9 +1966,8 @@ impl App {
         self.canvas.stepped_in = None;
         self.canvas.peek = Some(sv);
         match mode {
-            Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key("board-columns"), false),
             Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Peek.key("editor"), false),
-            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key(crate::focus::NOTE), false),
         }
     }
 
@@ -1967,9 +1998,8 @@ impl App {
         self.canvas.peek = None;
         self.canvas.beside = Some(sv);
         match mode {
-            Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key("board-columns"), false),
             Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Beside.key("editor"), false),
-            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key(crate::focus::NOTE), false),
         }
     }
 
@@ -1992,9 +2022,8 @@ impl App {
             bv.layout = None;
         }
         match mode {
-            Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key("board-columns"), false),
             Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Beside.key("editor"), false),
-            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key(crate::focus::NOTE), false),
         }
     }
 
@@ -2004,9 +2033,8 @@ impl App {
             pv.layout = None;
         }
         match mode {
-            Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key("board-columns"), false),
             Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Peek.key("editor"), false),
-            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key(crate::focus::NOTE), false),
         }
     }
 
@@ -2157,7 +2185,7 @@ impl App {
                             if let Some(sc) = self.canvas_node_view_scope(&id) {
                                 self.in_view(&sc, |s| s.board_ensure_selection());
                             }
-                            tx.focus(ViewId::Card(id).key("board-columns"), false);
+                            tx.focus(ViewId::Card(id).key(crate::focus::NOTE), false);
                         }
                         Mode::Map => {
                             if let Some(sc) = self.canvas_node_view_scope(&id) {
@@ -2166,7 +2194,7 @@ impl App {
                                     s.place_due();
                                 });
                             }
-                            tx.focus("canvas-stage", false);
+                            tx.focus(ViewId::Card(id).key(crate::focus::NOTE), false);
                         }
                         Mode::Edit => {
                             if let Some(sc) = self.canvas_node_view_scope(&id) {
@@ -2177,7 +2205,7 @@ impl App {
                             }
                         }
                         Mode::Preview => {
-                            tx.focus("canvas-stage", false);
+                            tx.focus(ViewId::Card(id).key(crate::focus::NOTE), false);
                         }
                     }
                 }
