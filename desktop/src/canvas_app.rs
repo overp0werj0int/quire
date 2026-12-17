@@ -1812,10 +1812,17 @@ impl App {
                             }
                             tx.focus("canvas-stage", false);
                         }
+                        Mode::Edit => {
+                            if let Some(sc) = self.canvas_node_view_scope(&id) {
+                                self.in_view(&sc, |s| {
+                                    s.wysiwym_ensure_active();
+                                    s.focus_editor(tx);
+                                });
+                            }
+                        }
                         Mode::Preview => {
                             tx.focus("canvas-stage", false);
                         }
-                        _ => {}
                     }
                 }
             }
@@ -2359,9 +2366,15 @@ impl App {
             self.keys_to_note(tx);
             return true;
         }
-        if self.canvas.stepped_in.is_some() {
-            self.canvas.stepped_in = None;
-            self.card_wysiwym_edit = None;
+        if let Some(nid) = self.canvas.stepped_in.take() {
+            if let Some(sc) = self.canvas_node_view_scope(&nid)
+                && matches!(sc, crate::note_view::ViewScope::Mounted { mode: Mode::Edit, .. })
+            {
+                self.in_view(&sc, |s| {
+                    s.wysiwym_commit_active();
+                    s.wysiwym.active = None;
+                });
+            }
             self.keys_to_note(tx);
             return true;
         }

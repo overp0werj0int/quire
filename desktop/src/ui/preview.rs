@@ -1322,7 +1322,7 @@ impl<'a> Cx<'a> {
     /// formatted inline text, clickable task checkboxes, tables, code blocks, callouts, images,
     /// and Mermaid diagrams while letting plain clicks activate inline editing.
     pub(super) fn wysiwym(v: V<'a>, look: &'a Look, doc: &'a Doc, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: None }
+        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: v.view.map(|sp| sp.note.as_str()) }
     }
 }
 

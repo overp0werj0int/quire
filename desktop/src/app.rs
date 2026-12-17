@@ -1053,8 +1053,6 @@ pub struct App {
     pub active_view_zoom: f32,
     /// Deferred cross-note navigation triggered from inside a mounted card (e.g. clicking a link).
     pub pending_view_nav: Option<String>,
-    /// Active inline WYSIWYM block editor for a non-Primary note view (`ViewId`, rel, lines, edit).
-    pub card_wysiwym_edit: Option<(crate::note_view::ViewId, String, std::ops::Range<usize>, rune::TextEdit)>,
 }
 
 pub use crate::disk_sync::ExternalConflict;
@@ -1322,7 +1320,6 @@ pub fn init() -> App {
         active_layout_override: None,
         active_view_zoom: 1.0,
         pending_view_nav: None,
-        card_wysiwym_edit: None,
     };
     crate::theme::reload_omarchy();
     if crate::cli::wants_components() {
@@ -2809,7 +2806,6 @@ impl App {
         self.canvas.clear();
         self.note_views.clear();
         self.view_slots.clear();
-        self.card_wysiwym_edit = None;
         self.tab_slide = 0;
         self.recent = ses.recent.into_iter().filter(|p| v.files().contains_key(p)).collect();
         if self.recent.is_empty() {
@@ -3105,6 +3101,15 @@ impl App {
     }
 
     pub fn focus_editor(&mut self, tx: &mut Tx) {
+        if self.active_view != crate::note_view::ViewId::Primary {
+            if !self.active_locked() {
+                if self.mode == Mode::Edit {
+                    self.wysiwym_ensure_active();
+                }
+                tx.focus(self.vk("editor"), false);
+            }
+            return;
+        }
         if self.active_locked() {
             tx.focus(crate::focus::UNLOCK_PASS, false);
             self.want_editor_focus = !self.laid_out.get();

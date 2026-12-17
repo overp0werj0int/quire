@@ -122,24 +122,40 @@ impl App {
             && !self.active_locked()
     }
 
-    /// Active block's source line range when valid for the current note and text.
-    pub(crate) fn wysiwym_active_lines(&self) -> Option<Range<usize>> {
-        if !self.editing_wysiwym() {
+    /// Active block's source line range in `view` (`None` = `Primary`) when valid.
+    pub(crate) fn wysiwym_active_lines_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<Range<usize>> {
+        if view.is_none() && !self.editing_wysiwym() {
             return None;
         }
-        let active = self.active.as_deref()?;
-        let ab = self.wysiwym.active.as_ref()?;
-        (ab.rel == active && ab.synced_text == self.active_text()).then(|| ab.lines.clone())
+        let active = self.note_of(view)?;
+        if self.is_locked(active) {
+            return None;
+        }
+        let ab = self.wysiwym_of(view).active.as_ref()?;
+        (ab.rel == active && ab.synced_text == self.text_of(view)).then(|| ab.lines.clone())
+    }
+
+    /// Active block's source line range when valid for the current note and text.
+    pub(crate) fn wysiwym_active_lines(&self) -> Option<Range<usize>> {
+        self.wysiwym_active_lines_of(None)
+    }
+
+    /// Reference to the active block's `TextEdit` in `view` (`None` = `Primary`) when valid.
+    pub(crate) fn wysiwym_active_edit_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<&TextEdit> {
+        if view.is_none() && !self.editing_wysiwym() {
+            return None;
+        }
+        let active = self.note_of(view)?;
+        if self.is_locked(active) {
+            return None;
+        }
+        let ab = self.wysiwym_of(view).active.as_ref()?;
+        (ab.rel == active && ab.synced_text == self.text_of(view)).then_some(&ab.edit)
     }
 
     /// Reference to the active block's `TextEdit` when valid for the current note.
     pub(crate) fn wysiwym_active_edit(&self) -> Option<&TextEdit> {
-        if !self.editing_wysiwym() {
-            return None;
-        }
-        let active = self.active.as_deref()?;
-        let ab = self.wysiwym.active.as_ref()?;
-        (ab.rel == active && ab.synced_text == self.active_text()).then_some(&ab.edit)
+        self.wysiwym_active_edit_of(None)
     }
 
     /// Global byte `(anchor, focus)` inside `active_text()` for the active WYSIWYM block.
@@ -366,6 +382,21 @@ impl App {
             self.focus_editor(tx);
         } else {
             self.wysiwym_activate_block(lines, CaretPos::End, tx);
+        }
+    }
+
+    /// Mutable access to the active block's `TextEdit` for `scope`, used by `on_edit`.
+    pub fn wysiwym_cur_edit_of(&mut self, scope: &crate::note_view::ViewScope) -> &mut TextEdit {
+        match scope {
+            crate::note_view::ViewScope::Primary => self.wysiwym_cur_edit(),
+            crate::note_view::ViewScope::Mounted { id, .. } => {
+                self.in_view(scope, |s| s.wysiwym_ensure_active());
+                let slot = self.view_slots.entry(id.clone()).or_default();
+                if let Some(ab) = slot.wysiwym.active.as_mut() {
+                    return &mut ab.edit;
+                }
+                &mut slot.map.spare
+            }
         }
     }
 

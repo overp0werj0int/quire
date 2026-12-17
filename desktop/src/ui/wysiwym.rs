@@ -24,136 +24,45 @@ use crate::sheet::line_bytes;
 use crate::writer::{self, Block as LineBlock, Ink, State as LineState};
 use crate::wysiwym::{CaretPos, caret_on_first_line, caret_on_last_line};
 
-/// Builds a live WYSIWYM Edit view for any note inside an explicit viewport `spec.size` with
-/// non-clashing element keys (`spec.id`). Non-active blocks render through the real `Cx::wysiwym`
-/// renderer; clicking any block when `spec.interactive` is true activates inline editing on that
-/// block and writes directly to the real note.
-pub(super) fn wysiwym_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
-    let s = v.s;
-    let doc = s.doc_for(&spec.note);
-    let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
-    let col_w = (spec.size[0] - 2.0 * pad_x).max(80.0);
-    let look = preview::look_for(v, col_w, crate::front_matter::PreviewLayout::Default);
-    let gaps = page::gaps(look.b, &doc.blocks);
-    let cx = Cx::wysiwym(v, &look, &doc, None).with_note(&spec.note);
-    let tone = Tone::top(look.c.text, look.b, look.lead);
-
-    let (active_lines, active_edit_snap) = match s.card_wysiwym_edit.as_ref() {
-        Some((cid, _, lines, ed)) if cid == &spec.id => (Some(lines.clone()), Some(ed.clone())),
-        _ => (None, None),
-    };
-
-    let mut page_col = col()
-        .key(spec.id.key("wysiwym"))
-        .w_full()
-        .px(pad_x)
-        .pt(12.0)
-        .pb(16.0);
-
-    for (i, bl) in doc.blocks.iter().enumerate() {
-        let gap = if i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
-        let is_editing = spec.interactive
-            && active_lines
-                .as_ref()
-                .is_some_and(|al| bl.lines.start < al.end && al.start < bl.lines.end);
-        if is_editing
-            && let Some(ref ed) = active_edit_snap
-        {
-            let vid_ed = spec.id.clone();
-            let vid_ch = spec.id.clone();
-            let note_ch = spec.note.clone();
-            let style = look.prose(look.b, look.lead);
-            let field = text_input(ed, style)
-                .key(spec.id.key(&format!("wysiwym-edit:{i}")))
-                .w(col_w)
-                .color(look.c.text)
-                .caret(v.p.ink, v.p.sel)
-                .on_edit(move |s: &mut App| {
-                    // Use `App::edits` backed scratch via direct mutation in `note_views` is not
-                    // possible with `&mut TextEdit` borrow through RefCell, so we edit the active
-                    // block through `App::canvas_wysiwym_edit`.
-                    s.canvas_wysiwym_edit_mut(&vid_ed)
-                })
-                .on_input_change(move |s: &mut App, _| {
-                    s.canvas_wysiwym_sync_block(&vid_ch, &note_ch);
-                });
-            page_col = page_col.child(
-                el().key(spec.id.key(&format!("wysiwym-row:{i}")))
-                    .w_full()
-                    .pt(gap)
-                    .child(field),
-            );
-            continue;
-        }
-        let mut block_el = el()
-            .key(spec.id.key(&format!("wysiwym-block:{i}")))
-            .w_full()
-            .child(cx.top_block(bl, tone).w_full());
-        if spec.interactive {
-            let vid_c = spec.id.clone();
-            let note_c = spec.note.clone();
-            let lines_c = bl.lines.clone();
-            let key_focus = spec.id.key(&format!("wysiwym-edit:{i}"));
-            block_el = block_el
-                .cursor(rune::Cursor::Text)
-                .on_press(move |s: &mut App, tx: &mut Tx| {
-                    s.canvas_wysiwym_activate(&vid_c, &note_c, lines_c.clone(), &key_focus, tx);
-                });
-        }
-        page_col = page_col.child(
-            el().key(spec.id.key(&format!("wysiwym-row:{i}")))
-                .w_full()
-                .pt(gap)
-                .child(block_el),
-        );
-    }
-
-    if spec.interactive {
-        let live_scroll = s.note_views.with_instance(&spec.id, |st| st.scroll.clone());
-        col()
-            .key(spec.id.key("wysiwym-scroll"))
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .on_scroll_offset(move |at| {
-                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
-            })
-            .child(page_col)
-    } else {
-        el().key(spec.id.key("wysiwym-clip"))
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .clip_rounded(0.0)
-            .child(page_col)
-    }
-}
-
-/// Builds the full WYSIWYM live-editing page for `Mode::Edit`.
+/// Builds the full WYSIWYM live-editing page for `Mode::Edit` (Primary and mounted views).
 pub fn wysiwym(v: V) -> El {
     let s = v.s;
-    let doc = s.doc();
+    let is_primary = v.is_primary();
+    let sc = v.scope();
+    let doc = v.doc();
     let look = Rc::new(preview::look(v));
     let col_geom = preview::column(v);
     let gaps = page::gaps(look.b, &doc.blocks);
-    let find = match s.find_matcher() {
-        Ok(Some(matcher)) => {
-            let cur = s.find_matches().get(s.reader.find.cur).map(|m| (m.pid, m.k));
-            Some(Hl::with_matcher(matcher, cur))
+    let find = if is_primary {
+        match s.find_matcher() {
+            Ok(Some(matcher)) => {
+                let cur = s.find_matches().get(s.reader.find.cur).map(|m| (m.pid, m.k));
+                Some(Hl::with_matcher(matcher, cur))
+            }
+            _ => None,
         }
-        _ => None,
+    } else {
+        None
     };
-    let active_lines = s.wysiwym_active_lines();
-    let para_focus = s.settings().paragraph_focus;
-    let pad_top = if s.settings().typewriter_scroll { v.vh * 0.5 } else { 0.0 };
+    let active_lines = if !is_primary && !v.interactive() {
+        None
+    } else {
+        s.wysiwym_active_lines_of(v.view)
+    };
+    let para_focus = is_primary && s.settings().paragraph_focus;
+    let pad_top = if is_primary && s.settings().typewriter_scroll {
+        v.vh * 0.5
+    } else if !is_primary {
+        12.0
+    } else {
+        0.0
+    };
 
     let mut page_col = col()
-        .key("wysiwym")
+        .key(v.key("wysiwym"))
         .w_full()
-        .pt(pad_top);
+        .pt(pad_top)
+        .pb(if is_primary { 0.0 } else { 16.0 });
 
     let cx = Cx::wysiwym(v, &look, &doc, find.as_ref());
     let tone = Tone::top(look.c.text, look.b, look.lead);
@@ -161,12 +70,12 @@ pub fn wysiwym(v: V) -> El {
     if doc.blocks.is_empty() {
         let lines = active_lines.unwrap_or(0..1);
         page_col = page_col.child(active_block_row(v, &cx, &look, col_geom.width, col_geom.gutter, 0.0, lines, None));
-        return page_col;
+        return wrap_wysiwym(v, &look, page_col);
     }
 
     let mut active_rendered = false;
     for (i, bl) in doc.blocks.iter().enumerate() {
-        let gap = gaps.get(i).copied().unwrap_or(0.0);
+        let gap = if !is_primary && i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
 
         // If an empty/newly-split active block sits in the blank gap *before* this block, mount
         // it right here in source-line order so typing after Enter never jumps to the bottom.
@@ -194,30 +103,36 @@ pub fn wysiwym(v: V) -> El {
 
         let line = bl.lines.start;
         let click_lines = bl.lines.clone();
-        let row_key = s.row_key(&doc, i);
+        let raw_row_key = s.row_key_of(v.view, &doc, i);
+        let sc_p = sc.clone();
+        let sc_l = sc.clone();
+        let sc_s = sc.clone();
         let mut block_el = el()
-            .key(format!("wysiwym-block:{line}"))
+            .key(v.key(&format!("wysiwym-block:{line}")))
             .ml(col_geom.gutter)
             .w(col_geom.width)
             .cursor(rune::Cursor::Text)
             .on_press(move |s: &mut App, tx: &mut Tx| {
                 s.touch_activity();
-                s.wysiwym_activate_block(click_lines.clone(), CaretPos::EndOfFirstLine, tx);
+                s.in_view(&sc_p, |s| s.wysiwym_activate_block(click_lines.clone(), CaretPos::EndOfFirstLine, tx));
             })
             .child(cx.top_block(bl, tone).w(col_geom.width));
         if para_focus && active_lines.is_some() {
             block_el = block_el.opacity(0.32);
         }
+        let raw_lay = raw_row_key.clone();
         page_col = page_col.child(
-            el().key(format!("wysiwym-row:{row_key}"))
+            el().key(v.key(&format!("wysiwym-row:{raw_row_key}")))
                 .w_full()
                 .pt(gap)
                 .child(block_el)
                 .on_layout_tx(move |s: &mut App, rect, tx| {
-                    s.row_laid_out(&row_key, [rect[0] + col_geom.gutter, rect[1], col_geom.width, rect[3]], tx)
+                    s.in_view(&sc_l, |s| {
+                        s.row_laid_out(&raw_lay, [rect[0] + col_geom.gutter, rect[1], col_geom.width, rect[3]], tx)
+                    })
                 })
                 .on_secondary_press(move |s: &mut App, at, tx| {
-                    s.open_menu(crate::layer::MenuOf::Block(line), (at.x, at.y), tx)
+                    s.in_view(&sc_s, |s| s.open_menu(crate::layer::MenuOf::Block(line), (at.x, at.y), tx))
                 }),
         );
     }
@@ -230,7 +145,27 @@ pub fn wysiwym(v: V) -> El {
         page_col = page_col.child(active_block_row(v, &cx, &look, col_geom.width, col_geom.gutter, split_gap, al, None));
     }
 
-    page_col
+    wrap_wysiwym(v, &look, page_col)
+}
+
+fn wrap_wysiwym(v: V, look: &Look, page_col: El) -> El {
+    if v.is_primary() {
+        page_col
+    } else {
+        let live_scroll = v.reader().scroll.clone();
+        col()
+            .key(v.key(crate::reader::SCROLL))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .fill(look.c.bg)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |at| {
+                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .child(page_col)
+    }
 }
 
 /// True when `ln` begins a Markdown list item (`- `, `* `, `+ `, `1. `, `1) `).
@@ -432,11 +367,13 @@ fn active_block_row(
 ) -> El {
     let s = v.s;
     let p = v.p;
+    let is_primary = v.is_primary();
+    let sc = v.scope();
     let c = &look.c;
     let ink = Ink::new(c);
-    let doc_text = s.active_text();
+    let doc_text = v.text();
     let fallback = TextEdit::new("");
-    let edit = s.wysiwym_active_edit().unwrap_or(&fallback);
+    let edit = s.wysiwym_active_edit_of(v.view).unwrap_or(&fallback);
     let block_text = edit.text.as_str();
     let style = wysiwym_base_style(look, block_text, active_block);
     let gutter = if block_text.is_empty() { 0.0 } else { hang_gutter(look.b).min(room) };
@@ -453,12 +390,12 @@ fn active_block_row(
         block_text[..caret].chars().next_back().map(|ch| caret - ch.len_utf8()..caret)
     };
     if let Some(r) = at {
-        marks.push(TextHighlight::new(r, Color::TRANSPARENT).key(crate::writer_app::CARET));
+        marks.push(TextHighlight::new(r, Color::TRANSPARENT).key(v.key(crate::writer_app::CARET)));
     }
 
     // Highlight Find matches falling inside this active block so Find works identically across
     // rendered and live-edited blocks.
-    if s.find_query().is_some() {
+    if is_primary && s.find_query().is_some() {
         let block_bytes = line_bytes(doc_text, &lines);
         let cur = s.reader.find.cur;
         for (k, r) in s.source_matches().into_iter().enumerate() {
@@ -482,8 +419,13 @@ fn active_block_row(
         }
     }
 
+    let sc_e = sc.clone();
+    let sc_c = sc.clone();
+    let sc_p = sc.clone();
+    let sc_k = sc.clone();
+    let sc_l = sc;
     let input = text_input(edit, style)
-        .key("editor")
+        .key(v.key("editor"))
         .w_full()
         .line_height_mode(rune::LineHeightMode::Absolute)
         .color(ink.text);
@@ -495,12 +437,12 @@ fn active_block_row(
         .strikes(strikes)
         .line_fills(line_fills)
         .text_highlights(marks)
-        .on_edit(|s: &mut App| {
+        .on_edit(move |s: &mut App| {
             s.editor_accessed = true;
-            s.wysiwym_cur_edit()
+            s.wysiwym_cur_edit_of(&sc_e)
         })
-        .on_input_change(|s: &mut App, tx: &mut Tx| {
-            s.wysiwym_sync_from_edit(tx);
+        .on_input_change(move |s: &mut App, tx: &mut Tx| {
+            s.in_view(&sc_c, |s| s.wysiwym_sync_from_edit(tx));
         })
         .on_focus_change(|s: &mut App, focused, _| {
             if !focused {
@@ -512,11 +454,11 @@ fn active_block_row(
                 s.wake_quiet_typing(false);
             }
         })
-        .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
-        .on_input_key(on_wysiwym_key);
-    let input = with_edit_menu(input, "editor")
+        .on_input_paste(move |s: &mut App, content, tx| s.in_view(&sc_p, |s| s.paste_content(content, tx)))
+        .on_input_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.in_view(&sc_k, |s| on_wysiwym_key(s, ev, tx)));
+    let input = if is_primary { with_edit_menu(input, "editor") } else { input }
         .paragraph_styles(para_styles)
-        .on_layout_tx(|s: &mut App, r, tx| s.field_laid_out(r, tx));
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_l, |s| s.field_laid_out(r, tx)));
 
     // Whisper-quiet 2 pt accent rail placed outside the full hanging gutter so it always sits
     // behind (left of) hanging heading marks, list dashes, checkboxes, and quote prefixes without
@@ -524,7 +466,7 @@ fn active_block_row(
     let rail_gutter = hang_gutter(look.b).min(room);
     let rail_x = (room - rail_gutter - 10.0).max(4.0);
     let rail = el()
-        .key("wysiwym-active-rail")
+        .key(v.key("wysiwym-active-rail"))
         .pin(Some(rail_x), Some(gap + 2.0), None, Some(2.0))
         .w(2.0)
         .radius(1.0)
@@ -532,11 +474,15 @@ fn active_block_row(
         .inert();
 
     let mut host = el()
-        .key("wysiwym-active")
+        .key(v.key("wysiwym-active"))
         .ml(room - gutter)
         .w(width + gutter)
         .on_press(|_: &mut App| {})
-        .child(super::focus::note_box(el().w_full()).child(input));
+        .child(if is_primary {
+            super::focus::note_box(el().w_full()).child(input)
+        } else {
+            el().w_full().child(input)
+        });
 
     if let Some((companion, target_h)) = image_companion {
         let mut stack = col().w_full().min_h(target_h).child(host);
@@ -546,7 +492,7 @@ fn active_block_row(
         host = stack;
     }
 
-    el().key(format!("wysiwym-active-row:{}", lines.start))
+    el().key(v.key(&format!("wysiwym-active-row:{}", lines.start)))
         .w_full()
         .pt(gap)
         .child(rail)
@@ -593,6 +539,10 @@ fn on_wysiwym_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) {
         if s.ac_dismiss() {
             return true;
+        }
+        if s.active_view != crate::note_view::ViewId::Primary {
+            s.wysiwym_commit_active();
+            return false;
         }
         return s.writer_escape(tx);
     }

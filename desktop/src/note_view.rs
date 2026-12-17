@@ -570,66 +570,6 @@ impl App {
         self.set_text(rel, text);
     }
 
-    /// Activates inline WYSIWYM block editing on a non-Primary note view instance.
-    pub fn canvas_wysiwym_activate(
-        &mut self,
-        id: &ViewId,
-        rel: &str,
-        lines: Range<usize>,
-        focus_key: &str,
-        tx: &mut rune::Tx,
-    ) {
-        if self.is_locked(rel) {
-            return;
-        }
-        let full = self.note_text_for(rel);
-        let bytes = crate::sheet::line_bytes(full, &lines);
-        let slice = full.get(bytes.clone()).unwrap_or("");
-        let slice_trimmed = slice.strip_suffix('\n').unwrap_or(slice);
-        let mut ed = rune::TextEdit::new(slice_trimmed);
-        ed.set_selection(slice_trimmed.len(), slice_trimmed.len());
-        self.card_wysiwym_edit = Some((id.clone(), rel.to_string(), lines, ed));
-        tx.focus(focus_key.to_string(), false);
-    }
-
-    /// Returns the mutable `TextEdit` for the active non-Primary WYSIWYM block.
-    pub fn canvas_wysiwym_edit_mut(&mut self, id: &ViewId) -> &mut rune::TextEdit {
-        if let Some((ref cur_id, _, _, _)) = self.card_wysiwym_edit
-            && cur_id == id
-        {
-            return &mut self.card_wysiwym_edit.as_mut().unwrap().3;
-        }
-        self.card_wysiwym_edit = Some((id.clone(), String::new(), 0..0, rune::TextEdit::new("")));
-        &mut self.card_wysiwym_edit.as_mut().unwrap().3
-    }
-
-    /// Writes edits from the active non-Primary WYSIWYM block back into the real note file.
-    pub fn canvas_wysiwym_sync_block(&mut self, id: &ViewId, rel: &str) {
-        let Some((cur_id, cur_rel, lines, ed_text)) = self
-            .card_wysiwym_edit
-            .as_ref()
-            .filter(|(cid, _, _, _)| cid == id)
-            .map(|(cid, r, l, e)| (cid.clone(), r.clone(), l.clone(), e.text.clone()))
-        else {
-            return;
-        };
-        if cur_rel != rel || self.is_locked(rel) {
-            return;
-        }
-        let full = self.note_text_for(rel).to_string();
-        let bytes = crate::sheet::line_bytes(&full, &lines);
-        let had_nl = full.get(bytes.clone()).is_some_and(|s| s.ends_with('\n'));
-        let replacement = if had_nl { format!("{ed_text}\n") } else { ed_text.clone() };
-        let new_line_count = ed_text.split('\n').count();
-        let new_end = lines.start + new_line_count;
-        self.splice_note(rel, bytes, &replacement);
-        if let Some((ref cid, _, ref mut cur_lines, _)) = self.card_wysiwym_edit
-            && *cid == cur_id
-        {
-            *cur_lines = lines.start..new_end;
-        }
-    }
-
     /// Focuses/selects a lifted target card on the active canvas.
     pub fn canvas_focus_card(&mut self, card_id: &str) {
         self.canvas_focus_card_impl(card_id);
