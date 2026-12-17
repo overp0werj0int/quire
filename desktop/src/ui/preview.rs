@@ -1016,8 +1016,7 @@ pub fn preview(v: V) -> El {
                         .child(block_el)
                         .children(sidenotes_el)
                         .children(cx.heading_anchor(bl, fold, gutter_l))
-                        .children(fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l)))
-                        .children((!v.s.active_locked()).then(|| cx.edit_mark(bl, in_margin)));
+                        .children(fold.filter(|&(_, folded, _)| folded).map(|f| cx.fold_mark(bl, f, gutter_l)));
                     if sidenote_min_h > 0.0 {
                         band = band.min_h(sidenote_min_h);
                     }
@@ -1391,9 +1390,9 @@ impl Cx<'_> {
             Kind::Quote { blocks } => self.quote(blocks, tone),
             Kind::Alert { kind, blocks } => self.alert(*kind, blocks, tone),
             Kind::Code { lang, text: t } => code::code(self, lang, t, bl.pid, bl.lines.start),
-            Kind::Diff { lang, text: t, lines, added, removed } => code::diff(
+            Kind::Diff { lang, lines, added, removed, .. } => code::diff(
                 self,
-                code::DiffBlock { lang, src: t, lines, added: *added, removed: *removed, pid: bl.pid, at: bl.lines.start },
+                code::DiffBlock { lang, lines, added: *added, removed: *removed, pid: bl.pid },
             ),
             Kind::Table(t) => table::table(self, t, tone, bl.lines.start),
             Kind::Rule => self.rule(),
@@ -1535,24 +1534,6 @@ impl Cx<'_> {
                 )
                 .help(tip),
             )
-    }
-
-    /// Hover-revealed floating mini-bar for non-code blocks (code and diff blocks render their
-    /// combined Edit + Copy floating mini-bar inside `code.rs`). Uses the shared uniform icon-only
-    /// floating toolbar with tooltip (`hover_group()` + `group_opacity` so scrolling runs zero
-    /// extra views). Pointer-only so Tab in Preview jumps cleanly between sections.
-    fn edit_mark(&self, bl: &Block, in_margin: bool) -> El {
-        if matches!(bl.kind, Kind::Code { .. } | Kind::Diff { .. } | Kind::Table(_)) {
-            return el();
-        }
-        let line = bl.lines.start;
-        let key = format!("block-edit:{line}");
-        let tip = self.v.s.keymap.tip("Edit block", "reader.edit-block");
-        let btn = super::components::mini_button(self.v.p, &key, &icons::PENCIL, &tip, None)
-            .on_press(move |s: &mut App, tx: &mut Tx| s.open_sheet_at(Some(line), crate::sheet::Scope::Block, tx));
-        let bar = super::components::mini_bar(self.v.p, &format!("block-actions:{line}")).child(btn);
-        let right = if in_margin { 0.0 } else { 4.0 };
-        bar.pin(None, Some(0.0), Some(right), None).group_opacity(0.0, 1.0)
     }
 
     /// Three faint dots (BLK-17), or a centered typographic asterism (`∗   ∗   ∗`) in Typeset mode.
@@ -3119,6 +3100,24 @@ Body paragraph.
         assert!(card.rect[3] > 80.0, "unfolded property grid has full height, got {}", card.rect[3]);
         let toggle_open = els_open.iter().find(|e| e.key.as_deref() == Some("fm-toggle")).expect("toggle still mounted");
         assert_eq!(toggle_open.expanded, Some(true));
+        // Middot separator must sit outside the `fm-toggle` button, never inside its label.
+        let toggle_texts: Vec<String> = els_open
+            .iter()
+            .filter(|e| {
+                let r = e.rect;
+                let tr = toggle_open.rect;
+                e.text.is_some()
+                    && r[0] >= tr[0] - 1.0
+                    && r[0] + r[2] <= tr[0] + tr[2] + 1.0
+                    && r[1] >= tr[1] - 1.0
+                    && r[1] + r[3] <= tr[1] + tr[3] + 1.0
+            })
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(
+            toggle_texts.iter().all(|t| !t.contains('\u{00b7}')),
+            "fm-toggle label must not contain middot separator: {toggle_texts:?}"
+        );
         let h1_after = els_open
             .iter()
             .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("preview-sec:")))

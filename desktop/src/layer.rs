@@ -248,6 +248,8 @@ pub enum MenuOf {
     MapMove(crate::map::NodeId),
     /// A board card (BRD-028).
     BoardCard(crate::map::NodeId),
+    /// A board column header or folded rail.
+    BoardColumn(crate::map::NodeId),
     /// Quick-move column picker for a board card (`M`).
     BoardMove(crate::map::NodeId),
     /// The board's Tags menu under the top bar's `board-tags-btn` (BRD-009): show or hide each
@@ -283,6 +285,7 @@ impl MenuOf {
             Self::Node(_) => "node-menu",
             Self::MapMove(_) => "map-move-menu",
             Self::BoardCard(_) => "board-card-menu",
+            Self::BoardColumn(_) => "board-col-menu",
             Self::BoardMove(_) => "board-move-menu",
             Self::BoardTags => "board-tags-menu",
             Self::RecentVault(_) => "recent-menu",

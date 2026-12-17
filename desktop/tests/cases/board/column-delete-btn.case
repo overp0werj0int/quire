@@ -1,6 +1,6 @@
-Clicking the column mini-bar's Delete button removes the column and its cards directly without opening the editor, and Ctrl+Z restores it cleanly.
+Right-clicking a column header and picking Delete column removes the column and its cards directly without opening the editor, and Ctrl+Z restores it cleanly.
 state: {"mode": "board", "right_open": false}
-events: tap:board-del-col:10856064137881781609@0.3
+events: rtap:board-head-host:10856064137881781609@0.3 tap:menu-board-col-delete@0.6
 expect: text:toast: 'Deleted column “Doing” · ⌃ Z to undo'
 --- before
 ---

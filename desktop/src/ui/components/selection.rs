@@ -177,7 +177,7 @@ pub fn fold_pill(
 /// Shared 2-button hover quick-actions mini-bar (`Toggle done` + `Edit`) for task cards on Board
 /// and task nodes on Map. With `surface`, the colour of the card under the bar, a `space::PX_24`
 /// fade into that colour leads the bar, so text running under it dissolves instead of being cut.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn task_hover_bar(
     p: &Pal,
     bar_key: &str,

@@ -68,8 +68,7 @@ shot(g, "board-outline", "Board with the outline docked", expect="board-canvas b
 shot(g, "board-bare", "Board with no side panels", expect="board-canvas !sidebar", left=False)
 shot(g, "board-preamble", "Board header preamble unfolded", "tap:board-title-fold@0.3", "board-title-body", at=1.4)
 shot(g, "board-column-selected", "A column header selected", "key:Up@0.3", "board-selection")
-shot(g, "board-card-hover", "Card hover buttons", "hover:board-card:{card:Pricing~page}@0.3", "board-card-actions:{card:Pricing~page}")
-shot(g, "board-column-hover", "Column header hover buttons", "hover:board-head:{col:Next~up}@0.3", "board-col-actions:{col:Next~up}")
+shot(g, "board-column-menu", "Column header context menu", "rtap:board-head:{col:Next~up}@0.3", "board-col-menu")
 shot(g, "board-subtasks", "Subtasks unfolded as a checklist in a card", "tap:board-fold:{card:Realtime~sync}@0.3", "board-subs:{card:Realtime~sync}", at=1.6)
 shot(g, "board-column-folded", "A column folded to a rail in its place", "key:End@0.3 key:[@0.6", "board-folded-col:{col:Done} !board-folded-dock", at=1.8)
 shot(g, "board-columns-folded", "Three columns folded to rails", "key:Home@0.3 key:[@0.5 key:End@0.8 key:[@1.0 key:Left@1.3 key:[@1.5",
@@ -149,7 +148,7 @@ shot(g, "map-zen-pill", "Zen tool pill on the map", "key:.+cmd@0.8 hover:720,16@
 
 METRICS = "Notes/Metrics.md"
 shot(g, "map-rich", "Map of a note with an image, table, diagram and code", "tap:zoom-fit@0.8", "map-canvas", mode="map", open=METRICS, at=2.6)
-shot(g, "map-image-lightbox", "Image lightbox from a map card", "tap:zoom-fit@0.8 hover:map-card:5@1.8 tap:map-expand:5@2.2", "lightbox-pic", mode="map", open=METRICS, at=3.2)
+shot(g, "map-image-lightbox", "Image lightbox from a map card", "tap:zoom-fit@0.8 rtap:map-card:5@1.8 tap:menu-map-expand@2.2", "lightbox-pic", mode="map", open=METRICS, at=3.2)
 
 # ---- Preview ----
 g = "03-preview"
@@ -167,9 +166,9 @@ shot(g, "preview-zen", "Zen preview", "key:z@0.3", "focus-hint !sidebar", mode="
 shot(g, "preview-zen-selection", "Selection bar in zen preview", "key:z@0.3 drag:560,330>140,0,0.2@0.9", "sel-bar-copy-md", mode="preview", at=1.8)
 shot(g, "preview-rich", "Image, table, diagram and callout", mode="preview", expect="doc-col", open=METRICS, right=True, at=2.0)
 shot(g, "preview-rich-scrolled", "Callout, quote, code and definitions", "scroll:-1400,720,450@0.6", "doc-col", mode="preview", open=METRICS, at=2.0)
-shot(g, "preview-table-menu", "Table copy formats", "hover:table-frame:{rich:|~Measure}@0.8 tap:table-copy:{rich:|~Measure}@1.2", "menu-table-copy-md", mode="preview", open=METRICS, at=2.0)
-shot(g, "preview-table-modal", "Expanded table", "hover:table-frame:{rich:|~Measure}@0.8 tap:table-expand:{rich:|~Measure}@1.2", "table-modal-card", mode="preview", open=METRICS, at=2.2)
-shot(g, "preview-diagram-modal", "Expanded diagram", "hover:mermaid-card:{rich:```mermaid}@0.8 tap:mermaid-expand:{rich:```mermaid}@1.2", "mermaid-modal-card", mode="preview", open=METRICS, at=2.2)
+shot(g, "preview-table-menu", "Table copy formats", "rtap:table-frame:{rich:|~Measure}@0.8 hover:menu-table-copy@1.2", "menu-table-copy-md", mode="preview", open=METRICS, at=2.0)
+shot(g, "preview-table-modal", "Expanded table", "rtap:table-frame:{rich:|~Measure}@0.8 tap:menu-table-expand@1.2", "table-modal-card", mode="preview", open=METRICS, at=2.2)
+shot(g, "preview-diagram-modal", "Expanded diagram", "rtap:mermaid-card:{rich:```mermaid}@0.8 tap:menu-mermaid-expand@1.2", "mermaid-modal-card", mode="preview", open=METRICS, at=2.2)
 shot(g, "preview-footnote-bloom", "Footnote popover", "hover:anchor:fn-1@0.6", "bloom-card", mode="preview", open=METRICS, at=1.8)
 shot(g, "preview-image-lightbox", "Image lightbox from preview", "tap:page-img:{rich:![Activation}@0.8", "lightbox-*", mode="preview", open=METRICS, at=2.0)
 shot(g, "preview-narrow", "Preview in a narrow window", mode="preview", expect="doc-col !sidebar", size="640x820")

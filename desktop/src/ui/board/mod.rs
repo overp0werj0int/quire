@@ -22,7 +22,7 @@ use tags::board_controls_el;
 pub(super) use tags::tags_menu;
 
 use super::components::{
-    BarAction, Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, mini_bar, mini_button, popup_frame,
+    BarAction, Button, EmptyState, Highlight, ProgressRailSize, checkbox_box, popup_frame,
     TagBadge, progress_summary, subtask_progress, tag_badge,
 };
 use super::icons;

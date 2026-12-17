@@ -107,6 +107,7 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::Node(id) => list(v, key, m.at, 224.0, None, 0.0, node(v, *id)),
         MenuOf::MapMove(id) => map_move(v, key, *id, m.at),
         MenuOf::BoardCard(id) => list(v, key, m.at, 216.0, None, 0.0, board_card(v, *id)),
+        MenuOf::BoardColumn(id) => list(v, key, m.at, 208.0, None, 0.0, board_column(v, *id)),
         MenuOf::BoardMove(id) => board_move(v, key, *id, m.at),
         MenuOf::BoardTags => super::board::tags_menu(v, key, m.at),
         MenuOf::RecentVault(path) => list(v, key, m.at, 196.0, None, 0.0, recent_vault(path)),
@@ -558,9 +559,11 @@ fn edit(v: V) -> Vec<Entry> {
     entries
 }
 
-/// The block menu (RD-68): Copy group, then Edit group when unlocked. Each row names its key
-/// from the active keymap where it has one.
+/// The block menu (RD-68): Copy group, block-specific actions (code copy/wrap, diff copy,
+/// mermaid diagram/source toggle & expand, table copy formats & expand), then Edit group when unlocked.
+/// Each row names its key from the active keymap where it has one.
 fn block(v: V, line: usize) -> Vec<Entry> {
+    use crate::blocks::Kind;
     use crate::sheet::Scope;
     let keys = |id: &str| Some(v.s.keymap.label(id)).filter(|k| !k.is_empty());
     let with = |ic: &'static Icon, label: &'static str, keys: Option<String>, run: Run| entry(Item { keys, ..item(ic, label, run) });
@@ -569,9 +572,78 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         with(&icons::FILE_TEXT, "Copy text", None, Box::new(move |s, tx| s.copy_block_text(line, tx))),
     ];
     let doc = v.s.doc();
-    if let Some(crate::blocks::Kind::Heading { slug, .. }) = doc.blocks.iter().find(|b| b.lines.start == line).map(|b| &b.kind) {
-        let slug = slug.clone();
-        entries.push(with(&icons::LINK, "Copy link", None, Box::new(move |s, tx| s.copy_heading_link(&slug, tx))));
+    let kind = doc.blocks.iter().find(|b| b.lines.start == line).map(|b| &b.kind);
+    match kind {
+        Some(Kind::Heading { slug, .. }) => {
+            let slug = slug.clone();
+            entries.push(with(&icons::LINK, "Copy link", None, Box::new(move |s, tx| s.copy_heading_link(&slug, tx))));
+        }
+        Some(Kind::Code { lang, text }) => {
+            let src = super::preview::code::expand_tabs(text);
+            let is_mermaid = super::preview::mermaid::is_mermaid(lang);
+            let show_source = is_mermaid && v.s.mermaid_shows_source(line);
+            entries.push(entry(Item {
+                key: Some("menu-copy-code"),
+                ..item(
+                    &icons::COPY,
+                    if is_mermaid { "Copy source" } else { "Copy code" },
+                    Box::new(move |s, tx| s.copy_code(&src, line, tx)),
+                )
+            }));
+            if is_mermaid {
+                push_sep(&mut entries);
+                entries.push(entry(Item {
+                    key: Some("menu-mermaid-toggle"),
+                    ..item(
+                        if show_source { &icons::EYE } else { &icons::CODE },
+                        if show_source { "Show diagram" } else { "Show source" },
+                        Box::new(move |s, _| s.toggle_mermaid_source(line)),
+                    )
+                }));
+                entries.push(entry(Item {
+                    key: Some("menu-mermaid-expand"),
+                    ..item(&icons::EXPAND, "Expand diagram", Box::new(move |s, tx| s.open_mermaid_modal(line, tx)))
+                }));
+            }
+            if !is_mermaid || show_source {
+                let wrapped = v.s.code_is_wrapped(line);
+                if !is_mermaid {
+                    push_sep(&mut entries);
+                }
+                entries.push(entry(Item {
+                    key: Some("menu-code-wrap"),
+                    check: Some(super::components::MenuCheck::Checkbox(wrapped)),
+                    ..item(
+                        &icons::WRAP,
+                        if wrapped { "Unwrap lines" } else { "Wrap lines" },
+                        Box::new(move |s, _| s.toggle_code_wrap(line)),
+                    )
+                }));
+            }
+        }
+        Some(Kind::Diff { text, .. }) => {
+            let src = super::preview::code::expand_tabs(text);
+            entries.push(entry(Item {
+                key: Some("menu-copy-code"),
+                ..item(&icons::COPY, "Copy diff", Box::new(move |s, tx| s.copy_code(&src, line, tx)))
+            }));
+        }
+        Some(Kind::Table(_)) => {
+            entries.push(entry(submenu_item(
+                "menu-table-copy",
+                &icons::COPY,
+                "Copy table",
+                "menu-table-copy-sub",
+                168.0,
+                table_copy(line),
+            )));
+            push_sep(&mut entries);
+            entries.push(entry(Item {
+                key: Some("menu-table-expand"),
+                ..item(&icons::EXPAND, "Expand table", Box::new(move |s, tx| s.open_table_modal(line, tx)))
+            }));
+        }
+        _ => {}
     }
     if v.s.active.as_deref().is_some_and(|a| !v.s.note_locked(a)) {
         push_sep(&mut entries);
@@ -817,6 +889,61 @@ fn node(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             if !virtual_root {
                 entries.push(entry(on("menu-edit-branch", &icons::MAP, "Edit branch in sheet", "map.edit-subtree", true, false, |s, i, tx| s.map_edit_branch_node(i, tx))));
             }
+            if let NodeKind::Item { task, .. } = n.kind
+                && task != crate::blocks::Task::None
+                && !v.s.active_locked()
+            {
+                let done = task == crate::blocks::Task::Done;
+                entries.push(entry(on(
+                    "menu-toggle-task",
+                    if done { &icons::CIRCLE_DASHED } else { &icons::CHECK },
+                    if done { "Mark not done" } else { "Mark done" },
+                    "map.toggle-task",
+                    true,
+                    false,
+                    |s, i, tx| s.map_task_click(i, tx),
+                )));
+            }
+            if let crate::map::Body::Card(bl) = &n.body {
+                let at = n.own.start;
+                match &bl.kind {
+                    crate::blocks::Kind::Image { .. } => {
+                        entries.push(entry(on("menu-map-expand", &icons::EXPAND, "Expand image", "", true, false, |s, i, tx| s.map_lightbox(i, 0, tx))));
+                    }
+                    crate::blocks::Kind::Code { lang, text } => {
+                        let is_mermaid = super::preview::mermaid::is_mermaid(lang);
+                        if !is_mermaid {
+                            let wrapped = v.s.code_is_wrapped(at);
+                            entries.push(entry(Item {
+                                key: Some("menu-code-wrap"),
+                                check: Some(super::components::MenuCheck::Checkbox(wrapped)),
+                                ..item(
+                                    &icons::WRAP,
+                                    if wrapped { "Unwrap lines" } else { "Wrap lines" },
+                                    Box::new(move |s, _| s.toggle_code_wrap(at)),
+                                )
+                            }));
+                        }
+                        let src = super::preview::code::expand_tabs(text);
+                        entries.push(entry(Item {
+                            key: Some("menu-copy-code"),
+                            ..item(
+                                &icons::COPY,
+                                if is_mermaid { "Copy source" } else { "Copy code" },
+                                Box::new(move |s, tx| s.copy_code(&src, at, tx)),
+                            )
+                        }));
+                    }
+                    crate::blocks::Kind::Diff { text, .. } => {
+                        let src = super::preview::code::expand_tabs(text);
+                        entries.push(entry(Item {
+                            key: Some("menu-copy-code"),
+                            ..item(&icons::COPY, "Copy diff", Box::new(move |s, tx| s.copy_code(&src, at, tx)))
+                        }));
+                    }
+                    _ => {}
+                }
+            }
             if root && t.props > 0 {
                 entries.push(entry(Item {
                     key: Some("menu-properties"),
@@ -918,6 +1045,24 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
             keys: key_of("board.edit"),
             ..item(&icons::PENCIL, "Edit", Box::new(move |s, tx| s.board_open_card(id, true, tx)))
         }),
+        {
+            let done = crate::board::task_state(&t, i) == Some(crate::blocks::Task::Done);
+            entry(Item {
+                key: Some("menu-board-toggle"),
+                keys: key_of("board.toggle-task"),
+                ..item(
+                    if done { &icons::CIRCLE_DASHED } else { &icons::CHECK },
+                    if done { "Mark not done" } else { "Mark done" },
+                    Box::new(move |s, tx| {
+                        if in_multi {
+                            s.board_toggle_selected_task(tx);
+                        } else {
+                            s.board_toggle_task(id, tx);
+                        }
+                    }),
+                )
+            })
+        },
         entry(Item {
             key: Some("menu-board-tags"),
             keys: key_of("board.tags"),
@@ -985,6 +1130,75 @@ fn board_card(v: V, id: crate::map::NodeId) -> Vec<Entry> {
         }))
     }));
     entries
+}
+
+/// A board column header's (or folded rail's) right-click context menu: New task, Open, Edit
+/// column, Fold/Unfold column, and Delete column (batch-aware when `id` is in `multi_sel`).
+fn board_column(v: V, id: crate::map::NodeId) -> Vec<Entry> {
+    let (t, model) = v.s.board_model();
+    let Some(i) = t.find(id) else { return Vec::new() };
+    if !model.columns.iter().any(|c| c.heading == i) {
+        return Vec::new();
+    }
+    let folded = v.s.board_is_col_folded(id);
+    let in_multi = v.s.board.multi_sel.contains(&id);
+    let targets: Vec<crate::map::NodeId> = if in_multi {
+        let mut cols: Vec<_> = model
+            .columns
+            .iter()
+            .map(|c| t.nodes[c.heading].id)
+            .filter(|cid| v.s.board.multi_sel.contains(cid))
+            .collect();
+        if cols.is_empty() {
+            cols.push(id);
+        }
+        cols
+    } else {
+        vec![id]
+    };
+    let key_of = |act: &str| Some(v.s.keymap.label(act)).filter(|k| !k.is_empty());
+    let fold_targets = targets.clone();
+    let del_targets = targets;
+    let fold_ic = if folded { &icons::CHEVRON_RIGHT } else { &icons::CHEVRON_DOWN };
+    vec![
+        entry(Item {
+            key: Some("menu-board-col-add"),
+            keys: key_of("board.new-task"),
+            ..item(&icons::PLUS, "New task", Box::new(move |s, tx| s.board_new_card(id, tx)))
+        }),
+        entry(Item {
+            key: Some("menu-board-col-open"),
+            keys: key_of("board.open"),
+            ..item(&icons::EYE, "Open", Box::new(move |s, tx| s.board_open_column(id, false, tx)))
+        }),
+        entry(Item {
+            key: Some("menu-board-col-edit"),
+            keys: key_of("board.edit"),
+            ..item(&icons::PENCIL, "Edit column", Box::new(move |s, tx| s.board_open_column(id, true, tx)))
+        }),
+        entry(Item {
+            key: Some("menu-board-col-fold"),
+            keys: key_of("board.toggle-fold"),
+            ..item(
+                fold_ic,
+                if folded { "Unfold column" } else { "Fold column" },
+                Box::new(move |s, tx| {
+                    if in_multi {
+                        s.board_set_columns_folded(&fold_targets, !folded, tx);
+                    } else {
+                        s.board_toggle_fold_column(id, tx);
+                    }
+                }),
+            )
+        }),
+        Entry::Sep,
+        entry(Item {
+            key: Some("menu-board-col-delete"),
+            keys: key_of("board.delete"),
+            destructive: true,
+            ..item(&icons::TRASH, "Delete column", Box::new(move |s, tx| s.board_delete_columns(&del_targets, tx)))
+        }),
+    ]
 }
 
 /// Shared uppercase caption header + hairline divider for lightweight quick-picker popups.

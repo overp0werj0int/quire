@@ -15,13 +15,11 @@ use crate::layer::ExpandedMermaid;
 use crate::page::r;
 use crate::roles::{Roles, mix};
 use crate::ui::V;
-use crate::ui::components::{
-    Control, IconButton, IconButtonSize, MiniCard, key_hint, mini_bar, mini_button,
-};
+use crate::ui::components::{Control, MiniCard, key_hint, mini_button};
 use crate::ui::icons;
 use crate::ui::layer::Card;
 use crate::ui::styles::{self, sans};
-use crate::ui::tokens::{Zone, space};
+use crate::ui::tokens::space;
 
 /// Whether a fenced code block language tag selects Mermaid rendering.
 pub(crate) fn is_mermaid(lang: &str) -> bool {
@@ -74,92 +72,20 @@ pub(super) fn block(cx: &Cx, src: &str, pid: Option<usize>, at: usize) -> El {
 
     let Ok(drawing) = rune_mermaid::try_render_drawing(src, &style, rune_mermaid::Hover::Edges, c.accent) else {
         // Invalid or unsupported Mermaid syntax: render cleanly as a standard code block.
-        return super::code::code_raw(cx, "mermaid", src, pid, at, Vec::new());
+        return super::code::code_raw(cx, "mermaid", src, pid, at);
     };
     if !cx.page_chrome {
-        // Off the page (the Card Mini Window, the Edit Sheet's context) the diagram stands alone:
-        // its Expand would replace the open layer, so it has no bar, like the table there.
+        // Off the page (the Card Mini Window, the Edit Sheet's context) the diagram stands alone.
         return panel(cx, drawing, inner_w, r(b * 1.1), at);
     }
 
-    let p = cx.v.p;
-    let show_source = cx.v.s.mermaid_shows_source(at);
-    if show_source {
-        let diagram_btn = IconButton::new(p, format!("mermaid-toggle:{at}"), &icons::EYE, "Show diagram")
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Page)
-            .inner_radius()
-            .cursor_pointer(true)
-            .focus_stop()
-            .on_press(move |s: &mut App, _| s.toggle_mermaid_source(at));
-        let expand_btn = IconButton::new(p, format!("mermaid-expand:{at}"), &icons::EXPAND, "Expand diagram")
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Page)
-            .inner_radius()
-            .cursor_pointer(true)
-            .focus_stop()
-            .on_press(move |s: &mut App, tx| s.open_mermaid_modal(at, tx));
-        return super::code::code_raw(cx, "mermaid", src, pid, at, vec![diagram_btn, expand_btn]);
+    if cx.v.s.mermaid_shows_source(at) {
+        return super::code::code_raw(cx, "mermaid", src, pid, at);
     }
-
-    let is_copied = copied(cx, at);
-    let (copy_glyph, copy_tip, copy_tint) = if is_copied {
-        (&icons::CHECK, "Copied", Some((c.readable_green(), c.readable_green())))
-    } else {
-        (&icons::COPY, "Copy source", None)
-    };
-    let copy_src = super::code::expand_tabs(src);
-
-    let mut bar = mini_bar(p, &format!("mermaid-actions:{at}"));
-    if !cx.v.s.active_locked() {
-        let edit_tip = cx.v.s.keymap.tip("Edit block", "reader.edit-block");
-        let edit_btn = IconButton::new(p, format!("block-edit:{at}"), &icons::PENCIL, edit_tip)
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Page)
-            .inner_radius()
-            .cursor_pointer(true)
-            .focus_stop()
-            .on_press(move |s: &mut App, tx| s.open_sheet_at(Some(at), crate::sheet::Scope::Block, tx));
-        bar = bar.child(edit_btn);
-    }
-    let source_btn = IconButton::new(p, format!("mermaid-toggle:{at}"), &icons::CODE, "Show source")
-        .size(IconButtonSize::Sm)
-        .zone(Zone::Page)
-        .inner_radius()
-        .cursor_pointer(true)
-        .focus_stop()
-        .on_press(move |s: &mut App, _| s.toggle_mermaid_source(at));
-    let mut copy_btn = IconButton::new(p, format!("copy-code:{at}"), copy_glyph, copy_tip)
-        .size(IconButtonSize::Sm)
-        .zone(Zone::Page)
-        .inner_radius()
-        .cursor_pointer(true)
-        .focus_stop();
-    if let Some((rest, hot)) = copy_tint {
-        copy_btn = copy_btn.tint(rest, hot);
-    }
-    let copy_btn = copy_btn.on_press(move |s: &mut App, tx| s.copy_code(&copy_src, at, tx));
-    let expand_btn = IconButton::new(p, format!("mermaid-expand:{at}"), &icons::EXPAND, "Expand diagram")
-        .size(IconButtonSize::Sm)
-        .zone(Zone::Page)
-        .inner_radius()
-        .cursor_pointer(true)
-        .focus_stop()
-        .on_press(move |s: &mut App, tx| s.open_mermaid_modal(at, tx));
-
-    let bar = bar
-        .child(source_btn)
-        .child(copy_btn)
-        .child(expand_btn)
-        .group_opacity(if is_copied { 1.0 } else { 0.0 }, 1.0);
 
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let hover = crate::ui::tokens::motion::hover_reveal();
     let card = panel(cx, drawing, inner_w, pad_top, at)
-        .hover_group()
-        .hover_motion(hover, hover)
-        .child(badge(cx, "mermaid").group_opacity(if is_copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None))
-        .child(bar.pin(None, Some(top), Some(pad_r - 6.0), None));
+        .child(badge(cx, "mermaid").pin(None, Some(top), Some(pad_r), None));
     el().w_full().child(card)
 }
 
@@ -412,55 +338,61 @@ not_a_valid_diagram_type
             rt.frame(DT);
         }
 
-        // 1. Valid mermaid block renders diagram card + drawing; invalid mermaid falls back to plain code block.
+        // 1. Valid mermaid block renders diagram card + drawing with no floating mini_bar; invalid mermaid falls back to plain code block.
         let els = rt.elements();
         assert!(els.iter().any(|e| e.key.as_deref() == Some("mermaid-card:2")), "valid mermaid renders diagram card");
         assert!(els.iter().any(|e| e.key.as_deref() == Some("mermaid-drawing:2")), "valid mermaid renders drawing");
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("mermaid-actions:2")), "no floating mini_bar on mermaid diagram");
         assert!(els.iter().all(|e| e.key.as_deref() != Some("mermaid-card:7")), "invalid mermaid falls back cleanly to code block");
 
-        // 2. Toggle to source view via keyboard Enter on `mermaid-toggle:2`.
-        rt.update(|_, tx| tx.focus("mermaid-toggle:2", true));
+        // 2. Toggle to source view via right-click block menu (`menu-mermaid-toggle`).
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
         for _ in 0..4 {
             rt.frame(DT);
         }
-        let focused_before = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-        assert_eq!(focused_before.as_deref(), Some("mermaid-toggle:2"), "mermaid-toggle:2 must take focus");
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        let toggle_pt = rt.find("menu-mermaid-toggle").expect("menu-mermaid-toggle in right-click menu");
+        rt.pointer_move(toggle_pt.0, toggle_pt.1);
+        rt.pointer_down(toggle_pt.0, toggle_pt.1);
+        rt.pointer_up(toggle_pt.0, toggle_pt.1);
         for _ in 0..6 {
             rt.frame(DT);
         }
         let shows_src = rt.state.mermaid_shows_source(2);
-        assert!(shows_src, "Enter on mermaid-toggle:2 must set mermaid_shows_source(2)");
+        assert!(shows_src, "menu-mermaid-toggle must set mermaid_shows_source(2)");
         let els_src = rt.elements();
-        let m_keys: Vec<_> = els_src
-            .iter()
-            .filter(|e| e.key.as_deref().is_some_and(|k| k.contains("mermaid") || k == "code"))
-            .map(|e| (e.key.clone(), e.exiting))
-            .collect();
         assert!(
             els_src.iter().all(|e| e.exiting || e.key.as_deref() != Some("mermaid-drawing:2")),
-            "source toggle hides drawing; keys={m_keys:?}, mermaid_source={:?}",
-            rt.state.reader.mermaid_source
+            "source toggle hides drawing"
         );
-        assert!(els_src.iter().any(|e| e.key.as_deref() == Some("mermaid-toggle:2")), "source view keeps Show diagram toggle");
 
-        // 3. Toggle back to diagram view.
-        rt.update(|_, tx| tx.focus("mermaid-toggle:2", true));
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        // 3. Toggle back to diagram view via right-click block menu.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let toggle_back = rt.find("menu-mermaid-toggle").expect("menu-mermaid-toggle Show diagram");
+        rt.pointer_move(toggle_back.0, toggle_back.1);
+        rt.pointer_down(toggle_back.0, toggle_back.1);
+        rt.pointer_up(toggle_back.0, toggle_back.1);
         for _ in 0..6 {
             rt.frame(DT);
         }
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("mermaid-drawing:2")), "toggle returns to diagram");
 
-        // 4. Expand into zoomable MiniCard modal via keyboard Enter on `mermaid-expand:2`.
-        rt.update(|_, tx| tx.focus("mermaid-expand:2", true));
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
-        rt.frame(DT);
+        // 4. Expand into zoomable MiniCard modal via right-click block menu (`menu-mermaid-expand`).
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let exp_pt = rt.find("menu-mermaid-expand").expect("menu-mermaid-expand");
+        rt.pointer_move(exp_pt.0, exp_pt.1);
+        rt.pointer_down(exp_pt.0, exp_pt.1);
+        rt.pointer_up(exp_pt.0, exp_pt.1);
+        for _ in 0..16 {
+            rt.frame(DT);
+        }
         let els_modal = rt.elements();
-        let scrim = els_modal.iter().find(|e| !e.exiting && e.key.as_deref() == Some("mermaid-scrim")).expect("mermaid-scrim");
-        assert!((scrim.opacity - 1.0).abs() < 0.01, "keyboard expand opens immediately");
+        assert!(els_modal.iter().any(|e| !e.exiting && e.key.as_deref() == Some("mermaid-scrim")), "mermaid-scrim");
         let zoom0 = els_modal.iter().find(|e| e.key.as_deref() == Some("mermaid-modal-zoom")).and_then(|e| e.text.clone());
         assert_eq!(zoom0.as_deref(), Some("100%"));
         let draw0 = els_modal.iter().find(|e| e.key.as_deref() == Some("mermaid-modal-drawing")).expect("modal drawing").rect;
@@ -481,12 +413,10 @@ not_a_valid_diagram_type
         let zoom2 = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("mermaid-modal-zoom")).and_then(|e| e.text);
         assert_eq!(zoom2.as_deref(), Some("100%"));
 
-        // 6. Esc dismisses immediately and restores focus to `mermaid-expand:2`.
+        // 6. Esc dismisses immediately.
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
         rt.frame(DT);
         assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("mermaid-scrim")));
-        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-        assert_eq!(focused.as_deref(), Some("mermaid-expand:2"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

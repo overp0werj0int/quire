@@ -78,6 +78,7 @@ pub fn mini_button(p: &Pal, key: &str, glyph: &'static Icon, help: &str, tint: O
 /// Uniform toggle icon button for a floating mini-bar at scale `k`, delegating directly to
 /// [`IconButton`] (`IconButtonSize::Sm`, `Zone::Page`, concentric `inner_radius`,
 /// `ToggleKind::AccentSwitch`).
+#[allow(dead_code)]
 pub fn mini_toggle_at<'a>(
     p: &'a Pal,
     key: impl Into<String>,
@@ -96,6 +97,7 @@ pub fn mini_toggle_at<'a>(
 }
 
 /// Uniform `24 × 24` toggle icon button for a floating mini-bar, with tooltip and active wash.
+#[allow(dead_code)]
 pub fn mini_toggle<'a>(
     p: &'a Pal,
     key: impl Into<String>,

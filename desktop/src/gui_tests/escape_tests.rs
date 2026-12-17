@@ -92,23 +92,10 @@ fn batch_floating_bars_heading_fold_and_sheet_padding() {
     anchors.sort_by(|a, b| a[1].total_cmp(&b[1]));
     assert_eq!(anchors.len(), 3, "three heading anchors: {anchors:?}");
     assert!(anchors[0][3] > anchors[1][3] && anchors[1][3] > anchors[2][3], "H1 > H2 > H3 anchor height: {anchors:?}");
-    // Preview code block groups Edit and Copy into one 28 pt floating mini-bar (same scale as map-zoom-hud).
-    let code_bar = all.iter().find(|e| e.key.as_deref() == Some("code-actions")).expect("code-actions mini-bar");
-    assert!((code_bar.rect[3] - 28.0).abs() < 0.5 && (code_bar.rect[3] - crate::ui::components::MINI_BAR_H).abs() < 0.5, "code mini-bar height: {:?}", code_bar.rect);
-    let copy_btn = all.iter().find(|e| e.key.as_deref() == Some("copy")).expect("copy button");
-    let code_edit = all.iter().find(|e| e.key.as_deref() == Some("block-edit:6")).expect("code edit button");
-    assert!((copy_btn.rect[2] - 24.0).abs() < 0.5 && (copy_btn.rect[3] - 24.0).abs() < 0.5, "copy icon button 24x24: {:?}", copy_btn.rect);
-    assert!((code_edit.rect[2] - 24.0).abs() < 0.5 && (code_edit.rect[3] - 24.0).abs() < 0.5, "edit icon button 24x24: {:?}", code_edit.rect);
-    assert!(code_edit.rect[0] >= code_bar.rect[0] - 0.5 && copy_btn.rect[0] + copy_btn.rect[2] <= code_bar.rect[0] + code_bar.rect[2] + 0.5, "Edit and Copy share code-actions pill");
+    // Preview blocks carry no floating hover mini-bars (all block actions live in right-click menu).
+    assert!(all.iter().all(|e| e.key.as_deref() != Some("code-actions") && e.key.as_deref() != Some("block-actions:4")), "no floating mini-bars on preview blocks");
     // Moving onto `#` keeps `#` fully opaque (> 400 ms after hover) and clicking folds the section.
     let h2_a = anchors[1];
-    let h2_edit = all.iter().find(|e| e.key.as_deref() == Some("block-actions:4")).expect("H2 right edit mini-bar").rect;
-    rt.pointer_move(h2_edit[0] + h2_edit[2] / 2.0, h2_edit[1] + h2_edit[3] / 2.0);
-    for _ in 0..25 {
-        rt.frame(DT);
-    }
-    let edit_op = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("block-actions:4")).unwrap().opacity;
-    assert!(edit_op > 0.99, "right-margin edit pill stays visible while hovered: {edit_op}");
     rt.pointer_move(h2_a[0] + 4.0, h2_a[1] + h2_a[3] / 2.0);
     for _ in 0..25 {
         rt.frame(DT);
@@ -123,8 +110,8 @@ fn batch_floating_bars_heading_fold_and_sheet_padding() {
     let folded_all = rt.elements();
     let pill = folded_all.iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("page-fold:"))).expect("+N fold badge after clicking #");
     assert!(pill.opacity > 0.99, "+N badge visible at rest: {}", pill.opacity);
-    let live_copy: Vec<_> = folded_all.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("copy")).map(|e| (e.rect, e.opacity)).collect();
-    assert!(live_copy.is_empty(), "folded code block is hidden, got: {live_copy:?}");
+    let live_code: Vec<_> = folded_all.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("code-block:6")).collect();
+    assert!(live_code.is_empty(), "folded code block is hidden, got: {live_code:?}");
     // Clicking `+N` unfolds the section again.
     let (px, py) = (pill.rect[0] + pill.rect[2] / 2.0, pill.rect[1] + pill.rect[3] / 2.0);
     rt.pointer_down(px, py);
@@ -132,7 +119,7 @@ fn batch_floating_bars_heading_fold_and_sheet_padding() {
     for _ in 0..5 {
         rt.frame(DT);
     }
-    assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("copy")), "code block restored on unfold");
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("code-block:6")), "code block restored on unfold");
     // Open Edit Sheet: verify dedicated header/body/footer, generous body vertical padding,
     // and top-right corner hover zone (body hover keeps sheet-actions hidden).
     rt.update(|s, tx| s.open_sheet_at(Some(0), crate::sheet::Scope::Block, tx));

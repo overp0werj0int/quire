@@ -1,7 +1,7 @@
 Preview renders ==highlight==, <mark>, ~sub~, ^sup^, <kbd>, collapsible <details>, and rune-mermaid diagrams (with Source/Diagram toggle, zoomable MiniCard expand, and invalid-diagram code fallback) while keeping inline code literal and not breaking footnotes or strikethrough.
 state: {"mode": "preview", "left_open": false, "right_open": false}
-events: tap:details-toggle:4@0.2 hover:mermaid-card:10@0.6 tap:mermaid-toggle:10@0.9 tap:mermaid-toggle:10@1.2 tap:mermaid-expand:10@1.5 key:+@1.8
-at: 2.2
+events: tap:details-toggle:4@0.2 rtap:mermaid-card:10@0.6 tap:menu-mermaid-toggle@0.9 rtap:code-block:10@1.2 tap:menu-mermaid-toggle@1.5 rtap:mermaid-card:10@1.8 tap:menu-mermaid-expand@2.1 key:+@2.4
+at: 2.8
 expect: focus: mermaid-modal-focus (no ring)
 expect: text:preview: 'Inline & Diagram Showcase # Keep important text and marked text vivid, with H2O, mc2, struck, and \xa0Ctrl\xa0 + \xa0K\xa0. Keep \xa0==code==\xa0 literal. Release notes Hidden details with inside highlight. Draft Preview mermaid not a valid mermaid diagram %%% mermaid'
 expect: text:code: 'not a valid mermaid diagram %%%'

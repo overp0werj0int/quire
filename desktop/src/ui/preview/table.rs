@@ -5,7 +5,7 @@
 //! `TSV`) and `Expand` (full-width scrollable table inside `MiniCard`).
 
 use rune::text::RichLayoutOptions;
-use rune::{Align as RAlign, El, Live, ScrollFade, ScrollSpec, Shadow, TextCase, TextStyle, col, el, icon, row, text};
+use rune::{Align as RAlign, El, Live, ScrollFade, ScrollSpec, Shadow, TextCase, TextStyle, col, el, row, text};
 
 use super::code::copied;
 use super::{Cx, Look, Rich, Tone};
@@ -16,13 +16,11 @@ use crate::layer::{ExpandedTable, MenuOf};
 use crate::page::{self, line, r};
 use crate::roles::Roles;
 use crate::ui::V;
-use crate::ui::components::{
-    Button, Control, IconButton, IconButtonSize, MINI_BAR_H, MiniCard, key_hint, mini_bar, mini_button,
-};
+use crate::ui::components::{Control, MiniCard, key_hint, mini_button};
 use crate::ui::icons;
 use crate::ui::layer::Card;
 use crate::ui::styles::{self, sans};
-use crate::ui::tokens::{Zone, radius, space};
+use crate::ui::tokens::space;
 
 /// Maximum vertical height of an inline Preview table before it becomes internally scrollable with
 /// a sticky `thead` (`P-PRV-04`). Short/medium tables (≤ ~10 body rows) keep natural height.
@@ -220,7 +218,6 @@ impl<'t> Grid<'t> {
 struct FramedTable {
     el: El,
     width: f32,
-    head_h: f32,
 }
 
 fn framed_grid(
@@ -235,7 +232,6 @@ fn framed_grid(
     let c = &cx.look.c;
     let total_w: f32 = g.widths.iter().sum();
     let heights = g.heights();
-    let head_h = heights.first().copied().unwrap_or(0.0);
     let content_h: f32 = heights.iter().sum();
     let scrolls_x = g.scrolls;
     let cap_h = max_h.filter(|&cap| content_h > cap + 1.0);
@@ -291,73 +287,7 @@ fn framed_grid(
     } else {
         (total_w + 2.0).min(cx.look.width)
     };
-    FramedTable { el: frame, width, head_h }
-}
-
-/// Top-right floating `mini_bar` (`Elevation::Toolbar`) for an inline Preview table (`P-PRV-04`):
-/// Edit (when unlocked), `Copy ⌄` (`Markdown`, `CSV`, `TSV`), and `Expand` (opens `MiniCard`).
-fn action_bar(cx: &Cx, at: usize) -> El {
-    let p = cx.v.p;
-    let c = &cx.look.c;
-    let is_copied = copied(cx, at);
-    let menu_open = cx.v.s.menu().is_some_and(|m| matches!(m.of, MenuOf::TableCopy(l) if l == at));
-
-    let (copy_glyph, copy_text, copy_ink) = if is_copied {
-        (&icons::CHECK, "Copied", c.readable_green())
-    } else {
-        (&icons::COPY, "Copy", Zone::Page.icon_rest(p))
-    };
-    let chev_ink = Zone::Page.icon_rest(p);
-
-    let copy_rect = Live::new([0.0; 4]);
-    let anchor = copy_rect.clone();
-    let copy_btn = Button::ghost(p, format!("table-copy:{at}"), copy_text)
-        .sm()
-        .zone(Zone::Page)
-        .leading(icon(copy_glyph, 12.0).color(copy_ink))
-        .trailing(icon(&icons::CHEVRON_DOWN, 10.0).color(chev_ink))
-        .expanded(menu_open)
-        .aria_label("Copy table")
-        .help("Copy table as Markdown, CSV, or TSV")
-        .focus_stop()
-        .on_press(move |s: &mut App, tx| {
-            let r = anchor.get();
-            let pos = if r[2] > 0.0 && r[3] > 0.0 {
-                (r[0], r[1] + r[3] + space::PX_4)
-            } else {
-                (s.view_w.get() * 0.5, s.view_h.get() * 0.3)
-            };
-            s.open_table_copy_menu(at, pos, tx);
-        })
-        .px(space::PX_6)
-        .gap(space::GAP_TIGHT)
-        .radius(radius::INNER)
-        .drawn_rect_into(&copy_rect);
-
-    let expand_btn = IconButton::new(p, format!("table-expand:{at}"), &icons::EXPAND, "Expand table")
-        .size(IconButtonSize::Sm)
-        .zone(Zone::Page)
-        .inner_radius()
-        .cursor_pointer(true)
-        .focus_stop()
-        .on_press(move |s: &mut App, tx| s.open_table_modal(at, tx));
-
-    let mut bar = mini_bar(p, &format!("table-actions:{at}"));
-    if !cx.v.s.active_locked() {
-        let edit_tip = cx.v.s.keymap.tip("Edit block", "reader.edit-block");
-        let edit_btn = IconButton::new(p, format!("block-edit:{at}"), &icons::PENCIL, edit_tip)
-            .size(IconButtonSize::Sm)
-            .zone(Zone::Page)
-            .inner_radius()
-            .cursor_pointer(true)
-            .focus_stop()
-            .on_press(move |s: &mut App, tx| s.open_sheet_at(Some(at), crate::sheet::Scope::Block, tx));
-        bar = bar.child(edit_btn);
-    }
-    let pinned = is_copied || menu_open;
-    bar.child(copy_btn)
-        .child(expand_btn)
-        .group_opacity(if pinned { 1.0 } else { 0.0 }, 1.0)
+    FramedTable { el: frame, width }
 }
 
 pub(super) fn table(cx: &Cx, t: &Table, tone: Tone, at: usize) -> El {
@@ -380,21 +310,11 @@ pub(super) fn table(cx: &Cx, t: &Table, tone: Tone, at: usize) -> El {
         format!("table-head:{at}"),
     );
 
-    let bar_top = ((framed.head_h - MINI_BAR_H) / 2.0).max(2.0);
-    let min_wrap_w = 148.0f32.min(cx.look.width);
-    let wrap_w = framed.width.max(min_wrap_w).min(cx.look.width);
-    let hover = crate::ui::tokens::motion::hover_reveal();
-    let bar = action_bar(cx, at)
-        .pin(None, Some(bar_top), Some(space::PX_4), None)
-        .paint_order(4);
-
+    let wrap_w = framed.width.min(cx.look.width);
     let wrap = el()
         .key(format!("table-wrap:{at}"))
         .w(wrap_w)
-        .hover_group()
-        .hover_motion(hover, hover)
-        .child(framed.el)
-        .child(bar);
+        .child(framed.el);
     let mut r_out = row().w_full();
     if cx.look.typeset {
         r_out = r_out.justify_center();
@@ -578,12 +498,11 @@ mod tests {
         let frame = els.iter().find(|e| e.key.as_deref() == Some("table-frame:2")).expect("wide tall table frame");
         let scroll = els.iter().find(|e| e.key.as_deref() == Some("table-scroll:2")).expect("wide tall table scroll viewport");
         let head0 = els.iter().find(|e| e.key.as_deref() == Some("table-head:2")).expect("table sticky head");
-        let actions = els.iter().find(|e| e.key.as_deref() == Some("table-actions:2")).expect("table mini_bar");
 
         // 1. Tall table is vertically capped below its natural height (~590 pt -> ~392 pt) and
-        //    its mini_bar starts hidden at rest (opacity == 0.0).
+        //    no floating hover mini_bar mounts on the table.
         assert!(frame.rect[3] <= 400.0, "tall table frame should cap height, got {:?}", frame.rect);
-        assert!(actions.opacity < 0.05, "mini_bar must be hidden at rest, got opacity {}", actions.opacity);
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("table-actions:2")), "no floating table-actions mini_bar");
 
         // 2. Compact table (line 23) has NO scroll container (no vertical cap and no horizontal scroll_fade).
         assert!(
@@ -616,63 +535,31 @@ mod tests {
             head_after.stuck
         );
 
-        // 4. Hovering the table reveals `table-actions:2` mini_bar smoothly to full opacity.
-        rt.pointer_move(frame.rect[0] + frame.rect[2] - 24.0, frame.rect[1] + 16.0);
-        for _ in 0..16 {
+        // 4. Right-click block menu on the table exposes `Copy table` submenu and `Expand table`.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
+        for _ in 0..4 {
             rt.frame(DT);
         }
-        let hover_op = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("table-actions:2"))
-            .unwrap()
-            .opacity;
-        assert!(hover_op > 0.99, "hovering table must reveal mini_bar, got opacity {hover_op}");
+        assert!(rt.find("menu-table-copy").is_some(), "right-click menu exposes Copy table submenu");
+        assert!(rt.find("menu-table-expand").is_some(), "right-click menu exposes Expand table");
 
-        // Leaving hover hides the mini_bar again.
-        rt.pointer_move(8.0, 8.0);
-        for _ in 0..16 {
-            rt.frame(DT);
-        }
-        let rest_op = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("table-actions:2"))
-            .unwrap()
-            .opacity;
-        assert!(rest_op < 0.05, "leaving table must hide mini_bar, got opacity {rest_op}");
-
-        // 5. Keyboard focus on `table-copy:2` ALSO reveals the mini_bar without pointer hover!
-        rt.update(|_, tx| tx.focus("table-copy:2", true));
-        for _ in 0..16 {
-            rt.frame(DT);
-        }
-        let focus_op = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("table-actions:2"))
-            .unwrap()
-            .opacity;
-        assert!(focus_op > 0.99, "keyboard focus must reveal mini_bar, got opacity {focus_op}");
-
-        // 6. Pressing Enter on `table-copy:2` opens `table-copy-menu` instantly (P-MOT-01) with
-        //    Markdown, CSV, TSV options; ArrowDown -> Enter picks CSV and copies RFC-4180 CSV!
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        // 5. Open `table-copy-menu` (also reachable via Copy table submenu) with Markdown, CSV, TSV;
+        //    pick CSV and verify RFC-4180 CSV!
+        rt.update(|s, tx| s.open_table_copy_menu(2, (300.0, 200.0), tx));
         rt.frame(DT);
         let menu_el = rt
             .elements()
             .into_iter()
             .find(|e| !e.exiting && e.key.as_deref() == Some("table-copy-menu"))
-            .expect("keyboard Enter opens table-copy-menu on frame 1");
-        assert!((menu_el.opacity - 1.0).abs() < 0.01, "keyboard-opened copy menu must snap to opacity 1.0, got {}", menu_el.opacity);
+            .expect("table-copy-menu mounted");
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("menu-table-copy-md")));
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("menu-table-copy-csv")));
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("menu-table-copy-tsv")));
-
-        // Move from Markdown (first item) to CSV (second item) and press Enter.
-        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        let _ = menu_el;
+        let csv_pt = rt.find("menu-table-copy-csv").expect("menu-table-copy-csv");
+        rt.pointer_move(csv_pt.0, csv_pt.1);
+        rt.pointer_down(csv_pt.0, csv_pt.1);
+        rt.pointer_up(csv_pt.0, csv_pt.1);
         for _ in 0..4 {
             rt.frame(DT);
         }
@@ -689,12 +576,13 @@ mod tests {
         });
         assert_eq!(toast_msg.as_deref(), Some("Copied table as CSV"));
 
-        // 7. Re-open Copy menu and pick Markdown (first item) -> exact raw Markdown preserved.
-        rt.update(|_, tx| tx.focus("table-copy:2", true));
+        // 6. Pick Markdown -> exact raw Markdown preserved.
+        rt.update(|s, tx| s.open_table_copy_menu(2, (300.0, 200.0), tx));
         rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        let md_pt = rt.find("menu-table-copy-md").expect("menu-table-copy-md");
+        rt.pointer_move(md_pt.0, md_pt.1);
+        rt.pointer_down(md_pt.0, md_pt.1);
+        rt.pointer_up(md_pt.0, md_pt.1);
         for _ in 0..4 {
             rt.frame(DT);
         }
@@ -704,34 +592,37 @@ mod tests {
             "raw Markdown alignment row preserved: {raw_md:?}"
         );
 
-        // 8. Re-open Copy menu and pick TSV (third item) -> tab-delimited output.
-        rt.update(|_, tx| tx.focus("table-copy:2", true));
+        // 7. Pick TSV -> tab-delimited output.
+        rt.update(|s, tx| s.open_table_copy_menu(2, (300.0, 200.0), tx));
         rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Down, mods: Mods::default() });
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        let tsv_pt = rt.find("menu-table-copy-tsv").expect("menu-table-copy-tsv");
+        rt.pointer_move(tsv_pt.0, tsv_pt.1);
+        rt.pointer_down(tsv_pt.0, tsv_pt.1);
+        rt.pointer_up(tsv_pt.0, tsv_pt.1);
         for _ in 0..4 {
             rt.frame(DT);
         }
         let tsv = clip.text().map(|z| z.to_string()).expect("TSV copied to clipboard");
         assert!(tsv.starts_with("Service\tRegion\tRequests\tLatency\tError Rate\tOwner\tNotes\n"), "TSV header: {tsv:?}");
 
-        // 9. Keyboard Enter on `table-expand:2` opens full-width scrollable table inside MiniCard
-        //    instantly (P-MOT-01), wider than the inline reading column, with sticky `table-modal-head`.
-        rt.update(|_, tx| tx.focus("table-expand:2", true));
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
-        rt.frame(DT);
+        // 8. Clicking `Expand table` in right-click block menu opens full-width scrollable table inside
+        //    MiniCard, wider than the inline reading column, with sticky `table-modal-head`.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let exp_pt = rt.find("menu-table-expand").expect("menu-table-expand");
+        rt.pointer_move(exp_pt.0, exp_pt.1);
+        rt.pointer_down(exp_pt.0, exp_pt.1);
+        rt.pointer_up(exp_pt.0, exp_pt.1);
+        for _ in 0..16 {
+            rt.frame(DT);
+        }
         let els_modal = rt.elements();
-        let scrim = els_modal
-            .iter()
-            .find(|e| !e.exiting && e.key.as_deref() == Some("table-scrim"))
-            .expect("table-scrim mounted immediately");
-        assert!((scrim.opacity - 1.0).abs() < 0.01, "keyboard-opened table MiniCard must snap to opacity 1.0, got {}", scrim.opacity);
+        assert!(
+            els_modal.iter().any(|e| !e.exiting && e.key.as_deref() == Some("table-scrim")),
+            "table-scrim mounted"
+        );
         let modal_card = els_modal
             .iter()
             .find(|e| !e.exiting && e.key.as_deref() == Some("table-modal-card"))
@@ -767,15 +658,13 @@ mod tests {
             modal_head1.stuck
         );
 
-        // 10. Esc dismisses the expanded MiniCard instantly (P-MOT-01) and returns focus to `table-expand:2`.
+        // 9. Esc dismisses the expanded MiniCard immediately without exiting fade.
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
         rt.frame(DT);
         assert!(
             rt.elements().iter().all(|e| e.key.as_deref() != Some("table-scrim")),
             "Esc must dismiss expanded table MiniCard immediately without exiting fade"
         );
-        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-        assert_eq!(focused.as_deref(), Some("table-expand:2"), "Esc returns focus to table-expand:2");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

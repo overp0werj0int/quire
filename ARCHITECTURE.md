@@ -120,8 +120,7 @@ A node draws what the reader would. `map::Node::body` says what that is: plain t
 paragraph's or heading's inline runs, which the reader's `Rich` draws, or a block shown as a
 card. `ui/map/card.rs` builds the cards (code, diff, table, quote, alert, HTML, image and
 gallery) from the reader's own builders in `ui::preview`, and adds what only the map has:
-the caps on lines and rows with a fade and a "+N more" label, the shared floating icon mini-bar
-(`ui::components::mini_bar`: Edit, Copy, and Expand icon buttons with tooltips), and no scrolling inside a card. The layout must know each node's size before Rune
+the caps on lines and rows with a fade and a "+N more" label, and no scrolling inside a card. The layout must know each node's size before Rune
 lays anything out, since it also runs from handlers between frames, so each card is measured
 by the code that builds it (`ui::MapSizer`). Sizes are cached by `Node::src`, a hash of what
 the node draws, with its tier, the body size and the wrap width, and for an image or a
@@ -142,7 +141,7 @@ rewrites the preview (`App::map_pick_kind`), so the node changes kind before any
 in `Ctx::MapEdit` (`Tab` accepts an open completion or advances through link/tag/URL slots inside a token before committing, and `Esc` dismisses the popover first without cancelling the field). While it is open its node takes the field's size in the layout
 (`App::map_laid`), and an existing node never less than its own, so the neighbours move
 clear as the text grows. A sheet saved in Map mode goes through `App::map_replace`, so the map keeps
-its place. Map cards (code with Edit/Wrap/Copy, diff, table, quote, alert, HTML, details), Preview blocks (with combined Edit/Wrap/Copy on code blocks, Edit/Copy on diff blocks, Edit/Copy ⌄/Expand on tables, and Edit/Show source/Copy/Expand on Mermaid diagrams), and the Edit Sheet (Cancel/Save, or Copy/Close on conflict) all use the shared floating icon mini-bar (`ui::components::mini_bar`, 28 pt tall with 24 × 24 icon buttons and 12 pt glyphs matching `map-zoom-hud` and `map-kinds`), and `map_paste_key` reads the live OS clipboard first before falling back to `last_copied`. Zoom HUD buttons (`zoom-out`, `zoom-reset`, `zoom-in`, `zoom-fit`), `map-props`, and fold pills (`map-pill:*`, `map-fold:*`) are keyboard-focusable stops with focus rings.
+its place. Content blocks, Map cards, and Board cards/columns omit floating hover mini-bars in favour of right-click context menus (`MenuOf::Block`, `MenuOf::Node`, `MenuOf::BoardCard`, `MenuOf::BoardColumn`), while Map's new-node kind bar (`map-kinds`), `map-zoom-hud`, selection-anchored `sel-minibar`, and modal `MiniCard` window headers (Edit Sheet, Card Mini Window, Help, Lightbox, Expanded Table, Expanded Mermaid) use `ui::components::mini_bar` (28 pt tall with 24 × 24 icon buttons and 12 pt glyphs). `map_paste_key` reads the live OS clipboard first before falling back to `last_copied`. Zoom HUD buttons (`zoom-out`, `zoom-reset`, `zoom-in`, `zoom-fit`), `map-props`, and fold pills (`map-pill:*`, `map-fold:*`) are keyboard-focusable stops with focus rings.
 
 A move, by a drop or by Alt and the arrows, is `map::move_to`, one more of these functions.
 `map::zone` says which moves the rules allow, and the drop zones under a drag show only those

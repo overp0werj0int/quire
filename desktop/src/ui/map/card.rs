@@ -11,16 +11,12 @@ use crate::blocks::{Block, DiffKind, DiffLine, GalleryItem, Kind, Table};
 use crate::md::Img;
 use crate::page::{self, line, r};
 use crate::roles::{Roles, mix};
-use crate::ui::icons;
 use crate::ui::preview::code as pcode;
 use crate::ui::preview::mermaid;
 use crate::ui::preview::table::Grid;
 use crate::ui::preview::{Cx, LOADING, Pic, Tone};
 use crate::ui::styles;
-use crate::ui::tokens::motion;
-use crate::ui::components::{
-    MINI_BAR_H, MINI_BTN, mini_bar_at, mini_bar_w, mini_button_at, mini_toggle_at, overflow_dots_badge,
-};
+use crate::ui::components::{MINI_BAR_H, overflow_dots_badge};
 
 /// A card's stand-in below `map_app::LITE_ZOOM` (MAP-045): its box, `w` × `h`, with a crisp
 /// outline and a centred kind label so zoomed-out cards remain scannable.
@@ -62,35 +58,33 @@ pub(super) fn lite(cx: &Cx, bl: &Block, w: f32, h: f32, tail: &str) -> El {
 }
 
 /// Block `bl` of node `i` as a card, and its size, or None for a block that is not one yet.
-/// `tail` names the node in the card's keys. When `chip_compact` is `Some(side)`, hover chips
-/// render as compact square icon-only buttons of that world-point side (clamped inside the
-/// card/header) so they keep a readable screen target at Fit zoom without bloating at 0.8×.
-pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, chip_compact: Option<f32>) -> Option<(El, [f32; 2])> {
+/// `tail` names the node in the card's keys.
+pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, _chip_compact: Option<f32>) -> Option<(El, [f32; 2])> {
     let at = bl.lines.start;
     let tone = Tone::top(cx.look.c.text, cx.look.b, 1.6);
     let max = cx.look.width;
     let cap_h = crate::map_layout::card_max_h(cx.look.b);
     let (e, size) = match &bl.kind {
-        Kind::Code { lang, text } => match mermaid::is_mermaid(lang).then(|| diagram(cx, text, at, i, tail, chip_compact)).flatten() {
+        Kind::Code { lang, text } => match mermaid::is_mermaid(lang).then(|| diagram(cx, text, tail)).flatten() {
             Some(drawn) => drawn,
-            None => code(cx, lang, text, bl.pid, at, i, tail, chip_compact),
+            None => code(cx, lang, text, bl.pid, at, tail),
         },
-        Kind::Diff { lang, text, lines, added, removed } => diff(cx, lang, text, lines, (*added, *removed), bl.pid, at, i, tail, chip_compact),
-        Kind::Table(t) => table(cx, t, tone, i, tail, chip_compact),
+        Kind::Diff { lang, text, lines, added, removed } => diff(cx, lang, text, lines, (*added, *removed), bl.pid, tail),
+        Kind::Table(t) => table(cx, t, tone, tail),
         Kind::Quote { blocks } => {
             let [w, h] = cx.quote_size(blocks, tone, max);
-            capped(cx, cx.quote(blocks, tone), [w, h], cap_h, i, tail, chip_compact)
+            capped(cx, cx.quote(blocks, tone), [w, h], cap_h, tail)
         }
-        Kind::Alert { kind, blocks } => alert(cx, *kind, blocks, tone, i, tail, chip_compact),
+        Kind::Alert { kind, blocks } => alert(cx, *kind, blocks, tone, tail),
         Kind::Details { summary, blocks, .. } => {
             let [w, h] = cx.details_size(summary, blocks, tone, max);
-            capped(cx, cx.details_static(summary, blocks, tone), [w, h], cap_h, i, tail, chip_compact)
+            capped(cx, cx.details_static(summary, blocks, tone), [w, h], cap_h, tail)
         }
         Kind::Html { text } => {
             let [w, h] = cx.html_size(text, max);
-            capped(cx, cx.html(text), [w, h], cap_h, i, tail, chip_compact)
+            capped(cx, cx.html(text), [w, h], cap_h, tail)
         }
-        Kind::Image { img, .. } => image(cx, img, i, tail, chip_compact),
+        Kind::Image { img, .. } => image(cx, img, tail),
         Kind::Gallery { items } => gallery(cx, items, i, tail),
         _ => return None,
     };
@@ -99,12 +93,10 @@ pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, chip_compact: Opti
 
 /// A card drawn by a reader builder (Quote or HTML): `inner` at its natural size `[w, h]`, capped
 /// to `cap` (`card_max_h`) with a triple-dots overflow badge when taller.
-#[allow(clippy::too_many_arguments)]
-fn capped(cx: &Cx, inner: El, [w, h]: [f32; 2], cap: f32, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+fn capped(cx: &Cx, inner: El, [w, h]: [f32; 2], cap: f32, tail: &str) -> (El, [f32; 2]) {
     let c = &cx.look.c;
     let shown = h.min(cap).ceil();
     let overflows = h > cap + 1.0;
-    let k = bar_scale(chip_compact, 1, w, shown);
     let body = if overflows {
         el().pin(Some(0.0), Some(0.0), None, None)
             .size(w, shown)
@@ -113,23 +105,18 @@ fn capped(cx: &Cx, inner: El, [w, h]: [f32; 2], cap: f32, i: usize, tail: &str, 
     } else {
         inner.pin(Some(0.0), Some(0.0), None, None).w(w)
     };
-    let mut out = el()
-        .size(w, shown)
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(body);
+    let mut out = el().size(w, shown).child(body);
     if overflows {
         out = out.child(
             overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
-    out = out.child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, shown])
 }
 
 /// MAP-052: an alert card capped to `card_max_h` with a triple-dots overflow badge when its body overflows.
-fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, tail: &str) -> (El, [f32; 2]) {
     let b = cx.look.b;
     let max = cx.look.width;
     let max_h = crate::map_layout::card_max_h(b);
@@ -137,20 +124,15 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: u
     let (title, pad, gap, title_h, fill, border, surf, inner_tone) = cx.alert_chrome(kind, tone);
     if full_h <= max_h + 1.0 {
         let h = full_h.ceil();
-        let k = bar_scale(chip_compact, 1, w, h);
         let out = el()
             .size(w, h)
-            .hover_group()
-            .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-            .child(cx.alert(kind, blocks, tone).pin(Some(0.0), Some(0.0), None, None).w(w))
-            .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
+            .child(cx.alert(kind, blocks, tone).pin(Some(0.0), Some(0.0), None, None).w(w));
         return (out, [w, h]);
     }
     let body_top = pad + title_h + gap;
     let shown_body_h = (max_h - body_top - pad * 0.5).max(line(b, 1.4)).ceil();
     let total_h = max_h.ceil();
     let inner_w = (w - 2.0 * pad).max(1.0);
-    let k = bar_scale(chip_compact, 1, w, total_h);
     let body = el()
         .pin(Some(pad), Some(body_top), None, None)
         .size(inner_w, shown_body_h)
@@ -162,72 +144,17 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, i: u
         .clip_rounded(4.0)
         .fill(fill)
         .border(1.0, border)
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(title.pin(Some(pad), Some(pad), None, None).w(inner_w))
         .child(body)
         .child(
             overflow_dots_badge(format!("map-card-more:{tail}"), surf, border, cx.look.c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
-        )
-        .child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
+        );
     (out, [w, total_h])
 }
 
-/// Scale factor for a card's floating mini-bar holding `n` buttons inside `[w, max_h]`.
-/// Uses 1× at normal zoom (`chip_compact` is None) and scales smoothly below `0.65×` zoom so
-/// icon buttons stay clickable without overflowing narrow cards.
-fn bar_scale(chip_compact: Option<f32>, n: usize, w: f32, max_h: f32) -> f32 {
-    let raw = chip_compact.map_or(1.0, |side| (side / MINI_BTN).clamp(0.75, 2.0));
-    let max_k_w = ((w - 12.0).max(20.0)) / mini_bar_w(n);
-    let max_k_h = ((max_h - 8.0).max(20.0)) / MINI_BAR_H;
-    raw.min(max_k_w).min(max_k_h).max(0.6)
-}
-
-/// Floating mini-bar holding the single Edit icon button for a map card (MAP-049).
-fn edit_bar(cx: &Cx, i: usize, tail: &str, k: f32) -> El {
-    let edit_btn = mini_button_at(cx.v.p, &format!("map-edit:{tail}"), &icons::PENCIL, "Edit block", None, k)
-        .label("Edit the Markdown")
-        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_click(i, true, tx));
-    mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(edit_btn)
-}
-
-/// Floating mini-bar holding Edit, optional Wrap toggle (for code cards), and Copy icon buttons
-/// for code/diff map cards, shown under the pointer and while Copy says Copied.
-#[allow(clippy::too_many_arguments)]
-fn chips(cx: &Cx, code: &str, at: usize, i: usize, tail: &str, wrap: Option<bool>, k: f32) -> El {
-    let c = &cx.look.c;
-    let copied = pcode::copied(cx, at);
-    let (glyph, tip, tint) = if copied {
-        (&icons::CHECK, "Copied", Some((c.readable_green(), c.readable_green())))
-    } else {
-        (&icons::COPY, "Copy code", None)
-    };
-    let edit_btn = mini_button_at(cx.v.p, &format!("map-edit:{tail}"), &icons::PENCIL, "Edit block", None, k)
-        .label("Edit the Markdown")
-        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_click(i, true, tx));
-    let copy_str = code.to_string();
-    let copy_btn = mini_button_at(cx.v.p, &format!("map-copy:{tail}"), glyph, tip, tint, k)
-        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.copy_code(&copy_str, at, tx));
-    let mut bar = mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(edit_btn);
-    if let Some(wrapped) = wrap {
-        let wrap_tip = if wrapped { "Unwrap lines" } else { "Wrap lines" };
-        let wrap_btn = mini_toggle_at(cx.v.p, format!("map-wrap:{tail}"), &icons::WRAP, wrap_tip, wrapped, k)
-            .on_press_pointer(move |s: &mut App, _| s.toggle_code_wrap(at));
-        bar = bar.child(wrap_btn);
-    }
-    bar.child(copy_btn)
-        .group_opacity(if copied { 1.0 } else { 0.0 }, 1.0)
-}
-
-/// Width of the 2-button floating mini-bar at 1× scale.
-fn chips_w(_cx: &Cx) -> f32 {
-    mini_bar_w(2)
-}
-
 /// MAP-049: the reader's code block, capped to the golden-ratio card bounds with soft overflow fades.
-#[allow(clippy::too_many_arguments)]
-fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, tail: &str) -> (El, [f32; 2]) {
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
@@ -250,7 +177,7 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
     let nums_w = (n > 8).then(|| rune::text::advance(&shown.to_string(), style).ceil());
     let natural = (nums_w.map_or(0.0, |w| w + gap) + rune::text::measure(&body, &spans, style, None).0 + 2.0 * pad_x).ceil();
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let w = natural.max(pad_x + chips_w(cx) + pad_r - 6.0).min(look.width);
+    let w = natural.max(pad_x + 48.0 + pad_r).min(look.width);
     let h = (pad_top + shown as f32 * lh + pad_b).min(max_h).ceil();
     let wrapped = cx.v.s.code_is_wrapped(at);
     let clip_w = (w - 2.0 * pad_x).max(1.0);
@@ -312,13 +239,10 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
         (lines, natural > w || rest > 0)
     };
     let clip = el().pin(Some(pad_x), Some(pad_top), None, None).size(clip_w, clip_h).clip_rounded(0.0).child(lines);
-    let copied = pcode::copied(cx, at);
     let mut out = el()
         .size(w, h)
         .radius(4.0)
         .fill(c.panel)
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(clip);
     if overflows {
         out = out.child(
@@ -327,19 +251,15 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, i: usize,
         );
     }
     if !lang.is_empty() {
-        out = out.child(pcode::badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
+        out = out.child(pcode::badge(cx, lang).pin(None, Some(top), Some(pad_r), None));
     }
-    let k = bar_scale(chip_compact, 3, w, h);
-    out = out.child(chips(cx, src, at, i, tail, Some(wrapped), k).pin(None, Some(top), Some(pad_r - 6.0), None));
     (out, [w, h])
 }
 
 /// MAP-049: a Mermaid block as the preview draws its diagram (`P-MD-06`), the whole drawing
-/// fitted inside the card bounds on its panel as a picture is (MAP-046), with Edit and Copy in
-/// the mini-bar under the pointer. Its size is the drawing's, known before anything is laid
-/// out, and rune-mermaid keeps the laid-out diagram, so building it again lays nothing out.
+/// fitted inside the card bounds on its panel as a picture is (MAP-046).
 /// None when the source is not a diagram Quire can draw: the card then shows it as code.
-fn diagram(cx: &Cx, src: &str, at: usize, i: usize, tail: &str, chip_compact: Option<f32>) -> Option<(El, [f32; 2])> {
+fn diagram(cx: &Cx, src: &str, tail: &str) -> Option<(El, [f32; 2])> {
     let look = cx.look;
     let c = &look.c;
     let pad = r(look.b * 0.6);
@@ -357,22 +277,17 @@ fn diagram(cx: &Cx, src: &str, at: usize, i: usize, tail: &str, chip_compact: Op
         .pin(Some(pad + 1.0), Some(pad + 1.0), None, None)
         .size(pw, ph)
         .child(drawing.el.scale(k).origin(0.0, 0.0));
-    let k_bar = bar_scale(chip_compact, 2, w, h);
     let out = el()
         .size(w, h)
         .radius(4.0)
         .fill(c.panel)
         .border(1.0, c.on_page(c.hairline))
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(pic)
-        .child(chips(cx, src, at, i, tail, None, k_bar).pin(None, Some(6.0), Some(6.0), None));
+        .child(pic);
     Some((out, [w, h]))
 }
 
-/// MAP-050: the reader's diff block capped to the golden-ratio card bounds with Copy and Edit in its header.
-#[allow(clippy::too_many_arguments)]
-fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (usize, usize), pid: Option<usize>, at: usize, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+/// MAP-050: the reader's diff block capped to the golden-ratio card bounds.
+fn diff(cx: &Cx, lang: &str, _src: &str, lines: &[DiffLine], (added, removed): (usize, usize), pid: Option<usize>, tail: &str) -> (El, [f32; 2]) {
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
@@ -394,10 +309,9 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
     let natural = (sign_w + widest + 2.0 * pad_x).ceil();
     let (plus, minus) = (format!("+{added}"), format!("\u{2212}{removed}"));
     let counts = rune::text::advance(&plus, count) + gap + rune::text::advance(&minus, count);
-    let w = natural.max((2.0 * pad_x + counts + gap + chips_w(cx)).ceil()).min(look.width);
+    let w = natural.max((2.0 * pad_x + counts + gap + 48.0).ceil()).min(look.width);
     let body_h = (2.0 * py + shown as f32 * lh).min((max_h - head_h).max(lh));
     let h = (head_h + body_h).min(max_h).ceil();
-    let copied = pcode::copied(cx, at);
     let head = row()
         .key("head")
         .size(w, head_h)
@@ -408,7 +322,7 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
         .child(text(plus).key("added").font(count).color(c.readable_green()))
         .child(text(minus).key("removed").font(count).color(c.readable_red()))
         .child(el().key("space").grow(1.0))
-        .child(if lang.is_empty() { el() } else { pcode::badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0) });
+        .child(if lang.is_empty() { el() } else { pcode::badge(cx, lang) });
     let mut rows = rune::col().pin(Some(0.0), Some(py), None, None).min_w(w);
     let mut found = 0;
     let card = c.on_page(c.panel);
@@ -436,10 +350,6 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
     }
     let overflows = natural > w || rest > 0;
     let body = el().pin(Some(0.0), Some(head_h), None, None).size(w, body_h).clip_rounded(0.0).child(rows);
-    let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let k = bar_scale(chip_compact, 2, w, h);
-    let bar_h = MINI_BAR_H * k;
-    let chip_top = if chip_compact.is_some() { 4.0 } else { ((head_h - bar_h) / 2.0).max(2.0) };
     let mut inner = el()
         .pin(Some(0.0), Some(0.0), None, None)
         .size(w, h)
@@ -454,19 +364,14 @@ fn diff(cx: &Cx, lang: &str, src: &str, lines: &[DiffLine], (added, removed): (u
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
-    let out = el()
-        .size(w, h)
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(inner)
-        .child(chips(cx, src, at, i, tail, None, k).pin(None, Some(chip_top), Some(pad_r - 6.0), None));
+    let out = el().size(w, h).child(inner);
     (out, [w, h])
 }
 
 /// MAP-051: the reader's table capped strictly to the golden-ratio card bounds (`card_max_w ×
 /// card_max_h`) with soft right and bottom alpha fades when rows or columns overflow; `Space`
 /// opens the full scrollable table in the mini-preview window.
-fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+fn table(cx: &Cx, t: &Table, tone: Tone, tail: &str) -> (El, [f32; 2]) {
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
@@ -491,7 +396,6 @@ fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Opt
     let overflows = overflows_w || overflows_h;
     let total_h = (full_inner_h + 2.0).min(max_h).ceil();
     let inner_h = (total_h - 2.0).max(1.0);
-    let k = bar_scale(chip_compact, 1, w, total_h);
     let grid = el()
         .pin(Some(1.0), Some(1.0), None, None)
         .size((w - 2.0).max(1.0), inner_h)
@@ -502,8 +406,6 @@ fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Opt
         .radius(4.0)
         .clip_rounded(4.0)
         .border(1.0, c.hairline)
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
         .child(grid);
     if overflows {
         out = out.child(
@@ -511,25 +413,18 @@ fn table(cx: &Cx, t: &Table, tone: Tone, i: usize, tail: &str, chip_compact: Opt
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
-    out = out.child(edit_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
     (out, [w, total_h])
 }
 
 /// MAP-046: the picture at its natural size, never larger, fitted inside the golden-ratio card
 /// bounds (`card_max_w × card_max_h`) without an alt/name caption underneath (the image name and
 /// caption remain in the lightbox, MAP-047); the placeholder while it loads or when it is
-/// missing. MAP-047: the Expand button in a floating mini-bar at top-right under the pointer.
-fn image(cx: &Cx, img: &Img, i: usize, tail: &str, chip_compact: Option<f32>) -> (El, [f32; 2]) {
+/// missing.
+fn image(cx: &Cx, img: &Img, tail: &str) -> (El, [f32; 2]) {
     let max_w = cx.look.width;
     let max_h = crate::map_layout::card_max_h(cx.look.b);
     let (pic, [pw, ph]) = thumb(cx, img, [max_w, max_h]);
-    let k = bar_scale(chip_compact, 1, pw, ph);
-    let pic = pic.key(format!("map-pic:{tail}")).child(expand_bar(cx, i, tail, k).pin(None, Some(6.0), Some(6.0), None).group_opacity(0.0, 1.0));
-    let out = el()
-        .size(pw, ph)
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(pic);
+    let out = el().size(pw, ph).child(pic.key(format!("map-pic:{tail}")));
     (out, [pw, ph])
 }
 
@@ -557,14 +452,6 @@ fn thumb(cx: &Cx, img: &Img, [max_w, max_h]: [f32; 2]) -> (El, [f32; 2]) {
             (cx.placeholder(msg, None).size(w, h), [w, h])
         }
     }
-}
-
-/// Floating mini-bar holding the Expand icon button on an image card (MAP-047).
-fn expand_bar(cx: &Cx, i: usize, tail: &str, k: f32) -> El {
-    let btn = mini_button_at(cx.v.p, &format!("map-expand:{tail}"), &icons::EXPAND, "Expand image", None, k)
-        .label("Expand the image")
-        .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_lightbox(i, 0, tx));
-    mini_bar_at(cx.v.p, &format!("map-actions:{tail}"), k).child(btn)
 }
 
 /// MAP-047: a gallery's images as thumbnails at most `B × 8` tall, in rows that wrap at the

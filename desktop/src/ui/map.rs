@@ -1136,15 +1136,14 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         .focus_selected(selected)
         .opacity(alpha);
     let show_hover = !selected && !editing && !no_hover;
-    let show_task_actions = room > 0.0 && !n.card() && !editing && !lite && !no_hover && !cx.v.s.active_locked();
     if !n.children.is_empty() {
         e = e.expanded(!folded);
         if !folded && !editing && !lite {
             e = e.hover_group_shared(format!("map-row:{tail}")).hover_motion(motion::hover_fade(), motion::hover_fade());
-        } else if show_hover || show_task_actions {
+        } else if show_hover {
             e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
         }
-    } else if show_hover || show_task_actions {
+    } else if show_hover {
         e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
     }
     e = e
@@ -1170,35 +1169,6 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         );
     }
     e = e.child(body);
-    if show_task_actions {
-        let k = chip_compact
-            .unwrap_or(1.0)
-            .min(1.0)
-            .min(((p.w - 8.0).max(24.0)) / super::components::mini_bar_w(2))
-            .max(0.5);
-        let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
-        let toggle_tip = if done { "Mark not done" } else { "Mark done" };
-        let bar = super::components::task_hover_bar(
-            cx.v.p,
-            &format!("map-task-actions:{tail}"),
-            &format!("map-task-toggle:{tail}"),
-            &format!("map-task-edit:{tail}"),
-            done,
-            k,
-            None,
-            toggle_tip,
-            "Edit node",
-            move |s: &mut App, tx| s.map_task_click(i, tx),
-            move |s: &mut App, tx| s.map_click(i, true, tx),
-        );
-        let left_side = box_x > p.w * 0.5;
-        let pinned_bar = if left_side {
-            bar.pin(Some(2.0), Some(top.max(0.0)), None, None)
-        } else {
-            bar.pin(None, Some(top.max(0.0)), Some(2.0), None)
-        };
-        e = e.child(pinned_bar.group_opacity(0.0, 1.0).paint_order(12));
-    }
     e
 }
 

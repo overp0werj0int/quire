@@ -166,23 +166,31 @@ pub(super) fn section(cx: &Cx, title: &str, fields: &[Field]) -> El {
             d = d.key("fm-date");
         }
         bar = bar.child(d);
+        need_dot = true;
     }
 
     if summary.more > 0 {
+        if need_dot {
+            bar = bar.child(if typeset {
+                typeset_dot(c, meta_sz)
+            } else {
+                text("\u{00b7}").font(styles::control()).color(c.faint)
+            });
+        }
         let more_label = if expanded {
             if has_inline {
-                if typeset { "\u{00b7} hide".to_string() } else { "· Hide".to_string() }
+                if typeset { "hide".to_string() } else { "Hide".to_string() }
             } else if typeset {
                 "hide metadata".to_string()
             } else {
                 "Hide properties".to_string()
             }
         } else if has_inline {
-            format!("\u{00b7} {} more", summary.more)
+            format!("{} more", summary.more)
         } else if typeset {
-            format!("metadata \u{00b7} {}", summary.more)
+            format!("metadata ({})", summary.more)
         } else {
-            format!("Properties · {}", summary.more)
+            format!("Properties ({})", summary.more)
         };
         if interactive {
             let aria = if expanded {

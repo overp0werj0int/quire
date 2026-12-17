@@ -86,20 +86,26 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
         if s.board.hold.active() {
             return true;
         }
-        let target = {
+        let (target, is_col) = {
             let (t, model) = s.board_model();
             let cur = s.board_selected();
-            if !s.board.multi_sel.is_empty() && !cur.is_some_and(|id| s.board.multi_sel.contains(&id)) {
+            let id = if !s.board.multi_sel.is_empty() && !cur.is_some_and(|id| s.board.multi_sel.contains(&id)) {
                 s.board_selected_cards(&t, &model)
                     .first()
                     .map(|&i| t.nodes[i].id)
                     .or(cur)
             } else {
                 cur
-            }
+            };
+            let col = id.is_some_and(|cid| t.find(cid).is_some_and(|i| model.columns.iter().any(|c| c.heading == i)));
+            (id, col)
         };
         if let Some(id) = target {
-            s.board_card_menu(id, None, tx);
+            if is_col {
+                s.board_column_menu(id, None, tx);
+            } else {
+                s.board_card_menu(id, None, tx);
+            }
         }
         return true;
     }

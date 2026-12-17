@@ -7,7 +7,6 @@ use crate::blocks::{DiffKind, DiffLine};
 use crate::page::{line, r};
 use crate::reader::CODE_COLLAPSE_LINES;
 use crate::ui::icons;
-use crate::ui::tokens::motion;
 
 /// Tabs to spaces at stops of 4 characters (BLK-49).
 pub(in crate::ui) fn expand_tabs(s: &str) -> String {
@@ -95,38 +94,11 @@ pub(in crate::ui) fn copied(cx: &Cx, at: usize) -> bool {
     cx.v.s.reader.copied.is_some_and(|(l, _)| l == at)
 }
 
-/// Floating top-right action bar for a code or diff block: Edit (when unlocked) and Copy,
-/// using the shared uniform icon-only mini-bar with tooltips (BLK-51).
-fn action_bar(cx: &Cx, bar_key: &str, copy_key: &str, code: String, at: usize, extra_btns: Vec<El>) -> El {
-    use crate::ui::components::{mini_bar, mini_button};
-    let p = cx.v.p;
-    let c = &cx.look.c;
-    let is_copied = copied(cx, at);
-    let (glyph, tip, tint) = if is_copied {
-        (&icons::CHECK, "Copied", Some((c.readable_green(), c.readable_green())))
-    } else {
-        (&icons::COPY, "Copy code", None)
-    };
-    let copy_btn = mini_button(p, copy_key, glyph, tip, tint)
-        .on_press(move |s: &mut crate::app::App, tx: &mut rune::Tx| s.copy_code(&code, at, tx));
-    let mut bar = mini_bar(p, bar_key);
-    if !cx.v.s.active_locked() {
-        let edit_tip = cx.v.s.keymap.tip("Edit block", "reader.edit-block");
-        let edit_btn = mini_button(p, &format!("block-edit:{at}"), &icons::PENCIL, &edit_tip, None)
-            .on_press(move |s: &mut crate::app::App, tx: &mut rune::Tx| s.open_sheet_at(Some(at), crate::sheet::Scope::Block, tx));
-        bar = bar.child(edit_btn);
-    }
-    for btn in extra_btns {
-        bar = bar.child(btn);
-    }
-    bar.child(copy_btn).group_opacity(if is_copied { 1.0 } else { 0.0 }, 1.0)
-}
-
 pub(super) fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize) -> El {
     if cx.diagrams && super::mermaid::is_mermaid(lang) {
         return super::mermaid::block(cx, src, pid, at);
     }
-    code_raw(cx, lang, src, pid, at, Vec::new())
+    code_raw(cx, lang, src, pid, at)
 }
 
 /// Returns the byte slice of the first `max_lines` newline-separated lines of `s` (without a
@@ -160,8 +132,8 @@ pub(in crate::ui) fn slice_spans(spans: &[Span], lo: usize, hi: usize) -> Vec<Sp
         .collect()
 }
 
-pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, mut extra_btns: Vec<El>) -> El {
-    use crate::ui::components::{Button, mini_toggle};
+pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize) -> El {
+    use crate::ui::components::Button;
     use crate::ui::tokens::{Zone, space};
 
     let look = cx.look;
@@ -260,14 +232,6 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
         row_body.child(el().key("scroll").grow(1.0).min_w(0.0).scroll_x().scroll_fade(fade).child(code_el))
     };
 
-    if cx.page_chrome {
-        let wrap_tip = if wrapped { "Unwrap lines" } else { "Wrap lines" };
-        let wrap_btn = mini_toggle(cx.v.p, format!("code-wrap:{at}"), &icons::WRAP, wrap_tip, wrapped)
-            .focus_stop()
-            .on_press(move |s: &mut crate::app::App, _| s.toggle_code_wrap(at));
-        extra_btns.push(wrap_btn);
-    }
-
     let mut code_area = el().key(format!("code-body:{at}")).w_full().child(body);
     if collapsed {
         let panel_bg = c.on_page(c.panel);
@@ -316,22 +280,15 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
     }
 
     let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    // Over the block the badge gives way to the floating action bar, which stays while Copied.
-    let copied = copied(cx, at);
-    let bar = action_bar(cx, "code-actions", "copy", full_src, at, extra_btns).pin(None, Some(top), Some(pad_r - 6.0), None);
     let mut card = if look.typeset {
         el()
             .w_full()
-            .hover_group()
-            .hover_motion(motion::hover_reveal(), motion::hover_reveal())
             .fill(c.panel.alpha(0.35))
             .border_sides([0.85, 0.0, 0.85, 0.0], c.hairline)
             .child(content)
     } else {
         el()
             .w_full()
-            .hover_group()
-            .hover_motion(motion::hover_reveal(), motion::hover_reveal())
             .radius(4.0)
             .fill(c.panel)
             .child(content)
@@ -340,9 +297,8 @@ pub(super) fn code_raw(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: u
         card = card.key(format!("code-block:{at}"));
     }
     if !lang.is_empty() {
-        card = card.child(badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0).pin(None, Some(top), Some(pad_r), None));
+        card = card.child(badge(cx, lang).pin(None, Some(top), Some(pad_r), None));
     }
-    let card = card.child(bar);
     if cx.page_chrome { el().w_full().child(card) } else { card }
 }
 
@@ -358,17 +314,15 @@ pub(in crate::ui) fn count_style(cx: &Cx) -> TextStyle {
 
 pub(super) struct DiffBlock<'a> {
     pub(super) lang: &'a str,
-    pub(super) src: &'a str,
     pub(super) lines: &'a [DiffLine],
     pub(super) added: usize,
     pub(super) removed: usize,
     pub(super) pid: Option<usize>,
-    pub(super) at: usize,
 }
 
 pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
     use crate::ui::components::{DiffLineKind, DiffRow, DiffView, diff_line_colors};
-    let DiffBlock { lang, src, lines, added, removed, pid, at } = d;
+    let DiffBlock { lang, lines, added, removed, pid } = d;
     let look = cx.look;
     let c = &look.c;
     let b = look.b;
@@ -376,8 +330,6 @@ pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
     let style = look.mono_at(size, if look.typeset { 1.38 } else { 1.5 });
     let pad_x = r(b * 1.1);
     let count = count_style(cx);
-    let copy_key = format!("copy-diff:{at}");
-    let copied = copied(cx, at);
     let head_h = r(b * 2.1).max(crate::ui::components::MINI_BAR_H + 8.0);
     let mut k = 0;
     let rows: Vec<DiffRow> = lines
@@ -412,16 +364,9 @@ pub(super) fn diff(cx: &Cx, d: DiffBlock<'_>) -> El {
         .body_py(r(b * 0.7))
         .styles(count, style);
     if !lang.is_empty() {
-        dv = dv.head_trailing(badge(cx, lang).group_opacity(if copied { 0.0 } else { 1.0 }, 0.0));
+        dv = dv.head_trailing(badge(cx, lang));
     }
-    let bar_top = ((head_h - crate::ui::components::MINI_BAR_H) / 2.0).max(2.0);
-    let pad_r = r(pad_x * 0.4) + r(pad_x * 0.5);
-    let bar = action_bar(cx, "diff-actions", &copy_key, expand_tabs(src), at, Vec::new()).pin(None, Some(bar_top), Some(pad_r - 6.0), None);
-    el().w_full()
-        .hover_group()
-        .hover_motion(motion::hover_reveal(), motion::hover_reveal())
-        .child(dv.el())
-        .child(bar)
+    el().w_full().child(dv.el())
 }
 
 #[cfg(test)]
@@ -521,40 +466,52 @@ mod tests {
         assert_eq!(exp_btn.label.as_deref(), Some("Show 8 more lines of code"));
         assert_eq!(text_of(&els, "code-expand:2"), "Show 8 more lines");
         assert!(els.iter().all(|e| e.key.as_deref() != Some("code-expand:37")), "24-line block does not collapse");
-        assert!(els.iter().any(|e| e.key.as_deref() == Some("code-wrap:2")), "Wrap toggle present in mini_bar");
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("code-actions")), "no floating hover mini_bar on code block");
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("code-wrap:2")), "no floating wrap button on code block");
 
-        // 2. Copy while collapsed marks block copied and preserves full 32-line text.
-        let copy_btn = els.iter().find(|e| e.key.as_deref() == Some("copy")).expect("copy button").rect;
-        rt.pointer_move(copy_btn[0] + copy_btn[2] / 2.0, copy_btn[1] + copy_btn[3] / 2.0);
-        for _ in 0..10 {
-            rt.frame(DT);
-        }
-        rt.pointer_down(copy_btn[0] + copy_btn[2] / 2.0, copy_btn[1] + copy_btn[3] / 2.0);
-        rt.pointer_up(copy_btn[0] + copy_btn[2] / 2.0, copy_btn[1] + copy_btn[3] / 2.0);
-        rt.frame(DT);
-        assert_eq!(rt.state.reader.copied.map(|(l, _)| l), Some(2), "copy while collapsed triggers copied state");
-
-        // 3. Toggle Wrap via keyboard Enter on code-wrap:2 — long line 2 wraps and block grows taller.
-        rt.update(|_, tx| tx.focus("code-wrap:2", true));
+        // 2. Copy while collapsed via right-click block menu preserves full 32-line text.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
         for _ in 0..4 {
             rt.frame(DT);
         }
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        let copy_item = rt.find("menu-copy-code").expect("menu-copy-code in right-click menu");
+        rt.pointer_move(copy_item.0, copy_item.1);
+        rt.pointer_down(copy_item.0, copy_item.1);
+        rt.pointer_up(copy_item.0, copy_item.1);
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.reader.copied.map(|(l, _)| l), Some(2), "copy while collapsed triggers copied state");
+
+        // 3. Toggle Wrap via right-click block menu — long line 2 wraps and block grows taller.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let wrap_item = rt.find("menu-code-wrap").expect("menu-code-wrap in right-click menu");
+        rt.pointer_move(wrap_item.0, wrap_item.1);
+        rt.pointer_down(wrap_item.0, wrap_item.1);
+        rt.pointer_up(wrap_item.0, wrap_item.1);
         for _ in 0..12 {
             rt.frame(DT);
         }
-        assert!(rt.state.code_is_wrapped(2), "Wrap toggle enables code_is_wrapped(2)");
+        assert!(rt.state.code_is_wrapped(2), "Wrap menu item enables code_is_wrapped(2)");
         let els_wrap = rt.elements();
         let long_card_wrap = els_wrap.iter().find(|e| e.key.as_deref() == Some("code-block:2")).expect("wrapped code-block:2").rect;
         assert!(long_card_wrap[3] > long_card0[3] + 10.0, "wrapping long line increases block height: {} -> {}", long_card0[3], long_card_wrap[3]);
-        // Unwrap back to default.
-        rt.update(|_, tx| tx.focus("code-wrap:2", true));
-        rt.frame(DT);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        // Unwrap back to default via right-click block menu.
+        rt.update(|s, tx| s.open_menu(crate::layer::MenuOf::Block(2), (300.0, 200.0), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let wrap_item2 = rt.find("menu-code-wrap").expect("menu-code-wrap unwrap item");
+        rt.pointer_move(wrap_item2.0, wrap_item2.1);
+        rt.pointer_down(wrap_item2.0, wrap_item2.1);
+        rt.pointer_up(wrap_item2.0, wrap_item2.1);
         for _ in 0..12 {
             rt.frame(DT);
         }
-        assert!(!rt.state.code_is_wrapped(2), "second Enter disables wrap");
+        assert!(!rt.state.code_is_wrapped(2), "second toggle disables wrap");
 
         // 4. Expand and re-collapse via code-expand:2.
         rt.update(|_, tx| tx.focus("code-expand:2", true));
@@ -597,7 +554,7 @@ mod tests {
             "auto-expanded block renders FIND_CUR highlight"
         );
 
-        // 6. Map mode code card also exposes Wrap toggle next to Copy in its hover mini_bar
+        // 6. Map mode code card has no floating hover bar and exposes Wrap toggle via right-click menu
         // while keeping card bounds capped.
         rt.update(|s, tx| s.enter_map(tx));
         for _ in 0..15 {
@@ -605,17 +562,20 @@ mod tests {
         }
         let map_els = rt.elements();
         let map_card = map_els.iter().find(|e| e.key.as_deref() == Some("map-card:3")).expect("map-card:3").rect;
-        let map_wrap = map_els.iter().find(|e| e.key.as_deref() == Some("map-wrap:3")).expect("map-wrap:3").rect;
-        rt.pointer_move(map_wrap[0] + map_wrap[2] / 2.0, map_wrap[1] + map_wrap[3] / 2.0);
+        assert!(map_els.iter().all(|e| e.key.as_deref() != Some("map-wrap:3") && e.key.as_deref() != Some("map-actions:3")), "no floating mini_bar on Map code card");
+        let code_idx = rt.state.map_tree().nodes.iter().position(|n| n.own.start == 2).expect("code node");
+        rt.update(|s, tx| s.map_node_menu(code_idx, Some((400.0, 300.0)), tx));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        let map_wrap_item = rt.find("menu-code-wrap").expect("menu-code-wrap in Map node menu");
+        rt.pointer_move(map_wrap_item.0, map_wrap_item.1);
+        rt.pointer_down(map_wrap_item.0, map_wrap_item.1);
+        rt.pointer_up(map_wrap_item.0, map_wrap_item.1);
         for _ in 0..10 {
             rt.frame(DT);
         }
-        rt.pointer_down(map_wrap[0] + map_wrap[2] / 2.0, map_wrap[1] + map_wrap[3] / 2.0);
-        rt.pointer_up(map_wrap[0] + map_wrap[2] / 2.0, map_wrap[1] + map_wrap[3] / 2.0);
-        for _ in 0..10 {
-            rt.frame(DT);
-        }
-        assert!(rt.state.code_is_wrapped(2), "Map card Wrap button toggles code_is_wrapped(2)");
+        assert!(rt.state.code_is_wrapped(2), "Map node menu Wrap item toggles code_is_wrapped(2)");
         let map_card_after = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("map-card:3")).expect("map-card:3 after wrap").rect;
         assert!((map_card_after[2] - map_card[2]).abs() < 0.5 && (map_card_after[3] - map_card[3]).abs() < 0.5, "Map card keeps golden-ratio cap bounds when Wrap toggles");
 

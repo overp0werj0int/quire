@@ -1,10 +1,8 @@
-The Copy button on a code card shows under the pointer, copies and switches to Copied, with the toast.
+Right-clicking a code card and picking Copy code copies it and shows the Copied toast.
 note: Code.md
-events: key:m+cmd@0.3 hover:map-card:3@0.8 tap:map-copy:3@1.1
-expect: label:map-copy:3: 'Copied'
-expect: opacity:map-copy:3: 1.0
+events: key:m+cmd@0.3 rtap:map-card:3@0.8 tap:menu-copy-code@1.1
+expect: rect:map-actions:3: None
 expect: text:toast: 'Copied'
-expect: selected: map-node:1
 --- before
 # Notes
 

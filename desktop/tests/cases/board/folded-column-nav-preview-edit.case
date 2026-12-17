@@ -1,6 +1,6 @@
 Left and Right walk across folded rails in row order, Enter on a rail opens its whole column's Markdown in the editor, and saving writes it back to disk and returns to the board with the rail still selected (BRD-025, BRD-027, BRD-033).
 state: {"mode": "board", "right_open": false}
-events: tap:board-fold-col:10856064137881781609@0.2 tap:board-fold-col:3797247949787526136@0.4 key:Home@0.6 key:Right@0.8 key:Right@1.0 key:Enter@1.3 key:Enter@1.6 type:Ship_folded_nav@1.8 key:Enter+cmd@2.8
+events: rtap:board-head-host:10856064137881781609@0.2 tap:menu-board-col-fold@0.4 rtap:board-head-host:3797247949787526136@0.6 tap:menu-board-col-fold@0.8 key:Home@1.0 key:Right@1.2 key:Right@1.4 key:Enter@1.7 key:Enter@2.0 type:Ship_folded_nav@2.2 key:Enter+cmd@3.2
 expect: rect:card-sheet: None
 expect: selected: board-folded-col:3797247949787526136
 --- before

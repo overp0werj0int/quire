@@ -94,8 +94,8 @@ pub fn popup_scroll(scroll_key: impl Into<String>, max_h: f32, content: El) -> E
         .child(content)
 }
 
-/// Outer modal dialog frame: `radius::DIALOG` (12 pt), page background, hairline border lifted on
-/// dark themes so the card edge separates cleanly from the scrim, and `Elevation::Dialog`.
+/// Outer modal dialog frame: `radius::DIALOG` (12 pt), page background, 0.5 px hairline border
+/// lifted on dark themes so the card edge separates cleanly from the scrim, and `Elevation::Dialog`.
 pub fn dialog_frame(p: &Pal, key: impl Into<String>, max_w: Option<f32>) -> El {
     let c = Roles::new(p);
     let edge = if p.dark { mix(c.bg, c.text, 0.20) } else { c.hairline };
@@ -103,7 +103,7 @@ pub fn dialog_frame(p: &Pal, key: impl Into<String>, max_w: Option<f32>) -> El {
         .key(key.into())
         .radius(radius::DIALOG)
         .fill(p.bg)
-        .border(1.0, edge);
+        .border(0.5, edge);
     if let Some(mw) = max_w {
         e = e.w_full().max_w(mw);
     }
@@ -115,16 +115,16 @@ pub fn dialog_plane() -> El {
     col().center().px(space::DIALOG_MARGIN)
 }
 
-/// Lightweight popup backing (menus, find bar, layout picker): page background, hairline border,
-/// and theme-aware `Elevation::Popup`.
+/// Lightweight popup backing (menus, find bar, layout picker): page background, 0.5 px hairline
+/// border, and theme-aware `Elevation::Popup`.
 pub fn popup_frame(e: El, p: &Pal) -> El {
     let c = Roles::new(p);
-    Elevation::Popup.apply(e.fill(c.bg).border(1.0, c.hairline), p, 1.0)
+    Elevation::Popup.apply(e.fill(c.bg).border(0.5, c.hairline), p, 1.0)
 }
 
-/// Floating bar corner radius and 1 pt hairline (formatting toolbar and find bar).
+/// Floating bar corner radius and 0.5 px hairline (formatting toolbar and find bar).
 pub fn bar_edge(e: El, c: &Roles) -> El {
-    e.radius(radius::CONTROL).border(1.0, c.hairline)
+    e.radius(radius::CONTROL).border(0.5, c.hairline)
 }
 
 /// Scrolling sheet page with top and bottom edge fades (`Settings`, `Help`).

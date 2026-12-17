@@ -455,6 +455,7 @@ pub(super) fn rail_el(rc: &RenderCtx, ci: usize, col_data: &Column, settling: bo
         .cursor(rune::Cursor::Pointer)
         .help(format!("Unfold {}", n.label))
         .on_press(move |s: &mut App, tx: &mut Tx| s.board_click_rail(id, tx))
+        .on_secondary_press(move |s: &mut App, at, tx| s.board_column_menu(id, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
         .child(bounds_marker)
         .child(rail)
@@ -784,28 +785,6 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
     }
     let title = rich.el(st, c.strong, None).focusable(false).truncate().shrink().min_w(0.0);
     let hover_anim = rc.hover_anim();
-    let can_add = rc.v.s.board_editable() && !rc.holding;
-    let edit_btn = mini_button(rc.v.p, &format!("board-col-edit:{id}"), &icons::PENCIL, "Edit column", None)
-        .disabled(!can_add)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_open_column(id, true, tx));
-    let fold_btn = mini_button(rc.v.p, &format!("board-fold-col:{id}"), &icons::CHEVRON_DOWN, "Fold column", None)
-        .disabled(rc.holding)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_toggle_fold_column(id, tx));
-    let del_btn = mini_button(rc.v.p, &format!("board-del-col:{id}"), &icons::TRASH, "Delete column", None)
-        .disabled(!can_add)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_delete_columns(&[id], tx));
-    let add_btn = mini_button(rc.v.p, &format!("board-add:{id}"), &icons::PLUS, "New task", None)
-        .disabled(!can_add)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.board_new_card(id, tx));
-    let actions = mini_bar(rc.v.p, &format!("board-col-actions:{id}"))
-        .child(edit_btn)
-        .child(fold_btn)
-        .child(del_btn)
-        .child(add_btn);
-    let add_wrap = el()
-        .key(format!("board-add-wrap:{id}"))
-        .pin(None, Some(space::PX_2), Some(space::PX_2), None)
-        .child(actions.group_opacity(0.0, 1.0));
 
     let multi_selected = rc.v.s.board_is_multi_selected(id) && !rc.holding;
     let mut head_row = row()
@@ -822,8 +801,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .on_layout_tx(move |s: &mut App, r, tx| s.board_head_laid_out(key_id, r, tx))
         .child(bar)
         .child(title)
-        .child(count_el)
-        .child(add_wrap);
+        .child(count_el);
 
     if !rc.holding {
         head_row = head_row.hover_group().hover_motion(hover_anim, hover_anim);
@@ -855,6 +833,7 @@ pub(super) fn column_header(rc: &RenderCtx, col_data: &Column, h_key: &str, sele
         .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, true, false, tx))
         .on_double_press(move |s: &mut App, tx: &mut Tx| s.board_click(id, true, true, tx))
+        .on_secondary_press(move |s: &mut App, at, tx| s.board_column_menu(id, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.board_col_drag(id, d, tx))
         .child(head_row)
 }
@@ -877,7 +856,6 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
     let id = n.id;
     let key = if settling { format!("board-card-seat:{id}") } else { card_key(id) };
     let hover_anim = rc.hover_anim();
-    let checked = board::task_state(rc.t, card_data.node) == Some(Task::Done);
 
     let face = card_body(rc, card_data, col_branch, is_expanded, true, lane);
     let body = match checklist {
@@ -926,34 +904,6 @@ fn card_el(rc: &RenderCtx, card_data: &Card, view: CardView, checklist: Option<E
             card = card.hover_group().hover_motion(hover_anim, hover_anim);
             if !selected {
                 card = card.hover(c.hover);
-            }
-            if rc.v.s.board_editable() {
-                let toggle_tip = if checked { "Mark not done" } else { "Mark done" };
-                // The card's own surface under the bar: its fill, under the hover wash unless
-                // the card is selected.
-                let mut surface = c.on_page(c.card);
-                if !selected {
-                    surface = crate::roles::mix(surface, c.hover.alpha(1.0), c.hover.a);
-                }
-                let actions = super::super::components::task_hover_bar(
-                    rc.v.p,
-                    &format!("board-card-actions:{id}"),
-                    &format!("board-card-toggle:{id}"),
-                    &format!("board-card-edit:{id}"),
-                    checked,
-                    1.0,
-                    Some(surface),
-                    toggle_tip,
-                    "Edit card",
-                    move |s: &mut App, tx| s.board_toggle_task(id, tx),
-                    move |s: &mut App, tx| s.board_open_card(id, true, tx),
-                );
-                card = card.child(
-                    actions
-                        .pin(None, Some(space::PX_4), Some(space::PX_4), None)
-                        .group_opacity(0.0, 1.0)
-                        .paint_order(12),
-                );
             }
         }
         if selected && !rc.holding {

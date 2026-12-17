@@ -1,9 +1,9 @@
 Right walks from a card onto a folded rail in the middle of the row and on to the next column's header, and Left walks back onto the rail (BRD-025, BRD-033).
 state: {"mode": "board", "right_open": false}
-at: 2.2
-events: tap:board-fold-col:10856064137881781609@0.2 tap:board-card-title:10173445015552079248@0.5 key:Escape@0.9 key:Right@1.2 key:Right@1.4 key:Left@1.6
+at: 2.6
+events: rtap:board-head-host:10856064137881781609@0.2 tap:menu-board-col-fold@0.4 tap:board-card-title:10173445015552079248@0.7 key:Escape@1.1 key:Right@1.4 key:Right@1.6 key:Left@1.8
 expect: selected: board-folded-col:10856064137881781609
-expect: rect:board-folded-col:10856064137881781609: [556.0, 95.0, 40.0, 104.0]
+expect: rect:board-folded-col:10856064137881781609: [557.0, 104.0, 40.0, 104.0]
 --- before
 ---
 kanban-plugin: board

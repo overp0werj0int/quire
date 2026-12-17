@@ -78,6 +78,9 @@ pub struct MapView {
     pub multi_anchor: Option<NodeId>,
     /// When set, isolates the map to only this branch and its descendants ("Show Branch Only").
     pub branch_only: Option<NodeId>,
+    /// Camera `(pan, zoom)` saved right before entering Show Branch Only so exiting restores the
+    /// user's prior zoom level instead of zooming out to the whole map.
+    pub branch_only_cam: Option<([f32; 2], f32)>,
     /// The camera has been placed once (MAP-065).
     pub placed: bool,
     /// The world rectangle `[x0, y0, x1, y1]` the view mounts nodes in, and the zoom it was
@@ -110,6 +113,9 @@ impl MapView {
         }
         if let Some(b) = self.branch_only {
             self.branch_only = map::follow(old, t, s, b).filter(|&id| t.find(id).is_some_and(|i| i != ROOT));
+            if self.branch_only.is_none() {
+                self.branch_only_cam = None;
+            }
         }
         let sel = t.find(self.selected).unwrap_or(ROOT);
         self.folds.follow(old, t, sel, |id| map::follow(old, t, s, id));
@@ -440,7 +446,7 @@ impl App {
         let a = self.active.clone()?;
         if !self.map.views.contains_key(&a) {
             let t = self.map_tree();
-            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), multi_anchor: None, branch_only: None, placed: false, mount: Default::default() };
+            let v = MapView { pan: [0.0, 0.0], zoom: 1.0, live_pan: Live::new([0.0, 0.0]), live_zoom: Live::new(1.0), folds: t.initial_folds().into_iter().collect(), fold_ver: 0, selected: t.root().id, multi_sel: Default::default(), multi_anchor: None, branch_only: None, branch_only_cam: None, placed: false, mount: Default::default() };
             self.map.views.insert(a.clone(), v);
         }
         self.map.views.get_mut(&a)
@@ -1372,7 +1378,11 @@ impl App {
         }
         let id = t.nodes[i].id;
         let sides = crate::map_fold::sides(&t);
+        let current_cam = self.map.glide.as_ref().map_or_else(|| self.map_camera(), |g| g.to);
         if let Some(v) = self.map_view_mut() {
+            if v.branch_only.is_none() && v.placed {
+                v.branch_only_cam = Some(current_cam);
+            }
             v.branch_only = Some(id);
             v.selected = id;
             v.multi_sel.clear();
@@ -1385,23 +1395,31 @@ impl App {
         self.map_fit(tx);
     }
 
-    /// Exits Show Branch Only and restores the full map, keeping focus on the branch.
+    /// Exits Show Branch Only and restores the full map at the pre-isolation zoom level, keeping
+    /// the focused node comfortably in view.
     pub fn map_exit_branch_only(&mut self, tx: &mut Tx) {
         if self.mode != Mode::Map || self.active.is_none() || self.active_locked() {
             return;
         }
         let prev = self.map_view().and_then(|v| v.branch_only);
         let Some(prev_id) = prev else { return };
-        if let Some(v) = self.map_view_mut() {
+        let saved_cam = self.map_view_mut().and_then(|v| {
             v.branch_only = None;
             if v.selected == 0 {
                 v.selected = prev_id;
             }
             v.fold_ver += 1;
             v.mount.set(None);
-        }
+            v.branch_only_cam.take()
+        });
         self.map_relayout(None, tx);
-        self.map_fit(tx);
+        if let Some(cam) = saved_cam {
+            let sel = self.map_selected();
+            let target = self.kept_in(sel, cam);
+            self.map_glide(target, tx);
+        } else {
+            self.map_fit(tx);
+        }
     }
 
     /// Toggles Show Branch Only (`Ctrl+;` / `⌘+;`): isolates the selected non-root branch, or
@@ -2306,6 +2324,7 @@ impl App {
             && !(br <= i && i < t.nodes[br].end)
         {
             v.branch_only = None;
+            v.branch_only_cam = None;
             v.fold_ver += 1;
             v.mount.set(None);
         }
@@ -3508,8 +3527,10 @@ mod tests {
         let beta_idx = t.nodes.iter().position(|n| n.label == "Beta").expect("Beta branch");
         let a1_idx = t.nodes.iter().position(|n| n.label == "A1").expect("A1 leaf");
 
-        // Select Alpha and open right-click context menu -> must include "Show branch only".
+        // Zoom in to a custom level (1.75×) before isolating Alpha so exiting must restore it.
         rt.update(|s, tx| {
+            let (pan, _) = s.map_camera();
+            s.set_camera(pan, 1.75);
             s.map_select(alpha_idx, tx);
             s.map_node_menu(alpha_idx, Some((400.0, 300.0)), tx);
         });
@@ -3517,6 +3538,8 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find("menu-branch-only").is_some(), "right-click menu exposes Show branch only");
+        let zoom_before_iso = rt.state.map_camera().1;
+        assert!((zoom_before_iso - 1.75).abs() < 0.01, "pre-isolation zoom set to 1.75");
 
         // Trigger Ctrl+; to isolate Alpha branch.
         rt.update(|s, tx| s.dismiss(tx));
@@ -3561,17 +3584,45 @@ mod tests {
         );
         assert!((back_wrap.opacity - 1.0).abs() < 0.05, "back icon is visible when focused on the isolated branch");
 
-        // Clicking the opposite-side back icon exits Show Branch Only and restores full map.
+        // Clicking the opposite-side back icon exits Show Branch Only and restores prior zoom.
         let (bx, by) = (back_btn.rect[0] + back_btn.rect[2] / 2.0, back_btn.rect[1] + back_btn.rect[3] / 2.0);
         rt.pointer_move(bx, by);
         rt.pointer_down(bx, by);
         rt.pointer_up(bx, by);
-        for _ in 0..8 {
+        for _ in 0..20 {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.map_branch_root(), None, "clicking back icon restores full map");
         let full = rt.state.map_laid();
         assert!(full.at[crate::map::ROOT].is_some() && full.at[beta_idx].is_some(), "full map shows root and sibling Beta again");
+        let zoom_after_exit = rt.state.map_camera().1;
+        assert!(
+            (zoom_after_exit - zoom_before_iso).abs() < 0.02,
+            "exiting Show Branch Only must restore prior zoom {zoom_before_iso:.2}, got {zoom_after_exit:.2}"
+        );
+
+        // Re-isolate via Ctrl+; and exit via Ctrl+; -> must also restore prior zoom.
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command(';'),
+            mods: rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() },
+        });
+        for _ in 0..16 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.map_branch_root(), Some(alpha_idx), "second Ctrl+; re-isolates Alpha");
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command(';'),
+            mods: rune::Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Default::default() },
+        });
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.map_branch_root(), None, "Ctrl+; exits Show Branch Only");
+        let zoom_after_key = rt.state.map_camera().1;
+        assert!(
+            (zoom_after_key - zoom_before_iso).abs() < 0.02,
+            "Ctrl+; back must restore prior zoom {zoom_before_iso:.2}, got {zoom_after_key:.2}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

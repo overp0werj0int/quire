@@ -1,6 +1,6 @@
-Hovering a board card reveals its top-right quick-action mini-bar, and clicking its check button toggles the task on disk without opening the card mini window.
+Right-clicking a board card opens its context menu, and picking Mark done toggles the task on disk without opening the card mini window.
 state: {"mode": "board", "left_open": false, "right_open": false}
-events: hover:board-card:7677977372580407595@0.2 tap:board-card-toggle:7677977372580407595@0.4 key:s+cmd@0.7
+events: rtap:board-card:7677977372580407595@0.2 tap:menu-board-toggle@0.5 key:s+cmd@0.8
 expect: rect:card-sheet: None
 --- before
 ---

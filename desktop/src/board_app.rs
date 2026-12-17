@@ -3771,6 +3771,32 @@ impl App {
         self.open_menu(crate::layer::MenuOf::BoardCard(id), pos, tx);
     }
 
+    /// Opens the column context menu at `at` (or below the header for keyboard Shift+F10).
+    pub fn board_column_menu(&mut self, id: NodeId, at: Option<(f32, f32)>, tx: &mut Tx) {
+        if !self.board_editable() {
+            return;
+        }
+        let t = self.map_tree();
+        let Some(i) = t.find(id) else { return };
+        let model = board::build(&t);
+        if !model.columns.iter().any(|c| c.heading == i) {
+            return;
+        }
+        if !self.board.multi_sel.contains(&id) {
+            self.board_clear_multi();
+            self.board_select(id);
+        }
+        let pos = at.unwrap_or_else(|| {
+            self.board
+                .layout
+                .borrow()
+                .heads
+                .get(&id)
+                .map_or((300.0, 140.0), |r| (r[0] + 12.0, r[1] + r[3] + 4.0))
+        });
+        self.open_menu(crate::layer::MenuOf::BoardColumn(id), pos, tx);
+    }
+
     /// Find matches on the board: column titles and all task cards (including folded subtasks) in
     /// note order (BRD-030).
     pub fn board_hits(&self) -> Vec<crate::map_find::Hit> {
@@ -5088,6 +5114,86 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_ne!(rt.state.active.as_deref(), Some("Board.md"));
         assert_eq!(rt.state.board_hovered_card(), None, "switching notes clears hovered card");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn board_column_right_click_menu_and_no_floating_bars() {
+        let _env = crate::scroll_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("quire-board-col-menu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = "---\nkanban-plugin: board\n---\n\n# Board\n\n## Todo\n\n- [ ] Ship fix\n\n## Done\n\n- [x] Old task\n";
+        std::fs::write(dir.join("Board.md"), md).unwrap();
+
+        let mut rt = crate::scroll_tests::vault(&dir, &[("Board.md", md)], crate::watch::EVERY);
+        rt.on_key = Some(crate::keys::on_key);
+        rt.update(|s, tx| {
+            s.open_file("Board.md", None, tx);
+            s.show_mode(crate::app::Mode::Board, tx);
+        });
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let (t, model) = rt.state.board_model();
+        let todo_id = t.nodes[model.columns[0].heading].id;
+        let card_id = t.nodes[model.columns[0].cards[0].node].id;
+
+        // No floating hover mini-bars on column headers or cards.
+        let els = rt.elements();
+        assert!(
+            els.iter().all(|e| !e.key.as_deref().is_some_and(|k| k.starts_with("board-col-actions:") || k.starts_with("board-card-actions:"))),
+            "board columns and cards must not render floating hover mini-bars"
+        );
+
+        // Open column header context menu and fold the column.
+        rt.update(|s, tx| s.board_column_menu(todo_id, Some((200.0, 120.0)), tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("board-col-menu").is_some(), "column context menu mounts");
+        assert!(rt.find("menu-board-col-add").is_some(), "column menu has New task");
+        assert!(rt.find("menu-board-col-open").is_some(), "column menu has Open");
+        assert!(rt.find("menu-board-col-edit").is_some(), "column menu has Edit column");
+        assert!(rt.find("menu-board-col-delete").is_some(), "column menu has Delete column");
+        let fold_pt = rt.find("menu-board-col-fold").expect("column menu has Fold column");
+        rt.pointer_move(fold_pt.0, fold_pt.1);
+        rt.pointer_down(fold_pt.0, fold_pt.1);
+        rt.pointer_up(fold_pt.0, fold_pt.1);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.board_is_col_folded(todo_id), "Fold column menu item folds the column");
+
+        // Re-open column menu on the folded rail and unfold it back.
+        rt.update(|s, tx| s.board_column_menu(todo_id, Some((200.0, 120.0)), tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let unfold_pt = rt.find("menu-board-col-fold").expect("folded column menu has Unfold column");
+        rt.pointer_move(unfold_pt.0, unfold_pt.1);
+        rt.pointer_down(unfold_pt.0, unfold_pt.1);
+        rt.pointer_up(unfold_pt.0, unfold_pt.1);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!rt.state.board_is_col_folded(todo_id), "Unfold column menu item unfolds the column");
+
+        // Card context menu exposes Mark done (`menu-board-toggle`) and toggles the task.
+        rt.update(|s, tx| s.board_card_menu(card_id, Some((220.0, 200.0)), tx));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let toggle_pt = rt.find("menu-board-toggle").expect("card menu has Mark done");
+        rt.pointer_move(toggle_pt.0, toggle_pt.1);
+        rt.pointer_down(toggle_pt.0, toggle_pt.1);
+        rt.pointer_up(toggle_pt.0, toggle_pt.1);
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.active_text().contains("- [x] Ship fix"), "Mark done in card menu toggles task");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
