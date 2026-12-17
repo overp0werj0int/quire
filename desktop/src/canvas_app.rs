@@ -200,6 +200,8 @@ pub struct CanvasState {
     pub editing_edge: Option<(String, TextEdit, CanvasDoc)>,
     /// Active inline group title editor `(group_id, edit, before_doc)`.
     pub editing_group: Option<(String, TextEdit, CanvasDoc)>,
+    /// Active inline editor for a lifted block card `(card_id, edit, file_rel, source_lines)`.
+    pub editing_lifted: Option<(String, TextEdit, String, std::ops::Range<usize>)>,
     /// Card id added via Shift+mouse-down during `canvas_card_drag` so the matching `on_press`
     /// does not immediately toggle it back off.
     pub shift_added_on_down: Option<String>,
@@ -247,6 +249,7 @@ impl Default for CanvasState {
             editing_text: None,
             editing_edge: None,
             editing_group: None,
+            editing_lifted: None,
             shift_added_on_down: None,
             drag: None,
             snap_guides: Vec::new(),
@@ -277,6 +280,7 @@ impl CanvasState {
         self.editing_text = None;
         self.editing_edge = None;
         self.editing_group = None;
+        self.editing_lifted = None;
         self.drag = None;
         self.snap_guides.clear();
         self.drop_hover = None;
@@ -1222,8 +1226,53 @@ impl App {
                 if let Some(CanvasDrag::Move { before, moved, .. }) = self.canvas.drag.take()
                     && moved
                 {
-                    self.push_canvas_undo(before);
-                    self.save_active_canvas();
+                    // Stage 6: dropping a lifted block card onto its own source note puts it back;
+                    // dropping onto another note offers to move the Markdown text there.
+                    let drop_action = if self.canvas.selected.len() == 1 {
+                        let lid = &self.canvas.selected[0];
+                        self.canvas.doc.as_ref().and_then(|doc| {
+                            let lifted = doc.nodes.iter().find(|n| &n.id == lid && n.kind == "file" && n.blocks().is_some())?;
+                            let lfile = lifted.file.as_deref()?;
+                            let cx = lifted.x + lifted.width * 0.5;
+                            let cy = lifted.y + lifted.height * 0.5;
+                            let target = doc.nodes.iter().rev().find(|n| {
+                                n.id != lifted.id
+                                    && n.kind == "file"
+                                    && n.blocks().is_none()
+                                    && n.file.as_deref().is_some_and(is_note_path)
+                                    && cx >= n.x
+                                    && cx <= n.x + n.width
+                                    && cy >= n.y
+                                    && cy <= n.y + n.height
+                            })?;
+                            let tfile = target.file.as_deref()?;
+                            Some((lifted.id.clone(), lfile.to_string(), target.id.clone(), tfile.to_string()))
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some((lifted_id, lfile, target_id, tfile)) = drop_action {
+                        if lfile == tfile {
+                            // Restore before so Put back is one clean undo step.
+                            self.canvas.doc = Some(before);
+                            self.canvas_put_back(&lifted_id, tx);
+                        } else if !self.is_note_locked_file(&lfile) && !self.is_note_locked_file(&tfile) {
+                            self.push_canvas_undo(before);
+                            self.save_active_canvas();
+                            self.open_menu(
+                                MenuOf::CanvasMoveBlock { lifted_id, target_id },
+                                (wp[0], wp[1]),
+                                tx,
+                            );
+                        } else {
+                            self.push_canvas_undo(before);
+                            self.save_active_canvas();
+                            self.toast("Cannot move text to or from a locked note", tx);
+                        }
+                    } else {
+                        self.push_canvas_undo(before);
+                        self.save_active_canvas();
+                    }
                 }
                 self.canvas.snap_guides.clear();
             }
@@ -1986,6 +2035,10 @@ impl App {
             }
             "text" => self.canvas_start_text_edit(&id, tx),
             "file" => {
+                if node.blocks().is_some() {
+                    self.canvas_start_lifted_edit(&id, tx);
+                    return;
+                }
                 self.canvas.stepped_in = Some(id.clone());
                 if let Some(rel) = node.file.as_deref().map(str::to_string)
                     && is_note_path(&rel)
@@ -2045,9 +2098,20 @@ impl App {
             return None;
         }
         let id = next_edge_id(&before);
+        let mut edge = CanvasEdge::new(id.clone(), from, to, label, is_path);
+        if let Some(b) = before.nodes.iter().find(|n| n.id == from).and_then(|n| n.blocks()).and_then(|mut v| v.drain(..).next())
+            && let Ok(val) = serde_json::to_value(&b)
+        {
+            edge.props.insert("fromBlock".into(), val);
+        }
+        if let Some(b) = before.nodes.iter().find(|n| n.id == to).and_then(|n| n.blocks()).and_then(|mut v| v.drain(..).next())
+            && let Ok(val) = serde_json::to_value(&b)
+        {
+            edge.props.insert("toBlock".into(), val);
+        }
         self.push_canvas_undo(before);
         if let Some(doc) = &mut self.canvas.doc {
-            doc.edges.push(CanvasEdge::new(id.clone(), from, to, label, is_path));
+            doc.edges.push(edge);
         }
         self.save_active_canvas();
         let _ = tx;
@@ -2571,6 +2635,11 @@ impl App {
             self.keys_to_note(tx);
             return true;
         }
+        if self.canvas.editing_lifted.is_some() {
+            self.canvas_commit_lifted_edit();
+            self.keys_to_note(tx);
+            return true;
+        }
         if let Some(nid) = self.canvas.stepped_in.take() {
             if let Some(sc) = self.canvas_node_view_scope(&nid)
                 && matches!(sc, crate::note_view::ViewScope::Mounted { mode: Mode::Edit, .. })
@@ -2701,6 +2770,15 @@ impl App {
         if m == Mods::default() || (m.shift && !ctrl && !m.alt && !m.logo && matches!(ev.key, Key::Tab)) {
             if matches!(ev.key, Key::Tab) {
                 self.canvas_tab_next(m.shift);
+                return true;
+            }
+        }
+        // Shift+L: open Lift block or section picker for the selected note card (Stage 6).
+        if m.shift && !ctrl && !m.alt && !m.logo
+            && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("l"))
+        {
+            if let Some(id) = self.canvas.selected.last().cloned() {
+                self.canvas_open_lift_picker(&id, tx);
                 return true;
             }
         }
@@ -2921,6 +2999,225 @@ impl App {
             });
         }
         self.sync_active_canvas_parse();
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 6: Lifting blocks & sections (fingerprint-based, never edits note)
+    // -------------------------------------------------------------------------
+
+    /// True when `rel` is an encrypted note that is currently locked (plaintext unavailable).
+    pub fn is_note_locked_file(&self, rel: &str) -> bool {
+        if self.unlocked.contains_key(rel) {
+            return false;
+        }
+        self.files().get(rel).is_some_and(|raw| crate::lock::is_locked(raw))
+    }
+
+    /// Writes updated Markdown text to `rel` through Quire's standard vault/save/sync pipeline.
+    pub(crate) fn canvas_write_note_text(&mut self, rel: &str, next: String) {
+        if self.is_note_locked_file(rel) || !self.files().contains_key(rel) {
+            return;
+        }
+        let scope = crate::note_view::ViewScope::Mounted {
+            id: crate::note_view::ViewId::Card(format!("__lift_write:{rel}")),
+            note: rel.to_string(),
+            mode: Mode::Source,
+            layout: None,
+            size: [360.0, 400.0],
+            zoom: 1.0,
+        };
+        self.in_view(&scope, |s| {
+            s.cur_edit().text = next;
+            s.after_edit();
+            s.flush_dirty_notes(true);
+        });
+    }
+
+    /// Opens the block/section lift picker menu beside note card `src_card_id` (`Shift+L`).
+    pub fn canvas_open_lift_picker(&mut self, src_card_id: &str, tx: &mut Tx) {
+        if self.canvas.parse_error.is_some() {
+            return;
+        }
+        let Some((rel, anchor)) = self.canvas.doc.as_ref().and_then(|doc| {
+            let n = doc.nodes.iter().find(|n| n.id == src_card_id && n.kind == "file" && n.blocks().is_none())?;
+            let rel = n.file.clone()?;
+            if !is_note_path(&rel) {
+                return None;
+            }
+            let win = self.canvas_world_to_win([(n.x + n.width) as f32 + 12.0, n.y as f32 + 24.0]);
+            Some((rel, win))
+        }) else {
+            return;
+        };
+        if self.is_note_locked_file(&rel) {
+            self.toast("Cannot lift from a locked note", tx);
+            return;
+        }
+        self.open_menu(MenuOf::CanvasLiftPicker(src_card_id.to_string()), (anchor[0], anchor[1]), tx);
+    }
+
+    /// Lifts `bref` from note card `src_card_id` onto the canvas as a linked `type: "file"` card
+    /// with `props.blocks = [bref]`, without modifying the `.md` note at all (`SPEC.md` decision 4).
+    pub fn canvas_lift_block(&mut self, src_card_id: &str, bref: canvas::BlockRef, tx: &mut Tx) -> Option<String> {
+        if self.canvas.parse_error.is_some() {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        let src = before.nodes.iter().find(|n| n.id == src_card_id && n.kind == "file")?;
+        let rel = src.file.clone()?;
+        if !is_note_path(&rel) {
+            return None;
+        }
+        if self.is_note_locked_file(&rel) {
+            self.toast("Cannot lift from a locked note", tx);
+            return None;
+        }
+        let existing_lifted = before
+            .nodes
+            .iter()
+            .filter(|n| n.file.as_deref() == Some(rel.as_str()) && n.blocks().is_some())
+            .count();
+        let x = (src.x + src.width + 44.0).round();
+        let y = (src.y + (existing_lifted as f64) * 124.0).round();
+        let h = if bref.kind == "heading" { 180.0 } else { 112.0 };
+        let id = next_node_id(&before, "x");
+        let mut props = BTreeMap::new();
+        props.insert("blocks".into(), serde_json::to_value(vec![bref]).ok()?);
+        let node = CanvasNode {
+            id: id.clone(),
+            kind: "file".into(),
+            file: Some(rel),
+            x,
+            y,
+            width: 268.0,
+            height: h,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.push(node);
+        }
+        self.canvas.stepped_in = None;
+        self.canvas.selected = vec![id.clone()];
+        self.save_active_canvas();
+        Some(id)
+    }
+
+    /// Lifts the block covering 0-based `line` from note card `src_card_id`.
+    pub fn canvas_lift_line(&mut self, src_card_id: &str, line: usize, tx: &mut Tx) -> Option<String> {
+        let rel = self
+            .canvas
+            .doc
+            .as_ref()
+            .and_then(|d| d.nodes.iter().find(|n| n.id == src_card_id))
+            .and_then(|n| n.file.clone())?;
+        let blocks = canvas::index_note_blocks(self.note_text_for(&rel));
+        let ib = blocks
+            .iter()
+            .find(|b| b.lines.start <= line && line < b.lines.end)
+            .or_else(|| blocks.iter().find(|b| b.section_lines.start <= line && line < b.section_lines.end))?;
+        self.canvas_lift_block(src_card_id, ib.block_ref.clone(), tx)
+    }
+
+    /// `"Put back"`: removes a lifted card from the canvas (closing the gap in the source note).
+    pub fn canvas_put_back(&mut self, lifted_id: &str, tx: &mut Tx) {
+        self.canvas_commit_lifted_edit();
+        self.canvas_remove_card(lifted_id, tx);
+    }
+
+    /// Starts inline editing of the real `.md` lines backing lifted card `id`.
+    pub fn canvas_start_lifted_edit(&mut self, id: &str, tx: &mut Tx) {
+        let Some(node) = self.canvas.doc.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == id)) else {
+            return;
+        };
+        let Some(rel) = node.file.clone() else { return };
+        if self.is_note_locked_file(&rel) {
+            self.toast("Unlock note to edit", tx);
+            return;
+        }
+        let Some(brefs) = node.blocks() else { return };
+        let Some(first) = brefs.first() else { return };
+        let text = self.note_text_for(&rel).to_string();
+        let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(&text, first) else {
+            return;
+        };
+        let mut ed = TextEdit::new(&ib.raw);
+        ed.set_selection(ib.raw.len(), ib.raw.len());
+        self.canvas.editing_lifted = Some((id.to_string(), ed, rel, ib.section_lines));
+        tx.focus(format!("canvas-lifted-edit:{id}"), false);
+    }
+
+    pub fn canvas_lifted_edit_mut(&mut self) -> &mut TextEdit {
+        &mut self.canvas.editing_lifted.as_mut().expect("canvas editing_lifted").1
+    }
+
+    /// Commits inline edits from a lifted block card straight into the real `.md` file and
+    /// refreshes `props.blocks[0]`'s content fingerprint so the lifted card stays attached.
+    pub fn canvas_commit_lifted_edit(&mut self) {
+        let Some((id, ed, rel, range)) = self.canvas.editing_lifted.take() else { return };
+        let cur = self.note_text_for(&rel).to_string();
+        let next = canvas::replace_note_lines(&cur, range.clone(), &ed.text);
+        if next == cur {
+            return;
+        }
+        self.canvas_write_note_text(&rel, next.clone());
+        // Update the card's BlockRef fingerprint to match the newly edited line at `range.start`.
+        let blocks = canvas::index_note_blocks(&next);
+        if let Some(updated) = blocks.iter().find(|b| b.lines.start == range.start)
+            && let Some(before) = self.canvas.doc.clone()
+        {
+            if let Some(doc) = &mut self.canvas.doc
+                && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
+                && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
+            {
+                n.props.insert("blocks".into(), val);
+            }
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    /// Re-binds a `"This line changed"` lifted card to the candidate block explicitly picked by the user.
+    pub fn canvas_repick_lifted_block(&mut self, lifted_id: &str, bref: canvas::BlockRef, _tx: &mut Tx) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == lifted_id)
+            && let Ok(val) = serde_json::to_value(vec![bref])
+        {
+            n.props.insert("blocks".into(), val);
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    /// Moves a lifted block's real Markdown lines from its source note to `target_card_id`'s note.
+    pub fn canvas_move_lifted_to_note(&mut self, lifted_id: &str, target_card_id: &str, tx: &mut Tx) {
+        let Some((src_rel, dst_rel, bref)) = self.canvas.doc.as_ref().and_then(|doc| {
+            let ln = doc.nodes.iter().find(|n| n.id == lifted_id)?;
+            let tn = doc.nodes.iter().find(|n| n.id == target_card_id)?;
+            let src = ln.file.clone()?;
+            let dst = tn.file.clone()?;
+            let bref = ln.blocks()?.into_iter().next()?;
+            Some((src, dst, bref))
+        }) else {
+            return;
+        };
+        if self.is_note_locked_file(&src_rel) || self.is_note_locked_file(&dst_rel) {
+            self.toast("Cannot move text to or from a locked note", tx);
+            return;
+        }
+        let src_text = self.note_text_for(&src_rel).to_string();
+        let dst_text = self.note_text_for(&dst_rel).to_string();
+        let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(&src_text, &bref) else {
+            self.toast("This line changed — pick it again before moving", tx);
+            return;
+        };
+        let (new_src, new_dst, _) = canvas::move_note_lines(&src_text, ib.section_lines, &dst_text);
+        self.canvas_write_note_text(&src_rel, new_src);
+        self.canvas_write_note_text(&dst_rel, new_dst);
+        self.canvas_remove_card(lifted_id, tx);
+        self.toast(&format!("Moved text to {}", crate::md::base(&dst_rel)), tx);
     }
 }
 

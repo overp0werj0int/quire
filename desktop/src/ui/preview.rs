@@ -848,7 +848,12 @@ pub fn preview(v: V) -> El {
             s.images.epoch.get(),
             reader.copied.map(|(l, _)| l),
             (folds.sig, s.note_mode(), crate::motion::reduced()),
-            spec_owned.as_ref().map(|sp| (sp.interactive, sp.max_level, sp.only_lines.as_ref().map(Vec::len), sp.lifted_out.len())),
+            spec_owned.as_ref().map(|sp| (
+                sp.interactive,
+                sp.max_level,
+                sp.only_lines.as_ref().map(|v| v.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>()),
+                sp.lifted_out.iter().map(|(r, ex, id)| (r.start, r.end, ex.as_str(), id.as_str())).collect::<Vec<_>>(),
+            )),
         )
             .hash(&mut h);
         h.finish()
@@ -949,11 +954,28 @@ pub fn preview(v: V) -> El {
                             _ => {}
                         }
                     }
-                    if let Some((_, excerpt, target_id)) = sp
+                    if let Some((r, excerpt, target_id)) = sp
                         .lifted_out
                         .iter()
-                        .find(|(r, _, _)| bl.lines.start < r.end && r.start < bl.lines.end)
+                        .find(|(r, _, _)| {
+                            let overlaps = bl.lines.start < r.end && r.start < bl.lines.end;
+                            if !overlaps {
+                                return false;
+                            }
+                            // For lists, item-level lifting is rendered per item inside `list::list`
+                            // unless the lifted range covers the entire list (e.g. a lifted heading section).
+                            !matches!(bl.kind, Kind::List(_)) || (r.start <= bl.lines.start && r.end >= bl.lines.end)
+                        })
                     {
+                        // Show the quiet placeholder once on the first block of a lifted section.
+                        let is_first = i == 0
+                            || !doc
+                                .blocks
+                                .get(i - 1)
+                                .is_some_and(|prev| prev.lines.start < r.end && r.start < prev.lines.end);
+                        if !is_first {
+                            return el();
+                        }
                         let gap = if i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
                         let target_c = target_id.clone();
                         return el()
@@ -963,6 +985,7 @@ pub fn preview(v: V) -> El {
                             .px(col_geom.gutter)
                             .child(
                                 text(format!("↗ {excerpt} is out on the canvas"))
+                                    .w(col_geom.width)
                                     .font(look.prose(page::r(look.b * 0.9), 1.45).italic())
                                     .color(look.c.faint)
                                     .wrap(),

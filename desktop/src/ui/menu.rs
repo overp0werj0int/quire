@@ -124,6 +124,13 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::CanvasConnectDrop { from, world } => {
             list(v, key, m.at, 212.0, None, 0.0, canvas_connect_drop_menu(from, *world))
         }
+        MenuOf::CanvasLiftPicker(id) => {
+            let (head, head_h) = picker_head("Lift block or section", v.p);
+            list(v, key, m.at, 260.0, head, head_h, canvas_lift_picker_menu(v, id))
+        }
+        MenuOf::CanvasMoveBlock { lifted_id, target_id } => {
+            confirm_canvas_move_block(v, key, lifted_id, target_id, m.at)
+        }
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -211,46 +218,85 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                 && crate::canvas_app::is_note_path(&rel)
             {
                 let rel_open = rel.clone();
-                let id_peek = id.to_string();
-                let id_beside = id.to_string();
-                entries.push(entry(Item {
-                    key: Some("canvas-menu-step-in"),
-                    keys: Some(keymap::label_of("Enter")),
-                    ..item(&icons::PENCIL, "Step into note", Box::new(move |s, tx| {
-                        s.canvas.selected = vec![id1.clone()];
-                        s.canvas_step_in(tx);
-                    }))
-                }));
-                entries.push(entry(Item {
-                    key: Some("canvas-menu-peek"),
-                    keys: Some("Space".into()),
-                    ..item(&icons::EYE, "Peek", Box::new(move |s, tx| {
-                        s.canvas.selected = vec![id_peek.clone()];
-                        s.canvas_toggle_peek(tx);
-                    }))
-                }));
-                entries.push(entry(Item {
-                    key: Some("canvas-menu-beside"),
-                    keys: Some(keymap::label_of("Ctrl+Enter")),
-                    ..item(&icons::SIDEBAR_RIGHT, "Open beside", Box::new(move |s, tx| {
-                        s.canvas.selected = vec![id_beside.clone()];
-                        s.canvas_toggle_beside(tx);
-                    }))
-                }));
-                entries.push(entry(Item {
-                    key: Some("canvas-menu-layout"),
-                    keys: Some("L".into()),
-                    ..item(&icons::LAYOUT_RIGHT, "Change view & layout…", Box::new(move |s, tx| {
-                        s.canvas_open_layout_picker(&id2, tx);
-                    }))
-                }));
-                entries.push(entry(Item {
-                    key: Some("canvas-menu-open-tab"),
-                    keys: Some(keymap::label_of("Ctrl+Shift+Enter")),
-                    ..item(&icons::EXTERNAL, "Open note in tab", Box::new(move |s, tx| {
-                        s.open_file(&rel_open, None, tx);
-                    }))
-                }));
+                let is_lifted = node.blocks().is_some();
+                let is_locked = v.s.is_note_locked_file(&rel);
+                if is_lifted {
+                    let id_edit = id.to_string();
+                    let id_put = id.to_string();
+                    if !is_locked {
+                        entries.push(entry(Item {
+                            key: Some("canvas-menu-lift-edit"),
+                            keys: Some(keymap::label_of("Enter")),
+                            ..item(&icons::PENCIL, "Edit lifted text", Box::new(move |s, tx| {
+                                s.canvas_start_lifted_edit(&id_edit, tx);
+                            }))
+                        }));
+                    }
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-put-back"),
+                        ..item(&icons::CLOSE, "Put back", Box::new(move |s, tx| {
+                            s.canvas_put_back(&id_put, tx);
+                        }))
+                    }));
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-open-tab"),
+                        keys: Some(keymap::label_of("Ctrl+Shift+Enter")),
+                        ..item(&icons::EXTERNAL, "Open source note", Box::new(move |s, tx| {
+                            s.open_file(&rel_open, None, tx);
+                        }))
+                    }));
+                } else {
+                    let id_peek = id.to_string();
+                    let id_beside = id.to_string();
+                    let id_lift = id.to_string();
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-step-in"),
+                        keys: Some(keymap::label_of("Enter")),
+                        ..item(&icons::PENCIL, "Step into note", Box::new(move |s, tx| {
+                            s.canvas.selected = vec![id1.clone()];
+                            s.canvas_step_in(tx);
+                        }))
+                    }));
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-peek"),
+                        keys: Some("Space".into()),
+                        ..item(&icons::EYE, "Peek", Box::new(move |s, tx| {
+                            s.canvas.selected = vec![id_peek.clone()];
+                            s.canvas_toggle_peek(tx);
+                        }))
+                    }));
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-beside"),
+                        keys: Some(keymap::label_of("Ctrl+Enter")),
+                        ..item(&icons::SIDEBAR_RIGHT, "Open beside", Box::new(move |s, tx| {
+                            s.canvas.selected = vec![id_beside.clone()];
+                            s.canvas_toggle_beside(tx);
+                        }))
+                    }));
+                    if !is_locked {
+                        entries.push(entry(Item {
+                            key: Some("canvas-menu-lift"),
+                            keys: Some(keymap::label_of("Shift+L")),
+                            ..item(&icons::EXTERNAL, "Lift block or section…", Box::new(move |s, tx| {
+                                s.canvas_open_lift_picker(&id_lift, tx);
+                            }))
+                        }));
+                    }
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-layout"),
+                        keys: Some("L".into()),
+                        ..item(&icons::LAYOUT_RIGHT, "Change view & layout…", Box::new(move |s, tx| {
+                            s.canvas_open_layout_picker(&id2, tx);
+                        }))
+                    }));
+                    entries.push(entry(Item {
+                        key: Some("canvas-menu-open-tab"),
+                        keys: Some(keymap::label_of("Ctrl+Shift+Enter")),
+                        ..item(&icons::EXTERNAL, "Open note in tab", Box::new(move |s, tx| {
+                            s.open_file(&rel_open, None, tx);
+                        }))
+                    }));
+                }
             }
         }
         "text" => {
@@ -337,6 +383,63 @@ fn canvas_edge_menu(_v: V, id: &str) -> Vec<Entry> {
             }))
         }),
     ]
+}
+
+/// Picker listing every block and heading section of note card `id` to lift onto the canvas.
+fn canvas_lift_picker_menu(v: V, id: &str) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let Some(rel) = v
+        .s
+        .canvas
+        .doc
+        .as_ref()
+        .and_then(|d| d.nodes.iter().find(|n| n.id == id))
+        .and_then(|n| n.file.clone())
+    else {
+        return entries;
+    };
+    if v.s.is_note_locked_file(&rel) {
+        return entries;
+    }
+    let blocks = crate::canvas::index_note_blocks(v.s.note_text_for(&rel));
+    for (idx, ib) in blocks.into_iter().take(24).enumerate() {
+        let src_id = id.to_string();
+        let bref = ib.block_ref.clone();
+        let icon = if ib.block_ref.kind == "heading" { &icons::ROWS } else { &icons::FILE_TEXT };
+        let label = if ib.block_ref.kind == "heading" {
+            format!("Section: {}", ib.excerpt)
+        } else {
+            ib.excerpt.clone()
+        };
+        entries.push(entry(Item {
+            dyn_key: Some(format!("canvas-lift-pick:{idx}")),
+            ..item(icon, label, Box::new(move |s, tx| {
+                s.canvas_lift_block(&src_id, bref.clone(), tx);
+            }))
+        }));
+    }
+    entries
+}
+
+/// Confirmation popover when dropping a lifted block card onto another note card (`Behaviour`).
+fn confirm_canvas_move_block(v: V, key: &str, lifted_id: &str, target_id: &str, at: (f32, f32)) -> El {
+    let target_name = v
+        .s
+        .canvas
+        .doc
+        .as_ref()
+        .and_then(|d| d.nodes.iter().find(|n| n.id == target_id))
+        .and_then(|n| n.file.as_deref())
+        .map(crate::md::base)
+        .unwrap_or("target note")
+        .to_string();
+    let msg = format!("Move text to {target_name}?");
+    let lid = lifted_id.to_string();
+    let tid = target_id.to_string();
+    super::components::confirm_popover(v, key, at, msg, "canvas-move-cancel", "canvas-move-confirm", "Move", move |s: &mut App, tx| {
+        s.close_layer(tx);
+        s.canvas_move_lifted_to_note(&lid, &tid, tx);
+    })
 }
 
 /// Quick menu when dragging a line into empty canvas space (`Behaviour` board).
@@ -828,6 +931,19 @@ fn block(v: V, line: usize) -> Vec<Entry> {
         with(&icons::COPY, "Copy Markdown", keys("reader.copy-block-under-pointer"), Box::new(move |s, tx| s.copy_block(line, tx))),
         with(&icons::FILE_TEXT, "Copy text", None, Box::new(move |s, tx| s.copy_block_text(line, tx))),
     ];
+    if v.s.is_canvas_tab()
+        && let Some(nid) = v.s.canvas.stepped_in.clone()
+    {
+        entries.insert(
+            0,
+            entry(Item {
+                key: Some("canvas-block-lift"),
+                ..item(&icons::EXTERNAL, "Lift onto canvas", Box::new(move |s, tx| {
+                    s.canvas_lift_line(&nid, line, tx);
+                }))
+            }),
+        );
+    }
     let doc = v.s.doc();
     let kind = doc.blocks.iter().find(|b| b.lines.start == line).map(|b| &b.kind);
     match kind {

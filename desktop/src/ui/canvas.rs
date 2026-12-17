@@ -917,8 +917,79 @@ fn push_bezier_arrow(shape: Shape, p0: [f32; 2], c0: [f32; 2], c1: [f32; 2], p1:
     (s, mid)
 }
 
-/// Builds the vector `Shape` for all visible canvas lines (auto wikilinks + user edges + live drag)
-/// plus interactive label/midpoint pills for user-drawn edges.
+/// Draws a subtle dashed cubic bezier curve (used for Stage 6 lifted-block trails home).
+fn push_dashed_bezier(
+    mut s: Shape,
+    p0: [f32; 2],
+    c0: [f32; 2],
+    c1: [f32; 2],
+    p1: [f32; 2],
+    width: f32,
+    col: Color,
+) -> Shape {
+    const STEPS: usize = 36;
+    let mut pts = Vec::with_capacity(STEPS + 1);
+    for i in 0..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let u = 1.0 - t;
+        let x = u * u * u * p0[0] + 3.0 * u * u * t * c0[0] + 3.0 * u * t * t * c1[0] + t * t * t * p1[0];
+        let y = u * u * u * p0[1] + 3.0 * u * u * t * c0[1] + 3.0 * u * t * t * c1[1] + t * t * t * p1[1];
+        pts.push([x + WORLD_HALF, y + WORLD_HALF]);
+    }
+    let mut i = 0usize;
+    while i + 1 < pts.len() {
+        let end = (i + 2).min(pts.len() - 1);
+        s = s.stroke(pts[i..=end].to_vec(), width, col);
+        i += 4;
+    }
+    s
+}
+
+/// Computes the world Y coordinate of a resolved block inside `node`, for lines anchored to a block.
+fn block_anchor_y(s: &App, node: &CanvasNode, bref: &canvas::BlockRef) -> Option<f32> {
+    let rel = node.file.as_deref()?;
+    let text = s.note_text_for(rel);
+    let total = text.lines().count().max(1) as f32;
+    let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(text, bref) else {
+        return None;
+    };
+    let mid_line = (ib.lines.start + ib.lines.end) as f32 * 0.5;
+    let frac = (mid_line / total).clamp(0.12, 0.88);
+    let top = node.y as f32 + CARD_HEADER_H;
+    let body_h = (node.height as f32 - CARD_HEADER_H).max(32.0);
+    Some(top + body_h * frac)
+}
+
+/// Routes a bezier between two nodes, optionally anchoring endpoints to resolved `BlockRef` heights.
+fn route_bezier_blocks(
+    s: &App,
+    a: &CanvasNode,
+    b: &CanvasNode,
+    from_block: Option<&canvas::BlockRef>,
+    to_block: Option<&canvas::BlockRef>,
+) -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
+    let (mut p0, mut p1, mut c0, mut c1) = route_bezier(a, b);
+    if let Some(fb) = from_block
+        && a.blocks().is_none()
+        && let Some(ay) = block_anchor_y(s, a, fb)
+    {
+        let dy = ay - p0[1];
+        p0[1] = ay;
+        c0[1] += dy * 0.6;
+    }
+    if let Some(tb) = to_block
+        && b.blocks().is_none()
+        && let Some(by) = block_anchor_y(s, b, tb)
+    {
+        let dy = by - p1[1];
+        p1[1] = by;
+        c1[1] += dy * 0.6;
+    }
+    (p0, p1, c0, c1)
+}
+
+/// Builds the vector `Shape` for all visible canvas lines (auto wikilinks + user edges + trails home
+/// + live drag) plus interactive label/midpoint pills for user-drawn edges.
 fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
     let p = v.p;
     let s = v.s;
@@ -941,7 +1012,25 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
         }
     }
 
-    // 2. User-drawn edges + interactive labels.
+    // 1b. Stage 6: Faint dashed trails home from lifted cards back to their source note cards.
+    if s.canvas.show.lifted_blocks {
+        let trail_col = c.faint.alpha(if p.dark { 0.55 } else { 0.65 });
+        for lifted in &doc.nodes {
+            let Some(brefs) = lifted.blocks() else { continue };
+            let Some(rel) = lifted.file.as_deref() else { continue };
+            let Some(src) = doc
+                .nodes
+                .iter()
+                .find(|n| n.id != lifted.id && n.kind == "file" && n.blocks().is_none() && n.file.as_deref() == Some(rel))
+            else {
+                continue;
+            };
+            let (p0, p1, c0, c1) = route_bezier_blocks(s, src, lifted, brefs.first(), None);
+            shape = push_dashed_bezier(shape, p0, c0, c1, p1, 1.3, trail_col);
+        }
+    }
+
+    // 2. User-drawn edges + interactive labels (supporting block-anchored `fromBlock`/`toBlock`).
     if s.canvas.show.drawn_lines {
         for edge in &doc.edges {
             let (Some(a), Some(b)) = (
@@ -954,7 +1043,9 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
             let is_sel = s.canvas.selected_edge.as_deref() == Some(edge.id.as_str());
             let col = if is_sel || is_path { c.accent } else { c.dim };
             let lw = if is_sel || is_path { 2.0 } else { 1.5 };
-            let (p0, p1, c0, c1) = route_bezier(a, b);
+            let fb = edge.from_block();
+            let tb = edge.to_block();
+            let (p0, p1, c0, c1) = route_bezier_blocks(s, a, b, fb.as_ref(), tb.as_ref());
             let mid;
             (shape, mid) = push_bezier_arrow(shape, p0, c0, c1, p1, lw, col);
             labels.push(edge_label_el(v, edge, mid, is_sel));
@@ -1073,7 +1164,7 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
     let border_w = if stepped_in || connect_hover { 2.0 } else if selected || connect_src { 1.5 } else { 1.0 };
 
     let inner = match node.kind.as_str() {
-        "file" => file_card_body(v, node, nw, nh, zoom, stepped_in),
+        "file" => file_card_body(v, node, doc, nw, nh, zoom, stepped_in),
         "text" => text_card_body(v, node, nw, nh, zoom),
         other => el()
             .w_full()
@@ -1117,7 +1208,8 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
 
     // When NOT stepped in (and not inline-editing a text card), clicking selects, double-clicking
     // steps in, and dragging moves the card.
-    let editing_this = s.canvas.editing_text.as_ref().is_some_and(|(eid, _, _)| eid == &id);
+    let editing_this = s.canvas.editing_text.as_ref().is_some_and(|(eid, _, _)| eid == &id)
+        || s.canvas.editing_lifted.as_ref().is_some_and(|(eid, _, _, _)| eid == &id);
     if !stepped_in && !editing_this {
         card = card
             .on_press(move |s: &mut App, tx: &mut Tx| {
@@ -1165,7 +1257,7 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
 
 /// Renders a `type: "file"` card: live note (Source/Edit/Preview/Map/Board), image, attachment,
 /// or missing-note recovery card, with LOD title-only mode below `LOD_ZOOM` (`0.35`).
-fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_in: bool) -> El {
+fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh: f32, zoom: f32, stepped_in: bool) -> El {
     let p = v.p;
     let s = v.s;
     let c = Roles::new(p);
@@ -1299,6 +1391,11 @@ fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_
             );
     }
 
+    // Stage 6: Lifted block or section card (`props.blocks: [BlockRef]`).
+    if let Some(brefs) = node.blocks() {
+        return lifted_card_body(v, node, rel, &display_name, &brefs, nw, nh);
+    }
+
     // Live Quire note view (`Source`, `Edit`, `Preview`, `Map`, `Board` in any layout!).
     let (mode, layout) = node_view_and_layout(node);
     let view_h = (nh - CARD_HEADER_H).max(40.0);
@@ -1307,6 +1404,21 @@ fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_
     spec.interactive = stepped_in;
     if let Some(ml) = node.props.get("maxLevel").and_then(|v| v.as_u64()) {
         spec.max_level = Some(ml as usize);
+    }
+    // Stage 6: populate `lifted_out` placeholders for blocks currently lifted out onto the canvas.
+    if s.canvas.show.lifted_blocks && !s.is_note_locked_file(rel) {
+        let note_text = s.note_text_for(rel);
+        for other in &doc.nodes {
+            if other.id == node.id || other.kind != "file" || other.file.as_deref() != Some(rel) {
+                continue;
+            }
+            let Some(brefs) = other.blocks() else { continue };
+            for bref in &brefs {
+                if let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(note_text, bref) {
+                    spec.lifted_out.push((ib.section_lines, ib.excerpt, other.id.clone()));
+                }
+            }
+        }
     }
 
     let header = card_header_bar(v, &node.id, rel, Some(mode), stepped_in);
@@ -1329,6 +1441,180 @@ fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_
         .h_full()
         .child(header)
         .child(body)
+}
+
+/// Renders a Stage 6 lifted block/section card (`from <Note>` + `Put back` + real Preview lines,
+/// inline editor for editing the real `.md` lines, or explicit `"This line changed"` re-picker).
+fn lifted_card_body(
+    v: V,
+    node: &CanvasNode,
+    rel: &str,
+    display_name: &str,
+    brefs: &[canvas::BlockRef],
+    nw: f32,
+    nh: f32,
+) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let id = node.id.clone();
+    let id_put = id.clone();
+
+    let header_bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.04 } else { 0.02 });
+    let header = row()
+        .key(format!("canvas-lifted-head:{id}"))
+        .w_full()
+        .h(CARD_HEADER_H)
+        .px(space::PX_10)
+        .gap(space::PX_6)
+        .center_y()
+        .fill(header_bg)
+        .child(
+            text(format!("from {display_name}"))
+                .font(sans(scale::SMALL, weight::REGULAR))
+                .color(c.faint)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(
+            Button::ghost(p, format!("canvas-put-back:{id}"), "Put back")
+                .sm()
+                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_put_back(&id_put, tx)),
+        );
+
+    // Locked notes never expose plaintext inside a lifted card.
+    if s.is_note_locked_file(rel) {
+        return col()
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .child(header)
+            .child(el().w_full().h(1.0).fill(c.hairline))
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .center()
+                    .px(space::PX_12)
+                    .child(text("Locked note").font(sans(scale::SMALL, weight::REGULAR)).color(c.faint)),
+            );
+    }
+
+    // Active inline editing of the lifted block's real Markdown lines.
+    if let Some((eid, ed, _, _)) = &s.canvas.editing_lifted
+        && eid == &id
+    {
+        let input = text_input(ed, mono(scale::CONTROL, 1.5))
+            .key(format!("canvas-lifted-edit:{id}"))
+            .w_full()
+            .grow(1.0)
+            .px(space::PX_10)
+            .py(space::PX_8)
+            .color(c.text)
+            .caret(c.accent, c.selection)
+            .on_edit(|s: &mut App| s.canvas_lifted_edit_mut())
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if matches!(ev.key, Key::Escape) && ev.mods == Mods::default() {
+                    s.canvas_commit_lifted_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                if matches!(ev.key, Key::Enter) && (ev.mods.ctrl || ev.mods.cmd) {
+                    s.canvas_commit_lifted_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.canvas_commit_lifted_edit();
+                }
+            });
+        return col()
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .child(header)
+            .child(el().w_full().h(1.0).fill(c.hairline))
+            .child(input);
+    }
+
+    let note_text = s.note_text_for(rel);
+    let mut resolved_ranges = Vec::new();
+    let mut changed_candidates = None;
+    for bref in brefs {
+        match canvas::resolve_block_ref(note_text, bref) {
+            canvas::ResolvedBlock::Exact(ib) => resolved_ranges.push(ib.section_lines),
+            canvas::ResolvedBlock::Changed { candidates } => {
+                changed_candidates = Some(candidates);
+                break;
+            }
+        }
+    }
+
+    if let Some(cands) = changed_candidates {
+        // Explicit re-pick UI (`Behaviour.dc.html`: "the card says 'This line changed' and lets you pick it again. It never guesses silently.")
+        let mut picker = col()
+            .key(format!("canvas-lifted-changed:{id}"))
+            .w_full()
+            .grow(1.0)
+            .px(space::PX_12)
+            .py(space::PX_8)
+            .gap(space::PX_4)
+            .child(
+                text("This line changed")
+                    .font(medium(scale::CONTROL))
+                    .color(c.strong),
+            )
+            .child(
+                text("Pick the line again:")
+                    .font(sans(scale::SMALL, weight::REGULAR))
+                    .color(c.faint),
+            );
+        for (idx, cand) in cands.into_iter().take(4).enumerate() {
+            let lid = id.clone();
+            let bref = cand.block_ref.clone();
+            picker = picker.child(
+                Button::ghost(p, format!("canvas-lifted-repick:{id}:{idx}"), cand.excerpt)
+                    .sm()
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        s.canvas_repick_lifted_block(&lid, bref.clone(), tx);
+                    }),
+            );
+        }
+        return col()
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .child(header)
+            .child(el().w_full().h(1.0).fill(c.hairline))
+            .child(picker);
+    }
+
+    let view_h = (nh - CARD_HEADER_H).max(36.0);
+    let mut spec = NoteViewSpec::card(id.clone(), rel.to_string(), Mode::Preview, None, [nw, view_h]);
+    spec.interactive = false;
+    spec.only_lines = Some(resolved_ranges);
+    let live = super::note_view::render(v, &spec);
+
+    col()
+        .w_full()
+        .h_full()
+        .fill(c.bg)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(c.hairline))
+        .child(
+            el().key(format!("canvas-lifted-body:{id}"))
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .clip_rounded(0.0)
+                .inert()
+                .child(live),
+        )
 }
 
 /// Quiet top header strip on a canvas card (`Film brief.md` + optional view/layout chip).

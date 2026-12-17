@@ -283,6 +283,10 @@ pub enum MenuOf {
     CanvasEdge(String),
     /// Quick menu when dragging a connection line into empty space (`Threads.dc.html`).
     CanvasConnectDrop { from: String, world: [f32; 2] },
+    /// Picker listing blocks & sections of a note card to lift onto the canvas (Stage 6).
+    CanvasLiftPicker(String),
+    /// Confirmation popover when dropping a lifted block card onto a different note card (Stage 6).
+    CanvasMoveBlock { lifted_id: String, target_id: String },
 }
 
 impl MenuOf {
@@ -311,6 +315,8 @@ impl MenuOf {
             Self::CanvasEmpty(_) => "canvas-empty-menu",
             Self::CanvasEdge(_) => "canvas-edge-menu",
             Self::CanvasConnectDrop { .. } => "canvas-connect-drop-menu",
+            Self::CanvasLiftPicker(_) => "canvas-lift-picker-menu",
+            Self::CanvasMoveBlock { .. } => "canvas-move-block-menu",
         }
     }
 }

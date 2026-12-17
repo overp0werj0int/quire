@@ -49,6 +49,35 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
     let yc = look.bullet_mid(t, lh);
     let mut out = col().w_full().gap(item_gap).role("list");
     for it in &l.items {
+        if let Some(sp) = cx.v.view {
+            if let Some(only) = &sp.only_lines
+                && !only.iter().any(|r| it.line >= r.start && it.line < r.end)
+            {
+                continue;
+            }
+            if let Some((_, excerpt, target_id)) = sp
+                .lifted_out
+                .iter()
+                .find(|(r, _, _)| it.line >= r.start && it.line < r.end)
+            {
+                let target_c = target_id.clone();
+                out = out.child(
+                    el().key(cx.v.key(&format!("lifted-item:{}", it.line)))
+                        .w_full()
+                        .pl(indent)
+                        .child(
+                            text(format!("↗ {excerpt} is out on the canvas"))
+                                .w_full()
+                                .font(look.prose(r(t * 0.92), tone.lead).italic())
+                                .color(c.faint)
+                                .wrap(),
+                        )
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press(move |s: &mut App| s.canvas_focus_card(&target_c)),
+                );
+                continue;
+            }
+        }
         let done = it.task == Task::Done;
         let marker = match it.task {
             Task::None if l.ordered => text(format!("{}.", it.number)).font(numbers).color(c.readable_dim()).align(rune::Align::End).w(mw).pin(Some(mx), Some(0.0), None, None),

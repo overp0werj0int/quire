@@ -3,8 +3,9 @@
 //!
 //! Never writes the body text of a locked note into a canvas file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -541,5 +542,347 @@ pub fn serialize(doc: &CanvasDoc) -> String {
     }
     out.push_str("}\n");
     out
+}
+
+/// One liftable block or heading section inside a Markdown note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedBlock {
+    pub block_ref: BlockRef,
+    /// Exact 0-based source line range of this block.
+    pub lines: Range<usize>,
+    /// For a heading, its entire section up to the next heading of equal or higher level;
+    /// for all other blocks, identical to `lines`.
+    pub section_lines: Range<usize>,
+    /// Short plain-text excerpt for placeholders and pickers.
+    pub excerpt: String,
+    /// Raw Markdown text of `section_lines`.
+    pub raw: String,
+}
+
+/// Outcome of resolving a `BlockRef` against a note's current Markdown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResolvedBlock {
+    Exact(IndexedBlock),
+    /// The line was rewritten elsewhere: never guess silently; offer candidates under the same
+    /// heading first so the user can re-pick explicitly.
+    Changed { candidates: Vec<IndexedBlock> },
+}
+
+/// Short 4-hex-char deterministic content fingerprint for a lifted block (`SPEC.md` format).
+pub fn block_hash(text: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    let mut prev_ws = true;
+    for b in text.trim().bytes() {
+        let is_ws = b.is_ascii_whitespace();
+        if is_ws {
+            if prev_ws {
+                continue;
+            }
+            h ^= b' ' as u32;
+            h = h.wrapping_mul(0x0100_0193);
+            prev_ws = true;
+        } else {
+            h ^= b as u32;
+            h = h.wrapping_mul(0x0100_0193);
+            prev_ws = false;
+        }
+    }
+    format!("{:04x}", (h ^ (h >> 16)) & 0xffff)
+}
+
+fn strip_heading_prefix(line: &str) -> Option<(usize, &str)> {
+    let t = line.trim_start();
+    let hashes = t.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) && t.as_bytes().get(hashes).is_some_and(|&b| b == b' ' || b == b'\t') {
+        Some((hashes, t[hashes..].trim().trim_end_matches('#').trim()))
+    } else {
+        None
+    }
+}
+
+fn strip_list_prefix(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
+        let rest = rest.trim_start();
+        if let Some(task) = rest.strip_prefix("[ ] ").or_else(|| rest.strip_prefix("[x] ")).or_else(|| rest.strip_prefix("[X] ")) {
+            return Some(task.trim());
+        }
+        return Some(rest.trim());
+    }
+    let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0 && t[digits..].starts_with(". ") {
+        return Some(t[digits + 2..].trim());
+    }
+    None
+}
+
+fn make_excerpt(s: &str, max_chars: usize) -> String {
+    let clean: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for (i, ch) in clean.chars().enumerate() {
+        if i >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Scans `markdown` into liftable blocks (headings with full section ranges, list items,
+/// paragraphs, blockquotes, fenced code blocks) without touching the note itself.
+pub fn index_note_blocks(markdown: &str) -> Vec<IndexedBlock> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let n = lines.len();
+    let mut i = 0usize;
+
+    // Skip YAML front matter if present.
+    if n > 0 && lines[0].trim() == "---" {
+        if let Some(end) = (1..n).find(|&j| lines[j].trim() == "---" || lines[j].trim() == "...") {
+            i = end + 1;
+        }
+    }
+
+    struct RawBlock {
+        under: String,
+        kind: &'static str,
+        heading_level: Option<usize>,
+        lines: Range<usize>,
+        norm_text: String,
+    }
+
+    let mut raw_blocks: Vec<RawBlock> = Vec::new();
+    let mut current_heading = String::new();
+
+    while i < n {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some((lvl, title)) = strip_heading_prefix(line) {
+            let under = current_heading.clone();
+            raw_blocks.push(RawBlock {
+                under,
+                kind: "heading",
+                heading_level: Some(lvl),
+                lines: i..i + 1,
+                norm_text: title.to_string(),
+            });
+            current_heading = title.to_string();
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let fence = if trimmed.starts_with("```") { "```" } else { "~~~" };
+            let start = i;
+            i += 1;
+            while i < n && !lines[i].trim_start().starts_with(fence) {
+                i += 1;
+            }
+            if i < n {
+                i += 1;
+            }
+            let body = lines[start..i].join("\n");
+            raw_blocks.push(RawBlock {
+                under: current_heading.clone(),
+                kind: "code",
+                heading_level: None,
+                lines: start..i,
+                norm_text: body,
+            });
+            continue;
+        }
+        if let Some(item_text) = strip_list_prefix(line) {
+            let start = i;
+            let base_indent = line.len() - line.trim_start().len();
+            i += 1;
+            while i < n {
+                let nl = lines[i];
+                if nl.trim().is_empty()
+                    || strip_heading_prefix(nl).is_some()
+                    || strip_list_prefix(nl).is_some()
+                    || nl.trim_start().starts_with("```")
+                    || nl.trim_start().starts_with('>')
+                {
+                    break;
+                }
+                let ind = nl.len() - nl.trim_start().len();
+                if ind > base_indent {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            raw_blocks.push(RawBlock {
+                under: current_heading.clone(),
+                kind: "item",
+                heading_level: None,
+                lines: start..i,
+                norm_text: item_text.to_string(),
+            });
+            continue;
+        }
+        if trimmed.starts_with('>') {
+            let start = i;
+            i += 1;
+            while i < n && lines[i].trim_start().starts_with('>') {
+                i += 1;
+            }
+            let body = lines[start..i]
+                .iter()
+                .map(|l| l.trim_start().trim_start_matches('>').trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            raw_blocks.push(RawBlock {
+                under: current_heading.clone(),
+                kind: "quote",
+                heading_level: None,
+                lines: start..i,
+                norm_text: body,
+            });
+            continue;
+        }
+        // Paragraph block.
+        let start = i;
+        i += 1;
+        while i < n {
+            let nl = lines[i];
+            let nt = nl.trim();
+            if nt.is_empty()
+                || strip_heading_prefix(nl).is_some()
+                || strip_list_prefix(nl).is_some()
+                || nt.starts_with("```")
+                || nt.starts_with("~~~")
+                || nt.starts_with('>')
+            {
+                break;
+            }
+            i += 1;
+        }
+        let body = lines[start..i].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
+        raw_blocks.push(RawBlock {
+            under: current_heading.clone(),
+            kind: "para",
+            heading_level: None,
+            lines: start..i,
+            norm_text: body,
+        });
+    }
+
+    // Compute section end lines for headings and nth counts for duplicate fingerprints.
+    let mut counts: HashMap<(String, &'static str, String), usize> = HashMap::new();
+    let mut out = Vec::with_capacity(raw_blocks.len());
+    for (idx, rb) in raw_blocks.iter().enumerate() {
+        let section_end = if let Some(lvl) = rb.heading_level {
+            let mut end = n;
+            for next in &raw_blocks[idx + 1..] {
+                if let Some(nlvl) = next.heading_level
+                    && nlvl <= lvl
+                {
+                    end = next.lines.start;
+                    break;
+                }
+            }
+            while end > rb.lines.end && lines[end - 1].trim().is_empty() {
+                end -= 1;
+            }
+            end
+        } else {
+            rb.lines.end
+        };
+        let hash = block_hash(&rb.norm_text);
+        let key = (rb.under.clone(), rb.kind, hash.clone());
+        let nth = *counts.get(&key).unwrap_or(&0);
+        counts.insert(key, nth + 1);
+        let section_lines = rb.lines.start..section_end;
+        let raw = lines[section_lines.clone()].join("\n");
+        let excerpt = make_excerpt(&rb.norm_text, 44);
+        out.push(IndexedBlock {
+            block_ref: BlockRef {
+                under: rb.under.clone(),
+                kind: rb.kind.to_string(),
+                hash,
+                nth,
+            },
+            lines: rb.lines.clone(),
+            section_lines,
+            excerpt,
+            raw,
+        });
+    }
+    out
+}
+
+/// Resolves a `BlockRef` against `markdown` without adding IDs or comments to the note.
+/// Never guesses silently if the block was rewritten elsewhere.
+pub fn resolve_block_ref(markdown: &str, bref: &BlockRef) -> ResolvedBlock {
+    let blocks = index_note_blocks(markdown);
+    if let Some(exact) = blocks.iter().find(|b| b.block_ref == *bref) {
+        return ResolvedBlock::Exact(exact.clone());
+    }
+    // Same kind + hash + nth even if enclosing heading was renamed or moved.
+    if let Some(moved) = blocks.iter().find(|b| {
+        b.block_ref.kind == bref.kind
+            && b.block_ref.hash == bref.hash
+            && b.block_ref.nth == bref.nth
+    }) {
+        return ResolvedBlock::Exact(moved.clone());
+    }
+    // Unique kind + hash match anywhere in the note.
+    let hash_matches: Vec<&IndexedBlock> = blocks
+        .iter()
+        .filter(|b| b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash)
+        .collect();
+    if hash_matches.len() == 1 {
+        return ResolvedBlock::Exact(hash_matches[0].clone());
+    }
+    // Otherwise: rewritten — rank blocks under the same heading first for user re-pick.
+    let mut candidates = blocks;
+    candidates.sort_by_key(|b| {
+        let same_under = b.block_ref.under == bref.under;
+        let same_kind = b.block_ref.kind == bref.kind;
+        (!same_under, !same_kind, b.lines.start)
+    });
+    ResolvedBlock::Changed { candidates }
+}
+
+/// Replaces 0-based `range` of lines in `markdown` with `replacement`, preserving trailing newline.
+pub fn replace_note_lines(markdown: &str, range: Range<usize>, replacement: &str) -> String {
+    let trailing_nl = markdown.ends_with('\n');
+    let mut lines: Vec<String> = markdown.lines().map(str::to_string).collect();
+    let start = range.start.min(lines.len());
+    let end = range.end.min(lines.len()).max(start);
+    let rep_lines: Vec<String> = if replacement.is_empty() {
+        Vec::new()
+    } else {
+        replacement.lines().map(str::to_string).collect()
+    };
+    lines.splice(start..end, rep_lines);
+    let mut out = lines.join("\n");
+    if trailing_nl && !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// Removes `range` of lines from `src_markdown` and appends them cleanly to `dst_markdown`.
+/// Returns `(new_src, new_dst, moved_raw)`.
+pub fn move_note_lines(src_markdown: &str, range: Range<usize>, dst_markdown: &str) -> (String, String, String) {
+    let src_lines: Vec<&str> = src_markdown.lines().collect();
+    let start = range.start.min(src_lines.len());
+    let end = range.end.min(src_lines.len()).max(start);
+    let moved_raw = src_lines[start..end].join("\n");
+    let new_src = replace_note_lines(src_markdown, start..end, "");
+    let mut new_dst = dst_markdown.trim_end_matches('\n').to_string();
+    if !new_dst.is_empty() && !moved_raw.is_empty() {
+        new_dst.push_str("\n\n");
+    }
+    new_dst.push_str(&moved_raw);
+    if !new_dst.is_empty() {
+        new_dst.push('\n');
+    }
+    (new_src, new_dst, moved_raw)
 }
 

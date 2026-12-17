@@ -1,0 +1,28 @@
+A lifted block whose line was rewritten elsewhere shows This line changed and lets the user pick the matching line explicitly without guessing silently.
+note: Brief.md
+state: {"left_open": true}
+at: 2.6
+events: tap:canvas:Canvases|Changed.canvas@0.2 tap:canvas-lifted-repick:x1:0@1.2 key:s+cmd@1.8
+expect: rect:canvas-lifted-changed:x1: None
+expect: rect:canvas-lifted-body:x1: {any}
+--- before
+# Film brief
+
+## What it must say
+
+- Rewritten elsewhere completely.
+--- file Canvases/Changed.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Brief.md","x":40,"y":60,"width":280,"height":240,"props":{"view":"preview"}},
+  {"id":"x1","type":"file","file":"Brief.md","x":380,"y":80,"width":260,"height":160,"props":{"blocks":[{"hash":"dead","kind":"item","nth":0,"under":"What it must say"}]}}
+ ],
+ "edges": []
+}
+--- after
+# Film brief
+
+## What it must say
+
+- Rewritten elsewhere completely.
