@@ -144,6 +144,15 @@ struct CanvasHistory {
     redo: Vec<UndoStep>,
 }
 
+/// Active Peek (`Space`) or Open-beside (`Ctrl+Enter`) view mounted over/beside a canvas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasSideView {
+    pub node_id: String,
+    pub file: String,
+    pub mode: Mode,
+    pub layout: Option<ViewLayout>,
+}
+
 /// Runtime state for canvas mode on `App`.
 pub struct CanvasState {
     /// Vault-relative path of the canvas currently loaded in `doc` / `parse_error`.
@@ -181,6 +190,10 @@ pub struct CanvasState {
     pub group_scope: Vec<String>,
     /// Node ID currently stepped into (`Enter` / double-click): wheel & clicks go to its live view.
     pub stepped_in: Option<String>,
+    /// Modal Peek overlay (`Space` on a selected note card).
+    pub peek: Option<CanvasSideView>,
+    /// Docked Open-beside split pane (`Ctrl+Enter` on a selected note card).
+    pub beside: Option<CanvasSideView>,
     /// Active inline text editor for a `type: "text"` card `(node_id, edit, before_doc)`.
     pub editing_text: Option<(String, TextEdit, CanvasDoc)>,
     /// Active inline edge label editor `(edge_id, edit, before_doc)`.
@@ -229,6 +242,8 @@ impl Default for CanvasState {
             pending_connect_from: None,
             group_scope: Vec::new(),
             stepped_in: None,
+            peek: None,
+            beside: None,
             editing_text: None,
             editing_edge: None,
             editing_group: None,
@@ -257,6 +272,8 @@ impl CanvasState {
         self.pending_connect_from = None;
         self.group_scope.clear();
         self.stepped_in = None;
+        self.peek = None;
+        self.beside = None;
         self.editing_text = None;
         self.editing_edge = None;
         self.editing_group = None;
@@ -1723,20 +1740,35 @@ impl App {
     }
 
     /// Sets the live view & optional layout of card `id` in `.canvas` (never touching note front matter).
+    /// When the chosen view needs more room (e.g. Preview -> Map or Board), widens the card and
+    /// nudges overlapping neighbours outward — all recorded in one single undo step (`SPEC.md` Stage 5).
     pub fn canvas_set_card_view(&mut self, id: &str, mode: Mode, layout: Option<ViewLayout>, tx: &mut Tx) {
         if self.canvas.parse_error.is_some() {
             return;
         }
         let Some(before) = self.canvas.doc.clone() else { return };
         let changed = self.canvas.doc.as_mut().is_some_and(|doc| {
-            let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id && n.kind == "file") else {
+            let Some(idx) = doc.nodes.iter().position(|n| n.id == id && n.kind == "file") else {
                 return false;
             };
-            let (old_m, old_l) = node_view_and_layout(n);
+            let (old_m, old_l) = node_view_and_layout(&doc.nodes[idx]);
             if old_m == mode && old_l == layout {
                 return false;
             }
-            set_node_view_and_layout(n, mode, layout);
+            set_node_view_and_layout(&mut doc.nodes[idx], mode, layout);
+            let [tw, th] = default_card_size(mode);
+            let mut grew = false;
+            if doc.nodes[idx].width < tw as f64 {
+                doc.nodes[idx].width = tw as f64;
+                grew = true;
+            }
+            if matches!(mode, Mode::Map | Mode::Board) && doc.nodes[idx].height < th as f64 {
+                doc.nodes[idx].height = th as f64;
+                grew = true;
+            }
+            if grew {
+                make_room_for_node(doc, id, 24.0);
+            }
             true
         });
         self.canvas.last_view = mode;
@@ -1746,6 +1778,166 @@ impl App {
             self.save_active_canvas();
         }
         let _ = tx;
+    }
+
+    /// Toggles modal Peek (`Space`) for the selected note card, rendering the real live view
+    /// at reading/editing size via `ViewId::Peek`.
+    pub fn canvas_toggle_peek(&mut self, tx: &mut Tx) {
+        if self.canvas.peek.is_some() {
+            self.canvas_close_peek(tx);
+            return;
+        }
+        let Some(sv) = self.selected_note_side_view() else { return };
+        let mode = sv.mode;
+        self.canvas.stepped_in = None;
+        self.canvas.peek = Some(sv);
+        match mode {
+            Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key("board-columns"), false),
+            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Peek.key("editor"), false),
+            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+        }
+    }
+
+    pub fn canvas_close_peek(&mut self, tx: &mut Tx) {
+        if let Some(sc) = self.canvas_peek_scope()
+            && matches!(sc, crate::note_view::ViewScope::Mounted { mode: Mode::Edit, .. })
+        {
+            self.in_view(&sc, |s| {
+                s.wysiwym_commit_active();
+                s.wysiwym.active = None;
+            });
+        }
+        self.canvas.peek = None;
+        self.keys_to_note(tx);
+    }
+
+    /// Toggles the docked Open-beside split pane (`Ctrl+Enter`) for the selected note card.
+    pub fn canvas_toggle_beside(&mut self, tx: &mut Tx) {
+        let sel = self.selected_note_side_view();
+        if let Some(cur) = &self.canvas.beside {
+            if sel.as_ref().is_none_or(|sv| sv.file == cur.file) {
+                self.canvas_close_beside(tx);
+                return;
+            }
+        }
+        let Some(sv) = sel else { return };
+        let mode = sv.mode;
+        self.canvas.peek = None;
+        self.canvas.beside = Some(sv);
+        match mode {
+            Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key("board-columns"), false),
+            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Beside.key("editor"), false),
+            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+        }
+    }
+
+    pub fn canvas_close_beside(&mut self, tx: &mut Tx) {
+        if let Some(sc) = self.canvas_beside_scope()
+            && matches!(sc, crate::note_view::ViewScope::Mounted { mode: Mode::Edit, .. })
+        {
+            self.in_view(&sc, |s| {
+                s.wysiwym_commit_active();
+                s.wysiwym.active = None;
+            });
+        }
+        self.canvas.beside = None;
+        self.keys_to_note(tx);
+    }
+
+    pub fn canvas_set_beside_mode(&mut self, mode: Mode, tx: &mut Tx) {
+        if let Some(bv) = &mut self.canvas.beside {
+            bv.mode = mode;
+            bv.layout = None;
+        }
+        match mode {
+            Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key("board-columns"), false),
+            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Beside.key("editor"), false),
+            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+        }
+    }
+
+    pub fn canvas_set_peek_mode(&mut self, mode: Mode, tx: &mut Tx) {
+        if let Some(pv) = &mut self.canvas.peek {
+            pv.mode = mode;
+            pv.layout = None;
+        }
+        match mode {
+            Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key("board-columns"), false),
+            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Peek.key("editor"), false),
+            Mode::Preview | Mode::Map => self.keys_to_note(tx),
+        }
+    }
+
+    /// `Ctrl+Shift+Enter`: opens the selected note card's Markdown file in a normal tab.
+    pub fn canvas_open_in_tab(&mut self, tx: &mut Tx) {
+        if let Some(sv) = self.selected_note_side_view() {
+            self.canvas.peek = None;
+            self.open_file(&sv.file, None, tx);
+        }
+    }
+
+    fn selected_note_side_view(&self) -> Option<CanvasSideView> {
+        let doc = self.canvas.doc.as_ref()?;
+        let id = self.canvas.selected.last()?;
+        let node = doc.nodes.iter().find(|n| &n.id == id && n.kind == "file")?;
+        let rel = node.file.as_deref()?;
+        if !is_note_path(rel) || !self.files().contains_key(rel) {
+            return None;
+        }
+        let (mode, layout) = node_view_and_layout(node);
+        Some(CanvasSideView {
+            node_id: node.id.clone(),
+            file: rel.to_string(),
+            mode,
+            layout,
+        })
+    }
+
+    /// `-` and `+` on a selected Preview note card: shows fewer or more heading levels
+    /// (`props.maxLevel`, persisted in `.canvas` with undo).
+    pub fn canvas_adjust_heading_depth(&mut self, delta: i32, _tx: &mut Tx) -> bool {
+        if self.canvas.parse_error.is_some() || self.canvas.selected.len() != 1 {
+            return false;
+        }
+        let id = self.canvas.selected[0].clone();
+        let Some(before) = self.canvas.doc.clone() else { return false };
+        let changed = self.canvas.doc.as_mut().is_some_and(|doc| {
+            let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id && n.kind == "file") else {
+                return false;
+            };
+            let (mode, _) = node_view_and_layout(n);
+            if mode != Mode::Preview {
+                return false;
+            }
+            let cur = n.props.get("maxLevel").and_then(|v| v.as_u64());
+            let next: Option<u64> = if delta < 0 {
+                match cur {
+                    None => Some(3),
+                    Some(l) if l > 1 => Some(l - 1),
+                    Some(_) => return false,
+                }
+            } else {
+                match cur {
+                    None => return false,
+                    Some(l) if l < 3 => Some(l + 1),
+                    Some(_) => None,
+                }
+            };
+            match next {
+                Some(l) => {
+                    n.props.insert("maxLevel".into(), serde_json::Value::from(l));
+                }
+                None => {
+                    n.props.remove("maxLevel");
+                }
+            }
+            true
+        });
+        if changed {
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+        changed
     }
 
     /// Opens the existing layout picker (`Layer::Layouts`) configured for canvas card `id`.
@@ -2360,6 +2552,10 @@ impl App {
     /// `Esc` on a canvas: steps out one level at a time (editor -> stepped-in card ->
     /// non-Select tool -> entered group -> selection).
     pub fn canvas_esc(&mut self, tx: &mut Tx) -> bool {
+        if self.canvas.peek.is_some() {
+            self.canvas_close_peek(tx);
+            return true;
+        }
         if self.canvas.editing_text.is_some() {
             self.canvas_commit_text_edit();
             self.keys_to_note(tx);
@@ -2385,6 +2581,10 @@ impl App {
                 });
             }
             self.keys_to_note(tx);
+            return true;
+        }
+        if self.canvas.stepped_in.is_none() && self.canvas.beside.is_some() {
+            self.canvas_close_beside(tx);
             return true;
         }
         if self.canvas.tool != CanvasTool::Select {
@@ -2445,6 +2645,14 @@ impl App {
             if is_a && !m.shift {
                 if let Some(doc) = &self.canvas.doc {
                     self.canvas.selected = doc.nodes.iter().map(|n| n.id.clone()).collect();
+                }
+                return true;
+            }
+            if matches!(&ev.key, Key::Enter) {
+                if m.shift {
+                    self.canvas_open_in_tab(tx);
+                } else {
+                    self.canvas_toggle_beside(tx);
                 }
                 return true;
             }
@@ -2519,6 +2727,12 @@ impl App {
                     }
                 }
                 Key::Text(t) => match t.to_ascii_lowercase().as_str() {
+                    " " => {
+                        if self.canvas.peek.is_some() || !self.canvas.selected.is_empty() {
+                            self.canvas_toggle_peek(tx);
+                            return true;
+                        }
+                    }
                     "v" => { self.canvas.tool = CanvasTool::Select; self.canvas.connect_from = None; return true; }
                     "h" => { self.canvas.tool = CanvasTool::Hand; self.canvas.connect_from = None; return true; }
                     "c" => {
@@ -2550,6 +2764,16 @@ impl App {
                                 _ => Mode::Board,
                             };
                             self.canvas_set_card_view(&id, mode, None, tx);
+                            return true;
+                        }
+                    }
+                    "-" => {
+                        if self.canvas_adjust_heading_depth(-1, tx) {
+                            return true;
+                        }
+                    }
+                    "+" | "=" => {
+                        if self.canvas_adjust_heading_depth(1, tx) {
                             return true;
                         }
                     }
@@ -2698,4 +2922,59 @@ impl App {
         }
         self.sync_active_canvas_parse();
     }
+}
+
+/// Pushes overlapping non-group neighbour cards outward with `gutter` clearance after `anchor_id`
+/// expands (e.g. switching from Preview to Map or Board). Cascades cleanly across displaced
+/// neighbours and refits all groups; caller records `before` as a single undo step.
+fn make_room_for_node(doc: &mut CanvasDoc, anchor_id: &str, gutter: f64) {
+    let mut active = vec![anchor_id.to_string()];
+    for _pass in 0..16 {
+        let mut next_active = Vec::new();
+        for src_id in &active {
+            let Some(src) = doc.nodes.iter().find(|n| &n.id == src_id && n.kind != "group").cloned() else {
+                continue;
+            };
+            let sx0 = src.x - gutter;
+            let sy0 = src.y - gutter;
+            let sx1 = src.x + src.width + gutter;
+            let sy1 = src.y + src.height + gutter;
+            let scx = src.x + src.width * 0.5;
+            let scy = src.y + src.height * 0.5;
+            for other in &mut doc.nodes {
+                if other.kind == "group" || other.id == *src_id || other.id == anchor_id {
+                    continue;
+                }
+                let ox0 = other.x;
+                let oy0 = other.y;
+                let ox1 = other.x + other.width;
+                let oy1 = other.y + other.height;
+                if ox1 <= sx0 || ox0 >= sx1 || oy1 <= sy0 || oy0 >= sy1 {
+                    continue;
+                }
+                // Overlap detected: push along the least-invasive direction away from src.
+                let push_right = (src.x + src.width + gutter) - other.x;
+                let push_left = (other.x + other.width + gutter) - src.x;
+                let push_down = (src.y + src.height + gutter) - other.y;
+                let push_up = (other.y + other.height + gutter) - src.y;
+                let ocx = other.x + other.width * 0.5;
+                let ocy = other.y + other.height * 0.5;
+                let dx_dir = if ocx >= scx { push_right } else { -push_left };
+                let dy_dir = if ocy >= scy { push_down } else { -push_up };
+                if dx_dir.abs() <= dy_dir.abs() * 1.25 {
+                    other.x = (other.x + dx_dir).round();
+                } else {
+                    other.y = (other.y + dy_dir).round();
+                }
+                if !next_active.contains(&other.id) {
+                    next_active.push(other.id.clone());
+                }
+            }
+        }
+        if next_active.is_empty() {
+            break;
+        }
+        active = next_active;
+    }
+    refit_groups(doc);
 }

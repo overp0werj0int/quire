@@ -1,0 +1,28 @@
+Switching a Preview card to Board widens it and pushes overlapping neighbours outward, and one Ctrl+Z restores both the view/size and every moved neighbour.
+note: Note.md
+state: {"left_open": true}
+at: 2.6
+events: tap:canvas:Canvases|Room.canvas@0.2 tap:canvas-card:n1@0.8 key:5@1.1 key:z+cmd@1.6 key:5@2.0 key:s+cmd@2.3
+expect: rect:canvas-card:n1: {any}
+expect: rect:canvas-card:n2: {any}
+--- before
+# Note
+--- file Board.md
+# Board
+
+## Todo
+- Task one
+
+## Done
+- Task two
+--- file Canvases/Room.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Board.md","x":40,"y":60,"width":280,"height":240,"props":{"view":"preview"}},
+  {"id":"n2","type":"text","x":344,"y":60,"width":200,"height":180,"props":{"text":"Neighbour"}}
+ ],
+ "edges": []
+}
+--- after
+# Note

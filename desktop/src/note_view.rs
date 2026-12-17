@@ -180,6 +180,36 @@ impl NoteViewSpec {
         }
     }
 
+    pub fn peek(note: impl Into<String>, mode: Mode, layout: Option<ViewLayout>, size: [f32; 2]) -> Self {
+        Self {
+            id: ViewId::Peek,
+            note: note.into(),
+            mode,
+            layout,
+            size,
+            zoom: 1.0,
+            interactive: true,
+            max_level: None,
+            only_lines: None,
+            lifted_out: Vec::new(),
+        }
+    }
+
+    pub fn beside(note: impl Into<String>, mode: Mode, layout: Option<ViewLayout>, size: [f32; 2]) -> Self {
+        Self {
+            id: ViewId::Beside,
+            note: note.into(),
+            mode,
+            layout,
+            size,
+            zoom: 1.0,
+            interactive: true,
+            max_level: None,
+            only_lines: None,
+            lifted_out: Vec::new(),
+        }
+    }
+
     pub fn scope(&self) -> ViewScope {
         match &self.id {
             ViewId::Primary => ViewScope::Primary,
@@ -436,7 +466,7 @@ impl App {
     /// inline undo expiry) and applies any deferred cross-note navigation from a clicked link.
     pub fn poll_canvas_views(&mut self, t: f64, tx: &mut rune::Tx) -> bool {
         let mut changed = self.flush_pending_view_nav(tx);
-        let scopes: Vec<ViewScope> = match self.active_canvas_doc() {
+        let mut scopes: Vec<ViewScope> = match self.active_canvas_doc() {
             Some(doc) => {
                 let zoom = self.active_canvas_zoom();
                 doc.nodes
@@ -461,6 +491,12 @@ impl App {
             }
             None => Vec::new(),
         };
+        if let Some(sc) = self.canvas_peek_scope() {
+            scopes.push(sc);
+        }
+        if let Some(sc) = self.canvas_beside_scope() {
+            scopes.push(sc);
+        }
         for sc in &scopes {
             if let ViewScope::Mounted { mode, .. } = sc {
                 match mode {
@@ -494,6 +530,38 @@ impl App {
             layout,
             size: [node.width as f32, (node.height as f32 - 28.0).max(80.0)],
             zoom,
+        })
+    }
+
+    /// Returns the `ViewScope` for the active modal Peek view (`Space` on a canvas card).
+    pub fn canvas_peek_scope(&self) -> Option<ViewScope> {
+        let pv = self.canvas.peek.as_ref()?;
+        let sr = self.canvas.stage_rect.get();
+        let w = (sr[2] - 64.0).clamp(360.0, 740.0);
+        let h = (sr[3] - 64.0).clamp(280.0, 580.0);
+        Some(ViewScope::Mounted {
+            id: ViewId::Peek,
+            note: pv.file.clone(),
+            mode: pv.mode,
+            layout: pv.layout,
+            size: [w, (h - 40.0).max(160.0)],
+            zoom: 1.0,
+        })
+    }
+
+    /// Returns the `ViewScope` for the docked Open-beside pane (`Ctrl+Enter` on a canvas card).
+    pub fn canvas_beside_scope(&self) -> Option<ViewScope> {
+        let bv = self.canvas.beside.as_ref()?;
+        let sr = self.canvas.stage_rect.get();
+        let w = (sr[2] * 0.42).clamp(340.0, 520.0);
+        let h = sr[3].max(320.0);
+        Some(ViewScope::Mounted {
+            id: ViewId::Beside,
+            note: bv.file.clone(),
+            mode: bv.mode,
+            layout: bv.layout,
+            size: [w, (h - 38.0).max(160.0)],
+            zoom: 1.0,
         })
     }
 

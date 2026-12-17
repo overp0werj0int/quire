@@ -1,0 +1,26 @@
+Space opens live Peek modal and closes on Space; Ctrl+Enter opens live Open-beside split pane and editing inside beside updates both disk and the live canvas card.
+note: Brief.md
+state: {"left_open": true}
+at: 3.5
+events: tap:canvas:Canvases|Work.canvas@0.2 tap:canvas-card:n1@0.8 type:_@1.0 tap:canvas-peek-body@1.15 type:_@1.35 key:Enter+cmd@1.65 tap:canvas-beside-mode-source@1.95 tap:beside:editor@2.25 key:End+cmd@2.45 type:edited@2.65 key:Enter@2.95 key:s+cmd@3.15
+expect: rect:canvas-peek: None
+expect: rect:canvas-beside: {any}
+expect: rect:beside:editor: {any}
+expect: text:cv:n1:preview: '{any}Initial line{any}edited{any}'
+--- before
+# Brief
+
+Initial line
+--- file Canvases/Work.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Brief.md","x":40,"y":60,"width":300,"height":260,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Brief
+
+Initial line
+edited

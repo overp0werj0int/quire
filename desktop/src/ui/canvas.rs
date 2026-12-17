@@ -12,11 +12,12 @@ use super::V;
 use super::components::{
     BarAction, Button, CanvasOverview, CanvasOverviewSize, CanvasToolItem, CanvasToolbar,
     CanvasToolbarSize, ConnectionDot, Hint, IconButton, IconButtonSize, OverviewItem, checkbox_box,
-    input_focus_ring_when, popup_frame, section_header, selection_bar, selection_overlay,
+    dialog_frame, input_focus_ring_when, popup_frame, section_header, selection_bar,
+    selection_overlay,
 };
 use super::icons::{
-    CANVAS, COPY, CURSOR, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND, LINE_SEGMENT, MINUS, PLUS,
-    ROWS, TRASH,
+    CANVAS, COPY, CURSOR, EXTERNAL, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND, LINE_SEGMENT, MINUS,
+    PLUS, ROWS, SIDEBAR_RIGHT, TRASH,
 };
 use super::styles::{self, medium, mono, mono_line, sans, scale, weight};
 use super::tokens::{Elevation, Zone, radius, size, space};
@@ -539,7 +540,215 @@ pub(super) fn view(v: V) -> El {
             .child(zoom_hud),
     );
 
+    // Stage 5: Modal Peek overlay (`Space` on a selected note card) via shared `dialog_frame`
+    // and the real live `ui::note_view::render` (`ViewId::Peek`).
+    if let Some(pv) = &s.canvas.peek {
+        stage = stage.child(peek_overlay(v, pv, sw, sh));
+    }
+
+    // Stage 5: Open-beside side pane (`Ctrl+Enter` on a selected note card) docked cleanly beside
+    // the canvas stage using the real live `ui::note_view::render` (`ViewId::Beside`).
+    if let Some(bv) = &s.canvas.beside {
+        let beside_w = (sw * 0.42).clamp(340.0, 520.0);
+        return row()
+            .key("canvas-split")
+            .w_full()
+            .h_full()
+            .child(stage)
+            .child(beside_pane(v, bv, beside_w, sh));
+    }
+
     stage
+}
+
+/// Modal Peek card (`Space`): renders the note's real live view at comfortable reading/editing
+/// size inside the shared `dialog_frame`.
+fn peek_overlay(v: V, pv: &crate::canvas_app::CanvasSideView, sw: f32, sh: f32) -> El {
+    let p = v.p;
+    let c = Roles::new(p);
+    let pw = (sw - 64.0).clamp(360.0, 740.0);
+    let ph = (sh - 64.0).clamp(280.0, 580.0);
+    let body_h = (ph - 40.0).max(160.0);
+    let spec = NoteViewSpec::peek(pv.file.clone(), pv.mode, pv.layout, [pw, body_h]);
+    let live = super::note_view::render(v, &spec);
+    let title = md::base(&pv.file).to_string();
+    let rel_tab = pv.file.clone();
+
+    let modes = [
+        (Mode::Source, "Source"),
+        (Mode::Edit, "Edit"),
+        (Mode::Preview, "Preview"),
+        (Mode::Map, "Map"),
+        (Mode::Board, "Board"),
+    ];
+    let mut mode_row = row().gap(space::PX_2).center_y();
+    for (m, lbl) in modes {
+        let active = pv.mode == m;
+        let btn = if active {
+            Button::outline(p, format!("canvas-peek-mode-{}", m.id()), lbl)
+                .sm()
+                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_set_peek_mode(m, tx))
+        } else {
+            Button::ghost(p, format!("canvas-peek-mode-{}", m.id()), lbl)
+                .sm()
+                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_set_peek_mode(m, tx))
+        };
+        mode_row = mode_row.child(btn);
+    }
+
+    let header = row()
+        .key("canvas-peek-header")
+        .w_full()
+        .h(40.0)
+        .px(space::PX_12)
+        .gap(space::PX_8)
+        .center_y()
+        .child(
+            text(title)
+                .font(medium(scale::CONTROL))
+                .color(c.strong)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(mode_row)
+        .child(
+            IconButton::new(p, "canvas-peek-beside", &SIDEBAR_RIGHT, "Open beside")
+                .size(IconButtonSize::Sm)
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_toggle_beside(tx)),
+        )
+        .child(
+            IconButton::new(p, "canvas-peek-tab", &EXTERNAL, "Open in tab")
+                .size(IconButtonSize::Sm)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.canvas.peek = None;
+                    s.open_file(&rel_tab, None, tx);
+                }),
+        )
+        .child(
+            IconButton::close(p, "canvas-peek-close", "Close peek")
+                .size(IconButtonSize::Sm)
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_peek(tx)),
+        );
+
+    let card = dialog_frame(p, "canvas-peek", Some(pw))
+        .size(pw, ph)
+        .clip_rounded(radius::DIALOG)
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .child(header)
+                .child(el().w_full().h(1.0).fill(c.hairline))
+                .child(
+                    el().key("canvas-peek-body")
+                        .w_full()
+                        .grow(1.0)
+                        .shrink()
+                        .min_h(0.0)
+                        .clip_rounded(0.0)
+                        .child(live),
+                ),
+        );
+
+    let scrim = Color::BLACK.alpha(if p.dark { 0.48 } else { 0.24 });
+    el().key("canvas-peek-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(scrim)
+        .center()
+        .paint_order(80)
+        .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_peek(tx))
+        .child(card.on_press(|_s: &mut App| {}))
+}
+
+/// Docked Open-beside split pane (`Ctrl+Enter`): renders the note's real live view beside the
+/// canvas (`ViewId::Beside`).
+fn beside_pane(v: V, bv: &crate::canvas_app::CanvasSideView, bw: f32, sh: f32) -> El {
+    let p = v.p;
+    let c = Roles::new(p);
+    let body_h = (sh - 38.0).max(160.0);
+    let spec = NoteViewSpec::beside(bv.file.clone(), bv.mode, bv.layout, [bw, body_h]);
+    let live = super::note_view::render(v, &spec);
+    let title = md::base(&bv.file).to_string();
+    let rel_tab = bv.file.clone();
+
+    let modes = [
+        (Mode::Source, "Source"),
+        (Mode::Edit, "Edit"),
+        (Mode::Preview, "Preview"),
+        (Mode::Map, "Map"),
+        (Mode::Board, "Board"),
+    ];
+    let mut mode_row = row().gap(space::PX_2).center_y();
+    for (m, lbl) in modes {
+        let active = bv.mode == m;
+        let btn = if active {
+            Button::outline(p, format!("canvas-beside-mode-{}", m.id()), lbl)
+                .sm()
+                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_set_beside_mode(m, tx))
+        } else {
+            Button::ghost(p, format!("canvas-beside-mode-{}", m.id()), lbl)
+                .sm()
+                .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_set_beside_mode(m, tx))
+        };
+        mode_row = mode_row.child(btn);
+    }
+
+    let header = row()
+        .key("canvas-beside-header")
+        .w_full()
+        .h(38.0)
+        .px(space::PX_12)
+        .gap(space::PX_6)
+        .center_y()
+        .child(
+            text(title)
+                .font(medium(scale::CONTROL))
+                .color(c.strong)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(mode_row)
+        .child(
+            IconButton::new(p, "canvas-beside-tab", &EXTERNAL, "Open in tab")
+                .size(IconButtonSize::Sm)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.open_file(&rel_tab, None, tx);
+                }),
+        )
+        .child(
+            IconButton::close(p, "canvas-beside-close", "Close side pane")
+                .size(IconButtonSize::Sm)
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_beside(tx)),
+        );
+
+    row()
+        .key("canvas-beside")
+        .w(bw)
+        .h_full()
+        .fill(p.bg)
+        .child(el().w(1.0).h_full().fill(c.hairline))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h_full()
+                .child(header)
+                .child(el().w_full().h(1.0).fill(c.hairline))
+                .child(
+                    el().key("canvas-beside-body")
+                        .w_full()
+                        .grow(1.0)
+                        .shrink()
+                        .min_h(0.0)
+                        .clip_rounded(0.0)
+                        .child(live),
+                ),
+        )
 }
 
 /// Renders a `type: "group"` frame behind its members (`Threads.dc.html`).

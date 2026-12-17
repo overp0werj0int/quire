@@ -1,0 +1,27 @@
+Pressing minus on a selected Preview note card adjusts props.maxLevel to hide deeper headings cleanly.
+note: Note.md
+state: {"left_open": true}
+at: 2.4
+events: tap:canvas:Canvases|Depth.canvas@0.2 tap:canvas-card:n1@0.8 key:-@1.1 key:-@1.4 key:s+cmd@1.9
+expect: rect:canvas-card:n1: {any}
+expect: text:cv:n1:preview: 'Top Heading Second Level'
+--- before
+# Note
+--- file Deep.md
+# Top Heading
+
+## Second Level
+
+### Third Level
+
+Deep detail paragraph.
+--- file Canvases/Depth.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Deep.md","x":40,"y":60,"width":320,"height":320,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Note

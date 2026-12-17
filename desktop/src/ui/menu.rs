@@ -211,12 +211,30 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                 && crate::canvas_app::is_note_path(&rel)
             {
                 let rel_open = rel.clone();
+                let id_peek = id.to_string();
+                let id_beside = id.to_string();
                 entries.push(entry(Item {
                     key: Some("canvas-menu-step-in"),
                     keys: Some(keymap::label_of("Enter")),
                     ..item(&icons::PENCIL, "Step into note", Box::new(move |s, tx| {
                         s.canvas.selected = vec![id1.clone()];
                         s.canvas_step_in(tx);
+                    }))
+                }));
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-peek"),
+                    keys: Some("Space".into()),
+                    ..item(&icons::EYE, "Peek", Box::new(move |s, tx| {
+                        s.canvas.selected = vec![id_peek.clone()];
+                        s.canvas_toggle_peek(tx);
+                    }))
+                }));
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-beside"),
+                    keys: Some(keymap::label_of("Ctrl+Enter")),
+                    ..item(&icons::SIDEBAR_RIGHT, "Open beside", Box::new(move |s, tx| {
+                        s.canvas.selected = vec![id_beside.clone()];
+                        s.canvas_toggle_beside(tx);
                     }))
                 }));
                 entries.push(entry(Item {
@@ -228,6 +246,7 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                 }));
                 entries.push(entry(Item {
                     key: Some("canvas-menu-open-tab"),
+                    keys: Some(keymap::label_of("Ctrl+Shift+Enter")),
                     ..item(&icons::EXTERNAL, "Open note in tab", Box::new(move |s, tx| {
                         s.open_file(&rel_open, None, tx);
                     }))

@@ -64,6 +64,77 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
         return true;
     }
     if vault && s.is_canvas_tab() && stop.is_none() {
+        // Modal Peek (`Space`) takes top priority over canvas shortcuts and routes keys to its
+        // mounted real view (`ViewId::Peek`), with `Space` (outside text fields) or `Esc` closing it.
+        if let Some(scope) = s.canvas_peek_scope() {
+            if !field && matches!(&ev.key, rune::Key::Text(t) if t == " ") && ev.mods == rune::Mods::default() {
+                s.canvas_close_peek(tx);
+                return true;
+            }
+            if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() {
+                let consumed = if matches!(
+                    scope,
+                    crate::note_view::ViewScope::Mounted {
+                        mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
+                        ..
+                    }
+                ) {
+                    let c = s.in_view(&scope, |s| on_key(s, ev, tx));
+                    s.flush_pending_view_nav(tx);
+                    c
+                } else {
+                    false
+                };
+                if consumed {
+                    return true;
+                }
+                s.canvas_close_peek(tx);
+                return true;
+            }
+            if !field
+                && matches!(
+                    scope,
+                    crate::note_view::ViewScope::Mounted {
+                        mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
+                        ..
+                    }
+                )
+            {
+                let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
+                s.flush_pending_view_nav(tx);
+                if consumed {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // When focus is inside the docked Open-beside pane (`beside:*`), route view keys there.
+        if tx.focused().is_some_and(|k| k.starts_with("beside:"))
+            && let Some(scope) = s.canvas_beside_scope()
+            && matches!(
+                scope,
+                crate::note_view::ViewScope::Mounted {
+                    mode: crate::app::Mode::Board | crate::app::Mode::Map | crate::app::Mode::Preview,
+                    ..
+                }
+            )
+        {
+            if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() {
+                let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
+                s.flush_pending_view_nav(tx);
+                if consumed {
+                    return true;
+                }
+                s.canvas_close_beside(tx);
+                return true;
+            } else if !field {
+                let consumed = s.in_view(&scope, |s| on_key(s, ev, tx));
+                s.flush_pending_view_nav(tx);
+                if consumed {
+                    return true;
+                }
+            }
+        }
         // When stepped into a live note card, route keys to that mounted view's real handlers
         // first (so Board/Map/Preview/Edit/Source behave identically to the main window).
         if let Some(nid) = s.canvas.stepped_in.clone()
