@@ -1,0 +1,51 @@
+Editing a lifted line confines caret/Home/End/Ctrl+End/Down/Backspace to the lifted lines, never rebinds to a different block kind, allows dragging the card header while editing, and shows This line changed when the heading is gone and text rewritten (N2, N3, N8, M9).
+note: Brief.md
+state: {"left_open": true}
+at: 5.0
+events: tap:canvas:Canvases|L.canvas@0.2 tap:canvas-card:n1@0.6 key:l+shift@0.9 tap:canvas-lift-pick:2@1.2 key:Enter@1.5 key:Home@1.8 key:Enter@2.0 key:Down@2.2 key:Down@2.4 key:End+cmd@2.6 type:ZZ@2.85 drag:canvas-lifted-head:x1>120,40@3.3 key:s+cmd@3.9
+expect: filehas:Canvases/L.canvas="kind":"item": true
+expect: filehas:Canvases/L.canvas="kind":"heading": false
+expect: filehas:Canvases/L.canvas="x":364,"y":0: false
+expect: filehas:Brief.md=Plain and short.\nZZ: false
+expect: text:canvas-lifted-changed:x2: 'This line changed Pick the line again: TBD A slow pan over the desk Shots Cold open Ending'
+--- before
+# Film brief
+
+## What it must say
+
+- There is no import.
+- One note, three shapes.
+
+## Tone
+
+Plain and short.
+--- file Rewritten.md
+# Shots
+
+## Cold open
+
+- A slow pan over the desk
+
+## Ending
+
+- TBD
+--- file Canvases/L.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Brief.md","x":0,"y":0,"width":320,"height":340,"props":{"view":"preview"}},
+  {"id":"x2","type":"file","file":"Rewritten.md","x":0,"y":380,"width":280,"height":140,"props":{"blocks":[{"hash":"9344","kind":"item","nth":0,"under":"Opening"}]}}
+ ],
+ "edges": []
+}
+--- after
+# Film brief
+
+## What it must say
+
+- There is no import.ZZ
+- One note, three shapes.
+
+## Tone
+
+Plain and short.

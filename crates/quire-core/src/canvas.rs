@@ -856,21 +856,16 @@ pub fn index_note_blocks(markdown: &str) -> Vec<IndexedBlock> {
 }
 
 /// Resolves a `BlockRef` against `markdown` without adding IDs or comments to the note.
-/// Never guesses silently: if the enclosing heading still exists (so only the block changed),
-/// or if more than one block could match after a heading rename, returns `Changed` (`M9`).
+/// Never guesses silently: when `bref.under` is non-empty, only an exact `(under, kind, hash, nth)`
+/// match resolves automatically — if the heading was renamed/removed or the line was rewritten,
+/// returns `Changed` so the user explicitly chooses (`M9`). When `bref.under` is empty (top-level
+/// block or locked-note scrubbed heading), a unique `(kind, hash)` match resolves cleanly.
 pub fn resolve_block_ref(markdown: &str, bref: &BlockRef) -> ResolvedBlock {
     let blocks = index_note_blocks(markdown);
     if let Some(exact) = blocks.iter().find(|b| b.block_ref == *bref) {
         return ResolvedBlock::Exact(exact.clone());
     }
-    let heading_still_present = !bref.under.is_empty()
-        && blocks.iter().any(|b| {
-            b.block_ref.under == bref.under
-                || (b.block_ref.kind == "heading" && b.excerpt == make_excerpt(&bref.under, 44))
-        });
-    if !heading_still_present {
-        // Heading was renamed/removed (or scrubbed for a locked note): allow a match ONLY when
-        // `(kind, hash)` uniquely identifies a single block across the note.
+    if bref.under.is_empty() {
         let hash_matches: Vec<&IndexedBlock> = blocks
             .iter()
             .filter(|b| b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash)
@@ -879,12 +874,14 @@ pub fn resolve_block_ref(markdown: &str, bref: &BlockRef) -> ResolvedBlock {
             return ResolvedBlock::Exact(hash_matches[0].clone());
         }
     }
-    // Otherwise: rewritten or ambiguous — rank blocks under the same heading first for explicit user re-pick.
+    // Otherwise: rewritten or heading changed — rank exact hash/same-heading/same-kind first for
+    // explicit user re-pick.
     let mut candidates = blocks;
     candidates.sort_by_key(|b| {
-        let same_under = b.block_ref.under == bref.under;
+        let same_hash = b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash;
+        let same_under = !bref.under.is_empty() && b.block_ref.under == bref.under;
         let same_kind = b.block_ref.kind == bref.kind;
-        (!same_under, !same_kind, b.lines.start)
+        (!same_hash, !same_under, !same_kind, b.lines.start)
     });
     ResolvedBlock::Changed { candidates }
 }

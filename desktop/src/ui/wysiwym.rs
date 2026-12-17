@@ -134,6 +134,16 @@ pub fn wysiwym(v: V) -> El {
         if para_focus && active_lines.is_some() {
             block_el = block_el.opacity(0.32);
         }
+        if let crate::note_view::ViewScope::Mounted {
+            id: crate::note_view::ViewId::Card(ref cid),
+            ..
+        } = sc_l
+        {
+            let cid = cid.clone();
+            block_el = block_el.on_drawn_layout_tx(move |s: &mut App, rect, tx| {
+                s.canvas_record_block_rect(&cid, line, rect, tx);
+            });
+        }
         let raw_lay = raw_row_key.clone();
         page_col = page_col.child(
             el().key(v.key(&format!("wysiwym-row:{raw_row_key}")))
@@ -621,13 +631,35 @@ fn on_wysiwym_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
-    // Ctrl+Home / Ctrl+End jump to the first / last block of the note.
+    // Ctrl+Home / Ctrl+End jump to the first / last block of the note (or lifted card span, `N3`).
     if (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt && !ev.mods.shift && !ev.mods.logo && matches!(ev.key, Key::Home | Key::End) {
         let end = matches!(ev.key, Key::End);
         let doc = s.doc();
-        if let Some(bl) = if end { doc.blocks.last() } else { doc.blocks.first() } {
-            let lines = bl.lines.clone();
-            s.wysiwym_activate_block(lines, if end { CaretPos::End } else { CaretPos::Start }, tx);
+        let target_lines = if let Some(lim) = s.canvas_lifted_edit_range() {
+            let allowed: Vec<std::ops::Range<usize>> = doc
+                .blocks
+                .iter()
+                .filter(|b| b.lines.start < lim.end && lim.start < b.lines.end)
+                .map(|b| b.lines.start.max(lim.start)..b.lines.end.min(lim.end))
+                .filter(|r| r.start < r.end)
+                .collect();
+            if end {
+                allowed.last().cloned()
+            } else {
+                allowed.first().cloned()
+            }
+        } else {
+            (if end { doc.blocks.last() } else { doc.blocks.first() }).map(|bl| bl.lines.clone())
+        };
+        if let Some(lines) = target_lines {
+            let caret = if end { CaretPos::End } else { CaretPos::Start };
+            s.wysiwym_activate_block(lines.clone(), caret, tx);
+            if let Some(ab) = s.wysiwym.active.as_mut()
+                && ab.lines == lines
+            {
+                let pos = if end { ab.edit.text.len() } else { 0 };
+                ab.edit.set_selection(pos, pos);
+            }
             let to = if end { s.reader.scroll.get()[1] } else { 0.0 };
             s.travel_commit(to, tx);
         }

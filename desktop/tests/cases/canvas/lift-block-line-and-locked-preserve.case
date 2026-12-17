@@ -1,17 +1,19 @@
-Dropping a line onto a note body attaches toBlock, and saving a canvas with a lifted card of a locked note preserves blocks with empty under instead of converting it to a whole-note card (S3, S13).
+Dropping a line onto a specific task line of a note attaches that exact task block (never the heading), and saving a canvas with a lifted card of a locked note preserves blocks with empty under (S3, S13).
 note: Plan.md
 state: {"left_open": true}
-at: 2.4
-events: tap:canvas:Canvases|K.canvas@0.2 tap:canvas-card:t@0.6 drag:canvas-port-t-e>310,-320@1.1 tap:canvas-card:n2@1.6 key:Right@1.8 key:s+cmd@2.1
+at: 2.6
+events: tap:canvas:Canvases|K.canvas@0.2 tap:canvas-card:t@0.6 drag:canvas-port-t-e>310,-195@1.1 tap:canvas-card:n2@1.6 key:Right@1.8 key:s+cmd@2.1
 expect: text:canvas-lifted-head:x1: 'from Diary Put back'
-expect: file:Canvases/K.canvas: Canvases/K.canvas (519 bytes)
+expect: filehas:Canvases/K.canvas="kind":"item": true
+expect: filehas:Canvases/K.canvas="kind":"heading": false
+expect: filehas:Canvases/K.canvas="under":"Diary": false
+expect: filehas:Canvases/K.canvas="under":"": true
 --- before
 # Plan
 
-## Goals
+- [ ] Task one
 
-- Keep it simple
-- Ship cleanly
+See [[Diary]].
 --- file Diary.md
 %QUIRE-LOCKED-NOTE v1 pbkdf2-sha256 1000 MDEyMzQ1Njc4OWFiY2RlZg==
 
@@ -32,7 +34,6 @@ UVVJUkUxuYsECSutmGY8MVrT44GXP+mqVNaRrkyLtnVcXqlJUQ/+AdtwaCyZUuSDFLdqVw==
 --- after
 # Plan
 
-## Goals
+- [ ] Task one
 
-- Keep it simple
-- Ship cleanly
+See [[Diary]].

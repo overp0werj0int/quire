@@ -431,8 +431,10 @@ impl App {
             let r = line_bytes(&ab.synced_text, &ab.lines);
             format!("{}{}{}", &ab.synced_text[..r.start], ab.edit.text, &ab.synced_text[r.end..])
         };
+        let old_len = ab.lines.end.saturating_sub(ab.lines.start);
         let new_len = line_count_of_slice(&ab.edit.text);
         ab.lines = ab.lines.start..(ab.lines.start + new_len);
+        let delta = new_len as isize - old_len as isize;
         let changed = new_note_text != ab.synced_text;
         ab.synced_text = new_note_text.clone();
         if changed {
@@ -440,6 +442,9 @@ impl App {
         }
         let line_start = ab.lines.start;
         self.wysiwym.remembered_line.insert(rel.clone(), line_start);
+        if delta != 0 {
+            self.canvas_adjust_lifted_edit_range(delta);
+        }
 
         if changed {
             if self.unlocked.contains_key(&rel) {
@@ -471,6 +476,7 @@ impl App {
         if !self.editing_wysiwym() {
             return false;
         }
+        let confine = self.canvas_lifted_edit_range();
         self.wysiwym_commit_active();
         let Some(cur_lines) = self.wysiwym_active_lines() else {
             return false;
@@ -478,6 +484,42 @@ impl App {
         let doc = self.doc();
         if doc.blocks.is_empty() {
             return false;
+        }
+        if let Some(lim) = confine {
+            let allowed: Vec<Range<usize>> = doc
+                .blocks
+                .iter()
+                .filter(|b| b.lines.start < lim.end && lim.start < b.lines.end)
+                .map(|b| b.lines.start.max(lim.start)..b.lines.end.min(lim.end))
+                .filter(|r| r.start < r.end)
+                .collect();
+            if allowed.is_empty() {
+                return true;
+            }
+            let cur_idx = allowed
+                .iter()
+                .position(|r| r.start <= cur_lines.start && cur_lines.start < r.end)
+                .or_else(|| allowed.iter().rposition(|r| r.start <= cur_lines.start))
+                .unwrap_or(0);
+            let next_idx = if down {
+                if cur_idx + 1 >= allowed.len() {
+                    return true;
+                }
+                cur_idx + 1
+            } else {
+                if cur_idx == 0 {
+                    return true;
+                }
+                cur_idx - 1
+            };
+            let next_lines = allowed[next_idx].clone();
+            let caret = if down { CaretPos::Start } else { CaretPos::End };
+            let Some(rel) = self.active.clone() else { return true };
+            let text = self.active_text().to_string();
+            self.wysiwym_set_active_block(&rel, &text, next_lines, caret);
+            self.ac_reset();
+            self.focus_editor(tx);
+            return true;
         }
         let cur_idx = doc
             .blocks
@@ -523,6 +565,17 @@ impl App {
         let (anchor, focus) = (ab.edit.anchor, ab.edit.focus);
         let block_lines = ab.lines.clone();
 
+        // N2/N3: When editing a lifted card, never insert a blank line before the card's first
+        // line (`Home` + `Enter` at byte 0 of `lim.start`), which would shift the lifted block out
+        // of `lim.start` and detach or rebind the card.
+        if let Some(lim) = self.canvas_lifted_edit_range()
+            && anchor == 0
+            && focus == 0
+            && block_lines.start <= lim.start
+        {
+            return true;
+        }
+
         // 1. Lists, quotes, and GFM tables keep standard writer Enter continuation.
         if let Some(ed) = crate::writer::enter(&block_text, anchor, focus) {
             self.apply_edit(ed, tx);
@@ -567,6 +620,10 @@ impl App {
         let text = self.active_text().to_string();
         let r = line_bytes(&text, &lines);
         self.splice_note(&rel, r.end..r.end, sep);
+        let added = sep.bytes().filter(|&b| b == b'\n').count() as isize;
+        if added != 0 {
+            self.canvas_adjust_lifted_edit_range(added);
+        }
         let updated = self.active_text().to_string();
         let new_start = lines.end + new_line_offset;
         self.wysiwym_set_active_block(&rel, &updated, new_start..(new_start + 1), CaretPos::Start);
@@ -588,6 +645,14 @@ impl App {
         }
         let cur_lines = ab.lines.clone();
         let cur_empty = ab.edit.text.is_empty();
+        // N2/N3: In a lifted-card edit session, never merge across the top boundary into hidden
+        // blocks outside the card.
+        let confine = self.canvas_lifted_edit_range();
+        if let Some(ref lim) = confine
+            && cur_lines.start <= lim.start
+        {
+            return true;
+        }
         if cur_lines.start == 0 {
             return false;
         }
@@ -595,10 +660,16 @@ impl App {
         let Some(rel) = self.active.clone() else { return false };
         let text = self.active_text().to_string();
         let doc = self.doc();
-        let prev_block = doc.blocks.iter().rev().find(|b| b.lines.end <= cur_lines.start).cloned();
+        let prev_block = doc
+            .blocks
+            .iter()
+            .rev()
+            .find(|b| b.lines.end <= cur_lines.start && confine.as_ref().is_none_or(|lim| b.lines.start >= lim.start))
+            .cloned();
         let Some(prev) = prev_block else {
-            return false;
+            return confine.is_some();
         };
+        let before_total = text.lines().count() as isize;
         let prev_r = line_bytes(&text, &prev.lines);
         let cur_r = line_bytes(&text, &cur_lines);
         if cur_empty {
@@ -606,6 +677,10 @@ impl App {
             let del_end = cur_r.end.min(text.len());
             self.splice_note(&rel, prev_r.end..del_end, "");
             let updated = self.active_text().to_string();
+            let delta = updated.lines().count() as isize - before_total;
+            if delta != 0 {
+                self.canvas_adjust_lifted_edit_range(delta);
+            }
             let (lines, _) = self.wysiwym_pick_block_for_line(prev.lines.start, None, false);
             self.wysiwym_set_active_block(&rel, &updated, lines, CaretPos::End);
         } else {
@@ -613,6 +688,10 @@ impl App {
             let join_local = prev_r.len();
             self.splice_note(&rel, prev_r.end..cur_r.start, "");
             let updated = self.active_text().to_string();
+            let delta = updated.lines().count() as isize - before_total;
+            if delta != 0 {
+                self.canvas_adjust_lifted_edit_range(delta);
+            }
             let (lines, _) = self.wysiwym_pick_block_for_line(prev.lines.start, None, false);
             self.wysiwym_set_active_block(&rel, &updated, lines, CaretPos::LocalByte(join_local));
         }

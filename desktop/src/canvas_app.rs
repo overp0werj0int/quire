@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{Drag, Key, KeyEvent, Live, MagnifyEvent, Mods, Phase, TextEdit, Tx, WheelEvent};
@@ -185,6 +186,19 @@ pub struct CanvasSideView {
     pub layout: Option<ViewLayout>,
 }
 
+/// Active WYSIWYM editing session for a lifted block/section card (`M8`, `N2`, `N3`):
+/// confines caret/navigation/deletion strictly to `range` and never rebinds to a different kind.
+#[derive(Clone, Debug)]
+pub struct LiftedEditSession {
+    pub card_id: String,
+    pub before_canvas: CanvasDoc,
+    pub rel: String,
+    pub before_note: String,
+    pub range: std::ops::Range<usize>,
+    pub orig_kind: String,
+    pub orig_under: String,
+}
+
 /// Active path playback session (`Ctrl+Shift+P`, Stage 8).
 #[derive(Clone, Debug)]
 pub struct CanvasPlay {
@@ -250,9 +264,8 @@ pub struct CanvasState {
     pub editing_edge: Option<(String, TextEdit, CanvasDoc)>,
     /// Active inline group title editor `(group_id, edit, before_doc)`.
     pub editing_group: Option<(String, TextEdit, CanvasDoc)>,
-    /// Active WYSIWYM editing session for a lifted block/section card (`M8`):
-    /// `(card_id, before_canvas_doc, file_rel, before_note_text, anchor_start_line)`.
-    pub lifted_edit_session: Option<(String, CanvasDoc, String, String, usize)>,
+    /// Active WYSIWYM editing session for a lifted block/section card (`M8`, `N2`, `N3`).
+    pub lifted_edit_session: Option<LiftedEditSession>,
     /// Card id added via Shift+mouse-down during `canvas_card_drag` so the matching `on_press`
     /// does not immediately toggle it back off.
     pub shift_added_on_down: Option<String>,
@@ -294,12 +307,17 @@ pub struct CanvasState {
     pub space_opened_peek: bool,
 
     /// S18: Per-frame caches invalidated by `(vault_id, vault_writes, doc_gen)` so builders never
-    /// read PDF files, parse nested canvases, or scan the vault on every frame.
+    /// read PDF files, parse nested canvases, index blocks, or scan the vault on every frame.
     pub doc_gen: u64,
     pdf_pages_cache: RefCell<HashMap<(u64, u64, String), Option<usize>>>,
     nested_mini_cache: RefCell<HashMap<(u64, u64, String), Option<Vec<NestedMiniRect>>>>,
     pile_matches_cache: RefCell<HashMap<(u64, u64, String), Vec<String>>>,
-    wikilinks_cache: RefCell<Option<((u64, u64, u64), Vec<(String, String)>)>>,
+    blocks_cache: RefCell<HashMap<(u64, u64, String), Rc<Vec<canvas::IndexedBlock>>>>,
+    /// `(from_card_id, to_card_id, source_block_line)` (`m5`, `S18`).
+    wikilinks_cache: RefCell<Option<((u64, u64, u64), Vec<(String, String, Option<usize>)>)>>,
+    /// Real laid-out block rects per canvas card in card-local world coords (`S3`, `m5`):
+    /// `card_id -> (0-based line -> [lx, ly, lw, lh])`.
+    pub card_block_rects: RefCell<HashMap<String, BTreeMap<usize, [f32; 4]>>>,
 }
 
 impl Default for CanvasState {
@@ -356,7 +374,9 @@ impl Default for CanvasState {
             pdf_pages_cache: RefCell::new(HashMap::new()),
             nested_mini_cache: RefCell::new(HashMap::new()),
             pile_matches_cache: RefCell::new(HashMap::new()),
+            blocks_cache: RefCell::new(HashMap::new()),
             wikilinks_cache: RefCell::new(None),
+            card_block_rects: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -393,6 +413,7 @@ impl CanvasState {
         self.space_opened_peek = false;
         self.ov_xform.set(None);
         self.cull_bounds.set(None);
+        self.card_block_rects.borrow_mut().clear();
         self.doc_gen = self.doc_gen.wrapping_add(1);
     }
 
@@ -2638,7 +2659,163 @@ impl App {
         Some(id)
     }
 
-    /// Resolves which block inside whole-note card `target_id` sits under `world_pt` (`S3`).
+    /// Records a real laid-out block or list-item window rect for canvas card `card_id` in
+    /// card-local world coordinates (`S3`, `m5`). Calls `tx.live_only()` when unchanged so layout
+    /// recording never loops or slows panning.
+    pub fn canvas_record_block_rect(
+        &mut self,
+        card_id: &str,
+        line: usize,
+        win_rect: [f32; 4],
+        tx: &mut Tx,
+    ) {
+        let Some(doc) = &self.canvas.doc else { return };
+        let Some(node) = doc.nodes.iter().find(|n| n.id == card_id) else { return };
+        let z = self.canvas_camera().zoom.max(0.05);
+        let tl = self.canvas_win_to_world([win_rect[0], win_rect[1]]);
+        let local = [
+            tl[0] - node.x as f32,
+            tl[1] - node.y as f32,
+            win_rect[2] / z,
+            win_rect[3] / z,
+        ];
+        let mut map = self.canvas.card_block_rects.borrow_mut();
+        let entry = map.entry(card_id.to_string()).or_default();
+        let same = entry.get(&line).is_some_and(|p| {
+            (p[0] - local[0]).abs() < 0.75
+                && (p[1] - local[1]).abs() < 0.75
+                && (p[2] - local[2]).abs() < 0.75
+                && (p[3] - local[3]).abs() < 0.75
+        });
+        if same {
+            tx.live_only();
+            return;
+        }
+        entry.insert(line, local);
+        drop(map);
+        // Only request a redraw if an edge, wikilink, or lifted trail anchors on this card.
+        let has_anchor = doc.edges.iter().any(|e| {
+            (e.from == card_id && e.from_block().is_some())
+                || (e.to == card_id && e.to_block().is_some())
+        }) || doc.nodes.iter().any(|n| {
+            n.id != card_id
+                && n.blocks().is_some()
+                && n.file.as_deref() == node.file.as_deref()
+        }) || self
+            .canvas_wikilinks_with_lines()
+            .iter()
+            .any(|(f, _, _)| f == card_id);
+        if !has_anchor {
+            tx.live_only();
+        }
+    }
+
+    /// S18: Cached indexed blocks for `rel`, invalidated by `(vault_id, vault_writes, rel)` so
+    /// anchors, wikilinks, and lifted cards never re-index Markdown every frame.
+    pub fn canvas_indexed_blocks(&self, rel: &str) -> Rc<Vec<canvas::IndexedBlock>> {
+        let (vid, vw) = self.canvas_cache_epoch();
+        let key = (vid, vw, rel.to_string());
+        if let Some(cached) = self.canvas.blocks_cache.borrow().get(&key) {
+            return Rc::clone(cached);
+        }
+        let blocks = Rc::new(canvas::index_note_blocks(self.note_text_for(rel)));
+        let mut cache = self.canvas.blocks_cache.borrow_mut();
+        if cache.len() > 128 {
+            cache.clear();
+        }
+        cache.insert(key, Rc::clone(&blocks));
+        blocks
+    }
+
+    /// Resolves `bref` against `rel` using the cached block index (`S18`, `M9`).
+    pub fn canvas_resolve_block_cached(&self, rel: &str, bref: &canvas::BlockRef) -> canvas::ResolvedBlock {
+        let blocks = self.canvas_indexed_blocks(rel);
+        if let Some(exact) = blocks.iter().find(|b| b.block_ref == *bref) {
+            return canvas::ResolvedBlock::Exact(exact.clone());
+        }
+        if bref.under.is_empty() {
+            let hash_matches: Vec<&canvas::IndexedBlock> = blocks
+                .iter()
+                .filter(|b| b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash)
+                .collect();
+            if hash_matches.len() == 1 {
+                return canvas::ResolvedBlock::Exact(hash_matches[0].clone());
+            }
+        }
+        let mut candidates = (*blocks).clone();
+        candidates.sort_by_key(|b| {
+            let same_hash = b.block_ref.kind == bref.kind && b.block_ref.hash == bref.hash;
+            let same_under = !bref.under.is_empty() && b.block_ref.under == bref.under;
+            let same_kind = b.block_ref.kind == bref.kind;
+            (!same_hash, !same_under, !same_kind, b.lines.start)
+        });
+        canvas::ResolvedBlock::Changed { candidates }
+    }
+
+    /// Returns the real laid-out card-local rect `[lx, ly, lw, lh]` for 0-based `line` inside
+    /// `node`, from the view's own laid-out geometry (Preview/Edit `card_block_rects`, Board
+    /// `card_rects`/`head_rects`, Map `laid`, or exact Source line metrics). Never guesses (`S3`, `m5`).
+    pub fn canvas_block_local_rect(&self, node: &CanvasNode, line: usize) -> Option<[f32; 4]> {
+        let (mode, _) = node_view_and_layout(node);
+        let z = self.canvas_camera().zoom.max(0.05);
+        match mode {
+            Mode::Preview | Mode::Edit => {
+                let map = self.canvas.card_block_rects.borrow();
+                let rects = map.get(&node.id)?;
+                if let Some(&r) = rects.get(&line) {
+                    return Some(r);
+                }
+                // Fall back to the nearest enclosing recorded block at or before `line` (only if
+                // within 2 lines, e.g. continuation line of a paragraph).
+                rects
+                    .range(..=line)
+                    .next_back()
+                    .filter(|(l, _)| line.saturating_sub(**l) <= 2)
+                    .map(|(_, r)| *r)
+            }
+            Mode::Board => {
+                let rel = node.file.as_deref()?;
+                let slot = self.view_slots.get(&ViewId::Card(node.id.clone()))?;
+                let doc = self.doc_for(rel);
+                let tree = crate::map::build(&doc, self.note_text_for(rel), rel);
+                let nid = tree.nodes.iter().find(|n| n.own.start == line)?.id;
+                let bl = slot.board.layout.borrow();
+                let r = bl
+                    .cards
+                    .get(&nid)
+                    .or_else(|| bl.heads.get(&nid))
+                    .copied()?;
+                let _ = z;
+                Some([r[0] - bl.view[0], 28.0 + (r[1] - bl.view[1]), r[2], r[3]])
+            }
+            Mode::Map => {
+                let rel = node.file.as_deref()?;
+                let slot = self.view_slots.get(&ViewId::Card(node.id.clone()))?;
+                let laid = slot.map.cached_laid()?;
+                let tree = slot.map.cached_tree()?;
+                let idx = tree.nodes.iter().position(|n| n.own.start == line)?;
+                let place = laid.at.get(idx).copied().flatten()?;
+                let view = slot.map.views.get(rel);
+                let (pan, mz) = view.map(|v| (v.pan, v.zoom)).unwrap_or(([0.0, 0.0], 1.0));
+                let lx = pan[0] + place.x * mz;
+                let ly = 28.0 + pan[1] + place.y * mz;
+                Some([lx, ly, place.w * mz, place.h * mz])
+            }
+            Mode::Source => {
+                let lh = (self.settings().size as f32 * 1.55).max(16.0);
+                let scroll_y = self
+                    .view_slots
+                    .get(&ViewId::Card(node.id.clone()))
+                    .map(|sl| sl.reader.scroll.get()[0])
+                    .unwrap_or(0.0);
+                let ly = 28.0 + 16.0 + line as f32 * lh - scroll_y;
+                Some([16.0, ly, (node.width as f32 - 32.0).max(40.0), lh])
+            }
+        }
+    }
+
+    /// Resolves which real laid-out block inside whole-note card `target_id` sits under `world_pt`
+    /// (`S3`: uses real laid-out rects from the view — never estimates from `frac * blocks.len()`).
     fn canvas_block_at_world(&self, target_id: &str, world_pt: [f32; 2]) -> Option<canvas::BlockRef> {
         let doc = self.canvas.doc.as_ref()?;
         let node = doc.nodes.iter().find(|n| n.id == target_id && n.kind == "file")?;
@@ -2650,24 +2827,48 @@ impl App {
             return None;
         }
         let header_h = 28.0f32;
-        let body_y = world_pt[1] - (node.y as f32 + header_h);
-        let body_h = (node.height as f32 - header_h).max(24.0);
-        if body_y < 0.0 {
+        let ly = world_pt[1] - node.y as f32;
+        let lx = world_pt[0] - node.x as f32;
+        let card_h = node.height as f32;
+        if ly < header_h || ly > card_h {
             return None;
         }
-        let text = self.note_text_for(rel);
-        let blocks = canvas::index_note_blocks(text);
+        let blocks = self.canvas_indexed_blocks(rel);
         if blocks.is_empty() {
             return None;
         }
-        let scroll_y = self
-            .view_slots
-            .get(&ViewId::Card(target_id.to_string()))
-            .map(|sl| sl.reader.scroll.get()[0])
-            .unwrap_or(0.0);
-        let frac = ((body_y + scroll_y) / (body_h + scroll_y).max(1.0)).clamp(0.0, 0.999);
-        let idx = ((frac * blocks.len() as f32).floor() as usize).min(blocks.len() - 1);
-        Some(blocks[idx].block_ref.clone())
+        // Check every indexed block against its real laid-out rect inside this card.
+        // Prefer the tightest (smallest-height) hit so an individual list/task item wins over its
+        // enclosing list container.
+        let mut best_exact: Option<(f32, &canvas::IndexedBlock)> = None;
+        let mut best_near: Option<(f32, &canvas::IndexedBlock)> = None;
+        for ib in blocks.iter() {
+            let Some(r) = self.canvas_block_local_rect(node, ib.lines.start) else {
+                continue;
+            };
+            // Ignore blocks scrolled completely outside the visible card body.
+            if r[1] + r[3] <= header_h || r[1] >= card_h {
+                continue;
+            }
+            let r_top = r[1].max(header_h);
+            let r_bot = (r[1] + r[3]).min(card_h);
+            if ly >= r_top && ly <= r_bot {
+                // On Board/Map also prefer X-containment when cards sit in side-by-side columns.
+                let x_pen = if lx >= r[0] && lx <= r[0] + r[2] { 0.0 } else { 1000.0 };
+                let score = x_pen + r[3];
+                if best_exact.is_none_or(|(s, _)| score < s) {
+                    best_exact = Some((score, ib));
+                }
+            } else {
+                let dy = if ly < r_top { r_top - ly } else { ly - r_bot };
+                if dy <= 14.0 && best_near.is_none_or(|(d, _)| dy < d) {
+                    best_near = Some((dy, ib));
+                }
+            }
+        }
+        best_exact
+            .or(best_near)
+            .map(|(_, ib)| ib.block_ref.clone())
     }
 
     /// Drag gesture from one of a card's 4 `ConnectionDot` handles: connects to target card or
@@ -3101,9 +3302,10 @@ impl App {
         parsed
     }
 
-    /// Computes live `[[wikilink]]` connections between Markdown notes currently on the active canvas
-    /// (S18: cached per `(vault_id, vault_writes, doc_gen)`).
-    pub fn canvas_wikilinks(&self) -> Vec<(String, String)> {
+    /// Computes live `[[wikilink]]` connections between Markdown notes currently on the active
+    /// canvas along with the exact 0-based source line containing the `[[link]]` (`m5`, `S18`:
+    /// cached per `(vault_id, vault_writes, doc_gen)` so builders never scan notes per frame).
+    pub fn canvas_wikilinks_with_lines(&self) -> Vec<(String, String, Option<usize>)> {
         let (vid, vw) = self.canvas_cache_epoch();
         let epoch = (vid, vw, self.canvas.doc_gen);
         if let Some((cached_epoch, ref list)) = *self.canvas.wikilinks_cache.borrow()
@@ -3132,14 +3334,17 @@ impl App {
                 continue;
             }
             let txt = self.note_text_for(rel);
-            for raw_target in md::wiki_links(txt) {
-                let target_clean = md::link_target(raw_target);
-                if let Some(resolved) = self.names.resolve(&target_clean)
-                    && let Some(dst_ids) = by_file.get(resolved)
-                {
-                    for &dst in dst_ids {
-                        if dst != n.id && seen.insert((n.id.clone(), dst.to_string())) {
-                            out.push((n.id.clone(), dst.to_string()));
+            let lines: Vec<&str> = txt.lines().collect();
+            for (line_idx, line_text) in lines.iter().enumerate() {
+                for raw_target in md::wiki_links(line_text) {
+                    let target_clean = md::link_target(raw_target);
+                    if let Some(resolved) = self.names.resolve(&target_clean)
+                        && let Some(dst_ids) = by_file.get(resolved)
+                    {
+                        for &dst in dst_ids {
+                            if dst != n.id && seen.insert((n.id.clone(), dst.to_string())) {
+                                out.push((n.id.clone(), dst.to_string(), Some(line_idx)));
+                            }
                         }
                     }
                 }
@@ -3147,6 +3352,14 @@ impl App {
         }
         *self.canvas.wikilinks_cache.borrow_mut() = Some((epoch, out.clone()));
         out
+    }
+
+    /// Pair-only view of `canvas_wikilinks_with_lines`.
+    pub fn canvas_wikilinks(&self) -> Vec<(String, String)> {
+        self.canvas_wikilinks_with_lines()
+            .into_iter()
+            .map(|(f, t, _)| (f, t))
+            .collect()
     }
 
     /// S12: Toggles `props.folded` on a `type: "group"` node (folds/unfolds members as a unit).
@@ -4012,7 +4225,18 @@ impl App {
     /// Lifts `bref` from note card `src_card_id` onto the canvas as a linked `type: "file"` card
     /// with `props.blocks = [bref]`, without modifying the `.md` note at all (`SPEC.md` decision 4).
     pub fn canvas_lift_block(&mut self, src_card_id: &str, bref: canvas::BlockRef, tx: &mut Tx) -> Option<String> {
-        if self.canvas.parse_error.is_some() {
+        self.canvas_lift_blocks(src_card_id, vec![bref], tx)
+    }
+
+    /// Lifts one or more blocks (`S2`) from note card `src_card_id` onto the canvas in a single
+    /// linked card placed at a non-overlapping free spot beside the source card.
+    pub fn canvas_lift_blocks(
+        &mut self,
+        src_card_id: &str,
+        brefs: Vec<canvas::BlockRef>,
+        tx: &mut Tx,
+    ) -> Option<String> {
+        if self.canvas.parse_error.is_some() || brefs.is_empty() {
             return None;
         }
         let before = self.canvas.doc.clone()?;
@@ -4030,19 +4254,29 @@ impl App {
             .iter()
             .filter(|n| n.file.as_deref() == Some(rel.as_str()) && n.blocks().is_some())
             .count();
-        let x = (src.x + src.width + 44.0).round();
-        let y = (src.y + (existing_lifted as f64) * 124.0).round();
-        let h = if bref.kind == "heading" { 180.0 } else { 112.0 };
+        let w = 268.0;
+        let h = if brefs.len() > 1 || brefs.first().is_some_and(|b| b.kind == "heading") {
+            180.0
+        } else {
+            112.0
+        };
+        let want_center = [
+            (src.x + src.width + 44.0 + w * 0.5) as f32,
+            (src.y + (existing_lifted as f64) * 124.0 + h * 0.5) as f32,
+        ];
+        let free_center = self.canvas_free_spot(want_center, w, h);
+        let x = (free_center[0] as f64 - w * 0.5).round();
+        let y = (free_center[1] as f64 - h * 0.5).round();
         let id = next_node_id(&before, "x");
         let mut props = BTreeMap::new();
-        props.insert("blocks".into(), serde_json::to_value(vec![bref]).ok()?);
+        props.insert("blocks".into(), serde_json::to_value(brefs).ok()?);
         let node = CanvasNode {
             id: id.clone(),
             kind: "file".into(),
             file: Some(rel),
             x,
             y,
-            width: 268.0,
+            width: w,
             height: h,
             props,
             extra: BTreeMap::new(),
@@ -4057,7 +4291,8 @@ impl App {
         Some(id)
     }
 
-    /// Lifts the block covering 0-based `line` from note card `src_card_id`.
+    /// Lifts the block covering 0-based `line` from note card `src_card_id` (or all blocks inside
+    /// an active multi-line Preview selection on that card, `S2`).
     pub fn canvas_lift_line(&mut self, src_card_id: &str, line: usize, tx: &mut Tx) -> Option<String> {
         let rel = self
             .canvas
@@ -4065,12 +4300,50 @@ impl App {
             .as_ref()
             .and_then(|d| d.nodes.iter().find(|n| n.id == src_card_id))
             .and_then(|n| n.file.clone())?;
-        let blocks = canvas::index_note_blocks(self.note_text_for(&rel));
+        let blocks = self.canvas_indexed_blocks(&rel);
+        // S2: if the card's Preview selection spans multiple blocks, lift all of them together.
+        let doc = self.doc_for(&rel);
+        if let Some((first, last)) = self.selected_block_span(&doc, tx)
+            && last > first
+        {
+            let lo = doc.blocks[first].lines.start;
+            let hi = doc.blocks[last].lines.end.saturating_sub(1);
+            if line >= lo && line <= hi {
+                let multi: Vec<canvas::BlockRef> = blocks
+                    .iter()
+                    .filter(|b| b.lines.start >= lo && b.lines.start <= hi)
+                    .map(|b| b.block_ref.clone())
+                    .collect();
+                if multi.len() > 1 {
+                    return self.canvas_lift_blocks(src_card_id, multi, tx);
+                }
+            }
+        }
         let ib = blocks
             .iter()
             .find(|b| b.lines.start <= line && line < b.lines.end)
             .or_else(|| blocks.iter().find(|b| b.section_lines.start <= line && line < b.section_lines.end))?;
         self.canvas_lift_block(src_card_id, ib.block_ref.clone(), tx)
+    }
+
+    /// Returns the confined line range `[start, end)` when `self.active_view` is currently editing
+    /// a lifted card in WYSIWYM mode (`N3`).
+    pub(crate) fn canvas_lifted_edit_range(&self) -> Option<std::ops::Range<usize>> {
+        let sess = self.canvas.lifted_edit_session.as_ref()?;
+        match &self.active_view {
+            ViewId::Card(cid) if cid == &sess.card_id => Some(sess.range.clone()),
+            _ => None,
+        }
+    }
+
+    /// Adjusts the end of the active lifted-card edit range when lines are added/removed inside it (`N3`).
+    pub(crate) fn canvas_adjust_lifted_edit_range(&mut self, delta: isize) {
+        let Some(sess) = self.canvas.lifted_edit_session.as_mut() else { return };
+        if !matches!(&self.active_view, ViewId::Card(cid) if cid == &sess.card_id) {
+            return;
+        }
+        let next_end = (sess.range.end as isize + delta).max(sess.range.start as isize + 1) as usize;
+        sess.range.end = next_end;
     }
 
     /// `"Put back"`: removes a lifted card from the canvas (closing the gap in the source note).
@@ -4080,7 +4353,7 @@ impl App {
     }
 
     /// Starts editing a lifted block or section card using Quire's real `Mode::Edit` (`wysiwym`)
-    /// view scoped strictly to the lifted lines (`M8`).
+    /// view scoped strictly to the lifted lines (`M8`, `N2`, `N3`).
     pub fn canvas_start_lifted_edit(&mut self, id: &str, tx: &mut Tx) {
         self.canvas_commit_lifted_edit();
         let Some(before_canvas) = self.canvas.doc.clone() else { return };
@@ -4098,29 +4371,39 @@ impl App {
         let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(&text, first) else {
             return;
         };
-        // Pick the last block inside the lifted section so typing/Enter at the end of a lifted
-        // section or lifted bullet appends cleanly inside Quire's real WYSIWYM editor.
+        // Compute full span across all lifted refs on this card (1 ref or multi-line `S2`).
+        let mut span_start = ib.section_lines.start;
+        let mut span_end = ib.section_lines.end;
+        for br in brefs.iter().skip(1) {
+            if let canvas::ResolvedBlock::Exact(extra) = canvas::resolve_block_ref(&text, br) {
+                span_start = span_start.min(extra.section_lines.start);
+                span_end = span_end.max(extra.section_lines.end);
+            }
+        }
+        let lift_range = span_start..span_end.max(span_start + 1);
         let doc = self.doc_for(&rel);
         let activate_range = doc
             .blocks
             .iter()
             .rev()
-            .find(|b| b.lines.start < ib.section_lines.end && ib.section_lines.start < b.lines.end)
+            .find(|b| b.lines.start < lift_range.end && lift_range.start < b.lines.end)
             .map(|b| {
-                let s = b.lines.start.max(ib.section_lines.start);
-                let e = b.lines.end.min(ib.section_lines.end);
-                if s < e { s..e } else { ib.section_lines.clone() }
+                let s = b.lines.start.max(lift_range.start);
+                let e = b.lines.end.min(lift_range.end);
+                if s < e { s..e } else { lift_range.clone() }
             })
-            .unwrap_or_else(|| ib.section_lines.clone());
+            .unwrap_or_else(|| lift_range.clone());
 
         self.canvas.stepped_in = Some(id.to_string());
-        self.canvas.lifted_edit_session = Some((
-            id.to_string(),
+        self.canvas.lifted_edit_session = Some(LiftedEditSession {
+            card_id: id.to_string(),
             before_canvas,
-            rel.clone(),
-            text,
-            ib.lines.start,
-        ));
+            rel: rel.clone(),
+            before_note: text,
+            range: lift_range,
+            orig_kind: first.kind.clone(),
+            orig_under: first.under.clone(),
+        });
         if let Some(sc) = self.canvas_node_view_scope(id) {
             self.canvas.suppress_auto_undo += 1;
             self.in_view(&sc, |s| {
@@ -4130,40 +4413,80 @@ impl App {
         }
     }
 
-    /// Keeps a lifted card's `props.blocks[0]` fingerprint synchronized live while editing in
-    /// Quire's WYSIWYM view so typing or adding lines never triggers `"This line changed"`.
+    fn lifted_kind_compatible(orig: &str, cand: &str) -> bool {
+        if orig == cand {
+            return true;
+        }
+        // Toggling a plain list item `- ` <-> task `- [ ] ` stays the same lifted item.
+        matches!((orig, cand), ("item", "task") | ("task", "item"))
+    }
+
+    /// Finds updated `BlockRef`(s) strictly inside `sess.range` matching `sess.orig_kind`, NEVER
+    /// falling back to an enclosing parent heading outside the lifted block (`N2`).
+    fn find_lifted_session_refs(sess: &LiftedEditSession, cur_note: &str) -> Option<Vec<canvas::BlockRef>> {
+        let blocks = canvas::index_note_blocks(cur_note);
+        if sess.orig_kind == "heading" {
+            let h = blocks
+                .iter()
+                .find(|b| b.lines.start == sess.range.start && b.block_ref.kind == "heading")
+                .or_else(|| {
+                    blocks.iter().find(|b| {
+                        b.lines.start >= sess.range.start
+                            && b.lines.start < sess.range.end
+                            && b.block_ref.kind == "heading"
+                    })
+                })?;
+            return Some(vec![h.block_ref.clone()]);
+        }
+        // For non-heading cards (item, task, para, quote, code, etc.): collect every compatible
+        // non-heading block inside `sess.range` (never a heading!).
+        let matched: Vec<canvas::BlockRef> = blocks
+            .iter()
+            .filter(|b| {
+                b.lines.start >= sess.range.start
+                    && b.lines.start < sess.range.end
+                    && b.block_ref.kind != "heading"
+                    && (Self::lifted_kind_compatible(&sess.orig_kind, &b.block_ref.kind)
+                        || b.lines.start == sess.range.start)
+            })
+            .map(|b| b.block_ref.clone())
+            .collect();
+        if matched.is_empty() {
+            None
+        } else {
+            Some(matched)
+        }
+    }
+
+    /// Keeps a lifted card's `props.blocks` fingerprint synchronized live while editing in
+    /// Quire's WYSIWYM view without ever rebinding across block kinds (`N2`).
     pub(crate) fn canvas_sync_lifted_edit_fingerprint(&mut self, card_id: &str) {
-        let Some((ref sid, _, ref rel, _, start_line)) = self.canvas.lifted_edit_session else {
+        let Some(sess) = self.canvas.lifted_edit_session.clone() else {
             return;
         };
-        if sid != card_id {
+        if sess.card_id != card_id {
             return;
         }
-        let rel = rel.clone();
-        let cur = self.note_text_for(&rel).to_string();
-        let blocks = canvas::index_note_blocks(&cur);
-        if let Some(updated) = blocks
-            .iter()
-            .find(|b| b.lines.start == start_line)
-            .or_else(|| blocks.iter().find(|b| b.section_lines.start <= start_line && start_line < b.section_lines.end))
+        let cur = self.note_text_for(&sess.rel).to_string();
+        if let Some(updated_refs) = Self::find_lifted_session_refs(&sess, &cur)
             && let Some(doc) = &mut self.canvas.doc
             && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == card_id)
-            && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
+            && let Ok(val) = serde_json::to_value(updated_refs)
         {
             n.props.insert("blocks".into(), val);
         }
     }
 
     /// Commits an active lifted-card WYSIWYM edit session, saves the refreshed fingerprint to
-    /// `.canvas`, and pushes ONE atomic `UndoStep { canvas, notes }` (`M6`, `M8`).
+    /// `.canvas` (never rebinding across block kinds, `N2`), and pushes ONE atomic `UndoStep` (`M6`).
     pub fn canvas_commit_lifted_edit(&mut self) {
-        let Some((id, before_canvas, rel, before_note, start_line)) = self.canvas.lifted_edit_session.take() else {
+        let Some(sess) = self.canvas.lifted_edit_session.take() else {
             return;
         };
-        if self.canvas.stepped_in.as_deref() == Some(id.as_str()) {
+        if self.canvas.stepped_in.as_deref() == Some(sess.card_id.as_str()) {
             self.canvas.stepped_in = None;
         }
-        if let Some(sc) = self.canvas_node_view_scope(&id) {
+        if let Some(sc) = self.canvas_node_view_scope(&sess.card_id) {
             self.canvas.suppress_auto_undo += 1;
             self.in_view(&sc, |s| {
                 s.wysiwym_commit_active();
@@ -4172,18 +4495,14 @@ impl App {
             });
             self.canvas.suppress_auto_undo -= 1;
         }
-        let cur = self.note_text_for(&rel).to_string();
-        if cur == before_note {
+        let cur = self.note_text_for(&sess.rel).to_string();
+        if cur == sess.before_note {
             return;
         }
-        let blocks = canvas::index_note_blocks(&cur);
-        let updated_canvas = if let Some(updated) = blocks
-            .iter()
-            .find(|b| b.lines.start == start_line)
-            .or_else(|| blocks.iter().find(|b| b.section_lines.start <= start_line && start_line < b.section_lines.end))
+        let updated_canvas = if let Some(updated_refs) = Self::find_lifted_session_refs(&sess, &cur)
             && let Some(doc) = &mut self.canvas.doc
-            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
-            && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == sess.card_id)
+            && let Ok(val) = serde_json::to_value(updated_refs)
         {
             n.props.insert("blocks".into(), val);
             self.save_active_canvas();
@@ -4192,8 +4511,8 @@ impl App {
             false
         };
         self.push_undo_step(UndoStep {
-            canvas: if updated_canvas { Some(before_canvas) } else { None },
-            notes: vec![(rel, before_note)],
+            canvas: if updated_canvas { Some(sess.before_canvas) } else { None },
+            notes: vec![(sess.rel, sess.before_note)],
         });
     }
 
@@ -4210,15 +4529,16 @@ impl App {
         }
     }
 
-    /// Moves a lifted block's real Markdown lines from its source note to `target_card_id`'s note.
+    /// Moves a lifted block's (or multi-block's) real Markdown lines from its source note to
+    /// `target_card_id`'s note.
     pub fn canvas_move_lifted_to_note(&mut self, lifted_id: &str, target_card_id: &str, tx: &mut Tx) {
-        let Some((src_rel, dst_rel, bref)) = self.canvas.doc.as_ref().and_then(|doc| {
+        let Some((src_rel, dst_rel, brefs)) = self.canvas.doc.as_ref().and_then(|doc| {
             let ln = doc.nodes.iter().find(|n| n.id == lifted_id)?;
             let tn = doc.nodes.iter().find(|n| n.id == target_card_id)?;
             let src = ln.file.clone()?;
             let dst = tn.file.clone()?;
-            let bref = ln.blocks()?.into_iter().next()?;
-            Some((src, dst, bref))
+            let brefs = ln.blocks()?;
+            (!brefs.is_empty()).then_some((src, dst, brefs))
         }) else {
             return;
         };
@@ -4228,11 +4548,17 @@ impl App {
         }
         let src_text = self.note_text_for(&src_rel).to_string();
         let dst_text = self.note_text_for(&dst_rel).to_string();
-        let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(&src_text, &bref) else {
-            self.toast("This line changed — pick it again before moving", tx);
-            return;
-        };
-        let (new_src, new_dst, _) = canvas::move_note_lines(&src_text, ib.section_lines, &dst_text);
+        let mut ranges = Vec::new();
+        for bref in &brefs {
+            let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(&src_text, bref) else {
+                self.toast("This line changed — pick it again before moving", tx);
+                return;
+            };
+            ranges.push(ib.section_lines);
+        }
+        let start = ranges.iter().map(|r| r.start).min().unwrap_or(0);
+        let end = ranges.iter().map(|r| r.end).max().unwrap_or(start);
+        let (new_src, new_dst, _) = canvas::move_note_lines(&src_text, start..end, &dst_text);
         let before_canvas = self.canvas.doc.clone();
         self.canvas_write_note_text(&src_rel, new_src);
         self.canvas_write_note_text(&dst_rel, new_dst);

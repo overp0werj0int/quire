@@ -438,7 +438,7 @@ impl App {
 
         self.refresh_layers_context_from(prev_layers_len);
 
-        let is_lifted_edit = matches!(id, ViewId::Card(cid) if self.canvas.lifted_edit_session.as_ref().is_some_and(|(sid, ..)| sid == cid));
+        let is_lifted_edit = matches!(id, ViewId::Card(cid) if self.canvas.lifted_edit_session.as_ref().is_some_and(|sess| sess.card_id == *cid));
         if let Some(before) = before_note_text {
             let after = self.note_text_for(note);
             if after != before {

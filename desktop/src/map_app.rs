@@ -259,6 +259,16 @@ pub struct NewNode {
     pub kinds: map::Kinds,
 }
 
+impl MapState {
+    pub(crate) fn cached_tree(&self) -> Option<Rc<Tree>> {
+        self.tree.borrow().as_ref().map(|(_, t)| Rc::clone(t))
+    }
+
+    pub(crate) fn cached_laid(&self) -> Option<Rc<Laid>> {
+        self.laid.borrow().as_ref().map(|(_, l)| Rc::clone(l))
+    }
+}
+
 impl Default for MapState {
     fn default() -> Self {
         MapState {

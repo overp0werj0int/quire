@@ -1214,6 +1214,16 @@ pub fn preview(v: V) -> El {
                     if sidenote_min_h > 0.0 {
                         band = band.min_h(sidenote_min_h);
                     }
+                    if let crate::note_view::ViewScope::Mounted {
+                        id: crate::note_view::ViewId::Card(ref cid),
+                        ..
+                    } = sc_row
+                    {
+                        let cid = cid.clone();
+                        band = band.on_drawn_layout_tx(move |s: &mut App, rect, tx| {
+                            s.canvas_record_block_rect(&cid, line, rect, tx);
+                        });
+                    }
                     let sc_lay = sc_row.clone();
                     let sc_sec = sc_row;
                     let raw_key_lay = raw_key;

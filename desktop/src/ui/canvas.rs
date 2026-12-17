@@ -1468,19 +1468,24 @@ fn push_dashed_bezier(
     s
 }
 
+/// Computes the world Y coordinate of 0-based `line` inside `node` from the view's real laid-out
+/// geometry (`S3`, `m5`). Clamps inside the card body so lines stay anchored to the card edge even
+/// when scrolled past the viewport. Returns `None` when the block is not laid out yet.
+fn line_anchor_y(s: &App, node: &CanvasNode, line: usize) -> Option<f32> {
+    let local = s.canvas_block_local_rect(node, line)?;
+    let mid_local_y = local[1] + local[3] * 0.5;
+    let body_top = CARD_HEADER_H + 6.0;
+    let body_bot = (node.height as f32 - 6.0).max(body_top);
+    Some(node.y as f32 + mid_local_y.clamp(body_top, body_bot))
+}
+
 /// Computes the world Y coordinate of a resolved block inside `node`, for lines anchored to a block.
 fn block_anchor_y(s: &App, node: &CanvasNode, bref: &canvas::BlockRef) -> Option<f32> {
     let rel = node.file.as_deref()?;
-    let text = s.note_text_for(rel);
-    let total = text.lines().count().max(1) as f32;
-    let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(text, bref) else {
+    let canvas::ResolvedBlock::Exact(ib) = s.canvas_resolve_block_cached(rel, bref) else {
         return None;
     };
-    let mid_line = (ib.lines.start + ib.lines.end) as f32 * 0.5;
-    let frac = (mid_line / total).clamp(0.12, 0.88);
-    let top = node.y as f32 + CARD_HEADER_H;
-    let body_h = (node.height as f32 - CARD_HEADER_H).max(32.0);
-    Some(top + body_h * frac)
+    line_anchor_y(s, node, ib.lines.start)
 }
 
 /// Routes a bezier between two nodes, optionally anchoring endpoints to resolved `BlockRef` heights.
@@ -1522,10 +1527,10 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
     let folded_hidden = s.canvas_folded_member_ids();
 
     // 1. Auto-drawn [[wikilink]] lines between notes currently on the canvas (`m5`: start at the
-    // line in the source note that contains the [[link]]).
+    // real laid-out rect of the line containing `[[link]]`; `S18`: cached per vault epoch).
     if s.canvas.show.note_links {
         let link_col = c.accent.alpha(if p.dark { 0.55 } else { 0.45 });
-        for (from_id, to_id) in s.canvas_wikilinks() {
+        for (from_id, to_id, link_line) in s.canvas_wikilinks_with_lines() {
             if folded_hidden.contains(&from_id) || folded_hidden.contains(&to_id) {
                 continue;
             }
@@ -1535,18 +1540,15 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
             ) else {
                 continue;
             };
-            let from_block = a.file.as_deref().zip(b.file.as_deref()).and_then(|(fa, fb)| {
-                let target_base = md::base(fb).to_lowercase();
-                let src_text = s.note_text_for(fa);
-                let blocks = canvas::index_note_blocks(src_text);
-                blocks.into_iter().find_map(|ib| {
-                    let has = md::wiki_links(&ib.raw)
-                        .into_iter()
-                        .any(|w| md::link_target(&w).trim().to_lowercase() == target_base);
-                    has.then_some(ib.block_ref)
-                })
-            });
-            let (p0, p1, c0, c1) = route_bezier_blocks(s, a, b, from_block.as_ref(), None);
+            let (mut p0, p1, mut c0, c1) = route_bezier(a, b);
+            if let Some(line) = link_line
+                && a.blocks().is_none()
+                && let Some(ay) = line_anchor_y(s, a, line)
+            {
+                let dy = ay - p0[1];
+                p0[1] = ay;
+                c0[1] += dy * 0.6;
+            }
             (shape, _) = push_bezier_arrow(shape, p0, c0, c1, p1, 1.5, link_col);
         }
     }
@@ -1799,7 +1801,7 @@ fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32, step_num
     // steps in, and dragging moves the card. When Pen/Shape/Hand/Space-pan is active (S6, S7, S20),
     // drags over cards forward straight to the stage so drawing/panning works over any card.
     let editing_this = s.canvas.editing_text.as_ref().is_some_and(|(eid, _, _)| eid == &id)
-        || s.canvas.lifted_edit_session.as_ref().is_some_and(|(eid, ..)| eid == &id);
+        || s.canvas.lifted_edit_session.as_ref().is_some_and(|sess| sess.card_id == id);
     if draw_or_pan_tool && !editing_this {
         card = card.on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
             s.canvas_card_drag(&id_drag, d, tx);
@@ -2079,14 +2081,13 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
     }
     // Stage 6: populate `lifted_out` placeholders for blocks currently lifted out onto the canvas.
     if s.canvas.show.lifted_blocks && !s.is_note_locked_file(rel) {
-        let note_text = s.note_text_for(rel);
         for other in &doc.nodes {
             if other.id == node.id || other.kind != "file" || other.file.as_deref() != Some(rel) {
                 continue;
             }
             let Some(brefs) = other.blocks() else { continue };
             for bref in &brefs {
-                if let canvas::ResolvedBlock::Exact(ib) = canvas::resolve_block_ref(note_text, bref) {
+                if let canvas::ResolvedBlock::Exact(ib) = s.canvas_resolve_block_cached(rel, bref) {
                     spec.lifted_out.push((ib.section_lines, ib.excerpt, other.id.clone()));
                 }
             }
@@ -2132,9 +2133,12 @@ fn lifted_card_body(
     let c = Roles::new(p);
     let id = node.id.clone();
     let id_put = id.clone();
+    let id_drag = id.clone();
+    let editing_this = stepped_in
+        && s.canvas.lifted_edit_session.as_ref().is_some_and(|sess| sess.card_id == id);
 
     let header_bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.04 } else { 0.02 });
-    let header = row()
+    let mut header = row()
         .key(format!("canvas-lifted-head:{id}"))
         .w_full()
         .h(CARD_HEADER_H)
@@ -2156,6 +2160,15 @@ fn lifted_card_body(
                 .sm()
                 .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_put_back(&id_put, tx)),
         );
+    // N8: Dragging a lifted card's header always owns the drag gesture (whether or not the card is
+    // stepped in / editing), committing any active edit on Phase::Down without unmounting the drag
+    // handler mid-gesture so dragging moves the lifted card instead of falling through behind it.
+    header = header.on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+        if d.phase == rune::Phase::Down {
+            s.canvas_commit_lifted_edit();
+        }
+        s.canvas_card_drag(&id_drag, d, tx);
+    });
 
     // Locked notes never expose plaintext inside a lifted card.
     if s.is_note_locked_file(rel) {
@@ -2174,11 +2187,10 @@ fn lifted_card_body(
             );
     }
 
-    let note_text = s.note_text_for(rel);
     let mut resolved_ranges = Vec::new();
     let mut changed_candidates = None;
     for bref in brefs {
-        match canvas::resolve_block_ref(note_text, bref) {
+        match s.canvas_resolve_block_cached(rel, bref) {
             canvas::ResolvedBlock::Exact(ib) => resolved_ranges.push(ib.section_lines),
             canvas::ResolvedBlock::Changed { candidates } => {
                 changed_candidates = Some(candidates);
@@ -2238,13 +2250,18 @@ fn lifted_card_body(
             .child(picker);
     }
 
-    let editing_this = stepped_in
-        && s.canvas.lifted_edit_session.as_ref().is_some_and(|(eid, ..)| eid == &id);
     let view_h = (nh - CARD_HEADER_H).max(36.0);
     let view_mode = if editing_this { Mode::Edit } else { Mode::Preview };
     let mut spec = NoteViewSpec::card(id.clone(), rel.to_string(), view_mode, None, [nw, view_h]);
     spec.interactive = editing_this;
-    spec.only_lines = Some(resolved_ranges);
+    spec.only_lines = Some(if editing_this
+        && let Some(sess) = &s.canvas.lifted_edit_session
+        && sess.card_id == id
+    {
+        vec![sess.range.clone()]
+    } else {
+        resolved_ranges
+    });
     let live = super::note_view::render(v, &spec);
 
     let mut body = el()

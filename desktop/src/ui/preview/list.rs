@@ -163,7 +163,17 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
         let inner_look = super::Look { width: (look.width - indent).max(40.0), ..*look };
         let inner_cx = Cx { look: &inner_look, ..*cx };
         let body = inner_cx.stack(&it.blocks, inner, l.tight).key("body").w_full().pl(indent);
-        out = out.child(el().key(format!("li-{}", it.line)).w_full().child(body).child(marker.key("marker")));
+        let mut item_el = el().key(format!("li-{}", it.line)).w_full().child(body).child(marker.key("marker"));
+        if let Some(sp) = cx.v.view
+            && let crate::note_view::ViewId::Card(ref cid) = sp.id
+        {
+            let cid = cid.clone();
+            let iline = it.line;
+            item_el = item_el.on_drawn_layout_tx(move |s: &mut App, rect, tx| {
+                s.canvas_record_block_rect(&cid, iline, rect, tx);
+            });
+        }
+        out = out.child(item_el);
     }
     out
 }
