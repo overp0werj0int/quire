@@ -64,7 +64,11 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
 
     let cv = v.with_view(spec);
     let body = match spec.mode {
-        Mode::Source => editor::source_in(v, spec),
+        Mode::Source => {
+            let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
+            let width = (spec.size[0] - 2.0 * pad_x).max(80.0);
+            editor::source(cv, width, pad_x)
+        }
         Mode::Edit => wysiwym::wysiwym(cv),
         Mode::Preview => preview::preview(cv),
         Mode::Map => map::canvas(cv),

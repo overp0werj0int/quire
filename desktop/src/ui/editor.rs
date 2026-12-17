@@ -1204,119 +1204,30 @@ pub(super) fn docked(v: V) -> (f32, f32) {
     )
 }
 
-/// Builds a live Source editor view for any note inside an explicit viewport `spec.size` with
-/// non-clashing element keys (`spec.id`), using the exact same `crate::writer` line styling and
-/// `text_input` as the primary Source view.
-pub(super) fn source_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
-    let s = v.s;
-    let doc = s.note_text_for(&spec.note);
-    let style = ed_style(v);
-    let e = style.size;
-    let c = Roles::new(v.p);
-    let ink = crate::writer::Ink::new(&c);
-    let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
-    let width = (spec.size[0] - 2.0 * pad_x).max(80.0);
-    let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(pad_x) };
-
-    let mut spans = Vec::new();
-    let mut strikes = Vec::new();
-    let mut hangs = Vec::new();
-    let mut st = crate::writer::State::default();
-    let mut at = 0usize;
-    let resolves = |target: &str| s.names.resolve(target).is_some();
-    for (idx, ln) in doc.split('\n').enumerate() {
-        let (styled, next_st) = crate::writer::line(ln, idx == 0, st, e, &ink, &resolves);
-        for mut sp in styled.spans {
-            sp.start += at as u32;
-            sp.end += at as u32;
-            spans.push(sp);
-        }
-        for (a, b, col) in styled.strikes {
-            strikes.push((at + a, at + b, Some(col)));
-        }
-        hangs.push(styled.hang);
-        st = next_st;
-        at += ln.len() + 1;
-    }
-    let para_styles = crate::writer::paragraph_styles(&hangs, gutter);
-
-    let fallback = TextEdit::new(doc);
-    let edit_ref = s.edits.get(&spec.note).unwrap_or(&fallback);
-    let rel_ed = spec.note.clone();
-    let rel_ch = spec.note.clone();
-    let mut input = text_input(edit_ref, style)
-        .key(spec.id.key("editor"))
-        .w(width + gutter)
-        .ml(-gutter)
-        .color(ink.text);
-    input = writer_caret(input, &c)
-        .hint("Start writing…", c.ghost)
-        .spellcheck(s.settings().spellcheck)
-        .label("Note")
-        .spans(spans)
-        .strikes(strikes)
-        .paragraph_styles(para_styles);
-    if spec.interactive {
-        input = input
-            .on_edit(move |s: &mut App| s.ensure_edit_for(&rel_ed))
-            .on_input_change(move |s: &mut App, _| s.after_edit_for(&rel_ch));
-    } else {
-        input = input.inert();
-    }
-
-    let body = el()
-        .key(spec.id.key("source"))
-        .w_full()
-        .px(pad_x)
-        .pt(12.0)
-        .pb(16.0)
-        .child(input);
-
-    if spec.interactive {
-        let live_scroll = s.note_views.with_instance(&spec.id, |st| st.scroll.clone());
-        col()
-            .key(spec.id.key("source-scroll"))
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .on_scroll_offset(move |at| {
-                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
-            })
-            .child(body)
-    } else {
-        el().key(spec.id.key("source-clip"))
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .clip_rounded(0.0)
-            .child(body)
-    }
-}
-
 /// The writer (`behavior/writer.md`): one field, painted with the formatting spans of
 /// `crate::writer`. The text is the note's Markdown, character for character (WR-01).
 /// Memoized on its exact text/style/caret/find inputs so modal overlays, saves, toasts, and
 /// hover frames skip cloning thousands of spans and paragraph styles (`COLDPACE`).
-fn source(v: V, width: f32, room: f32) -> El {
+/// Used identically by both `Primary` and mounted views (canvas cards, Peek, Open-beside).
+pub(super) fn source(v: V, width: f32, room: f32) -> El {
     let s = v.s;
-    let doc = s.active_text();
+    let is_primary = v.is_primary();
+    let doc = v.text();
     let style = ed_style(v);
     let e = style.size;
     let set = s.settings();
-    let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
+    let edit = v.note().and_then(|a| s.edits.get(a));
     let caret = edit.map_or(0, |ed| ed.focus.min(doc.len()));
-    let focus = set.paragraph_focus.then(|| md::para_range(doc, caret));
+    let focus = (is_primary && set.paragraph_focus).then(|| md::para_range(doc, caret));
     let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(room) };
-    let pad_top = if set.typewriter_scroll { v.vh * 0.5 } else { 0.0 };
+    let pad_top = if is_primary && set.typewriter_scroll { v.vh * 0.5 } else { 0.0 };
+    let wstate = v.wstate();
     let version = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (
             (
-                s.active_text_key().hash_val(),
+                s.text_key_of(v.view).hash_val(),
                 edit.map(|ed| (ed.anchor, ed.focus, ed.focused, ed.preedit())),
                 e.to_bits(),
                 &set.font,
@@ -1325,21 +1236,40 @@ fn source(v: V, width: f32, room: f32) -> El {
                 set.spellcheck,
                 v.p as *const crate::theme::Pal as usize,
                 s.names_gen,
+                v.interactive(),
             ),
             (
                 width.to_bits(),
                 gutter.to_bits(),
                 pad_top.to_bits(),
                 focus,
-                s.wstate.top_line.map(|(l, _)| l),
-                s.find_query(),
-                s.find_query().map(|_| (s.find_opts(), s.reader.find.cur, s.reader.reveal.place_n())),
+                wstate.top_line.map(|(l, _)| l),
+                is_primary.then(|| s.find_query()).flatten(),
+                is_primary.then(|| s.find_query().map(|_| (s.find_opts(), s.reader.find.cur, s.reader.reveal.place_n()))).flatten(),
             ),
         )
             .hash(&mut h);
         h.finish()
     };
-    rune::memo("source", version, || build_source(v, width, room, false))
+    let inner = rune::memo(v.key("source"), version, || build_source(v, width, room, false));
+    if is_primary {
+        inner
+    } else {
+        let c = Roles::new(v.p);
+        let live_scroll = v.reader().scroll.clone();
+        col()
+            .key(v.key(crate::reader::SCROLL))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .fill(c.bg)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |at| {
+                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .child(el().w_full().px(room).pt(12.0).pb(16.0).child(inner))
+    }
 }
 
 /// Offscreen Source editor built inside `Tx::prepare_text` while reading in Preview so the first
@@ -1352,19 +1282,21 @@ pub(super) fn prepare_source(v: V) -> El {
 fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
     let p = v.p;
     let s = v.s;
-    let doc = s.active_text();
+    let is_primary = v.is_primary();
+    let sc = v.scope();
+    let doc = v.text();
     let style = ed_style(v);
     let e = style.size;
     let c = Roles::new(p);
     let ink = crate::writer::Ink::new(&c);
-    let edit = s.active.as_ref().and_then(|a| s.edits.get(a));
+    let edit = v.note().and_then(|a| s.edits.get(a));
     let caret = edit.map_or(0, |e| e.focus.min(doc.len()));
-    let focus = s.settings().paragraph_focus.then(|| md::para_range(doc, caret));
+    let focus = (is_primary && s.settings().paragraph_focus).then(|| md::para_range(doc, caret));
     // The field reaches a gutter left of the column, and every line starts at the column, so
     // marks hang in the gutter (WR-26). An empty note has no marks to hang, and Rune does not
     // indent a placeholder, so it takes no gutter: "Start writing…" sits on the column too.
     let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(room) };
-    let (spans, strikes, para_styles) = s.source_spans_and_styles(e, &ink, focus, gutter);
+    let (spans, strikes, para_styles) = s.source_spans_and_styles_of(v.view, e, &ink, focus, gutter);
     let mut marks = Vec::new();
     // Typewriter scrolling centres this character's line (WR-88).
     let at = if caret < doc.len() {
@@ -1373,17 +1305,17 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
         doc[..caret].chars().next_back().map(|ch| caret - ch.len_utf8()..caret)
     };
     if let Some(r) = at {
-        marks.push(TextHighlight::new(r, Color::TRANSPARENT).key(crate::writer_app::CARET));
+        marks.push(TextHighlight::new(r, Color::TRANSPARENT).key(v.key(crate::writer_app::CARET)));
     }
-    if let Some((line, _)) = s.wstate.top_line {
+    if let Some((line, _)) = v.wstate().top_line {
         let a = md::line_start(doc, line);
         if let Some(ch) = doc[a..].chars().next() {
-            marks.push(TextHighlight::new(a..a + ch.len_utf8(), Color::TRANSPARENT).key(crate::writer_app::LINE_AT));
+            marks.push(TextHighlight::new(a..a + ch.len_utf8(), Color::TRANSPARENT).key(v.key(crate::writer_app::LINE_AT)));
         }
     }
     // Find paints every match as the reader does (RD-59, WR-118): the find background, and the
     // current one solid accent with background-coloured letters.
-    if s.find_query().is_some() {
+    if is_primary && s.find_query().is_some() {
         let cur = s.reader.find.cur;
         for (k, r) in s.source_matches().into_iter().enumerate() {
             if r.is_empty() {
@@ -1408,10 +1340,15 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
             marks.push(if k == cur { TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR) } else { TextHighlight::new(r, c.find) });
         }
     }
-    let fallback = TextEdit::new(if preparing && edit.is_none() { doc } else { "" });
-    let pad_top = if s.settings().typewriter_scroll { v.vh * 0.5 } else { 0.0 };
+    let fallback = TextEdit::new(if (preparing || !is_primary) && edit.is_none() { doc } else { "" });
+    let pad_top = if is_primary && s.settings().typewriter_scroll { v.vh * 0.5 } else { 0.0 };
+    let sc_e = sc.clone();
+    let sc_c = sc.clone();
+    let sc_p = sc.clone();
+    let sc_k = sc.clone();
+    let sc_l = sc;
     let input = text_input(edit.unwrap_or(&fallback), style)
-        .key("editor")
+        .key(v.key("editor"))
         .w_full()
         .color(ink.text);
     let input = writer_caret(input, &c)
@@ -1421,14 +1358,16 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
         .spans(spans)
         .strikes(strikes)
         .text_highlights(marks)
-        .on_edit(|s: &mut App| {
+        .on_edit(move |s: &mut App| {
             s.editor_accessed = true;
-            s.cur_edit()
+            s.cur_edit_of(&sc_e)
         })
-        .on_input_change(|s: &mut App, tx: &mut Tx| {
-            s.after_edit();
-            s.ac_after_edit();
-            s.quiet_record_typing(tx);
+        .on_input_change(move |s: &mut App, tx: &mut Tx| {
+            s.in_view(&sc_c, |s| {
+                s.after_edit();
+                s.ac_after_edit();
+                s.quiet_record_typing(tx);
+            });
         })
         .on_focus_change(|s: &mut App, focused, _| {
             if !focused {
@@ -1440,12 +1379,19 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
                 s.wake_quiet_typing(false);
             }
         })
-        .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
-        .on_input_key(on_editor_key);
+        .on_input_paste(move |s: &mut App, content, tx| s.in_view(&sc_p, |s| s.paste_content(content, tx)))
+        .on_input_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.in_view(&sc_k, |s| on_editor_key(s, ev, tx)));
     // Each line is laid out on its own, so a keystroke reshapes only its line (WR-224), in the
     // direction of its own first strong character.
-    let input = with_edit_menu(input, "editor").paragraph_styles(para_styles).on_layout_tx(|s: &mut App, r, tx| s.field_laid_out(r, tx));
-    el().key("source").w(width + gutter).ml(-gutter).pt(pad_top).child(super::focus::note_box(el().w_full()).child(input))
+    let input = if is_primary { with_edit_menu(input, "editor") } else { input }
+        .paragraph_styles(para_styles)
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_l, |s| s.field_laid_out(r, tx)));
+    let inner_child = if is_primary {
+        super::focus::note_box(el().w_full()).child(input)
+    } else {
+        el().w_full().child(input)
+    };
+    el().key(v.key("source")).w(width + gutter).ml(-gutter).pt(pad_top).child(inner_child)
 }
 
 pub(crate) use crate::writer::{hang_gutter, paragraph_styles};
@@ -1680,6 +1626,9 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) {
         if s.ac_dismiss() {
             return true;
+        }
+        if s.active_view != crate::note_view::ViewId::Primary {
+            return false;
         }
         return s.writer_escape(tx);
     }

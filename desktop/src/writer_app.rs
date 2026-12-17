@@ -273,14 +273,14 @@ impl App {
         }
     }
 
-    /// Ensures `wstate.assembled` holds the spans, strikes, hangs, and paragraph styles for the
-    /// active note under `(e, ink, focus, gutter)`, reusing the previous assembly on unchanged
-    /// frames (`LIVEPACE`).
-    fn ensure_assembled(&self, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) {
-        let text_key = self.active_text_key();
+    /// Ensures `wstate_of(view).assembled` holds the spans, strikes, hangs, and paragraph styles for
+    /// `view`'s note under `(e, ink, focus, gutter)`, reusing the previous assembly on unchanged frames.
+    fn ensure_assembled_of(&self, view: Option<&crate::note_view::NoteViewSpec>, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) {
+        let text_key = self.text_key_of(view);
         let with = (e.to_bits(), ink_bits(ink), self.names_gen);
         let gutter_bits = gutter.to_bits();
-        let mut assembled = self.wstate.assembled.borrow_mut();
+        let wstate = self.wstate_of(view);
+        let mut assembled = wstate.assembled.borrow_mut();
         if let Some(a) = assembled.as_mut()
             && a.text_key.matches(text_key)
             && a.with == with
@@ -293,8 +293,8 @@ impl App {
             return;
         }
         let cap = assembled.as_ref().map_or((0, 0, 0), |a| (a.spans.len(), a.strikes.len(), a.hangs.len()));
-        let text = self.active_text();
-        let mut cache = self.wstate.cache.borrow_mut();
+        let text = self.text_of(view);
+        let mut cache = wstate.cache.borrow_mut();
         if cache.with != Some(with) || cache.lines.len() > 50_000 {
             cache.lines.clear();
             cache.with = Some(with);
@@ -457,13 +457,19 @@ impl App {
         a.text_key = new_key;
     }
 
+    /// The source's spans, strike lines, and paragraph styles for `view` (`None` = `Primary`),
+    /// cached while the note text and styling inputs are unchanged (`LIVEPACE`).
+    pub fn source_spans_and_styles_of(&self, view: Option<&crate::note_view::NoteViewSpec>, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) -> SourceSpans {
+        self.ensure_assembled_of(view, e, ink, focus, gutter);
+        let a = self.wstate_of(view).assembled.borrow();
+        let a = a.as_ref().expect("just assembled");
+        (a.spans.clone(), a.strikes.clone(), a.para_styles.clone())
+    }
+
     /// The source's spans, strike lines, and paragraph styles for the whole note, cached while
     /// the note text and styling inputs are unchanged (`LIVEPACE`).
     pub fn source_spans_and_styles(&self, e: f32, ink: &Ink, focus: Option<(usize, usize)>, gutter: f32) -> SourceSpans {
-        self.ensure_assembled(e, ink, focus, gutter);
-        let a = self.wstate.assembled.borrow();
-        let a = a.as_ref().expect("just assembled");
-        (a.spans.clone(), a.strikes.clone(), a.para_styles.clone())
+        self.source_spans_and_styles_of(None, e, ink, focus, gutter)
     }
 
     /// The same styling for the edit sheet's few lines, uncached (SHEET-027).

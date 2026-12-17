@@ -1498,9 +1498,10 @@ impl App {
 
     /// O(1) revision key for `active_text()`: changes whenever the vault, active note path, lock
     /// state, or note text changes, avoiding per-frame full-text hashing.
-    pub fn active_text_key(&self) -> TextKeyRef<'_> {
+    /// Cache key for the note text shown in `view` (`None` = `Primary`).
+    pub fn text_key_of<'a>(&'a self, view: Option<&'a crate::note_view::NoteViewSpec>) -> TextKeyRef<'a> {
         let vault_id = self.vault.as_ref().map_or(0, |v| v.id());
-        let Some(a) = self.active.as_deref() else {
+        let Some(a) = self.note_of(view) else {
             return TextKeyRef { vault_id, path: "", ver: 0, unlocked: false, len: 0 };
         };
         if let Some(u) = self.unlocked.get(a) {
@@ -1509,6 +1510,19 @@ impl App {
         match self.vault.as_ref().and_then(|v| v.files().get(a).map(|t| (v, t))) {
             Some((v, t)) if !crate::lock::is_locked(t) => TextKeyRef { vault_id, path: a, ver: v.ver(a), unlocked: false, len: t.len() },
             _ => TextKeyRef { vault_id, path: "", ver: 0, unlocked: false, len: 0 },
+        }
+    }
+
+    /// Cache key for the active note's text.
+    pub fn active_text_key(&self) -> TextKeyRef<'_> {
+        self.text_key_of(None)
+    }
+
+    /// Mutable access to the Source `TextEdit` for `scope`, used by `on_edit`.
+    pub fn cur_edit_of(&mut self, scope: &crate::note_view::ViewScope) -> &mut TextEdit {
+        match scope {
+            crate::note_view::ViewScope::Primary => self.cur_edit(),
+            crate::note_view::ViewScope::Mounted { note, .. } => self.ensure_edit_for(note),
         }
     }
 

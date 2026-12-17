@@ -11,8 +11,6 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-use rune::Live;
-
 use crate::app::{App, Mode};
 use crate::blocks::{self, Doc};
 use crate::board;
@@ -218,44 +216,15 @@ impl NoteViewSpec {
     }
 }
 
-/// Temporary per-instance cache for remaining unmigrated views (removed as Preview/Edit/Source unify).
-pub struct CardViewState {
-    pub scroll: Live<[f32; 4]>,
-}
-
-impl Default for CardViewState {
-    fn default() -> Self {
-        Self { scroll: Live::new([0.0; 4]) }
-    }
-}
-
-/// Shared immutable caches for non-Primary note views.
+/// Shared immutable parsed-doc cache for non-Primary note views.
 #[derive(Default)]
 pub struct NoteViewStore {
     docs: RefCell<HashMap<String, (u64, Rc<Doc>)>>,
-    pub instances: RefCell<HashMap<ViewId, CardViewState>>,
 }
 
 impl NoteViewStore {
     pub fn clear(&self) {
         self.docs.borrow_mut().clear();
-        self.instances.borrow_mut().clear();
-    }
-
-    pub fn remove_instance(&self, id: &ViewId) {
-        self.instances.borrow_mut().remove(id);
-    }
-
-    pub fn with_instance<R>(&self, id: &ViewId, f: impl FnOnce(&CardViewState) -> R) -> R {
-        let mut map = self.instances.borrow_mut();
-        let inst = map.entry(id.clone()).or_default();
-        f(inst)
-    }
-
-    pub fn with_instance_mut<R>(&self, id: &ViewId, f: impl FnOnce(&mut CardViewState) -> R) -> R {
-        let mut map = self.instances.borrow_mut();
-        let inst = map.entry(id.clone()).or_default();
-        f(inst)
     }
 }
 
@@ -555,19 +524,13 @@ impl App {
     }
 
     /// Ensures a live `TextEdit` exists in `self.edits` for `rel` (never clobbering in-flight
-    /// keystrokes before `on_input_change` commits them via `after_edit_for`).
+    /// keystrokes before `on_input_change` commits them via `after_edit`).
     pub fn ensure_edit_for(&mut self, rel: &str) -> &mut rune::TextEdit {
         if !self.edits.contains_key(rel) {
             let cur_text = self.note_text_for(rel).to_string();
             self.edits.insert(rel.to_string(), rune::TextEdit::new(&cur_text));
         }
         self.edits.get_mut(rel).expect("inserted above")
-    }
-
-    /// Commits a live edit made in `self.edits[rel]` back to the vault (autosave, undo, sync).
-    pub fn after_edit_for(&mut self, rel: &str) {
-        let Some(text) = self.edits.get(rel).map(|e| e.text.clone()) else { return };
-        self.set_text(rel, text);
     }
 
     /// Focuses/selects a lifted target card on the active canvas.

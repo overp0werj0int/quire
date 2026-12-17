@@ -1690,7 +1690,7 @@ impl App {
             refit_groups(doc);
         }
         for id in &doomed {
-            self.note_views.remove_instance(&ViewId::Card(id.clone()));
+            self.view_slots.remove(&ViewId::Card(id.clone()));
         }
         self.canvas.selected.clear();
         self.canvas.stepped_in = None;
