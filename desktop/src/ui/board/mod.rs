@@ -177,6 +177,351 @@ impl RenderCtx<'_> {
     }
 }
 
+/// Builds a live Board view for any note inside an explicit viewport `spec.size` with
+/// non-clashing element keys (`spec.id`). Supports all three real Board layouts (`Columns`,
+/// `Dither`, `Amoeba`) using the exact same `board::Board`, `board_look`, `Cx::map`, card face,
+/// task checkboxes, subtask progress, and radial geometry as the primary Board view.
+pub(super) fn board_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
+    let s = v.s;
+    let note_src = s.note_text_for(&spec.note);
+    let layout = spec.board_layout(note_src);
+    let b = s.settings().size as f32;
+    let col_w = page::r(b * 18.0).min((spec.size[0] - 24.0).max(160.0));
+    let col_gap = page::r(b * 10.0 / 14.0);
+    let outer_pad = page::r(b * 12.0 / 14.0);
+    let card_inner_w = (col_w - 2.0 * COL_PAD - 2.0 * CARD_PX - 2.0).max(60.0);
+    let look = board_look(v, card_inner_w);
+    let cx = Cx::map(v, &look, None).with_note(&spec.note);
+    let c = &look.c;
+    let (t, model) = s.board_model_for(&spec.note);
+
+    if model.has_headings()
+        && let Some(kind) = crate::board_radial::RadialKind::from_layout(layout)
+    {
+        return radial::radial_board_in(v, spec, &look, &t, &model, kind);
+    }
+
+    let (expanded, folded_cols) = s.note_views.with_instance(&spec.id, |st| {
+        (st.board_expanded.clone(), st.board_folded_cols.clone())
+    });
+
+    if !model.has_headings() {
+        return el()
+            .key(spec.id.key("board-canvas"))
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .center()
+            .child(
+                EmptyState::new(v.p, spec.id.key("board-empty"), "No columns yet")
+                    .subtitle("Add ## headings to create columns.")
+                    .el(),
+            );
+    }
+
+    let header_el = model.header.map(|h_idx| {
+        let title = t.nodes[h_idx].label.trim();
+        let h_st = styles::ui(page::r(b * 1.15), styles::weight::SEMIBOLD, page::line(page::r(b * 1.15), 1.3));
+        let (done, total) = model.stats(&t);
+        row()
+            .key(spec.id.key("board-header"))
+            .w_full()
+            .px(outer_pad)
+            .pt(outer_pad)
+            .pb(space::PX_4)
+            .items_center()
+            .gap(space::GAP_CONTROL)
+            .child(text(title.to_string()).font(h_st).color(c.strong).truncate().shrink().min_w(0.0))
+            .children((total > 0).then(|| {
+                progress_summary(
+                    v.p,
+                    spec.id.key("board-progress"),
+                    done,
+                    total,
+                    c.dim,
+                    ProgressRailSize::Md,
+                    format!("{done} of {total} done"),
+                )
+            }))
+    });
+
+    let mut cols_row = row()
+        .key(spec.id.key("board-row"))
+        .items_start()
+        .gap(col_gap)
+        .pt(if header_el.is_some() { space::PX_8 } else { outer_pad })
+        .pb(outer_pad)
+        .px(outer_pad)
+        .h_full();
+
+    for col_data in &model.columns {
+        let key_id = col_data.key_id(&t);
+        let col_branch = t.nodes[col_data.heading].branch;
+        let col_accent = ui_map::branch_color(c, col_branch);
+        let col_title = t.nodes[col_data.heading].label.trim();
+        let is_folded = folded_cols.contains(&key_id);
+        let vid_fold = spec.id.clone();
+
+        if is_folded {
+            let mut rail = col()
+                .key(spec.id.key(&format!("board-rail:{key_id}")))
+                .w(36.0)
+                .h_full()
+                .py(COL_PAD)
+                .items_center()
+                .gap(space::PX_6)
+                .radius(radius::COLUMN)
+                .fill(c.on_page(c.panel))
+                .border(1.0, c.hairline)
+                .child(super::components::branch_bar(col_accent, BAR_H))
+                .child(
+                    text(format!("{}", col_data.cards.len()))
+                        .font(styles::ui(11.0, styles::weight::MEDIUM, 14.0))
+                        .color(c.dim),
+                );
+            if spec.interactive {
+                rail = rail
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.board_toggle_col_fold_in(&vid_fold, key_id));
+            }
+            cols_row = cols_row.child(rail);
+            continue;
+        }
+
+        let mut head = row()
+            .key(spec.id.key(&format!("board-head:{key_id}")))
+            .w_full()
+            .px(space::PX_4)
+            .py(space::PX_4)
+            .items_center()
+            .gap(space::PX_6)
+            .child(super::components::branch_bar(col_accent, BAR_H))
+            .child(
+                text(col_title.to_string())
+                    .font(styles::ui(page::r(b * 0.92), styles::weight::SEMIBOLD, page::line(page::r(b * 0.92), 1.3)))
+                    .color(c.strong)
+                    .truncate()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
+            )
+            .child(
+                text(format!("{}", col_data.cards.len()))
+                    .font(styles::ui(11.0, styles::weight::MEDIUM, 14.0))
+                    .color(c.faint),
+            );
+        if spec.interactive {
+            head = head
+                .cursor(rune::Cursor::Pointer)
+                .on_double_press(move |s: &mut App| s.board_toggle_col_fold_in(&vid_fold, key_id));
+        }
+
+        let mut cards_stack = col()
+            .key(spec.id.key(&format!("board-cards:{key_id}")))
+            .w_full()
+            .px(space::PX_4)
+            .gap(CARD_GAP)
+            .pt(space::PX_6)
+            .pb(space::PX_8);
+
+        for card_data in &col_data.cards {
+            cards_stack = cards_stack.child(board_in_card(
+                v,
+                spec,
+                &cx,
+                &t,
+                card_data,
+                col_accent,
+                &expanded,
+                card_inner_w,
+            ));
+        }
+
+        let body_scroll = if spec.interactive {
+            el().key(spec.id.key(&format!("board-col-scroll:{key_id}")))
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(cards_stack)
+        } else {
+            el().key(spec.id.key(&format!("board-col-clip:{key_id}")))
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .clip_rounded(0.0)
+                .child(cards_stack)
+        };
+
+        let col_box = col()
+            .key(spec.id.key(&format!("board-col:{key_id}")))
+            .w(col_w)
+            .h_full()
+            .px(COL_PAD)
+            .py(COL_PAD)
+            .radius(radius::COLUMN)
+            .fill(c.on_page(c.panel))
+            .border(1.0, c.hairline)
+            .child(head)
+            .child(body_scroll);
+
+        cols_row = cols_row.child(col_box);
+    }
+
+    let scroll = if spec.interactive {
+        el().key(spec.id.key("board-scroll"))
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(0.0)
+            .w_full()
+            .h_full()
+            .scroll_x()
+            .child(cols_row)
+    } else {
+        el().key(spec.id.key("board-clip"))
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(0.0)
+            .w_full()
+            .h_full()
+            .clip_rounded(0.0)
+            .child(cols_row)
+    };
+
+    col()
+        .key(spec.id.key("board-canvas"))
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(c.bg)
+        .clip_rounded(0.0)
+        .children(header_el)
+        .child(scroll)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn board_in_card(
+    v: V,
+    spec: &crate::note_view::NoteViewSpec,
+    cx: &Cx,
+    t: &Tree,
+    card_data: &Card,
+    col_accent: rune::Color,
+    expanded: &HashSet<NodeId>,
+    card_inner_w: f32,
+) -> El {
+    let c = &cx.look.c;
+    let b = cx.look.b;
+    let node = &t.nodes[card_data.node];
+    let cid = node.id;
+    let face = board::card_face(t, card_data);
+    let title_st = card_title_style(b);
+    let task = board::task_state(t, card_data.node);
+    let done = task == Some(Task::Done);
+    let title_color = if done { c.dim } else { c.strong };
+    let title_plain: String = face.title.iter().map(|r| r.t.as_str()).collect();
+    let title_str = if title_plain.trim().is_empty() {
+        node.label.trim().to_string()
+    } else {
+        title_plain
+    };
+    let title_len = title_str.len();
+
+    let mut top = row().w_full().items_start().gap(space::PX_6);
+    if task.is_some() {
+        let chk = checkbox_box(v.p, done);
+        if spec.interactive && !node.own.is_empty() {
+            let note_rel = spec.note.clone();
+            let ln = node.own.start;
+            top = top.child(
+                el().key(spec.id.key(&format!("board-chk:{cid}")))
+                    .pt(2.0)
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.toggle_task_in(&note_rel, ln, !done))
+                    .child(chk),
+            );
+        } else {
+            top = top.child(el().pt(2.0).child(chk));
+        }
+    }
+    let mut title_el = text(title_str)
+        .font(title_st)
+        .color(title_color)
+        .wrap()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
+    if done && title_len > 0 {
+        title_el = title_el.strike(0, title_len, Some(title_color));
+    }
+    top = top.child(title_el);
+
+    let mut card_col = col()
+        .key(spec.id.key(&format!("board-card:{cid}")))
+        .w_full()
+        .px(CARD_PX)
+        .py(CARD_PY)
+        .gap(space::PX_6)
+        .radius(radius::CONTROL)
+        .fill(c.on_page(c.card))
+        .border(1.0, c.hairline)
+        .child(top);
+
+    if !face.tags.is_empty() {
+        let mut tag_row = row().w_full().flex_wrap().gap(space::PX_4);
+        for tg in &face.tags {
+            tag_row = tag_row.child(tag_badge(v.p, tg));
+        }
+        card_col = card_col.child(tag_row);
+    }
+
+    if !card_data.subtasks.is_empty() {
+        let dots = card_data.subtask_dots(t);
+        let is_exp = expanded.contains(&cid);
+        let vid_exp = spec.id.clone();
+        let mut sub_row = row()
+            .w_full()
+            .items_center()
+            .gap(space::PX_6)
+            .child(subtask_progress(
+                v.p,
+                &dots,
+                col_accent,
+                c.faint,
+                spec.id.key(&format!("board-sub-prog:{cid}")),
+            ));
+        if spec.interactive {
+            sub_row = sub_row
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut App| s.board_toggle_expand_in(&vid_exp, cid));
+        }
+        card_col = card_col.child(sub_row);
+        if is_exp {
+            let mut sub_col = col().w_full().pl(space::PX_12).gap(space::PX_4);
+            for st_card in &card_data.subtasks {
+                sub_col = sub_col.child(board_in_card(
+                    v,
+                    spec,
+                    cx,
+                    t,
+                    st_card,
+                    col_accent,
+                    expanded,
+                    (card_inner_w - 16.0).max(48.0),
+                ));
+            }
+            card_col = card_col.child(sub_col);
+        }
+    }
+
+    card_col
+}
+
 /// Builds the full Board viewport filling the note area (BRD-007 to BRD-023).
 pub(super) fn board(v: V) -> El {
     let s = v.s;

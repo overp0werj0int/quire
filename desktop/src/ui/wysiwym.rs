@@ -24,6 +24,114 @@ use crate::sheet::line_bytes;
 use crate::writer::{self, Block as LineBlock, Ink, State as LineState};
 use crate::wysiwym::{CaretPos, caret_on_first_line, caret_on_last_line};
 
+/// Builds a live WYSIWYM Edit view for any note inside an explicit viewport `spec.size` with
+/// non-clashing element keys (`spec.id`). Non-active blocks render through the real `Cx::wysiwym`
+/// renderer; clicking any block when `spec.interactive` is true activates inline editing on that
+/// block and writes directly to the real note.
+pub(super) fn wysiwym_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
+    let s = v.s;
+    let doc = s.doc_for(&spec.note);
+    let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
+    let col_w = (spec.size[0] - 2.0 * pad_x).max(80.0);
+    let look = preview::look_for(v, col_w, crate::front_matter::PreviewLayout::Default);
+    let gaps = page::gaps(look.b, &doc.blocks);
+    let cx = Cx::wysiwym(v, &look, &doc, None).with_note(&spec.note);
+    let tone = Tone::top(look.c.text, look.b, look.lead);
+
+    let (active_lines, active_edit_snap) = match s.card_wysiwym_edit.as_ref() {
+        Some((cid, _, lines, ed)) if cid == &spec.id => (Some(lines.clone()), Some(ed.clone())),
+        _ => (None, None),
+    };
+
+    let mut page_col = col()
+        .key(spec.id.key("wysiwym"))
+        .w_full()
+        .px(pad_x)
+        .pt(12.0)
+        .pb(16.0);
+
+    for (i, bl) in doc.blocks.iter().enumerate() {
+        let gap = if i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+        let is_editing = spec.interactive
+            && active_lines
+                .as_ref()
+                .is_some_and(|al| bl.lines.start < al.end && al.start < bl.lines.end);
+        if is_editing
+            && let Some(ref ed) = active_edit_snap
+        {
+            let vid_ed = spec.id.clone();
+            let vid_ch = spec.id.clone();
+            let note_ch = spec.note.clone();
+            let style = look.prose(look.b, look.lead);
+            let field = text_input(ed, style)
+                .key(spec.id.key(&format!("wysiwym-edit:{i}")))
+                .w(col_w)
+                .color(look.c.text)
+                .caret(v.p.ink, v.p.sel)
+                .on_edit(move |s: &mut App| {
+                    // Use `App::edits` backed scratch via direct mutation in `note_views` is not
+                    // possible with `&mut TextEdit` borrow through RefCell, so we edit the active
+                    // block through `App::canvas_wysiwym_edit`.
+                    s.canvas_wysiwym_edit_mut(&vid_ed)
+                })
+                .on_input_change(move |s: &mut App, _| {
+                    s.canvas_wysiwym_sync_block(&vid_ch, &note_ch);
+                });
+            page_col = page_col.child(
+                el().key(spec.id.key(&format!("wysiwym-row:{i}")))
+                    .w_full()
+                    .pt(gap)
+                    .child(field),
+            );
+            continue;
+        }
+        let mut block_el = el()
+            .key(spec.id.key(&format!("wysiwym-block:{i}")))
+            .w_full()
+            .child(cx.top_block(bl, tone).w_full());
+        if spec.interactive {
+            let vid_c = spec.id.clone();
+            let note_c = spec.note.clone();
+            let lines_c = bl.lines.clone();
+            let key_focus = spec.id.key(&format!("wysiwym-edit:{i}"));
+            block_el = block_el
+                .cursor(rune::Cursor::Text)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.canvas_wysiwym_activate(&vid_c, &note_c, lines_c.clone(), &key_focus, tx);
+                });
+        }
+        page_col = page_col.child(
+            el().key(spec.id.key(&format!("wysiwym-row:{i}")))
+                .w_full()
+                .pt(gap)
+                .child(block_el),
+        );
+    }
+
+    if spec.interactive {
+        let live_scroll = s.note_views.with_instance(&spec.id, |st| st.scroll.clone());
+        col()
+            .key(spec.id.key("wysiwym-scroll"))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |at| {
+                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .child(page_col)
+    } else {
+        el().key(spec.id.key("wysiwym-clip"))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .clip_rounded(0.0)
+            .child(page_col)
+    }
+}
+
 /// Builds the full WYSIWYM live-editing page for `Mode::Edit`.
 pub fn wysiwym(v: V) -> El {
     let s = v.s;

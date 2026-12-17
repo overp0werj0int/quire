@@ -127,6 +127,8 @@ fn core_controllers_and_sync_have_no_ui_inversions() {
         "board_app.rs",
         "board_drag.rs",
         "attachments.rs",
+        "canvas_app.rs",
+        "note_view.rs",
     ] {
         assert_no_tokens(rel, &["crate::ui::"]);
     }

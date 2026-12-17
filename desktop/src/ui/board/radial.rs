@@ -359,6 +359,193 @@ impl RadialPalette {
     }
 }
 
+/// Builds a live radial Board view (`Dither` or `Amoeba`) for any note inside an explicit
+/// viewport `spec.size` with non-clashing element keys (`spec.id`), reusing the exact radial
+/// backdrop pixels, ring/sector geometry, and chip styles of `radial_board`.
+pub(super) fn radial_board_in(
+    v: super::V,
+    spec_view: &crate::note_view::NoteViewSpec,
+    look: &super::Look,
+    t: &crate::map::Tree,
+    model: &board::Board,
+    kind: RadialKind,
+) -> El {
+    let c = &look.c;
+    let pal = RadialPalette::from_roles(c);
+    let ordered_tags: Vec<String> = Vec::new();
+    let filters = board::BoardFilters::default();
+    let mut sectors = model.swimlanes(t, filters, &ordered_tags);
+    if sectors.is_empty() {
+        sectors.push(Swimlane { tag: None });
+    }
+    let num_rings = model.columns.len().max(1);
+    let num_sectors = sectors.len().max(1);
+    let rspec = RadialSpec::new(kind, num_rings, num_sectors);
+
+    let view_w = spec_view.size[0].max(160.0);
+    let view_h = spec_view.size[1].max(140.0);
+    let (base_origin, base_scale) = rspec.default_transform(view_w, view_h, 24.0, 24.0);
+    let scale = base_scale;
+    let to_view = |pt: [f32; 2]| ref_to_view(pt, base_origin, scale);
+    let k_card = base_scale.clamp(0.55, 1.1);
+
+    let center = to_view([rspec.cx, rspec.cy]);
+    let bg_el = match kind {
+        RadialKind::Dither => {
+            let (static_px, _) = radial_backdrop_pixels(RadialKind::Dither, &rspec);
+            let half = dither_half_ref(&rspec) * scale;
+            el().key(spec_view.id.key("dither-static"))
+                .pin(Some(center[0] - half), Some(center[1] - half), None, None)
+                .size(half * 2.0, half * 2.0)
+                .pixels(&static_px)
+                .pixels_tint(pal.ink)
+                .image_filter(ImageFilter::Nearest)
+                .inert()
+        }
+        RadialKind::Amoeba => {
+            let (contours_px, core_px) = radial_backdrop_pixels(RadialKind::Amoeba, &rspec);
+            let box_half = (rspec.rings[0] * 1.25 + 24.0) * scale;
+            let core_half = (rspec.rings[num_rings] * 1.35).max(20.0) * scale;
+            el().key(spec_view.id.key("amoeba-backdrop"))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .inert()
+                .child(
+                    el().pin(Some(center[0] - box_half), Some(center[1] - box_half), None, None)
+                        .size(box_half * 2.0, box_half * 2.0)
+                        .pixels(&contours_px)
+                        .pixels_tint(pal.ink)
+                        .image_filter(ImageFilter::Linear),
+                )
+                .child(
+                    el().pin(Some(center[0] - core_half), Some(center[1] - core_half), None, None)
+                        .size(core_half * 2.0, core_half * 2.0)
+                        .pixels(&core_px)
+                        .pixels_tint(pal.ink)
+                        .image_filter(ImageFilter::Linear),
+                )
+        }
+    };
+
+    let mut level_els = Vec::new();
+    for (ring_idx, col_data) in model.columns.iter().enumerate() {
+        let hid = col_data.key_id(t);
+        let col_title = t.nodes[col_data.heading].label.trim();
+        let badge_text = format!("{:02} {}", ring_idx + 1, col_title.to_uppercase());
+        let style = match kind {
+            RadialKind::Dither => styles::radial_mono((10.5 * k_card).max(8.5), 600.0, 12.0),
+            RadialKind::Amoeba => styles::radial_mono((10.5 * k_card).max(8.5), 600.0, 12.0),
+        };
+        let (px_pad, py_pad, corner, bg, fg): (f32, f32, f32, Color, Color) = match kind {
+            RadialKind::Dither => (5.0, 2.5, 0.0, pal.ink, pal.ground),
+            RadialKind::Amoeba => (6.0, 2.5, 9.0, pal.ground, pal.ink),
+        };
+        let tw = rune::text::measure(&badge_text, &[], style, None).0;
+        let w = tw + px_pad * 2.0;
+        let h = style.line_height + py_pad * 2.0;
+        let pos = to_view(rspec.level_label_pos(ring_idx));
+        level_els.push(
+            el().key(spec_view.id.key(&format!("radial-head:{hid}")))
+                .pin(Some(pos[0] - w * 0.5), Some(pos[1] - h * 0.5), None, None)
+                .px(px_pad)
+                .py(py_pad)
+                .radius(corner)
+                .fill(bg)
+                .child(text(badge_text).font(style).color(fg)),
+        );
+    }
+
+    let mut cell_groups: HashMap<(usize, usize), Vec<&Card>> = HashMap::new();
+    let mut card_order: Vec<(usize, usize, &Card)> = Vec::new();
+    for (ring_idx, col_data) in model.columns.iter().enumerate() {
+        for card_data in &col_data.cards {
+            let sec_idx = sectors
+                .iter()
+                .position(|lane| lane.matches_card(t, card_data))
+                .unwrap_or(0);
+            cell_groups.entry((ring_idx, sec_idx)).or_default().push(card_data);
+            card_order.push((ring_idx, sec_idx, card_data));
+        }
+    }
+
+    let mut card_els = Vec::new();
+    for (ring_idx, sec_idx, card_data) in card_order {
+        let node = &t.nodes[card_data.node];
+        let cid = node.id;
+        let group = &cell_groups[&(ring_idx, sec_idx)];
+        let idx_in_cell = group.iter().position(|c_item| c_item.node == card_data.node).unwrap_or(0);
+        let (arc_ref, band_ref) = rspec.cell_arc_metrics(ring_idx, sec_idx);
+        let slot_arc_px = (arc_ref * scale) / (group.len().min(3) as f32);
+        let min_w = (44.0 * k_card).min(64.0);
+        let max_w = (128.0 * k_card).max(min_w);
+        let zone_w = (slot_arc_px - 10.0).clamp(min_w, max_w);
+        let zone_h = (band_ref * scale - 10.0).clamp(18.0, (28.0 * k_card).max(20.0));
+        let pos = to_view(rspec.slot_pos(ring_idx, sec_idx, idx_in_cell, group.len()));
+        let raw_title = chip_title(t, card_data);
+        let (display_title, st, pad_x, min_h, max_w) = chip_metrics(kind, &raw_title, k_card, false, Some((zone_w, zone_h)));
+        let tw = rune::text::measure(&display_title, &[], st, None).0;
+        let w = (tw + pad_x * 2.0).clamp(44.0, max_w);
+        let h = min_h;
+        let task = board::task_state(t, card_data.node);
+        let done = task == Some(Task::Done);
+        let d_len = display_title.len();
+        let mut t_el = text(display_title)
+            .font(st)
+            .color(if done { pal.muted } else { pal.ink })
+            .truncate()
+            .shrink()
+            .min_w(0.0);
+        if done && d_len > 0 {
+            t_el = t_el.strike(0, d_len, Some(pal.muted));
+        }
+        let inner = row()
+            .w_full()
+            .h_full()
+            .center()
+            .px(pad_x)
+            .clip_rounded(0.0)
+            .child(t_el);
+        let mut chip = match kind {
+            RadialKind::Dither => el()
+                .key(spec_view.id.key(&format!("radial-card:{cid}")))
+                .pin(Some(pos[0] - w * 0.5), Some(pos[1] - h * 0.5), None, None)
+                .size(w, h)
+                .fill(pal.ground)
+                .border(1.5, pal.ink)
+                .border_layout()
+                .child(inner),
+            RadialKind::Amoeba => el()
+                .key(spec_view.id.key(&format!("radial-card:{cid}")))
+                .pin(Some(pos[0] - w * 0.5), Some(pos[1] - h * 0.5), None, None)
+                .size(w, h)
+                .radius(AMOEBA_CARD_RADIUS)
+                .fill(pal.ground)
+                .border(1.5, pal.ink)
+                .border_layout()
+                .child(inner),
+        };
+        if spec_view.interactive && task.is_some() && !node.own.is_empty() {
+            let note_rel = spec_view.note.clone();
+            let ln = node.own.start;
+            chip = chip
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut App| s.toggle_task_in(&note_rel, ln, !done));
+        }
+        card_els.push(chip);
+    }
+
+    let _ = v;
+    el().key(spec_view.id.key("board-canvas"))
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(pal.ground)
+        .clip_rounded(0.0)
+        .child(bg_el)
+        .children(level_els)
+        .children(card_els)
+}
+
 pub(super) fn radial_board(rc: &RenderCtx, doc: &Doc, model: &board::Board, kind: RadialKind) -> El {
     let s = rc.v.s;
     let c = &rc.cx.look.c;

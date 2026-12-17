@@ -47,6 +47,7 @@ mod map_throw;
 mod mcp;
 mod highlight;
 mod motion;
+mod note_view;
 mod page;
 mod reader;
 mod reveal;

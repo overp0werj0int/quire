@@ -1204,6 +1204,98 @@ pub(super) fn docked(v: V) -> (f32, f32) {
     )
 }
 
+/// Builds a live Source editor view for any note inside an explicit viewport `spec.size` with
+/// non-clashing element keys (`spec.id`), using the exact same `crate::writer` line styling and
+/// `text_input` as the primary Source view.
+pub(super) fn source_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
+    let s = v.s;
+    let doc = s.note_text_for(&spec.note);
+    let style = ed_style(v);
+    let e = style.size;
+    let c = Roles::new(v.p);
+    let ink = crate::writer::Ink::new(&c);
+    let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
+    let width = (spec.size[0] - 2.0 * pad_x).max(80.0);
+    let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(pad_x) };
+
+    let mut spans = Vec::new();
+    let mut strikes = Vec::new();
+    let mut hangs = Vec::new();
+    let mut st = crate::writer::State::default();
+    let mut at = 0usize;
+    let resolves = |target: &str| s.names.resolve(target).is_some();
+    for (idx, ln) in doc.split('\n').enumerate() {
+        let (styled, next_st) = crate::writer::line(ln, idx == 0, st, e, &ink, &resolves);
+        for mut sp in styled.spans {
+            sp.start += at as u32;
+            sp.end += at as u32;
+            spans.push(sp);
+        }
+        for (a, b, col) in styled.strikes {
+            strikes.push((at + a, at + b, Some(col)));
+        }
+        hangs.push(styled.hang);
+        st = next_st;
+        at += ln.len() + 1;
+    }
+    let para_styles = crate::writer::paragraph_styles(&hangs, gutter);
+
+    let fallback = TextEdit::new(doc);
+    let edit_ref = s.edits.get(&spec.note).filter(|ed| ed.text == doc).unwrap_or(&fallback);
+    let rel_ed = spec.note.clone();
+    let rel_ch = spec.note.clone();
+    let mut input = text_input(edit_ref, style)
+        .key(spec.id.key("editor"))
+        .w(width + gutter)
+        .ml(-gutter)
+        .color(ink.text);
+    input = writer_caret(input, &c)
+        .hint("Start writing…", c.ghost)
+        .spellcheck(s.settings().spellcheck)
+        .label("Note")
+        .spans(spans)
+        .strikes(strikes)
+        .paragraph_styles(para_styles);
+    if spec.interactive {
+        input = input
+            .on_edit(move |s: &mut App| s.ensure_edit_for(&rel_ed))
+            .on_input_change(move |s: &mut App, _| s.after_edit_for(&rel_ch));
+    } else {
+        input = input.inert();
+    }
+
+    let body = el()
+        .key(spec.id.key("source"))
+        .w_full()
+        .px(pad_x)
+        .pt(12.0)
+        .pb(16.0)
+        .child(input);
+
+    if spec.interactive {
+        let live_scroll = s.note_views.with_instance(&spec.id, |st| st.scroll.clone());
+        col()
+            .key(spec.id.key("source-scroll"))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |at| {
+                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .child(body)
+    } else {
+        el().key(spec.id.key("source-clip"))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .clip_rounded(0.0)
+            .child(body)
+    }
+}
+
 /// The writer (`behavior/writer.md`): one field, painted with the formatting spans of
 /// `crate::writer`. The text is the note's Markdown, character for character (WR-01).
 /// Memoized on its exact text/style/caret/find inputs so modal overlays, saves, toasts, and

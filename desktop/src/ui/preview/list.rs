@@ -113,12 +113,19 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
                     .checked(done)
                     .label(lbl);
                 if cx.selectable {
+                    let note_override = cx.note_path.map(str::to_string);
                     hit = crate::ui::components::Highlight::chrome(cx.v.p, crate::ui::tokens::Zone::Page).apply(
                         crate::ui::focus::stop(hit)
                             .cursor(rune::Cursor::Pointer)
                             .keeps_text_selection()
                             .preserve_focus_on_press(true)
-                            .control(move |s: &mut App, _| s.toggle_task(line_no, !done)),
+                            .control(move |s: &mut App, _| {
+                                if let Some(rel) = &note_override {
+                                    s.toggle_task_in(rel, line_no, !done);
+                                } else {
+                                    s.toggle_task(line_no, !done);
+                                }
+                            }),
                     );
                 }
                 let box_y = crate::theme::px(base - bx);

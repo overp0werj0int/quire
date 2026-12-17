@@ -13,6 +13,7 @@ mod lists;
 pub(crate) mod lock;
 mod map;
 mod menu;
+pub(crate) mod note_view;
 mod outline;
 mod icons;
 mod panel;

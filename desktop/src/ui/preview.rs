@@ -709,10 +709,10 @@ pub(super) fn look_ui_at(v: V, width: f32) -> Look {
     }
 }
 
-/// The page's look at the reader's size and column.
-pub(super) fn look(v: V) -> Look {
+/// The page's look at `width` in `layout` (`Default` or `Typeset`).
+pub(super) fn look_for(v: V, width: f32, layout: crate::front_matter::PreviewLayout) -> Look {
     let set = v.s.settings();
-    let typeset = v.s.mode == crate::app::Mode::Preview && v.s.preview_layout().is_typeset();
+    let typeset = layout.is_typeset();
     let family = if typeset { theme::LATIN_MODERN } else { theme::resolve_prose_font(&set.preview_font).family };
     let mono = if typeset { theme::LATIN_MODERN_MONO } else { theme::pick(&theme::CODE_FONTS, &set.code_font).family };
     let b = if typeset { typeset_body_size(set.size as f32) } else { set.size as f32 };
@@ -730,11 +730,21 @@ pub(super) fn look(v: V) -> Look {
         mono_asc,
         mono_desc,
         xh: page::x_height(family),
-        width: column(v).width,
+        width,
         dark: v.p.dark,
         c: Roles::new(v.p),
         typeset,
     }
+}
+
+/// The page's look at the reader's size and column.
+pub(super) fn look(v: V) -> Look {
+    let layout = if v.s.mode == crate::app::Mode::Preview {
+        v.s.preview_layout()
+    } else {
+        crate::front_matter::PreviewLayout::Default
+    };
+    look_for(v, column(v).width, layout)
 }
 
 /// Top and bottom scroll-edge fades for Preview `doc-scroll` outside zen mode (`PREVFADE`),
@@ -742,6 +752,125 @@ pub(super) fn look(v: V) -> Look {
 /// without obstructing the reading progress line or Find backing.
 pub(super) fn scroll_fade() -> rune::ScrollFade {
     rune::ScrollFade::strength(40.0).full_at(1.0).linear()
+}
+
+/// Renders any note's live Preview (`Default` or `Typeset`) inside an explicit viewport size
+/// (`spec.size`) with non-clashing keys (`spec.id`), heading-depth filtering, lifted-block
+/// filtering, and inline lifted-out placeholders. Reuses the exact real `Cx::top_block` renderer.
+pub(super) fn preview_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
+    let s = v.s;
+    let text_str = s.note_text_for(&spec.note);
+    let doc = s.doc_for(&spec.note);
+    let layout = spec.preview_layout(text_str);
+    let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
+    let col_w = (spec.size[0] - 2.0 * pad_x).max(80.0);
+    let look = look_for(v, col_w, layout);
+    let gaps = if look.typeset {
+        page::typeset_gaps(look.b, look.lead, &doc.blocks)
+    } else {
+        page::gaps(look.b, &doc.blocks)
+    };
+    let ts_plan = if look.typeset { TypesetPlan::build(&doc) } else { TypesetPlan::default() };
+    let cx = Cx {
+        v,
+        look: &look,
+        doc: Some(&doc),
+        find: None,
+        selectable: spec.interactive,
+        page_chrome: false,
+        link_line: false,
+        diagrams: true,
+        tags: None,
+        sidenotes_active: false,
+        note_path: Some(&spec.note),
+    };
+    let tone = Tone::top(look.c.text, look.b, look.lead);
+    let mut rows_col = col()
+        .key(spec.id.key("preview"))
+        .w_full()
+        .px(pad_x)
+        .pt(12.0)
+        .pb(16.0);
+
+    let mut cur_heading_level = 0usize;
+    let mut shown_any = false;
+    for (i, bl) in doc.blocks.iter().enumerate() {
+        if let Kind::Heading { level, .. } = bl.kind {
+            cur_heading_level = level as usize;
+        }
+        if let Some(only) = &spec.only_lines {
+            let matches = only.iter().any(|r| bl.lines.start < r.end && r.start < bl.lines.end);
+            if !matches {
+                continue;
+            }
+        }
+        if let Some(max_lv) = spec.max_level {
+            match bl.kind {
+                Kind::Heading { level, .. } if (level as usize) > max_lv => continue,
+                Kind::Heading { .. } => {}
+                _ if cur_heading_level > max_lv => continue,
+                _ => {}
+            }
+        }
+        let gap = if !shown_any { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+        shown_any = true;
+        // If this block is lifted out onto the canvas (Stage 6), render the quiet inline placeholder.
+        if let Some((_, excerpt, target_id)) = spec
+            .lifted_out
+            .iter()
+            .find(|(r, _, _)| bl.lines.start < r.end && r.start < bl.lines.end)
+        {
+            let target_c = target_id.clone();
+            let note_c = spec.note.clone();
+            let placeholder = el()
+                .key(spec.id.key(&format!("lifted:{i}")))
+                .w_full()
+                .pt(gap)
+                .child(
+                    text(format!("↗ {excerpt} is out on the canvas"))
+                        .font(look.prose(page::r(look.b * 0.9), 1.45).italic())
+                        .color(look.c.faint)
+                        .wrap(),
+                )
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut App| {
+                    s.canvas_focus_card(&target_c);
+                    let _ = &note_c;
+                });
+            rows_col = rows_col.child(placeholder);
+            continue;
+        }
+        let rendered = cx.top_block_at(bl, i, &ts_plan, tone);
+        rows_col = rows_col.child(
+            el().key(spec.id.key(&format!("blk:{i}")))
+                .w_full()
+                .pt(gap)
+                .child(rendered.w_full()),
+        );
+    }
+
+    if spec.interactive {
+        let live_scroll = s.note_views.with_instance(&spec.id, |st| st.scroll.clone());
+        col()
+            .key(spec.id.key("preview-scroll"))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_scroll_offset(move |at| {
+                live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .child(rows_col)
+    } else {
+        el().key(spec.id.key("preview-clip"))
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .clip_rounded(0.0)
+            .child(rows_col)
+    }
 }
 
 /// The page (VER-32): a virtual list of the note's top-level blocks, so only the rows near the
@@ -878,7 +1007,7 @@ pub fn preview(v: V) -> El {
                     }
                 }
                 rune::memo(key.clone(), row_ver, || {
-                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true, tags: None, sidenotes_active };
+                    let cx = Cx { v, look: &look, doc: Some(&doc), find: (*find).as_ref(), selectable: true, page_chrome: true, link_line: false, diagrams: true, tags: None, sidenotes_active, note_path: None };
                     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
                     // A right-click on the row, its gap above included, opens its block's menu (RD-68).
                     let line = bl.lines.start;
@@ -1039,7 +1168,7 @@ pub fn preview(v: V) -> El {
 pub fn context(v: V, doc: &Doc, i: usize) -> El {
     let look = look(v);
     let Some(bl) = doc.blocks.get(i) else { return el() };
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: None };
     let tone = Tone { color: look.c.dim, size: look.b, lead: look.lead, contained: false, quote_depth: 0 };
     cx.block(bl, tone).w_full()
 }
@@ -1050,7 +1179,7 @@ pub fn context(v: V, doc: &Doc, i: usize) -> El {
 #[allow(dead_code)]
 pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: None };
     let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -1059,7 +1188,7 @@ pub fn render_blocks(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
 /// Card Mini Window, keeping Preview's `render_blocks` untouched.
 pub fn render_blocks_ui(v: V, doc: &Doc, blocks: &[Block], width: f32) -> El {
     let look = look_ui_at(v, width);
-    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false };
+    let cx = Cx { v, look: &look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: None };
     let tone = Tone { color: look.c.text, size: look.b, lead: 1.6, contained: true, quote_depth: 0 };
     cx.stack(blocks, tone, false).w_full()
 }
@@ -1110,6 +1239,9 @@ pub(super) struct Cx<'a> {
     /// True on the main Typeset page when right-margin sidenotes are active (hides inline
     /// superscripts for `{-}` unnumbered margin notes).
     sidenotes_active: bool,
+    /// Optional note path override for non-Primary views (canvas cards, peek, beside) so images
+    /// and task toggles target that note rather than `App::active`.
+    pub(super) note_path: Option<&'a str>,
 }
 
 impl Hl {
@@ -1136,7 +1268,12 @@ impl<'a> Cx<'a> {
 
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent), sidenotes_active: false }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent), sidenotes_active: false, note_path: None }
+    }
+
+    /// Associates this context with a specific note path for relative images and task toggles.
+    pub(super) fn with_note(self, rel: &'a str) -> Cx<'a> {
+        Cx { note_path: Some(rel), ..self }
     }
 
     /// The same, with `#tag` chips in `tone` where they draw as `TagBadge`s: a done task's are
@@ -1147,14 +1284,14 @@ impl<'a> Cx<'a> {
 
     /// Standalone reader renderer for modal previews (such as the expanded table `MiniCard`).
     pub(super) fn modal(v: V<'a>, look: &'a Look, doc: &'a Doc) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false }
+        Cx { v, look, doc: Some(doc), find: None, selectable: true, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: None }
     }
 
     /// Live WYSIWYM renderer for non-active blocks in `Mode::Edit`: renders real headings,
     /// formatted inline text, clickable task checkboxes, tables, code blocks, callouts, images,
     /// and Mermaid diagrams while letting plain clicks activate inline editing.
     pub(super) fn wysiwym(v: V<'a>, look: &'a Look, doc: &'a Doc, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false }
+        Cx { v, look, doc: Some(doc), find, selectable: false, page_chrome: false, link_line: false, diagrams: true, tags: None, sidenotes_active: false, note_path: None }
     }
 }
 
@@ -1969,7 +2106,7 @@ impl Cx<'_> {
         if img.src.trim().is_empty() {
             return Pic::Missing("No image".into());
         }
-        let i = match s.image_source(img) {
+        let i = match s.image_source_in(self.note_path.or(s.active.as_deref()), img) {
             Source::File(path) => match s.images.file(&path) {
                 Some(i) => i,
                 None => return Pic::Loading,

@@ -1035,6 +1035,10 @@ pub struct App {
     pub gallery: GalleryState,
     /// Canvas mode state (`Canvases/*.canvas`).
     pub canvas: crate::canvas_app::CanvasState,
+    /// Shared caches and per-instance state for multi-instance live note views.
+    pub note_views: crate::note_view::NoteViewStore,
+    /// Active inline WYSIWYM block editor for a non-Primary note view (`ViewId`, rel, lines, edit).
+    pub card_wysiwym_edit: Option<(crate::note_view::ViewId, String, std::ops::Range<usize>, rune::TextEdit)>,
 }
 
 pub use crate::disk_sync::ExternalConflict;
@@ -1291,6 +1295,8 @@ pub fn init() -> App {
         conflict_cache: Default::default(),
         gallery: GalleryState::default(),
         canvas: crate::canvas_app::CanvasState::default(),
+        note_views: crate::note_view::NoteViewStore::default(),
+        card_wysiwym_edit: None,
     };
     crate::theme::reload_omarchy();
     if crate::cli::wants_components() {
@@ -2774,6 +2780,8 @@ impl App {
         self.tabs = ses.tabs.into_iter().filter(tab_ok).collect();
         self.active = ses.active.filter(tab_ok).or_else(|| self.tabs.first().cloned());
         self.canvas.clear();
+        self.note_views.clear();
+        self.card_wysiwym_edit = None;
         self.tab_slide = 0;
         self.recent = ses.recent.into_iter().filter(|p| v.files().contains_key(p)).collect();
         if self.recent.is_empty() {

@@ -181,6 +181,227 @@ fn spoken(t: &Tree, i: usize, folded: bool, hidden: usize) -> String {
     s
 }
 
+/// Renders any note's live Mind Map (`Both`, `Right`, `Left`, `Down`, `Up`) inside an explicit
+/// viewport `spec.size` with its own independent camera, folds, and non-clashing element keys.
+/// Reuses the exact real `map_layout::layout`, `tapered_with_tail`, `brace`, `label`, and `card::card`.
+pub(super) fn canvas_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
+    let s = v.s;
+    let text_str = s.note_text_for(&spec.note);
+    let layout_ov = spec.map_layout_override();
+    let sizer = Sizer::new(s);
+    let b_sz = s.settings().size as f32;
+    let pill_font_init = super::styles::ui(crate::page::r(b_sz * 0.72).max(10.0), super::styles::weight::MEDIUM, 14.0);
+    let (t, l) = s.map_laid_for(&spec.id, &spec.note, layout_ov, pill_font_init, |tree, i, w| sizer.size(tree, i, w));
+    let th = crate::note_view::text_hash(text_str);
+    let (_pan, zoom) = s.map_fit_instance(&spec.id, &l, spec.size, th);
+    let (live_pan, live_zoom, folds) = s.note_views.with_instance(&spec.id, |st| {
+        (st.map_live_pan.clone(), st.map_live_zoom.clone(), st.map_folds.clone())
+    });
+
+    let look = map_look(v);
+    let cx = Cx::map(v, &look, None).with_note(&spec.note);
+    let c = &look.c;
+    let (b, prose, mono) = (look.b, look.family, look.mono);
+    let lite = zoom < map_app::LITE_ZOOM;
+
+    let mut world = el()
+        .key(spec.id.key("map-world"))
+        .pin(Some(-W), Some(-W), None, None)
+        .size(2.0 * W, 2.0 * W)
+        .live_offset(&live_pan)
+        .live_scale(&live_zoom);
+
+    // 1. Links (exact real tapered Bézier ribbons) and vertical braces.
+    for i in 0..t.nodes.len() {
+        let Some(p) = l.at[i] else { continue };
+        if let Some(br) = l.branch(&t, i) {
+            let end = br.end;
+            let [x0, y0, x1, y1] = br.bbox(end);
+            let (bw, bh) = (x1 - x0, y1 - y0);
+            let color = branch_color(c, t.nodes[i].branch);
+            let rel_pt = |[x, y]: [f32; 2]| [x - x0, y - y0];
+            let segs: Vec<_> = br.segments().into_iter().map(|seg| seg.map(rel_pt)).collect();
+            let shape = tapered_with_tail(Shape::new(), &segs, end.map(rel_pt), br.lw, color);
+            let nk = node_key(&t, i);
+            let tail = key_tail(&nk);
+            world = world.child(
+                el().key(spec.id.key(&format!("map-link:{tail}")))
+                    .pin(Some(x0 + W), Some(y0 + W), None, None)
+                    .size(bw, bh)
+                    .inert()
+                    .child(rune::canvas(shape).size(bw, bh).inert()),
+            );
+        }
+        if p.braced() {
+            let line_h = p.line_room();
+            let line_top = p.line_top();
+            let lw = line_width(p.depth);
+            let color = branch_color(c, t.nodes[i].branch);
+            let nk = node_key(&t, i);
+            let tail = key_tail(&nk);
+            world = world.child(
+                el().key(spec.id.key(&format!("map-brace:{tail}")))
+                    .pin(Some(p.x + W), Some(p.y + line_top + W), None, None)
+                    .size(p.w, line_h)
+                    .inert()
+                    .child(
+                        rune::canvas(brace(Shape::new(), [0.0, 0.0], [p.w, line_h], p.overlined(), lw, color))
+                            .size(p.w, line_h)
+                            .inert(),
+                    ),
+            );
+        }
+    }
+
+    // 2. Nodes (exact real labels, cards, and task checkboxes).
+    for i in 0..t.nodes.len() {
+        let Some(p) = l.at[i] else { continue };
+        let n = &t.nodes[i];
+        let nk = node_key(&t, i);
+        let tail = key_tail(&nk);
+        let tier = map_app::tier(&t, i);
+        let st = map_app::style(tier, b, prose, mono);
+        let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
+        let ink = if done { c.dim } else { c.text };
+        let body_el = match &n.body {
+            Body::Card(bl) => {
+                if lite && !matches!(bl.kind, crate::blocks::Kind::Image { .. } | crate::blocks::Kind::Gallery { .. }) {
+                    card::lite(&cx, bl, p.w - 2.0 * l.metrics.pad_x, p.h - l.metrics.pad_b, tail)
+                } else if let Some((el, _)) = card::card(&cx, bl, i, "", None) {
+                    el
+                } else {
+                    el()
+                }
+            }
+            _ => {
+                let r = label(&cx, n, st, ink);
+                let len = r.text.len();
+                let mut rt = rune::rich(r.text, r.spans).font(st).color(ink).wrap();
+                if done && len > 0 {
+                    rt = rt.strike(0, len, Some(ink));
+                }
+                rt
+            }
+        };
+        let mut node_box = el()
+            .key(spec.id.key(&format!("map-node:{tail}")))
+            .pin(Some(p.x + W), Some(p.y + W), None, None)
+            .size(p.w, p.h)
+            .px(l.metrics.pad_x)
+            .pt(l.metrics.pad_b * 0.5);
+        if i == ROOT {
+            node_box = node_box
+                .fill(c.bg)
+                .radius(super::tokens::radius::FIELD)
+                .border(1.5, branch_color(c, 0));
+        }
+        if let NodeKind::Item { task: task @ (crate::blocks::Task::Todo | crate::blocks::Task::Done), .. } = n.kind {
+            let is_done = task == crate::blocks::Task::Done;
+            let room = map_app::task_room(n, b);
+            let mut row_box = rune::row().w_full().gap(4.0).items_start();
+            let cb = super::components::checkbox_box_sized(v.p, is_done, super::components::CheckboxSize::Sm, 1.0);
+            let cb_wrap = if spec.interactive {
+                let rel_c = spec.note.clone();
+                let ln = n.own.start;
+                el().size(room, st.line_px())
+                    .center()
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |s: &mut App| s.toggle_task_in(&rel_c, ln, !is_done))
+                    .child(cb)
+            } else {
+                el().size(room, st.line_px()).center().child(cb)
+            };
+            row_box = row_box.child(cb_wrap).child(body_el.grow(1.0).min_w(0.0));
+            node_box = node_box.child(row_box);
+        } else {
+            node_box = node_box.child(body_el);
+        }
+        world = world.child(node_box);
+
+        // Fold indicator rings / +N pills when children exist.
+        if !n.children.is_empty() {
+            let pill_font = super::styles::ui(crate::page::r(b * 0.72).max(10.0), super::styles::weight::MEDIUM, 14.0);
+            for (nth, ring) in l.rings(&t, i, &folds).into_iter().enumerate() {
+                let d = ring.side.dir;
+                let vid = spec.id.clone();
+                let rel_c = spec.note.clone();
+                let lay_c = layout_ov;
+                let color = branch_color(c, if i == ROOT { 0 } else { n.branch });
+                let [rx, ry] = p.ring(d);
+                if ring.folded {
+                    let hidden = ring.side.nodes.len();
+                    let (_count, size) = map_app::pill_size(hidden, pill_font);
+                    let [px, py, pw, ph] = p.pill_box(d, size);
+                    let badge = super::components::fold_pill(
+                        v.p,
+                        spec.id.key(&format!("map-pill:{tail}:{nth}")),
+                        hidden,
+                        format!("Unfold, {hidden} hidden"),
+                        ph,
+                        0.0,
+                        1.5,
+                        color,
+                        c.bg,
+                        Roles::readable_on(c.dim, c.bg, 4.8),
+                        pill_font,
+                        move |s: &mut App, _| {
+                            s.map_toggle_fold_in(&vid, &rel_c, lay_c, i, d);
+                        },
+                    )
+                    .size(pw, ph)
+                    .pin(Some(px + W), Some(py + W), None, None);
+                    world = world.child(if spec.interactive { badge } else { badge.inert() });
+                } else {
+                    let mut ring_el = el()
+                        .key(spec.id.key(&format!("map-fold:{tail}:{nth}")))
+                        .pin(Some(rx - FOLD_DOT_R + W), Some(ry - FOLD_DOT_R + W), None, None)
+                        .size(FOLD_DOT_R * 2.0, FOLD_DOT_R * 2.0)
+                        .radius(FOLD_DOT_R)
+                        .border(1.5, color)
+                        .fill(c.bg);
+                    if spec.interactive {
+                        ring_el = ring_el
+                            .cursor(rune::Cursor::Pointer)
+                            .on_press(move |s: &mut App| s.map_toggle_fold_in(&vid, &rel_c, lay_c, i, d));
+                    } else {
+                        ring_el = ring_el.inert();
+                    }
+                    world = world.child(ring_el);
+                }
+            }
+        }
+    }
+
+    let mut frame = el()
+        .key(spec.id.key("map-canvas"))
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(c.bg)
+        .clip_rounded(0.0)
+        .child(world);
+
+    if spec.interactive {
+        let vid_w = spec.id.clone();
+        let vid_d = spec.id.clone();
+        frame = frame
+            .on_wheel(move |s: &mut App, ev: WheelEvent, _tx: &mut Tx| {
+                if ev.mods.ctrl || ev.mods.cmd {
+                    let f = if ev.dy > 0.0 { 1.1 } else { 1.0 / 1.1 };
+                    s.map_zoom_in(&vid_w, f, ev.x, ev.y);
+                } else {
+                    s.map_pan_in(&vid_w, ev.dx, ev.dy);
+                }
+                true
+            })
+            .on_drag(move |s: &mut App, d: &mut Drag, _tx: &mut Tx| {
+                s.map_pan_drag_in(&vid_d, d);
+            });
+    }
+    frame
+}
+
 pub(super) fn canvas(v: V) -> El {
     let s = v.s;
     let look = map_look(v);
