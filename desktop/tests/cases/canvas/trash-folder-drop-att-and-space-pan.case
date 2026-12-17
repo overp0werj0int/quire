@@ -1,0 +1,37 @@
+Trashing a note from the sidebar stays on the canvas (N6), dragging a folder onto the canvas drops a live folder pile (N7), non-PDF attachment cards have an Open button (N9), Space+drag pans even with a card selected (S20), and canvas ? help shows plain single letters without Shift (S9).
+note: Start.md
+state: {"left_open": true}
+file: Attachments/tone.mp3 base64:SUQzAwAAAAA=
+at: 4.4
+events: tap:canvas:Canvases|T.canvas@0.2 rtap:file:Gone.md@0.6 tap:menu-delete-note@1.0 drag:dir:Shots>520,300,0.3@1.4 tap:canvas-card:au@2.0 type:_@2.25 drag:300,100>120,60,0.2@2.45 key:s+cmd@3.1 type:?@3.5
+expect: rect:canvas-stage: [249.0, 50.0, 1031.0, 750.0]
+expect: text:canvas-missing:n1: 'Gone Moved to trash Restore Remove'
+expect: text:canvas-att-open:au: 'Open'
+expect: filehas:Canvases/T.canvas="folder":"Shots": true
+expect: rect:canvas-peek: None
+expect: text:help-Cards & notes: 'CARDS & NOTES ⏎ Step into note / edit card ␣ Peek note (hold + drag to pan) ⌃ ⏎ Open note beside canvas ⌃ ⇧ ⏎ Open note in tab 1 / 5 Switch view (Source … Board) L Choose view & layout - / + Heading depth (less / more) ⇧ L Lift block or section ⌦ / ⌫ Remove selected'
+--- before
+# Start
+
+Home.
+--- file Gone.md
+# Gone
+
+Trash me.
+--- file Shots/One.md
+# One
+
+Shot one.
+--- file Canvases/T.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Gone.md","x":0,"y":0,"width":300,"height":220,"props":{"view":"preview"}},
+  {"id":"au","type":"file","file":"Attachments/tone.mp3","x":360,"y":0,"width":260,"height":88}
+ ],
+ "edges": []
+}
+--- after
+# Start
+
+Home.

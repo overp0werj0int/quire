@@ -95,12 +95,12 @@ impl<'a> CanvasToolbar<'a> {
             };
             let on_press = item.on_press;
             let btn = Highlight::chrome(p, Zone::Chrome)
-                .key(item.key.clone())
                 .apply(
                     el().key(item.key)
                         .size(bsz, bsz)
                         .radius(radius::CONTROL)
                         .fill(active_bg)
+                        .focusable(true)
                         .role("button")
                         .label(item.label.clone())
                         .cursor(rune::Cursor::Pointer)

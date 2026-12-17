@@ -1,13 +1,15 @@
 Picking Map and Board layouts in the layout picker writes lowercase layout IDs and renders the live layout, and digit keys pick the numbered layout tile instead of switching views (M3, S5).
 note: Long.md
 state: {"left_open": true}
-at: 3.4
-events: tap:canvas:Canvases|Layouts.canvas@0.2 tap:canvas-view-btn:m@0.6 tap:layout-down@0.9 key:Escape@1.2 tap:canvas-view-btn:k@1.5 tap:layout-dither@1.8 key:Escape@2.1 tap:canvas-view-btn:p@2.4 type:2@2.7 key:Escape@3.0
+at: 3.8
+events: tap:canvas:Canvases|Layouts.canvas@0.2 tap:canvas-view-btn:m@0.6 tap:layout-down@0.9 key:Escape@1.2 tap:canvas-view-btn:k@1.5 tap:layout-dither@1.8 key:Escape@2.1 tap:canvas-view-btn:p@2.4 type:2@2.7 key:s+cmd@3.1
 expect: text:canvas-head:m: 'Long.md Map'
 expect: text:canvas-head:k: 'Kan.md Board'
 expect: text:canvas-head:p: 'Long.md Preview'
-expect: rect:cv:k:dither-static: [902.17, 187.02, 266.47, 266.47]
-expect: file:Canvases/Layouts.canvas: Canvases/Layouts.canvas (424 bytes)
+expect: filehas:Canvases/Layouts.canvas="layout":"down": true
+expect: filehas:Canvases/Layouts.canvas="layout":"dither": true
+expect: filehas:Canvases/Layouts.canvas="layout":"typeset": true
+expect: rect:cv:k:dither-static: [896.47, 162.88, 255.44, 255.44]
 --- before
 # Long
 

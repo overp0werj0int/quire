@@ -4,7 +4,8 @@ state: {"left_open": true}
 at: 5.5
 events: tap:canvas:Canvases|L.canvas@0.2 tap:canvas-card:n1@0.5 key:l+shift@0.8 tap:canvas-lift-pick:2@1.1 key:Enter@1.4 type:_Really@1.7 key:Escape@2.1 key:z+cmd@2.5 drag:canvas-lifted-head:x1>300,40@3.0 tap:canvas-move-confirm@3.6 key:z+cmd@4.2 key:s+cmd@4.8
 expect: rect:canvas-lifted-changed:x1: None
-expect: text:canvas-lifted-head:x1: 'from Brief Put back'
+expect: text:canvas-card:x1: 'from Brief Put back There is no import.'
+expect: filehas:Canvases/L.canvas="x1": true
 expect: file:Dest.md: Dest.md (22 bytes)
 --- before
 # Film brief

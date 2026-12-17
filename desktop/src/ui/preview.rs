@@ -157,7 +157,7 @@ const TYPESET_SN_EDGE: f32 = 24.0;
 ///   the column stays dead-centered and footnotes fall back to classic LaTeX `\footnoterule`.
 pub fn column(v: V) -> page::Column {
     if let Some(sp) = v.view {
-        let pad_x = (sp.size[0] * 0.08).clamp(24.0, 32.0);
+        let pad_x = (sp.size[0] * 0.095).clamp(28.0, 38.0);
         let width = (sp.size[0] - 2.0 * pad_x).max(80.0);
         return page::Column { width, gutter: pad_x };
     }

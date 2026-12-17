@@ -246,6 +246,8 @@ pub struct CanvasState {
     pub connect_from: Option<String>,
     /// Pending source node ID when dragging a line into empty space and picking "Insert existing note…".
     pub pending_connect_from: Option<String>,
+    /// Target world point for the next palette insert (used by connect-drop `"Existing note…"`).
+    pub pending_insert_world: Option<[f32; 2]>,
     /// Stack of entered group IDs (`Enter` / double-click on a group steps inside; `Esc` pops one level).
     pub group_scope: Vec<String>,
     /// Node ID currently stepped into (`Enter` / double-click): wheel & clicks go to its live view.
@@ -342,6 +344,7 @@ impl Default for CanvasState {
             selected_edge: None,
             connect_from: None,
             pending_connect_from: None,
+            pending_insert_world: None,
             group_scope: Vec::new(),
             stepped_in: None,
             peek: None,
@@ -391,6 +394,7 @@ impl CanvasState {
         self.selected_edge = None;
         self.connect_from = None;
         self.pending_connect_from = None;
+        self.pending_insert_world = None;
         self.group_scope.clear();
         self.stepped_in = None;
         self.peek = None;
@@ -579,12 +583,16 @@ pub fn refit_groups(doc: &mut CanvasDoc) {
     }
 }
 
-/// World-space coordinates of port `side` on `node`.
+/// World-space coordinates of port `side` on `node` (respects folded group height, `N12`).
 pub fn node_port_world(node: &CanvasNode, side: PortSide) -> [f32; 2] {
     let x = node.x as f32;
     let y = node.y as f32;
     let w = node.width as f32;
-    let h = node.height as f32;
+    let h = if node.kind == "group" && node.prop_bool("folded") == Some(true) {
+        36.0
+    } else {
+        node.height as f32
+    };
     match side {
         PortSide::N => [x + w * 0.5, y],
         PortSide::E => [x + w, y + h * 0.5],
@@ -1291,13 +1299,17 @@ impl App {
             y1 = y1.max((n.y + n.height) as f32);
         }
         let pad = 64.0f32.min(vw * 0.12).min(vh * 0.12);
+        // Reserve bottom clearance so cards never land behind the overview or floating toolbar.
+        let bottom_clear = if !prefer_selection && vh >= 420.0 { 132.0f32 } else { pad };
+        let usable_h = (vh - pad - bottom_clear).max(120.0);
         let bw = (x1 - x0).max(1.0);
         let bh = (y1 - y0).max(1.0);
-        let zoom = ((vw - 2.0 * pad) / bw).min((vh - 2.0 * pad) / bh).clamp(MIN_ZOOM, 1.25);
+        let zoom = ((vw - 2.0 * pad) / bw).min(usable_h / bh).clamp(MIN_ZOOM, 1.25);
         let cx = (x0 + x1) * 0.5;
         let cy = (y0 + y1) * 0.5;
+        let view_cy = pad + usable_h * 0.5;
         let cam = CanvasCamera {
-            pan: [vw * 0.5 - cx * zoom, vh * 0.5 - cy * zoom],
+            pan: [vw * 0.5 - cx * zoom, view_cy - cy * zoom],
             zoom,
             fitted: true,
         };
@@ -1368,10 +1380,6 @@ impl App {
                 self.canvas.stepped_in = None;
                 let pan_mode = middle || self.canvas.space_held || self.canvas.tool == CanvasTool::Hand;
                 if pan_mode {
-                    if self.canvas.space_opened_peek {
-                        self.canvas.peek = None;
-                        self.canvas.space_opened_peek = false;
-                    }
                     self.canvas.drag = Some(CanvasDrag::Pan { last: wp });
                 } else if self.canvas.tool == CanvasTool::Pen {
                     let world = self.canvas_win_to_world(wp);
@@ -1939,6 +1947,121 @@ impl App {
         self.save_active_canvas();
         let _ = tx;
         Some(id)
+    }
+
+    /// Drops a sidebar folder onto the active canvas as a live folder pile (`N7`).
+    pub fn canvas_drop_sidebar_folder(&mut self, folder: &str, win_pt: [f32; 2], tx: &mut Tx) {
+        let world = self.canvas_win_to_world(win_pt);
+        self.canvas_place_pile_at("folder", folder, world, tx);
+    }
+
+    /// Drops OS files onto the canvas stage (or onto a specific scene card) (`N10`).
+    /// Copies external files into `Attachments/` and either attaches the image to `target_scene`
+    /// (or a hovered/selected scene card) or places attachment cards on the canvas.
+    pub fn canvas_drop_files(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        target_scene: Option<&str>,
+        tx: &mut Tx,
+    ) {
+        if self.canvas.parse_error.is_some() || paths.is_empty() {
+            return;
+        }
+        let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else {
+            return;
+        };
+        let mut rels = Vec::new();
+        for p in paths {
+            let inside = p
+                .canonicalize()
+                .ok()
+                .zip(root.canonicalize().ok())
+                .and_then(|(p, r)| p.strip_prefix(&r).ok().map(std::path::Path::to_path_buf));
+            let rel = match inside {
+                Some(r) if !r.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) => {
+                    r.to_string_lossy().replace('\\', "/")
+                }
+                _ => {
+                    let bytes = match std::fs::read(p) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            self.toast(&format!("Could not read {}: {e}", p.display()), tx);
+                            continue;
+                        }
+                    };
+                    let base = p
+                        .file_name()
+                        .map_or_else(|| "file".to_string(), |n| n.to_string_lossy().into_owned());
+                    let Some(saved) = self.save_attachment_bytes(&base, &bytes) else {
+                        continue;
+                    };
+                    saved
+                }
+            };
+            rels.push(rel);
+        }
+        if rels.is_empty() {
+            return;
+        }
+        // If dropped onto a scene card (or a single scene is selected and an image was dropped),
+        // attach the first dropped image directly to that scene.
+        let scene_target = target_scene.map(str::to_string).or_else(|| {
+            if self.canvas.selected.len() == 1
+                && let Some(sid) = self.canvas.selected.first()
+                && self
+                    .canvas
+                    .doc
+                    .as_ref()
+                    .and_then(|d| d.nodes.iter().find(|n| &n.id == sid))
+                    .is_some_and(|n| n.kind == "scene")
+            {
+                Some(sid.clone())
+            } else {
+                None
+            }
+        });
+        if let Some(sid) = scene_target
+            && let Some(img_rel) = rels.iter().find(|r| md::is_image(r))
+        {
+            self.canvas_set_scene_image(&sid, img_rel);
+            return;
+        }
+        let mut base = self.canvas_view_center_world();
+        for rel in rels {
+            let spot = self.canvas_free_spot(base, 280.0, 220.0);
+            self.canvas_place_attachment_at(&rel, spot, tx);
+            base[0] = spot[0] + 300.0;
+        }
+    }
+
+    /// Handles a drag started while holding `Space` over the transient Peek overlay (`S20`):
+    /// transitions seamlessly into panning the canvas once pointer motion exceeds 4 pt, leaving
+    /// zero-distance taps on Peek alone.
+    pub fn canvas_peek_space_drag(&mut self, d: &Drag, tx: &mut Tx) {
+        let moved = d.dx.abs() + d.dy.abs() > 4.0;
+        if d.phase == Phase::Up || d.cancelled() {
+            if matches!(self.canvas.drag, Some(CanvasDrag::Pan { .. })) {
+                self.canvas_stage_drag(d, false, tx);
+            }
+            if moved {
+                self.canvas.peek = None;
+                self.canvas.space_opened_peek = false;
+                self.canvas.space_held = false;
+            }
+            return;
+        }
+        if self.canvas.space_held {
+            if d.phase == Phase::Down {
+                return;
+            }
+            if !matches!(self.canvas.drag, Some(CanvasDrag::Pan { .. })) {
+                if !moved {
+                    return;
+                }
+                self.canvas.drag = Some(CanvasDrag::Pan { last: d.window_point() });
+            }
+            self.canvas_stage_drag(d, false, tx);
+        }
     }
 
     /// Drops a sidebar note, canvas, folder, or attachment onto the active canvas at window point `[wx, wy]`.
@@ -2544,10 +2667,16 @@ impl App {
                     self.canvas_start_lifted_edit(&id, tx);
                     return;
                 }
-                self.canvas.stepped_in = Some(id.clone());
-                if let Some(rel) = node.file.as_deref().map(str::to_string)
-                    && is_note_path(&rel)
-                {
+                if let Some(rel) = node.file.as_deref().map(str::to_string) {
+                    if !is_note_path(&rel) {
+                        // N9: Enter on a PDF, image, audio, CSV, or other attachment opens it in the default app.
+                        if let Some(vault) = &self.vault {
+                            let url = format!("file://{}", vault.path.join(&rel).display());
+                            let _ = tx.open_url(&url);
+                        }
+                        return;
+                    }
+                    self.canvas.stepped_in = Some(id.clone());
                     let (mode, _) = node_view_and_layout(node);
                     match mode {
                         Mode::Source => {
@@ -3587,12 +3716,72 @@ impl App {
         }
         if jump && let Some(id) = self.canvas.find_hits.get(self.canvas.find_cur).cloned() {
             self.canvas_focus_card_impl(&id);
-            if let Some(tx) = tx
-                && self.canvas.glide.is_some()
-            {
-                tx.wake_after(Duration::from_millis(16));
+            if let Some(tx) = tx {
+                self.canvas_find_scroll_card(&id, tx);
+                if self.canvas.glide.is_some() {
+                    tx.wake_after(Duration::from_millis(16));
+                }
             }
         }
+    }
+
+    /// S4: Scrolls a matched note card's live view to the first match of `canvas.find_query` so
+    /// finding text inside a long card lands directly on the matching block/line.
+    fn canvas_find_scroll_card(&mut self, card_id: &str, tx: &mut Tx) {
+        let q = self.canvas.find_query.text.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        let Some(sc) = self.canvas_node_view_scope(card_id) else {
+            return;
+        };
+        let q_low = q.to_lowercase();
+        let scroll_key = ViewId::Card(card_id.to_string()).key(crate::reader::SCROLL);
+        self.in_view(&sc, |s| {
+            let text = s.active_text().to_string();
+            let Some(match_line) = text.lines().position(|l| l.to_lowercase().contains(&q_low)) else {
+                return;
+            };
+            match s.mode {
+                Mode::Preview | Mode::Edit => {
+                    let doc = s.doc();
+                    if let Some(bi) = doc
+                        .blocks
+                        .iter()
+                        .position(|b| b.lines.start <= match_line && match_line < b.lines.end)
+                        .or_else(|| doc.blocks.iter().rposition(|b| b.lines.start <= match_line))
+                    {
+                        let rk = ViewId::Card(card_id.to_string()).key(&s.row_key(&doc, bi));
+                        tx.scroll_into_view_in(scroll_key, rk);
+                    }
+                }
+                Mode::Source => {
+                    let lh = (s.settings().size as f32 * 1.55).max(16.0);
+                    let y = (match_line as f32 * lh - 36.0).max(0.0);
+                    tx.scroll_to_instant(scroll_key, 0.0, y);
+                }
+                Mode::Map => {
+                    let t = s.map_tree();
+                    if let Some(idx) = t
+                        .nodes
+                        .iter()
+                        .position(|n| n.own.start <= match_line && match_line < n.own.end)
+                    {
+                        s.map_select(idx, tx);
+                    }
+                }
+                Mode::Board => {
+                    let t = s.map_tree();
+                    if let Some(n) = t
+                        .nodes
+                        .iter()
+                        .find(|n| n.own.start <= match_line && match_line < n.own.end)
+                    {
+                        s.board_select(n.id);
+                    }
+                }
+            }
+        });
     }
 
     /// S4: Jumps to the next/previous matching card in canvas find.
@@ -3607,6 +3796,7 @@ impl App {
         self.canvas.find_cur = (self.canvas.find_cur as isize + delta as isize).rem_euclid(len as isize) as usize;
         let id = self.canvas.find_hits[self.canvas.find_cur].clone();
         self.canvas_focus_card_impl(&id);
+        self.canvas_find_scroll_card(&id, tx);
         if self.canvas.glide.is_some() {
             tx.wake_after(Duration::from_millis(16));
         }
@@ -5368,17 +5558,19 @@ impl App {
             return;
         }
         let mut added = Vec::new();
-        if let Some(doc) = &mut self.canvas.doc {
-            let mut cursor_x = pile.x + pile.width + 36.0;
-            let row_y = pile.y;
-            for rel in matches {
-                let already = doc
-                    .nodes
+        let mut cursor_x = (pile.x + pile.width + 36.0) as f32;
+        let row_y = pile.y as f32;
+        for rel in matches {
+            let already = self.canvas.doc.as_ref().is_some_and(|doc| {
+                doc.nodes
                     .iter()
-                    .any(|n| n.prop_str("fromPile") == Some(id) && n.file.as_deref() == Some(rel.as_str()));
-                if already {
-                    continue;
-                }
+                    .any(|n| n.prop_str("fromPile") == Some(id) && n.file.as_deref() == Some(rel.as_str()))
+            });
+            if already {
+                continue;
+            }
+            let spot = self.canvas_free_spot([cursor_x, row_y], 280.0, 300.0);
+            if let Some(doc) = &mut self.canvas.doc {
                 let nid = next_node_id(doc, "n");
                 let mut props = BTreeMap::new();
                 props.insert("view".into(), serde_json::Value::String("preview".into()));
@@ -5387,14 +5579,14 @@ impl App {
                     id: nid.clone(),
                     kind: "file".into(),
                     file: Some(rel),
-                    x: cursor_x.round(),
-                    y: row_y.round(),
+                    x: spot[0].round() as f64,
+                    y: spot[1].round() as f64,
                     width: 280.0,
                     height: 300.0,
                     props,
                     extra: BTreeMap::new(),
                 });
-                cursor_x += 304.0;
+                cursor_x = spot[0] + 304.0;
                 added.push(nid);
             }
         }

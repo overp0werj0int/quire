@@ -692,6 +692,61 @@ impl App {
     }
 
 
+    /// Drags a folder row from the sidebar onto an open canvas to drop a live folder pile (`N7`).
+    pub fn drag_folder(&mut self, folder: &str, d: &Drag, tx: &mut Tx) {
+        if d.cancelled() {
+            self.dragging = None;
+            self.canvas.drop_hover = None;
+            return;
+        }
+        match d.phase {
+            Phase::Down => {
+                self.dragging = Some(DragNote {
+                    path: folder.to_string(),
+                    x: d.window_point()[0],
+                    y: d.window_point()[1],
+                    active: false,
+                    target: None,
+                });
+            }
+            Phase::Move => {
+                let (active, x, y) = {
+                    let Some(dn) = &mut self.dragging else { return };
+                    dn.x = d.window_point()[0];
+                    dn.y = d.window_point()[1];
+                    if !dn.active && d.dx.abs() + d.dy.abs() > 6.0 {
+                        dn.active = true;
+                    }
+                    (dn.active, dn.x, dn.y)
+                };
+                if active && self.is_canvas_tab() {
+                    let sr = self.canvas.stage_rect.get();
+                    if x >= sr[0] && x <= sr[0] + sr[2] && y >= sr[1] && y <= sr[1] + sr[3] {
+                        self.canvas.drop_hover = Some([x, y]);
+                    } else {
+                        self.canvas.drop_hover = None;
+                    }
+                }
+            }
+            Phase::Up => {
+                let over_canvas = self.canvas.drop_hover.take();
+                if let Some(dn) = self.dragging.take()
+                    && dn.active
+                    && self.is_canvas_tab()
+                {
+                    let sr = self.canvas.stage_rect.get();
+                    let pt = over_canvas.or_else(|| {
+                        (dn.x >= sr[0] && dn.x <= sr[0] + sr[2] && dn.y >= sr[1] && dn.y <= sr[1] + sr[3])
+                            .then_some([dn.x, dn.y])
+                    });
+                    if let Some(pt) = pt {
+                        self.canvas_drop_sidebar_folder(&dn.path, pt, tx);
+                    }
+                }
+            }
+        }
+    }
+
     /// The notes inside `folder`, its subfolders included.
     pub fn notes_in(&self, folder: &str) -> Vec<String> {
         let pre = format!("{folder}/");
@@ -1068,7 +1123,7 @@ impl App {
             if let Some(d) = &mut self.deleted {
                 d.active = None;
             }
-            self.active = was.filter(|a| self.files().contains_key(a));
+            self.active = was.filter(|a| self.files().contains_key(a) || self.canvases().contains_key(a));
         }
     }
 }

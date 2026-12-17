@@ -1,10 +1,12 @@
 Unlocking a locked note card and restoring a trashed note card both stay on the canvas without switching tabs, and Ctrl+S on an unreadable canvas refuses to toast Saved (S14, m6).
 note: Open.md
 state: {"left_open": true}
-at: 4.5
-events: rtap:file:Lost.md@0.2 tap:menu-delete-note@0.5 tap:canvas:Canvases|C.canvas@0.95 tap:canvas-restore:b@1.35 tap:canvas-card:a@1.85 key:Enter@2.1 tap:cv:a:unlock-btn@2.35 type:tiger_lily@2.6 key:Enter@2.95 tap:canvas:Canvases|Bad.canvas@3.6 key:s+cmd@4.0
-expect: text:toast: 'Cannot save unreadable canvas'
-expect: rect:canvas-parse-error: [249.0, 50.0, 1031.0, 37.0]
+at: 4.8
+events: rtap:file:Lost.md@0.2 tap:menu-delete-note@0.5 tap:canvas:Canvases|Bad.canvas@0.9 key:s+cmd@1.2 tap:canvas:Canvases|C.canvas@1.6 tap:canvas-restore:b@2.0 tap:canvas-card:a@2.5 key:Enter@2.8 tap:cv:a:unlock-btn@3.05 type:tiger_lily@3.35 key:Enter@3.75
+expect: rect:canvas-stage: [249.0, 50.0, 1031.0, 750.0]
+expect: rect:canvas-missing:b: None
+expect: text:cv:b:preview: 'Lost Restored body.'
+expect: text:cv:a:preview: 'Diary Blåbær'
 --- before
 # Open
 

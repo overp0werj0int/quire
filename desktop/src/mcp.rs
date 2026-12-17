@@ -837,6 +837,14 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
             let mut summary_parts: Vec<String> = Vec::new();
             if let Some(add) = a.get("add_node").and_then(Value::as_object) {
                 let kind = add.get("type").and_then(Value::as_str).unwrap_or("text").to_string();
+                if !matches!(
+                    kind.as_str(),
+                    "file" | "text" | "group" | "shape" | "ink" | "scene" | "link" | "canvas" | "pile"
+                ) {
+                    return fail(format!(
+                        "Unknown node type '{kind}' (expected file, text, group, shape, ink, scene, link, canvas, or pile)"
+                    ));
+                }
                 let prefix = match kind.as_str() {
                     "file" => "n",
                     "group" => "g",
@@ -882,8 +890,8 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 };
                 let width = add.get("width").and_then(Value::as_f64).unwrap_or(if kind == "file" { 340.0 } else { 240.0 });
                 let height = add.get("height").and_then(Value::as_f64).unwrap_or(if kind == "file" { 380.0 } else { 140.0 });
-                if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-                    return fail("add_node width and height must be positive finite numbers");
+                if !width.is_finite() || !height.is_finite() || width < 1.0 || height < 1.0 || width > 50_000.0 || height > 50_000.0 {
+                    return fail("add_node width and height must be finite numbers in 1..=50000");
                 }
                 let (default_x, default_y) = if doc.nodes.is_empty() {
                     (40.0, 60.0)
@@ -897,8 +905,8 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 };
                 let x = add.get("x").and_then(Value::as_f64).unwrap_or(default_x);
                 let y = add.get("y").and_then(Value::as_f64).unwrap_or(default_y);
-                if !x.is_finite() || !y.is_finite() {
-                    return fail("add_node x and y must be finite numbers");
+                if !x.is_finite() || !y.is_finite() || x.abs() > 1_000_000.0 || y.abs() > 1_000_000.0 {
+                    return fail("add_node x and y must be finite numbers within ±1000000");
                 }
                 let mut props = std::collections::BTreeMap::new();
                 if let Some(pobj) = add.get("props").and_then(Value::as_object) {
@@ -909,17 +917,61 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 if let Some(t) = add.get("text").and_then(Value::as_str) {
                     props.insert("text".into(), Value::String(t.to_string()));
                 }
-                if let Some(v) = add.get("view").and_then(Value::as_str) {
-                    let vl = v.to_ascii_lowercase();
-                    if !matches!(vl.as_str(), "source" | "edit" | "preview" | "map" | "board") {
-                        return fail(format!("Invalid view '{v}' (expected source, edit, preview, map, or board)"));
-                    }
-                    props.insert("view".into(), Value::String(vl));
+                if let Some(v) = add.get("view") {
+                    let Some(vs) = v.as_str() else {
+                        return fail("add_node 'view' must be a string (source, edit, preview, map, or board)");
+                    };
+                    props.insert("view".into(), Value::String(vs.to_ascii_lowercase()));
                 } else if kind == "file" && !props.contains_key("view") {
                     props.insert("view".into(), Value::String("preview".into()));
                 }
-                if let Some(l) = add.get("layout").and_then(Value::as_str) {
-                    props.insert("layout".into(), Value::String(l.to_ascii_lowercase()));
+                if let Some(l) = add.get("layout") {
+                    let Some(ls) = l.as_str() else {
+                        return fail("add_node 'layout' must be a string");
+                    };
+                    props.insert("layout".into(), Value::String(ls.to_ascii_lowercase()));
+                }
+                // Validate final `props.view` and `props.layout` whether passed top-level or inside `props` (`S11`).
+                let resolved_view = match props.get("view") {
+                    Some(Value::String(v)) => {
+                        let vl = v.to_ascii_lowercase();
+                        if !matches!(vl.as_str(), "source" | "edit" | "preview" | "map" | "board") {
+                            return fail(format!("Invalid view '{v}' (expected source, edit, preview, map, or board)"));
+                        }
+                        props.insert("view".into(), Value::String(vl.clone()));
+                        Some(vl)
+                    }
+                    Some(_) => return fail("props.view must be a string (source, edit, preview, map, or board)"),
+                    None => None,
+                };
+                if let Some(lval) = props.get("layout").cloned() {
+                    let Some(ls) = lval.as_str() else {
+                        return fail("props.layout must be a string");
+                    };
+                    let ll = ls.trim().to_ascii_lowercase();
+                    let ok = match resolved_view.as_deref() {
+                        Some("preview") => crate::front_matter::PreviewLayout::parse(&ll).is_some(),
+                        Some("map") => crate::map::Layout::from_word(&ll).is_some(),
+                        Some("board") => crate::board::Layout::parse(&ll).is_some(),
+                        Some("source" | "edit") => ll.is_empty(),
+                        None => {
+                            crate::front_matter::PreviewLayout::parse(&ll).is_some()
+                                || crate::map::Layout::from_word(&ll).is_some()
+                                || crate::board::Layout::parse(&ll).is_some()
+                        }
+                        _ => false,
+                    };
+                    if !ok {
+                        return fail(format!(
+                            "Invalid layout '{ls}' for view '{}'",
+                            resolved_view.as_deref().unwrap_or("default")
+                        ));
+                    }
+                    if ll.is_empty() {
+                        props.remove("layout");
+                    } else {
+                        props.insert("layout".into(), Value::String(ll));
+                    }
                 }
                 doc.nodes.push(crate::canvas::CanvasNode {
                     id: id.clone(),
@@ -938,15 +990,25 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 let Some(id) = mv.get("id").and_then(Value::as_str) else {
                     return fail("move_node requires 'id'");
                 };
-                if let Some(w) = mv.get("width").and_then(Value::as_f64)
-                    && (!w.is_finite() || w <= 0.0)
+                if let Some(x) = mv.get("x").and_then(Value::as_f64)
+                    && (!x.is_finite() || x.abs() > 1_000_000.0)
                 {
-                    return fail("move_node width must be a positive number");
+                    return fail("move_node x must be a finite number within ±1000000");
+                }
+                if let Some(y) = mv.get("y").and_then(Value::as_f64)
+                    && (!y.is_finite() || y.abs() > 1_000_000.0)
+                {
+                    return fail("move_node y must be a finite number within ±1000000");
+                }
+                if let Some(w) = mv.get("width").and_then(Value::as_f64)
+                    && (!w.is_finite() || w < 1.0 || w > 50_000.0)
+                {
+                    return fail("move_node width must be a finite number in 1..=50000");
                 }
                 if let Some(h) = mv.get("height").and_then(Value::as_f64)
-                    && (!h.is_finite() || h <= 0.0)
+                    && (!h.is_finite() || h < 1.0 || h > 50_000.0)
                 {
-                    return fail("move_node height must be a positive number");
+                    return fail("move_node height must be a finite number in 1..=50000");
                 }
                 let Some(node) = doc.nodes.iter_mut().find(|n| n.id == id) else {
                     return fail(format!("No node with id '{id}' in {rel}"));
@@ -981,7 +1043,7 @@ fn call(ctx: &Ctx, name: &str, a: &Value) -> Value {
                 }
                 let label = ae.get("label").and_then(Value::as_str).unwrap_or("");
                 let is_path = ae.get("path").and_then(Value::as_bool).unwrap_or(false);
-                if doc.edges.iter().any(|e| e.from == from && e.to == to && e.label == label) {
+                if doc.edges.iter().any(|e| e.from == from && e.to == to) {
                     return fail(format!("Duplicate edge '{from}' -> '{to}' already exists in {rel}"));
                 }
                 let eid = doc.next_id("l");

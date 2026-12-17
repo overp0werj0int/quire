@@ -302,6 +302,17 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                         }))
                     }));
                 }
+            } else if let Some(rel) = node.file.clone()
+                && let Some(vault) = &v.s.vault
+            {
+                let url = format!("file://{}", vault.path.join(&rel).display());
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-open-att"),
+                    keys: Some(keymap::label_of("Enter")),
+                    ..item(&icons::EXTERNAL, "Open in default app", Box::new(move |_s, tx| {
+                        let _ = tx.open_url(&url);
+                    }))
+                }));
             }
         }
         "text" => {
@@ -579,6 +590,7 @@ fn canvas_connect_drop_menu(from: &str, world: [f32; 2]) -> Vec<Entry> {
             key: Some("canvas-drop-insert"),
             ..item(&icons::PLUS, "Existing note…", Box::new(move |s, tx| {
                 s.canvas.pending_connect_from = Some(f3.clone());
+                s.canvas.pending_insert_world = Some(world);
                 s.canvas_open_insert(tx);
             }))
         }),

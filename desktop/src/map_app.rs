@@ -1150,7 +1150,7 @@ impl App {
         ([px + dx, py + dy], z)
     }
 
-    fn map_select(&mut self, i: usize, tx: &mut Tx) {
+    pub(crate) fn map_select(&mut self, i: usize, tx: &mut Tx) {
         let id = self.map_tree().nodes[i].id;
         if let Some(v) = self.map_view_mut() {
             v.selected = id;

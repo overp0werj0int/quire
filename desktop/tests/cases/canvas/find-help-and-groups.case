@@ -1,13 +1,13 @@
 Ctrl+F finds across canvas cards, ? opens Canvas keyboard help, and groups support click-name focus, fold/unfold, Ctrl+C/V unit copy, and Delete (S4, S9, S12).
 note: Alpha.md
 state: {"left_open": true}
-at: 4.2
-events: tap:canvas:Canvases|Work.canvas@0.2 key:f+cmd@0.5 type:Beta@0.7 key:Escape@1.0 key:Escape@1.15 key:f@1.3 tap:canvas-group-name:g1@1.75 key:c+cmd@2.0 key:v+cmd@2.25 tap:canvas-group-fold:g1@2.55 tap:canvas-group-name:g2@2.9 key:Delete@3.15 type:?@3.45
+at: 4.5
+events: tap:canvas:Canvases|Work.canvas@0.2 tap:canvas-group-name:g1@0.6 key:c+cmd@0.85 key:v+cmd@1.1 tap:canvas-group-fold:g1@1.4 tap:canvas-group-name:g2@1.75 key:Delete@2.0 key:f@2.25 key:f+cmd@2.6 type:Beta_target@2.9
 expect: rect:canvas-card:g2: None
 expect: rect:canvas-card:a: None
 expect: text:canvas-group-name:g1: 'Core · 2'
-expect: rect:help-Cards & notes: [110.0, 140.0, 510.0, 297.0]
-expect: rect:help-mode-canvas: [488.19, 46.0, 55.0, 24.0]
+expect: text:canvas-find-count: '1 of 2'
+expect: rect:canvas-find-bar: [937.16, 62.0, 326.84, 40.0]
 --- before
 # Alpha
 

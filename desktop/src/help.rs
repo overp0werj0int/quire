@@ -371,7 +371,7 @@ const CANVAS: &[Group] = &[
             s("Open note beside canvas", &[&["Ctrl+Enter"]]),
             s("Open note in tab", &[&["Ctrl+Shift+Enter"]]),
             s("Switch view (Source … Board)", &[&["1"], &["5"]]),
-            s("Choose view & layout", &[&["L"]]),
+            s("Choose view & layout", &[&["l"]]),
             s("Heading depth (less / more)", &[&["-"], &["+"]]),
             s("Lift block or section", &[&["Shift+L"]]),
             s("Remove selected", &[&["Delete"], &["Backspace"]]),
@@ -380,10 +380,10 @@ const CANVAS: &[Group] = &[
     (
         "Tools & drawing",
         &[
-            s("Select / Hand / Insert", &[&["V"], &["H"], &["I"]]),
-            s("New note / Text card / Sticky", &[&["N"], &["T"], &["S"]]),
-            s("Rect / Ellipse / Diamond", &[&["R"], &["O"], &["D"]]),
-            s("Freehand pen / Connect", &[&["P"], &["C"]]),
+            s("Select / Hand / Insert", &[&["v"], &["h"], &["i"]]),
+            s("New note / Text card / Sticky", &[&["n"], &["t"], &["s"]]),
+            s("Rect / Ellipse / Diamond", &[&["r"], &["o"], &["d"]]),
+            s("Freehand pen / Connect", &[&["p"], &["c"]]),
             s("Group / Ungroup", &[&["Ctrl+G"], &["Ctrl+Shift+G"]]),
             s("Copy / Paste cards or group", &[&["Ctrl+C"], &["Ctrl+V"]]),
         ],
@@ -391,7 +391,7 @@ const CANVAS: &[Group] = &[
     (
         "Navigate & play",
         &[
-            s("Fit all cards", &[&["F"]]),
+            s("Fit all cards", &[&["f"]]),
             s("Find across cards", &[&["Ctrl+F"]]),
             s("Play / stop story path", &[&["Ctrl+Shift+P"]]),
             s("Nudge / big nudge", &[&["←", "→"], &["Shift+←", "Shift+→"]]),

@@ -545,6 +545,9 @@ pub(super) fn view(v: V) -> El {
         .on_secondary_press(|s: &mut App, at, tx: &mut Tx| {
             s.canvas_open_empty_menu((at.x, at.y), tx);
         })
+        .on_drop_files(|s: &mut App, files, tx: &mut Tx| {
+            s.canvas_drop_files(files, None, tx);
+        })
         .child(dots)
         .child(world);
 
@@ -968,32 +971,27 @@ pub(super) fn view(v: V) -> El {
 
     // Stage 5: Modal Peek overlay (`Space` on a selected note card) sits as a sibling of `stage`
     // so wheel events inside Peek scroll the live note directly without ever reaching `stage`.
-    let stage_or_peek = if let Some(pv) = &s.canvas.peek {
-        el().key("canvas-stage-wrap")
-            .grow(1.0)
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .child(stage)
-            .child(peek_overlay(v, pv, sw, sh))
-    } else {
-        stage
-    };
+    // Keep `canvas-stage-wrap` and `canvas-split` always mounted so opening Peek or Open-beside
+    // never remounts `stage` or resets any card's scroll state.
+    let stage_or_peek = el()
+        .key("canvas-stage-wrap")
+        .grow(1.0)
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(stage)
+        .children(s.canvas.peek.as_ref().map(|pv| peek_overlay(v, pv, sw, sh)));
 
     // Stage 5: Open-beside side pane (`Ctrl+Enter` on a selected note card) docked cleanly beside
     // the canvas stage using the real live `ui::note_view::render` (`ViewId::Beside`).
-    if let Some(bv) = &s.canvas.beside {
-        let beside_w = (sw * 0.42).clamp(340.0, 520.0);
-        return row()
-            .key("canvas-split")
-            .w_full()
-            .h_full()
-            .child(stage_or_peek)
-            .child(beside_pane(v, bv, beside_w, sh));
-    }
-
-    stage_or_peek
+    let beside_w = (sw * 0.42).clamp(340.0, 520.0);
+    row()
+        .key("canvas-split")
+        .w_full()
+        .h_full()
+        .child(stage_or_peek)
+        .children(s.canvas.beside.as_ref().map(|bv| beside_pane(v, bv, beside_w, sh)))
 }
 
 /// Modal Peek card (`Space`): renders the note's real live view at comfortable reading/editing
@@ -1089,19 +1087,39 @@ fn peek_overlay(v: V, pv: &crate::canvas_app::CanvasSideView, sw: f32, sh: f32) 
                 ),
         );
 
+    let space_panning = matches!(v.s.canvas.drag, Some(CanvasDrag::Pan { .. }));
+    let allow_space_pan = v.s.canvas.space_held && v.s.canvas.space_opened_peek;
     let scrim = Color::BLACK.alpha(if p.dark { 0.48 } else { 0.24 });
-    el().key("canvas-peek-layer")
+    let mut layer = el()
+        .key("canvas-peek-layer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .paint_order(80)
-        .child(
-            el().key("canvas-peek-backdrop")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .fill(scrim)
-                .on_wheel(|_s: &mut App, _ev: WheelEvent, _tx: &mut Tx| true)
-                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_peek(tx)),
-        )
-        .child(card.on_press(|_s: &mut App| {}))
+        .paint_order(80);
+    if allow_space_pan || space_panning {
+        layer = layer.on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            s.canvas_peek_space_drag(d, tx);
+        });
+    }
+    let mut backdrop = el()
+        .key("canvas-peek-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(scrim)
+        .on_wheel(|_s: &mut App, _ev: WheelEvent, _tx: &mut Tx| true)
+        .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_peek(tx));
+    let mut card_host = card.on_press(|_s: &mut App| {});
+    if allow_space_pan || space_panning {
+        backdrop = backdrop.on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            s.canvas_peek_space_drag(d, tx);
+        });
+        card_host = card_host.on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            s.canvas_peek_space_drag(d, tx);
+        });
+    }
+    if space_panning {
+        backdrop = backdrop.opacity(0.0);
+        card_host = card_host.opacity(0.0);
+    }
+    layer.child(backdrop).child(card_host)
 }
 
 /// Docked Open-beside split pane (`Ctrl+Enter`): renders the note's real live view beside the
@@ -1109,7 +1127,7 @@ fn peek_overlay(v: V, pv: &crate::canvas_app::CanvasSideView, sw: f32, sh: f32) 
 fn beside_pane(v: V, bv: &crate::canvas_app::CanvasSideView, bw: f32, sh: f32) -> El {
     let p = v.p;
     let c = Roles::new(p);
-    let body_h = (sh - 38.0).max(160.0);
+    let body_h = (sh - 68.0).max(160.0);
     let spec = NoteViewSpec::beside(bv.file.clone(), bv.mode, bv.layout, [bw, body_h]);
     let live = super::note_view::render(v, &spec);
     let title = md::base(&bv.file).to_string();
@@ -1139,10 +1157,9 @@ fn beside_pane(v: V, bv: &crate::canvas_app::CanvasSideView, bw: f32, sh: f32) -
             .collect(),
     );
 
-    let header = row()
-        .key("canvas-beside-header")
+    let title_row = row()
         .w_full()
-        .h(38.0)
+        .h(34.0)
         .px(space::PX_12)
         .gap(space::PX_6)
         .center_y()
@@ -1155,7 +1172,6 @@ fn beside_pane(v: V, bv: &crate::canvas_app::CanvasSideView, bw: f32, sh: f32) -
                 .shrink()
                 .min_w(0.0),
         )
-        .child(mode_row)
         .child(
             IconButton::new(p, "canvas-beside-tab", &EXTERNAL, "Open in tab")
                 .size(IconButtonSize::Sm)
@@ -1168,6 +1184,14 @@ fn beside_pane(v: V, bv: &crate::canvas_app::CanvasSideView, bw: f32, sh: f32) -
                 .size(IconButtonSize::Sm)
                 .on_press(|s: &mut App, tx: &mut Tx| s.canvas_close_beside(tx)),
         );
+
+    let header = col()
+        .key("canvas-beside-header")
+        .w_full()
+        .pb(space::PX_6)
+        .gap(space::PX_2)
+        .child(title_row)
+        .child(el().w_full().px(space::PX_12).child(mode_row));
 
     row()
         .key("canvas-beside")
@@ -1242,6 +1266,7 @@ fn group_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc) -> El {
     } else {
         let id_ren = id.clone();
         let id_np = id.clone();
+        let id_ndrag = id.clone();
         let display = if folded {
             format!("{g_name} · {member_count}")
         } else {
@@ -1253,6 +1278,7 @@ fn group_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc) -> El {
             .color(if active_scope { c.accent } else { c.dim })
             .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_card_press(&id_np, tx.mods().shift, tx))
             .on_double_press(move |s: &mut App, tx: &mut Tx| s.canvas_start_group_edit(&id_ren, tx))
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.canvas_card_drag(&id_ndrag, d, tx))
     };
 
     let id_fold = id.clone();
@@ -1327,10 +1353,21 @@ fn attach_connection_dots(mut host: El, p: &crate::theme::Pal, id: &str, nw: f32
     host
 }
 
+/// Visual height of `n` (a folded group shrinks to a 36 pt pill, `N12`).
+fn effective_node_height(n: &CanvasNode) -> f32 {
+    if n.kind == "group" && n.prop_bool("folded") == Some(true) {
+        36.0
+    } else {
+        n.height as f32
+    }
+}
+
 /// Computes nearest port anchors `(from_pt, to_pt, ctrl1, ctrl2)` between two boxes in world space.
 fn route_bezier(a: &CanvasNode, b: &CanvasNode) -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
-    let ac = [(a.x + a.width * 0.5) as f32, (a.y + a.height * 0.5) as f32];
-    let bc = [(b.x + b.width * 0.5) as f32, (b.y + b.height * 0.5) as f32];
+    let ah = effective_node_height(a);
+    let bh = effective_node_height(b);
+    let ac = [(a.x + a.width * 0.5) as f32, a.y as f32 + ah * 0.5];
+    let bc = [(b.x + b.width * 0.5) as f32, b.y as f32 + bh * 0.5];
     let dx = bc[0] - ac[0];
     let dy = bc[1] - ac[1];
     let (p0, dir0, p1, dir1) = if dx.abs() >= dy.abs() {
@@ -1340,9 +1377,9 @@ fn route_bezier(a: &CanvasNode, b: &CanvasNode) -> ([f32; 2], [f32; 2], [f32; 2]
             ([a.x as f32, ac[1]], [-1.0, 0.0], [(b.x + b.width) as f32, bc[1]], [1.0, 0.0])
         }
     } else if dy >= 0.0 {
-        ([ac[0], (a.y + a.height) as f32], [0.0, 1.0], [bc[0], b.y as f32], [0.0, -1.0])
+        ([ac[0], a.y as f32 + ah], [0.0, 1.0], [bc[0], b.y as f32], [0.0, -1.0])
     } else {
-        ([ac[0], a.y as f32], [0.0, -1.0], [bc[0], (b.y + b.height) as f32], [0.0, 1.0])
+        ([ac[0], a.y as f32], [0.0, -1.0], [bc[0], b.y as f32 + bh], [0.0, 1.0])
     };
     let dist = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
     let pull = (dist * 0.35).clamp(28.0, 120.0);
@@ -1353,6 +1390,7 @@ fn route_bezier(a: &CanvasNode, b: &CanvasNode) -> ([f32; 2], [f32; 2], [f32; 2]
 
 /// Samples a cubic Bézier curve + arrowhead into `shape` in world-plane coordinates (`+ WORLD_HALF`).
 /// Deterministic seeded hand-drawn polyline stroke (`SPEC.md` decision 5: Settings -> Appearance).
+/// Uses low-frequency smooth wave perturbation scaled by curve length so short curves never scribble.
 fn stroke_styled(
     mut s: Shape,
     pts: Vec<[f32; 2]>,
@@ -1364,31 +1402,37 @@ fn stroke_styled(
     if !sketchy || pts.len() < 2 {
         return s.stroke(pts, width, col);
     }
-    let jitter = |i: usize, pass: u64| -> [f32; 2] {
-        let mut h = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ ((i as u64).wrapping_mul(0x517c_c1b7_2722_0a95)) ^ (pass.wrapping_mul(0x2545_f491_4f6c_dd1d));
+    let total_len: f32 = pts
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum();
+    let amp = (total_len * 0.0085).clamp(0.25, 1.25);
+    let hash_f = |k: u64| -> f32 {
+        let mut h = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ k.wrapping_mul(0x517c_c1b7_2722_0a95);
         h ^= h >> 30;
         h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
         h ^= h >> 27;
-        let a = ((h & 0xffff) as f32 / 65535.0) * 2.0 - 1.0;
-        let b = (((h >> 16) & 0xffff) as f32 / 65535.0) * 2.0 - 1.0;
-        [a * 1.4, b * 1.4]
+        ((h & 0xffff) as f32 / 65535.0) * 2.0 - 1.0
     };
-    let p1: Vec<[f32; 2]> = pts
-        .iter()
-        .enumerate()
-        .map(|(i, pt)| {
-            let j = jitter(i, 1);
-            [pt[0] + j[0], pt[1] + j[1]]
-        })
-        .collect();
-    let p2: Vec<[f32; 2]> = pts
-        .iter()
-        .enumerate()
-        .map(|(i, pt)| {
-            let j = jitter(i, 2);
-            [pt[0] + j[0] * 0.85, pt[1] + j[1] * 0.85]
-        })
-        .collect();
+    let perturb = |pass: u64, scale: f32| -> Vec<[f32; 2]> {
+        let f1 = hash_f(pass * 17 + 1);
+        let f2 = hash_f(pass * 17 + 2);
+        let ph1 = hash_f(pass * 17 + 3) * std::f32::consts::PI;
+        let ph2 = hash_f(pass * 17 + 4) * std::f32::consts::PI;
+        let n = (pts.len() - 1).max(1) as f32;
+        pts.iter()
+            .enumerate()
+            .map(|(i, pt)| {
+                let t = i as f32 / n;
+                let env = (t * std::f32::consts::PI).sin();
+                let dx = env * amp * scale * (0.65 * (t * std::f32::consts::TAU + ph1).sin() * f1 + 0.35 * (t * 2.0 * std::f32::consts::TAU + ph2).cos());
+                let dy = env * amp * scale * (0.65 * (t * std::f32::consts::TAU + ph2).cos() * f2 + 0.35 * (t * 2.0 * std::f32::consts::TAU + ph1).sin());
+                [pt[0] + dx, pt[1] + dy]
+            })
+            .collect()
+    };
+    let p1 = perturb(1, 1.0);
+    let p2 = perturb(2, 0.7);
     s = s.stroke(p1, width, col);
     s.stroke(p2, (width * 0.72).max(0.8), col.alpha(0.55))
 }
@@ -1557,13 +1601,18 @@ fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
     if s.canvas.show.lifted_blocks {
         let trail_col = c.faint.alpha(if p.dark { 0.55 } else { 0.65 });
         for lifted in &doc.nodes {
+            if folded_hidden.contains(&lifted.id) {
+                continue;
+            }
             let Some(brefs) = lifted.blocks() else { continue };
             let Some(rel) = lifted.file.as_deref() else { continue };
-            let Some(src) = doc
-                .nodes
-                .iter()
-                .find(|n| n.id != lifted.id && n.kind == "file" && n.blocks().is_none() && n.file.as_deref() == Some(rel))
-            else {
+            let Some(src) = doc.nodes.iter().find(|n| {
+                n.id != lifted.id
+                    && !folded_hidden.contains(&n.id)
+                    && n.kind == "file"
+                    && n.blocks().is_none()
+                    && n.file.as_deref() == Some(rel)
+            }) else {
                 continue;
             };
             let (p0, p1, c0, c1) = route_bezier_blocks(s, src, lifted, brefs.first(), None);
@@ -2002,28 +2051,41 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
             }));
     }
 
-    // Non-Markdown attachment card (audio, CSV, etc.).
+    // Non-Markdown attachment card (audio, CSV, etc.) with Open button (`N9`).
     if !is_note_path(rel) {
         let ext = std::path::Path::new(rel)
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("file")
             .to_uppercase();
+        let open_url = s
+            .vault
+            .as_ref()
+            .map(|vault| format!("file://{}", vault.path.join(rel).display()));
         return row()
+            .key(format!("canvas-att:{}", node.id))
             .w_full()
             .h_full()
-            .px(space::PX_16)
-            .gap(space::PX_12)
+            .px(space::PX_12)
+            .gap(space::PX_10)
             .center_y()
             .child(icon(&FILE_TEXT, 22.0).color(c.dim))
             .child(
                 col()
                     .grow(1.0)
+                    .shrink()
                     .min_w(0.0)
                     .gap(2.0)
-                    .child(text(display_name).font(medium(scale::BODY)).color(c.strong).truncate())
+                    .child(text(display_name).font(medium(scale::CONTROL)).color(c.strong).truncate())
                     .child(text(ext).font(sans(scale::SMALL, weight::REGULAR)).color(c.faint)),
-            );
+            )
+            .children(open_url.map(|u| {
+                Button::ghost(p, format!("canvas-att-open:{}", node.id), "Open")
+                    .sm()
+                    .on_press(move |_s: &mut App, tx: &mut Tx| {
+                        let _ = tx.open_url(&u);
+                    })
+            }));
     }
 
     // Missing / deleted note card (`Behaviour` board: keeps empty card with name + Restore / Remove).
@@ -2620,11 +2682,15 @@ fn scene_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, _zoom: f32) -> El 
             .wrap()
     };
 
+    let id_drop = node.id.clone();
     col()
         .key(format!("canvas-scene:{}", node.id))
         .w_full()
         .h_full()
         .fill(c.bg)
+        .on_drop_files(move |s: &mut App, files, tx: &mut Tx| {
+            s.canvas_drop_files(files, Some(&id_drop), tx);
+        })
         .child(picture)
         .child(el().w_full().h(1.0).fill(c.hairline))
         .child(el().w_full().grow(1.0).px(space::PX_10).py(space::PX_8).child(caption))

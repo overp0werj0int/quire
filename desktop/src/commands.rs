@@ -1269,35 +1269,37 @@ pub fn run(s: &mut App, action: Action, tx: &mut Tx) {
         Action::Cmd(f) => f(s, tx),
         Action::Move { note, folder } => s.move_note(&note, &folder, tx),
         Action::CanvasInsertNote(path) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_note_at(&path, center, true, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_note_at(&path, at, true, tx);
         }
         Action::CanvasInsertAttachment(path) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_attachment_at(&path, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_attachment_at(&path, at, tx);
         }
         Action::CanvasInsertCanvas(path) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_canvas_at(&path, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_canvas_at(&path, at, tx);
         }
         Action::CanvasInsertPileFolder(folder) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_pile_at("folder", &folder, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_pile_at("folder", &folder, at, tx);
         }
         Action::CanvasInsertPileTag(tag) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_pile_at("tag", &tag, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_pile_at("tag", &tag, at, tx);
         }
         Action::CanvasInsertPileSearch(q) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_pile_at("query", &q, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_pile_at("query", &q, at, tx);
         }
         Action::CanvasInsertScene => {
-            let center = s.canvas_free_spot(s.canvas_view_center_world(), 232.0, 188.0);
+            let base = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            let center = s.canvas_free_spot(base, 232.0, 188.0);
             s.canvas_new_scene(center, "", None, tx);
         }
         Action::CanvasInsertLink(url) => {
-            let center = s.canvas_free_spot(s.canvas_view_center_world(), 248.0, 116.0);
+            let base = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            let center = s.canvas_free_spot(base, 248.0, 116.0);
             let title = url
                 .split("://")
                 .nth(1)
@@ -1330,35 +1332,37 @@ pub fn run_new_tab(s: &mut App, action: Action, tx: &mut Tx) {
         Action::Cmd(f) => f(s, tx),
         Action::Move { note, folder } => s.move_note(&note, &folder, tx),
         Action::CanvasInsertNote(path) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_note_at(&path, center, true, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_note_at(&path, at, true, tx);
         }
         Action::CanvasInsertAttachment(path) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_attachment_at(&path, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_attachment_at(&path, at, tx);
         }
         Action::CanvasInsertCanvas(path) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_canvas_at(&path, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_canvas_at(&path, at, tx);
         }
         Action::CanvasInsertPileFolder(folder) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_pile_at("folder", &folder, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_pile_at("folder", &folder, at, tx);
         }
         Action::CanvasInsertPileTag(tag) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_pile_at("tag", &tag, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_pile_at("tag", &tag, at, tx);
         }
         Action::CanvasInsertPileSearch(q) => {
-            let center = s.canvas_view_center_world();
-            s.canvas_place_pile_at("query", &q, center, tx);
+            let at = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            s.canvas_place_pile_at("query", &q, at, tx);
         }
         Action::CanvasInsertScene => {
-            let center = s.canvas_free_spot(s.canvas_view_center_world(), 232.0, 188.0);
+            let base = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            let center = s.canvas_free_spot(base, 232.0, 188.0);
             s.canvas_new_scene(center, "", None, tx);
         }
         Action::CanvasInsertLink(url) => {
-            let center = s.canvas_free_spot(s.canvas_view_center_world(), 248.0, 116.0);
+            let base = s.canvas.pending_insert_world.take().unwrap_or_else(|| s.canvas_view_center_world());
+            let center = s.canvas_free_spot(base, 248.0, 116.0);
             let title = url
                 .split("://")
                 .nth(1)

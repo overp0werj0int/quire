@@ -144,6 +144,7 @@ fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut 
             rows.push((depth, ancestors.clone(), false, rename_folder_row(v, depth, open, &rf.edit)));
         } else {
             let path = f.path.clone();
+            let drag_path = f.path.clone();
             let menu_path = f.path.clone();
             let branch = Branch::Folder { path: f.path.clone(), open, first: first_row(f) };
             let r = lists::item(folder_row(v, f, depth, open), v.p, false, move |s: &mut App, _| s.toggle_folder(&path));
@@ -152,6 +153,7 @@ fn walk(v: V, n: &Folder, depth: usize, ancestors: &mut Vec<String>, rows: &mut 
                 ancestors.clone(),
                 false,
                 lists::tree_arrows(r, branch, parent.clone())
+                    .on_drag(move |s: &mut App, d: &mut rune::Drag, tx| s.drag_folder(&drag_path, d, tx))
                     .on_secondary_press(move |s: &mut App, at, tx| s.open_menu(MenuOf::Tree(MenuOn::Folder(menu_path.clone())), (at.x, at.y), tx)),
             ));
         }
