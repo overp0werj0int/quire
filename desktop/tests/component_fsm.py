@@ -30,6 +30,7 @@ VERIFIED_COMPONENTS = {
     "components/canvas_toolbar.rs": "fsm_canvas_toolbar_and_overview",
     "components/choice.rs": "fsm_settings_controls_and_sizes",
     "components/chrome.rs": "fsm_buttons_inputs_and_toast",
+    "components/connection_dot.rs": "fsm_canvas_toolbar_and_overview",
     "components/dialog.rs": "fsm_settings_controls_and_sizes",
     "components/diff_view.rs": "fsm_diff_view_and_panel_card",
     "components/empty_state.rs": "fsm_search_fields_and_empty_states",
@@ -692,18 +693,21 @@ def fsm_canvas_toolbar_and_overview(tmp, fast=False, bin_path=None):
         f.write('{\n "version": 1,\n "nodes": [\n  {"id":"n1","type":"file","file":"Note.md","x":40,"y":40,"width":320,"height":360,"props":{"view":"preview"}}\n ],\n "edges": []\n}\n')
 
     r, _ = run_probe(
-        "tap:canvas:Canvases|Board.canvas@0.2 tap:canvas-tool-hand@0.6 tap:canvas-tool-select@0.9",
-        ["rect:canvas-toolbar", "role:canvas-toolbar", "rect:canvas-tool-select", "rect:canvas-tool-hand", "rect:canvas-overview", "role:canvas-overview"],
+        "tap:canvas:Canvases|Board.canvas@0.2 tap:canvas-card:n1@0.45 tap:canvas-tool-hand@0.65 tap:canvas-tool-select@0.85",
+        ["rect:canvas-toolbar", "role:canvas-toolbar", "rect:canvas-tool-select", "rect:canvas-tool-hand", "rect:canvas-overview", "role:canvas-overview", "rect:canvas-port-n1-e", "role:canvas-port-n1-e"],
         ["--folder", folder, "--open", "Note.md", "--state", '{"left_open":true}', "--at", "1.3"],
         fast=fast,
         bin_path=bin_path,
     )
     tb = parse_rect(r.get("rect:canvas-toolbar"))
     ov = parse_rect(r.get("rect:canvas-overview"))
+    port = parse_rect(r.get("rect:canvas-port-n1-e"))
     check(tb is not None and tb[2] > 100.0 and tb[3] >= 36.0, f"canvas-toolbar expected mounted: {r}")
     check(r.get("role:canvas-toolbar") == "toolbar", f"canvas-toolbar role expected toolbar: {r}")
     check(ov is not None and approx(ov[2], 184.0) and approx(ov[3], 118.0), f"canvas-overview Md expected 184x118: {r}")
     check(r.get("role:canvas-overview") == "region", f"canvas-overview role expected region: {r}")
+    check(port is not None and approx(port[2], 12.0) and approx(port[3], 12.0), f"canvas-port-n1-e ConnectionDot Md expected 12x12: {r}")
+    check(r.get("role:canvas-port-n1-e") == "button", f"canvas-port-n1-e role expected button: {r}")
 
 
 TESTS = [

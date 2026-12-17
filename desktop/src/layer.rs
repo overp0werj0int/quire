@@ -276,6 +276,10 @@ pub enum MenuOf {
     CanvasCard(String),
     /// Right-click context menu on empty canvas table space (world coordinates).
     CanvasEmpty([f32; 2]),
+    /// Right-click context menu on a drawn canvas edge (`edge_id`).
+    CanvasEdge(String),
+    /// Quick menu when dragging a connection line into empty space (`Threads.dc.html`).
+    CanvasConnectDrop { from: String, world: [f32; 2] },
 }
 
 impl MenuOf {
@@ -302,6 +306,8 @@ impl MenuOf {
             Self::OpenTabs => "tabs-menu",
             Self::CanvasCard(_) => "canvas-card-menu",
             Self::CanvasEmpty(_) => "canvas-empty-menu",
+            Self::CanvasEdge(_) => "canvas-edge-menu",
+            Self::CanvasConnectDrop { .. } => "canvas-connect-drop-menu",
         }
     }
 }

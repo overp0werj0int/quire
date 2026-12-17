@@ -120,6 +120,10 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::OpenTabs => open_tabs_menu(v, key, m.at),
         MenuOf::CanvasCard(id) => list(v, key, m.at, 212.0, None, 0.0, canvas_card_menu(v, id)),
         MenuOf::CanvasEmpty(world) => list(v, key, m.at, 200.0, None, 0.0, canvas_empty_menu(*world)),
+        MenuOf::CanvasEdge(id) => list(v, key, m.at, 196.0, None, 0.0, canvas_edge_menu(v, id)),
+        MenuOf::CanvasConnectDrop { from, world } => {
+            list(v, key, m.at, 212.0, None, 0.0, canvas_connect_drop_menu(from, *world))
+        }
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -245,6 +249,33 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
                 }))
             }));
         }
+        "group" => {
+            let id_in = id.to_string();
+            let id_ren = id.to_string();
+            let id_ung = id.to_string();
+            entries.push(entry(Item {
+                key: Some("canvas-menu-group-enter"),
+                keys: Some(keymap::label_of("Enter")),
+                ..item(&icons::FOLDER_OPEN, "Step inside group", Box::new(move |s, tx| {
+                    s.canvas.selected = vec![id_in.clone()];
+                    s.canvas_step_in(tx);
+                }))
+            }));
+            entries.push(entry(Item {
+                key: Some("canvas-menu-group-rename"),
+                ..item(&icons::PENCIL, "Rename group", Box::new(move |s, tx| {
+                    s.canvas_start_group_edit(&id_ren, tx);
+                }))
+            }));
+            entries.push(entry(Item {
+                key: Some("canvas-menu-ungroup"),
+                keys: Some(keymap::label_of("Ctrl+Shift+G")),
+                ..item(&icons::CLOSE, "Ungroup", Box::new(move |s, tx| {
+                    s.canvas.selected = vec![id_ung.clone()];
+                    s.canvas_ungroup_selected(tx);
+                }))
+            }));
+        }
         _ => {}
     }
     push_sep(&mut entries);
@@ -257,6 +288,67 @@ fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
         }))
     }));
     entries
+}
+
+/// Context menu on a drawn canvas edge (`MenuOf::CanvasEdge`).
+fn canvas_edge_menu(_v: V, id: &str) -> Vec<Entry> {
+    let id1 = id.to_string();
+    let id2 = id.to_string();
+    let id3 = id.to_string();
+    vec![
+        entry(Item {
+            key: Some("canvas-edge-menu-label"),
+            ..item(&icons::PENCIL, "Edit label", Box::new(move |s, tx| {
+                s.canvas_start_edge_edit(&id1, tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-edge-menu-reverse"),
+            ..item(&icons::ARROW_RIGHT, "Reverse direction", Box::new(move |s, tx| {
+                s.canvas_reverse_edge(&id2, tx);
+            }))
+        }),
+        Entry::Sep,
+        entry(Item {
+            key: Some("canvas-edge-menu-delete"),
+            keys: Some(keymap::label_of("Delete")),
+            destructive: true,
+            ..item(&icons::TRASH, "Delete line", Box::new(move |s, tx| {
+                s.canvas_delete_edge(&id3, tx);
+            }))
+        }),
+    ]
+}
+
+/// Quick menu when dragging a line into empty canvas space (`Behaviour` board).
+fn canvas_connect_drop_menu(from: &str, world: [f32; 2]) -> Vec<Entry> {
+    let f1 = from.to_string();
+    let f2 = from.to_string();
+    let f3 = from.to_string();
+    vec![
+        entry(Item {
+            key: Some("canvas-drop-text"),
+            ..item(&icons::FILE_TEXT, "New text card", Box::new(move |s, tx| {
+                if let Some(tid) = s.canvas_new_text_card(world, "", true, tx) {
+                    s.canvas_add_edge(&f1, &tid, "", false, tx);
+                }
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-drop-note"),
+            ..item(&icons::FILE_PLUS, "New note", Box::new(move |s, tx| {
+                s.canvas.pending_connect_from = Some(f2.clone());
+                s.canvas_new_note_at(world, tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-drop-insert"),
+            ..item(&icons::PLUS, "Existing note…", Box::new(move |s, tx| {
+                s.canvas.pending_connect_from = Some(f3.clone());
+                s.canvas_open_insert(tx);
+            }))
+        }),
+    ]
 }
 
 /// Context menu on empty canvas table space (`MenuOf::CanvasEmpty`).

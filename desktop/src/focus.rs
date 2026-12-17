@@ -180,6 +180,8 @@ pub const FIELDS: &[&str] = &["search", "outline-filter", "find-input", "replace
 pub fn field(key: &str) -> bool {
     FIELDS.contains(&key)
         || key.starts_with("canvas-text-edit:")
+        || key.starts_with("canvas-edge-edit:")
+        || key.starts_with("canvas-group-edit:")
         || key.ends_with(":editor")
         || key.contains(":wysiwym-edit:")
 }

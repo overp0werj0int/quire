@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rune::{Drag, Key, KeyEvent, Live, MagnifyEvent, Mods, Phase, TextEdit, Tx, WheelEvent};
 
 use crate::app::{App, Mode, PalMode, Palette, Screen, TabKind};
-use crate::canvas::{self, CANVASES_DIR, CanvasDoc, CanvasNode, CanvasParseError};
+use crate::canvas::{self, CANVASES_DIR, CanvasDoc, CanvasEdge, CanvasNode, CanvasParseError};
 use crate::layer::{Layer, MenuOf};
 use crate::md;
 use crate::note_view::{ViewId, ViewLayout};
@@ -30,6 +30,36 @@ pub enum CanvasTool {
     #[default]
     Select,
     Hand,
+    Connect,
+}
+
+/// Which connection port side a line drag originates from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortSide {
+    N,
+    E,
+    S,
+    W,
+}
+
+/// Layer visibility toggles in the right-panel `Show` list (`Threads.dc.html`).
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasShow {
+    pub drawn_lines: bool,
+    pub note_links: bool,
+    pub lifted_blocks: bool,
+    pub shapes_stickies: bool,
+}
+
+impl Default for CanvasShow {
+    fn default() -> Self {
+        Self {
+            drawn_lines: true,
+            note_links: true,
+            lifted_blocks: true,
+            shapes_stickies: true,
+        }
+    }
 }
 
 /// Per-canvas viewport camera (`pan` in screen px of world origin `(0, 0)`, `zoom` scale factor).
@@ -93,6 +123,12 @@ pub enum CanvasDrag {
         before: CanvasDoc,
         moved: bool,
     },
+    Connect {
+        from: String,
+        from_world: [f32; 2],
+        cur_world: [f32; 2],
+        hover_target: Option<String>,
+    },
 }
 
 /// One entry in a canvas's unified undo/redo history.
@@ -129,14 +165,28 @@ pub struct CanvasState {
     /// Last laid-out window rect `[x, y, w, h]` of `"canvas-stage"`.
     pub stage_rect: Cell<[f32; 4]>,
 
-    /// Active toolbar tool (`V` Select, `H` Hand).
+    /// Active toolbar tool (`V` Select, `H` Hand, `C` Connect).
     pub tool: CanvasTool,
+    /// Right-panel `Show` layer toggles.
+    pub show: CanvasShow,
     /// Selected node IDs (in selection order; last is primary).
     pub selected: Vec<String>,
+    /// Selected drawn edge ID (when clicking a line label/midpoint).
+    pub selected_edge: Option<String>,
+    /// First picked card when using `CanvasTool::Connect` (`C`).
+    pub connect_from: Option<String>,
+    /// Pending source node ID when dragging a line into empty space and picking "Insert existing note…".
+    pub pending_connect_from: Option<String>,
+    /// Stack of entered group IDs (`Enter` / double-click on a group steps inside; `Esc` pops one level).
+    pub group_scope: Vec<String>,
     /// Node ID currently stepped into (`Enter` / double-click): wheel & clicks go to its live view.
     pub stepped_in: Option<String>,
     /// Active inline text editor for a `type: "text"` card `(node_id, edit, before_doc)`.
     pub editing_text: Option<(String, TextEdit, CanvasDoc)>,
+    /// Active inline edge label editor `(edge_id, edit, before_doc)`.
+    pub editing_edge: Option<(String, TextEdit, CanvasDoc)>,
+    /// Active inline group title editor `(group_id, edit, before_doc)`.
+    pub editing_group: Option<(String, TextEdit, CanvasDoc)>,
     /// Active pointer drag gesture on the canvas.
     pub drag: Option<CanvasDrag>,
     /// Alignment snap guides visible during move/resize drags.
@@ -169,9 +219,16 @@ impl Default for CanvasState {
             live_zoom: Live::new(1.0),
             stage_rect: Cell::new([0.0, 48.0, 1024.0, 720.0]),
             tool: CanvasTool::Select,
+            show: CanvasShow::default(),
             selected: Vec::new(),
+            selected_edge: None,
+            connect_from: None,
+            pending_connect_from: None,
+            group_scope: Vec::new(),
             stepped_in: None,
             editing_text: None,
+            editing_edge: None,
+            editing_group: None,
             drag: None,
             snap_guides: Vec::new(),
             drop_hover: None,
@@ -191,8 +248,14 @@ impl CanvasState {
         self.doc = None;
         self.parse_error = None;
         self.selected.clear();
+        self.selected_edge = None;
+        self.connect_from = None;
+        self.pending_connect_from = None;
+        self.group_scope.clear();
         self.stepped_in = None;
         self.editing_text = None;
+        self.editing_edge = None;
+        self.editing_group = None;
         self.drag = None;
         self.snap_guides.clear();
         self.drop_hover = None;
@@ -260,6 +323,120 @@ pub fn mode_label(mode: Mode) -> &'static str {
 /// Returns `true` if `rel` is a Markdown note (not an image/attachment/canvas).
 pub fn is_note_path(rel: &str) -> bool {
     rel.to_ascii_lowercase().ends_with(".md")
+}
+
+/// Generates a short unique edge id (`l1`, `l2`, ...) not present in `doc`.
+pub fn next_edge_id(doc: &CanvasDoc) -> String {
+    let mut k = 1usize;
+    loop {
+        let cand = format!("l{k}");
+        if !doc.edges.iter().any(|e| e.id == cand) {
+            return cand;
+        }
+        k += 1;
+    }
+}
+
+/// Returns all recursive descendant node IDs of `group_id` (excluding `group_id` itself).
+pub fn group_descendants(doc: &CanvasDoc, group_id: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut stack = vec![group_id.to_string()];
+    while let Some(gid) = stack.pop() {
+        if let Some(g) = doc.nodes.iter().find(|n| n.id == gid && n.kind == "group") {
+            for m in g.members() {
+                if out.insert(m.clone()) {
+                    stack.push(m);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// If `node_id` belongs to any group NOT currently entered in `scope`, returns the outermost
+/// un-entered enclosing group ID so clicking/dragging selects & moves the group as one unit.
+pub fn enclosing_group_outside_scope(doc: &CanvasDoc, node_id: &str, scope: &[String]) -> Option<String> {
+    let mut cur = node_id.to_string();
+    let mut hit: Option<String> = None;
+    for _ in 0..16 {
+        let parent = doc
+            .nodes
+            .iter()
+            .find(|n| n.kind == "group" && n.members().iter().any(|m| m == &cur));
+        let Some(p) = parent else { break };
+        if !scope.iter().any(|s| s == &p.id) {
+            hit = Some(p.id.clone());
+        }
+        cur = p.id.clone();
+    }
+    hit
+}
+
+/// True if `node_id` is inside the currently active group scope (or `scope` is empty).
+pub fn in_group_scope(doc: &CanvasDoc, node_id: &str, scope: &[String]) -> bool {
+    let Some(active_g) = scope.last() else { return true };
+    if node_id == active_g {
+        return true;
+    }
+    group_descendants(doc, active_g).contains(node_id)
+}
+
+/// Recomputes every `type: "group"` frame bottom-up so its bounds always hug its members.
+pub fn refit_groups(doc: &mut CanvasDoc) {
+    let pad_x = 22.0f64;
+    let pad_top = 36.0f64;
+    let pad_bot = 22.0f64;
+    for _ in 0..8 {
+        let snap = doc.nodes.clone();
+        let mut changed = false;
+        for g in doc.nodes.iter_mut().filter(|n| n.kind == "group") {
+            let members = g.members();
+            let mut x0 = f64::MAX;
+            let mut y0 = f64::MAX;
+            let mut x1 = f64::MIN;
+            let mut y1 = f64::MIN;
+            let mut found = 0usize;
+            for mid in &members {
+                if let Some(m) = snap.iter().find(|n| &n.id == mid) {
+                    x0 = x0.min(m.x);
+                    y0 = y0.min(m.y);
+                    x1 = x1.max(m.x + m.width);
+                    y1 = y1.max(m.y + m.height);
+                    found += 1;
+                }
+            }
+            if found > 0 {
+                let nx = (x0 - pad_x).round();
+                let ny = (y0 - pad_top).round();
+                let nw = ((x1 - x0) + 2.0 * pad_x).round().max(120.0);
+                let nh = ((y1 - y0) + pad_top + pad_bot).round().max(80.0);
+                if (g.x - nx).abs() > 0.5 || (g.y - ny).abs() > 0.5 || (g.width - nw).abs() > 0.5 || (g.height - nh).abs() > 0.5 {
+                    g.x = nx;
+                    g.y = ny;
+                    g.width = nw;
+                    g.height = nh;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// World-space coordinates of port `side` on `node`.
+pub fn node_port_world(node: &CanvasNode, side: PortSide) -> [f32; 2] {
+    let x = node.x as f32;
+    let y = node.y as f32;
+    let w = node.width as f32;
+    let h = node.height as f32;
+    match side {
+        PortSide::N => [x + w * 0.5, y],
+        PortSide::E => [x + w, y + h * 0.5],
+        PortSide::S => [x + w * 0.5, y + h],
+        PortSide::W => [x, y + h * 0.5],
+    }
 }
 
 /// Generates a short unique node id (`n1`, `n2`, ...) not present in `doc`.
@@ -398,8 +575,13 @@ impl App {
         let switched = self.canvas.loaded_path.as_deref() != Some(rel.as_str());
         if switched {
             self.canvas.selected.clear();
+            self.canvas.selected_edge = None;
+            self.canvas.connect_from = None;
+            self.canvas.group_scope.clear();
             self.canvas.stepped_in = None;
             self.canvas.editing_text = None;
+            self.canvas.editing_edge = None;
+            self.canvas.editing_group = None;
             self.canvas.drag = None;
             self.canvas.snap_guides.clear();
             self.canvas.picker_node = None;
@@ -761,6 +943,10 @@ impl App {
         match d.phase {
             Phase::Down => {
                 self.canvas_commit_text_edit();
+                self.canvas_commit_edge_edit();
+                self.canvas_commit_group_edit();
+                self.canvas.selected_edge = None;
+                self.canvas.connect_from = None;
                 self.canvas.stepped_in = None;
                 let pan_mode = middle || self.canvas.tool == CanvasTool::Hand;
                 if pan_mode {
@@ -817,23 +1003,52 @@ impl App {
 
     pub fn canvas_card_press(&mut self, id: &str, shift: bool, tx: &mut Tx) {
         self.canvas_commit_text_edit();
-        if self.canvas.stepped_in.as_deref() != Some(id) {
+        self.canvas_commit_edge_edit();
+        self.canvas_commit_group_edit();
+        self.canvas.selected_edge = None;
+        let effective = self
+            .canvas
+            .doc
+            .as_ref()
+            .and_then(|d| enclosing_group_outside_scope(d, id, &self.canvas.group_scope))
+            .unwrap_or_else(|| id.to_string());
+        if self.canvas.tool == CanvasTool::Connect {
+            if let Some(from) = self.canvas.connect_from.take() {
+                if from != effective {
+                    self.canvas_add_edge(&from, &effective, "", false, tx);
+                    self.canvas.tool = CanvasTool::Select;
+                    self.canvas.selected = vec![effective];
+                }
+            } else {
+                self.canvas.connect_from = Some(effective.clone());
+                self.canvas.selected = vec![effective];
+            }
+            self.keys_to_note(tx);
+            return;
+        }
+        if self.canvas.stepped_in.as_deref() != Some(effective.as_str()) {
             self.canvas.stepped_in = None;
         }
         if shift {
-            if let Some(pos) = self.canvas.selected.iter().position(|s| s == id) {
+            if let Some(pos) = self.canvas.selected.iter().position(|s| s == &effective) {
                 self.canvas.selected.remove(pos);
             } else {
-                self.canvas.selected.push(id.to_string());
+                self.canvas.selected.push(effective);
             }
         } else {
-            self.canvas.selected = vec![id.to_string()];
+            self.canvas.selected = vec![effective];
         }
         self.keys_to_note(tx);
     }
 
     pub fn canvas_card_double_press(&mut self, id: &str, tx: &mut Tx) {
-        self.canvas.selected = vec![id.to_string()];
+        let effective = self
+            .canvas
+            .doc
+            .as_ref()
+            .and_then(|d| enclosing_group_outside_scope(d, id, &self.canvas.group_scope))
+            .unwrap_or_else(|| id.to_string());
+        self.canvas.selected = vec![effective];
         self.canvas_step_in(tx);
     }
 
@@ -845,11 +1060,24 @@ impl App {
             self.canvas_stage_drag(d, true, tx);
             return;
         }
+        if self.canvas.tool == CanvasTool::Connect {
+            return;
+        }
+        let effective = self
+            .canvas
+            .doc
+            .as_ref()
+            .and_then(|doc| enclosing_group_outside_scope(doc, id, &self.canvas.group_scope))
+            .unwrap_or_else(|| id.to_string());
+        let id = effective.as_str();
         let wp = d.window_point();
         let world = self.canvas_win_to_world(wp);
         match d.phase {
             Phase::Down => {
                 self.canvas_commit_text_edit();
+                self.canvas_commit_edge_edit();
+                self.canvas_commit_group_edit();
+                self.canvas.selected_edge = None;
                 if self.canvas.stepped_in.as_deref() != Some(id) {
                     self.canvas.stepped_in = None;
                 }
@@ -861,10 +1089,15 @@ impl App {
                     }
                 }
                 let Some(doc) = self.canvas.doc.clone() else { return };
+                // Include all recursive members of any selected group so groups move as one unit!
+                let mut move_set: HashSet<String> = self.canvas.selected.iter().cloned().collect();
+                for sid in self.canvas.selected.clone() {
+                    move_set.extend(group_descendants(&doc, &sid));
+                }
                 let origins: Vec<(String, [f32; 2])> = doc
                     .nodes
                     .iter()
-                    .filter(|n| self.canvas.is_selected(&n.id))
+                    .filter(|n| move_set.contains(&n.id))
                     .map(|n| (n.id.clone(), [n.x as f32, n.y as f32]))
                     .collect();
                 self.canvas.drag = Some(CanvasDrag::Move {
@@ -942,6 +1175,7 @@ impl App {
                             n.y = (orig[1] + dy).round() as f64;
                         }
                     }
+                    refit_groups(doc);
                 }
                 self.canvas.snap_guides = guides;
                 self.canvas.drag = Some(CanvasDrag::Move { start_world, origins, before, moved });
@@ -1050,13 +1284,14 @@ impl App {
                         }
                     }
                 }
-                if let Some(doc) = &mut self.canvas.doc
-                    && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
-                {
-                    n.x = x.round() as f64;
-                    n.y = y.round() as f64;
-                    n.width = w.round() as f64;
-                    n.height = h.round() as f64;
+                if let Some(doc) = &mut self.canvas.doc {
+                    if let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id) {
+                        n.x = x.round() as f64;
+                        n.y = y.round() as f64;
+                        n.width = w.round() as f64;
+                        n.height = h.round() as f64;
+                    }
+                    refit_groups(doc);
                 }
                 self.canvas.snap_guides = guides;
                 self.canvas.drag = Some(CanvasDrag::Resize { id, handle, start_world, orig, before, moved });
@@ -1106,6 +1341,13 @@ impl App {
         }
         self.canvas.selected = vec![id.clone()];
         self.canvas.stepped_in = None;
+        if let Some(from) = self.canvas.pending_connect_from.take()
+            && from != id
+            && let Some(doc) = &mut self.canvas.doc
+        {
+            let eid = next_edge_id(doc);
+            doc.edges.push(CanvasEdge::new(eid, from, id.clone(), "", false));
+        }
         self.save_active_canvas();
         if open_picker {
             self.canvas_open_layout_picker(&id, tx);
@@ -1153,6 +1395,13 @@ impl App {
         }
         self.canvas.selected = vec![id.clone()];
         self.canvas.stepped_in = None;
+        if let Some(from) = self.canvas.pending_connect_from.take()
+            && from != id
+            && let Some(doc) = &mut self.canvas.doc
+        {
+            let eid = next_edge_id(doc);
+            doc.edges.push(CanvasEdge::new(eid, from, id.clone(), "", false));
+        }
         self.save_active_canvas();
         let _ = tx;
         Some(id)
@@ -1170,13 +1419,16 @@ impl App {
 
     /// `N`: creates a brand new Markdown note in the vault and places it at the viewport center.
     pub fn canvas_new_note(&mut self, tx: &mut Tx) {
+        let center = self.canvas_view_center_world();
+        self.canvas_new_note_at(center, tx);
+    }
+
+    pub fn canvas_new_note_at(&mut self, world_pt: [f32; 2], tx: &mut Tx) {
         if self.canvas.parse_error.is_some() || self.vault.is_none() {
             return;
         }
-        let rel = self.create_note_in_vault_silent("Untitled");
-        if let Some(rel) = rel {
-            let center = self.canvas_view_center_world();
-            self.canvas_place_note_at(&rel, center, true, tx);
+        if let Some(rel) = self.create_note_in_vault_silent("Untitled") {
+            self.canvas_place_note_at(&rel, world_pt, true, tx);
         }
     }
 
@@ -1234,6 +1486,13 @@ impl App {
         }
         self.canvas.selected = vec![id.clone()];
         self.canvas.stepped_in = None;
+        if let Some(from) = self.canvas.pending_connect_from.take()
+            && from != id
+            && let Some(doc) = &mut self.canvas.doc
+        {
+            let eid = next_edge_id(doc);
+            doc.edges.push(CanvasEdge::new(eid, from, id.clone(), "", false));
+        }
         self.save_active_canvas();
         if edit_now {
             self.canvas_start_text_edit(&id, tx);
@@ -1405,6 +1664,18 @@ impl App {
         if let Some(doc) = &mut self.canvas.doc {
             doc.nodes.retain(|n| !doomed.contains(&n.id));
             doc.edges.retain(|e| !doomed.contains(&e.from) && !doomed.contains(&e.to));
+            for n in &mut doc.nodes {
+                if n.kind == "group" {
+                    let rem: Vec<serde_json::Value> = n
+                        .members()
+                        .into_iter()
+                        .filter(|m| !doomed.contains(m))
+                        .map(serde_json::Value::String)
+                        .collect();
+                    n.props.insert("members".into(), serde_json::Value::Array(rem));
+                }
+            }
+            refit_groups(doc);
         }
         for id in &doomed {
             self.note_views.remove_instance(&ViewId::Card(id.clone()));
@@ -1494,6 +1765,12 @@ impl App {
             return;
         };
         match node.kind.as_str() {
+            "group" => {
+                if !self.canvas.group_scope.iter().any(|g| g == &id) {
+                    self.canvas.group_scope.push(id.clone());
+                }
+                self.canvas.selected.clear();
+            }
             "text" => self.canvas_start_text_edit(&id, tx),
             "file" => {
                 self.canvas.stepped_in = Some(id.clone());
@@ -1513,6 +1790,460 @@ impl App {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Stage 4: Lines, Wikilink threads, Groups, Selection Bar & Show list
+    // -------------------------------------------------------------------------
+
+    /// Adds a directed edge between `from` and `to` (skips self-loops & duplicate pairs).
+    pub fn canvas_add_edge(&mut self, from: &str, to: &str, label: &str, is_path: bool, tx: &mut Tx) -> Option<String> {
+        if from == to || self.canvas.parse_error.is_some() {
+            return None;
+        }
+        let before = self.canvas.doc.clone()?;
+        if before.edges.iter().any(|e| e.from == from && e.to == to) {
+            return None;
+        }
+        let id = next_edge_id(&before);
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.edges.push(CanvasEdge::new(id.clone(), from, to, label, is_path));
+        }
+        self.save_active_canvas();
+        let _ = tx;
+        Some(id)
+    }
+
+    /// Drag gesture from one of a card's 4 `ConnectionDot` handles: connects to target card or
+    /// opens a quick-create menu when dropped on empty canvas space.
+    pub fn canvas_port_drag(&mut self, from_id: &str, side: PortSide, d: &Drag, tx: &mut Tx) {
+        if self.canvas.parse_error.is_some() {
+            return;
+        }
+        let wp = d.window_point();
+        let world = self.canvas_win_to_world(wp);
+        match d.phase {
+            Phase::Down => {
+                self.canvas_commit_text_edit();
+                self.canvas_commit_edge_edit();
+                self.canvas_commit_group_edit();
+                let Some(doc) = &self.canvas.doc else { return };
+                let Some(node) = doc.nodes.iter().find(|n| n.id == from_id) else { return };
+                let from_world = node_port_world(node, side);
+                self.canvas.drag = Some(CanvasDrag::Connect {
+                    from: from_id.to_string(),
+                    from_world,
+                    cur_world: world,
+                    hover_target: None,
+                });
+            }
+            Phase::Move => {
+                let Some(CanvasDrag::Connect { from, from_world, .. }) = self.canvas.drag.clone() else {
+                    return;
+                };
+                let hover = self.canvas.doc.as_ref().and_then(|doc| {
+                    doc.nodes
+                        .iter()
+                        .rev()
+                        .find(|n| {
+                            n.id != from
+                                && world[0] >= n.x as f32
+                                && world[0] <= (n.x + n.width) as f32
+                                && world[1] >= n.y as f32
+                                && world[1] <= (n.y + n.height) as f32
+                        })
+                        .map(|n| {
+                            enclosing_group_outside_scope(doc, &n.id, &self.canvas.group_scope)
+                                .unwrap_or_else(|| n.id.clone())
+                        })
+                        .filter(|tid| tid != &from)
+                });
+                self.canvas.drag = Some(CanvasDrag::Connect {
+                    from,
+                    from_world,
+                    cur_world: world,
+                    hover_target: hover,
+                });
+            }
+            Phase::Up => {
+                let Some(CanvasDrag::Connect { from, cur_world, hover_target, .. }) = self.canvas.drag.take() else {
+                    return;
+                };
+                if let Some(target) = hover_target {
+                    self.canvas_add_edge(&from, &target, "", false, tx);
+                } else {
+                    self.open_menu(MenuOf::CanvasConnectDrop { from, world: cur_world }, (wp[0], wp[1]), tx);
+                }
+            }
+        }
+    }
+
+    pub fn canvas_select_edge(&mut self, id: &str, tx: &mut Tx) {
+        self.canvas_commit_text_edit();
+        self.canvas_commit_edge_edit();
+        self.canvas_commit_group_edit();
+        self.canvas.selected.clear();
+        self.canvas.selected_edge = Some(id.to_string());
+        self.keys_to_note(tx);
+    }
+
+    pub fn canvas_start_edge_edit(&mut self, id: &str, tx: &mut Tx) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let Some(edge) = before.edges.iter().find(|e| e.id == id) else { return };
+        let mut ed = TextEdit::new(&edge.label);
+        ed.set_selection(edge.label.len(), edge.label.len());
+        self.canvas.selected_edge = Some(id.to_string());
+        self.canvas.editing_edge = Some((id.to_string(), ed, before));
+        tx.focus(format!("canvas-edge-edit:{id}"), false);
+    }
+
+    pub fn canvas_edge_edit_mut(&mut self) -> &mut TextEdit {
+        &mut self.canvas.editing_edge.as_mut().expect("canvas editing_edge").1
+    }
+
+    pub fn canvas_sync_edge_edit(&mut self) {
+        let Some((id, txt)) = self.canvas.editing_edge.as_ref().map(|(id, ed, _)| (id.clone(), ed.text.clone())) else {
+            return;
+        };
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(e) = doc.edges.iter_mut().find(|e| e.id == id)
+        {
+            e.label = txt;
+        }
+    }
+
+    pub fn canvas_commit_edge_edit(&mut self) {
+        let Some((id, ed, before)) = self.canvas.editing_edge.take() else { return };
+        let changed = before
+            .edges
+            .iter()
+            .find(|e| e.id == id)
+            .is_some_and(|e| e.label != ed.text);
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(e) = doc.edges.iter_mut().find(|e| e.id == id)
+        {
+            e.label = ed.text.clone();
+        }
+        if changed {
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    pub fn canvas_reverse_edge(&mut self, id: &str, _tx: &mut Tx) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let changed = self.canvas.doc.as_mut().is_some_and(|doc| {
+            let Some(e) = doc.edges.iter_mut().find(|e| e.id == id) else { return false };
+            std::mem::swap(&mut e.from, &mut e.to);
+            true
+        });
+        if changed {
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    pub fn canvas_delete_edge(&mut self, id: &str, _tx: &mut Tx) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        if !before.edges.iter().any(|e| e.id == id) {
+            return;
+        }
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.edges.retain(|e| e.id != id);
+        }
+        if self.canvas.selected_edge.as_deref() == Some(id) {
+            self.canvas.selected_edge = None;
+        }
+        self.save_active_canvas();
+    }
+
+    /// `Ctrl+G`: groups the selected cards (supporting nested groups) into a `type: "group"` node.
+    pub fn canvas_group_selected(&mut self, tx: &mut Tx) {
+        if self.canvas.selected.is_empty() || self.canvas.parse_error.is_some() {
+            return;
+        }
+        self.canvas_commit_text_edit();
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let members: Vec<String> = self
+            .canvas
+            .selected
+            .iter()
+            .filter(|id| before.nodes.iter().any(|n| &n.id == *id))
+            .cloned()
+            .collect();
+        if members.is_empty() {
+            return;
+        }
+        let gid = next_node_id(&before, "g");
+        let mut props = BTreeMap::new();
+        props.insert("name".into(), serde_json::Value::String("Group".into()));
+        props.insert(
+            "members".into(),
+            serde_json::Value::Array(members.iter().cloned().map(serde_json::Value::String).collect()),
+        );
+        let group_node = CanvasNode {
+            id: gid.clone(),
+            kind: "group".into(),
+            file: None,
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 160.0,
+            props,
+            extra: BTreeMap::new(),
+        };
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            // If we are inside an enclosing group scope, register this nested group as a member of it.
+            if let Some(parent_gid) = self.canvas.group_scope.last().cloned()
+                && let Some(pg) = doc.nodes.iter_mut().find(|n| n.id == parent_gid && n.kind == "group")
+            {
+                let mut pm = pg.members();
+                pm.retain(|m| !members.contains(m));
+                pm.push(gid.clone());
+                pg.props.insert(
+                    "members".into(),
+                    serde_json::Value::Array(pm.into_iter().map(serde_json::Value::String).collect()),
+                );
+            }
+            doc.nodes.insert(0, group_node);
+            refit_groups(doc);
+        }
+        self.canvas.selected = vec![gid];
+        self.save_active_canvas();
+        let _ = tx;
+    }
+
+    /// `Ctrl+Shift+G`: ungroups selected group node(s) while keeping all member nodes in place.
+    pub fn canvas_ungroup_selected(&mut self, tx: &mut Tx) {
+        if self.canvas.selected.is_empty() || self.canvas.parse_error.is_some() {
+            return;
+        }
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let group_ids: HashSet<String> = self
+            .canvas
+            .selected
+            .iter()
+            .filter(|id| before.nodes.iter().any(|n| &n.id == *id && n.kind == "group"))
+            .cloned()
+            .collect();
+        if group_ids.is_empty() {
+            return;
+        }
+        let mut freed_members = Vec::new();
+        for n in &before.nodes {
+            if group_ids.contains(&n.id) {
+                freed_members.extend(n.members());
+            }
+        }
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.retain(|n| !group_ids.contains(&n.id));
+            doc.edges.retain(|e| !group_ids.contains(&e.from) && !group_ids.contains(&e.to));
+            for n in &mut doc.nodes {
+                if n.kind == "group" {
+                    let mut ms = n.members();
+                    if ms.iter().any(|m| group_ids.contains(m)) {
+                        ms.retain(|m| !group_ids.contains(m));
+                        ms.extend(freed_members.iter().cloned());
+                        n.props.insert(
+                            "members".into(),
+                            serde_json::Value::Array(ms.into_iter().map(serde_json::Value::String).collect()),
+                        );
+                    }
+                }
+            }
+            refit_groups(doc);
+        }
+        self.canvas.group_scope.retain(|g| !group_ids.contains(g));
+        self.canvas.selected = freed_members;
+        self.save_active_canvas();
+        let _ = tx;
+    }
+
+    pub fn canvas_start_group_edit(&mut self, id: &str, tx: &mut Tx) {
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let Some(node) = before.nodes.iter().find(|n| n.id == id && n.kind == "group") else { return };
+        let name = node.prop_str("name").unwrap_or("Group");
+        let mut ed = TextEdit::new(name);
+        ed.set_selection(0, name.len());
+        self.canvas.editing_group = Some((id.to_string(), ed, before));
+        tx.focus(format!("canvas-group-edit:{id}"), false);
+    }
+
+    pub fn canvas_group_edit_mut(&mut self) -> &mut TextEdit {
+        &mut self.canvas.editing_group.as_mut().expect("canvas editing_group").1
+    }
+
+    pub fn canvas_sync_group_edit(&mut self) {
+        let Some((id, txt)) = self.canvas.editing_group.as_ref().map(|(id, ed, _)| (id.clone(), ed.text.clone())) else {
+            return;
+        };
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
+        {
+            n.props.insert("name".into(), serde_json::Value::String(txt));
+        }
+    }
+
+    pub fn canvas_commit_group_edit(&mut self) {
+        let Some((id, ed, before)) = self.canvas.editing_group.take() else { return };
+        let next = if ed.text.trim().is_empty() { "Group".to_string() } else { ed.text.trim().to_string() };
+        let changed = before
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .and_then(|n| n.prop_str("name"))
+            .unwrap_or("Group")
+            != next;
+        if let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
+        {
+            n.props.insert("name".into(), serde_json::Value::String(next));
+        }
+        if changed {
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    /// Selection bar `"Line up"`: aligns 2+ selected cards cleanly in a horizontal row.
+    pub fn canvas_line_up_selected(&mut self, _tx: &mut Tx) {
+        if self.canvas.selected.len() < 2 || self.canvas.parse_error.is_some() {
+            return;
+        }
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let mut items: Vec<(String, f64, f64, f64)> = self
+            .canvas
+            .selected
+            .iter()
+            .filter_map(|id| {
+                before
+                    .nodes
+                    .iter()
+                    .find(|n| &n.id == id && n.kind != "group")
+                    .map(|n| (n.id.clone(), n.x, n.y, n.width))
+            })
+            .collect();
+        if items.len() < 2 {
+            return;
+        }
+        items.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let start_x = items[0].1;
+        let top_y = items.iter().map(|i| i.2).fold(f64::MAX, f64::min);
+        self.push_canvas_undo(before);
+        if let Some(doc) = &mut self.canvas.doc {
+            let mut cursor_x = start_x;
+            for (id, _, _, w) in items {
+                if let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id) {
+                    n.x = cursor_x.round();
+                    n.y = top_y.round();
+                }
+                cursor_x += w + 28.0;
+            }
+            refit_groups(doc);
+        }
+        self.save_active_canvas();
+    }
+
+    /// Selection bar `"Connect"`: connects selected cards sequentially (`a -> b -> c`).
+    pub fn canvas_connect_selected(&mut self, _tx: &mut Tx) {
+        if self.canvas.selected.len() < 2 || self.canvas.parse_error.is_some() {
+            return;
+        }
+        let Some(before) = self.canvas.doc.clone() else { return };
+        let order = self.canvas.selected.clone();
+        let mut added = false;
+        if let Some(doc) = &mut self.canvas.doc {
+            for pair in order.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                if a != b && !doc.edges.iter().any(|e| &e.from == a && &e.to == b) {
+                    let eid = next_edge_id(doc);
+                    doc.edges.push(CanvasEdge::new(eid, a.clone(), b.clone(), "", false));
+                    added = true;
+                }
+            }
+        }
+        if added {
+            self.push_canvas_undo(before);
+            self.save_active_canvas();
+        }
+    }
+
+    /// `Tab`: selects the next node along a connected line from the currently selected node.
+    pub fn canvas_tab_next(&mut self, reverse: bool) {
+        let Some(doc) = &self.canvas.doc else { return };
+        let Some(cur) = self.canvas.selected.last() else {
+            if let Some(first) = doc.nodes.first() {
+                self.canvas.selected = vec![first.id.clone()];
+            }
+            return;
+        };
+        let next = if reverse {
+            doc.edges.iter().find(|e| &e.to == cur).map(|e| e.from.clone())
+                .or_else(|| doc.edges.iter().find(|e| &e.from == cur).map(|e| e.to.clone()))
+        } else {
+            doc.edges.iter().find(|e| &e.from == cur).map(|e| e.to.clone())
+                .or_else(|| doc.edges.iter().find(|e| &e.to == cur).map(|e| e.from.clone()))
+        };
+        if let Some(nid) = next {
+            self.canvas.selected = vec![nid];
+        }
+    }
+
+    /// Computes live `[[wikilink]]` connections between Markdown notes currently on the active canvas.
+    pub fn canvas_wikilinks(&self) -> Vec<(String, String)> {
+        let Some(doc) = &self.canvas.doc else { return Vec::new() };
+        let mut by_file: HashMap<&str, Vec<&str>> = HashMap::new();
+        for n in &doc.nodes {
+            if n.kind == "file"
+                && let Some(f) = n.file.as_deref()
+                && is_note_path(f)
+            {
+                by_file.entry(f).or_default().push(n.id.as_str());
+            }
+        }
+        let mut out = Vec::new();
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for n in &doc.nodes {
+            if n.kind != "file" {
+                continue;
+            }
+            let Some(rel) = n.file.as_deref() else { continue };
+            if !is_note_path(rel) || self.is_locked(rel) {
+                continue;
+            }
+            let txt = self.note_text_for(rel);
+            for raw_target in md::wiki_links(txt) {
+                let target_clean = md::link_target(raw_target);
+                if let Some(resolved) = self.names.resolve(&target_clean)
+                    && let Some(dst_ids) = by_file.get(resolved)
+                {
+                    for &dst in dst_ids {
+                        if dst != n.id && seen.insert((n.id.clone(), dst.to_string())) {
+                            out.push((n.id.clone(), dst.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Counts for the right-panel `Show` list: `[drawn_lines, note_links, lifted_blocks, shapes_stickies]`.
+    pub fn canvas_show_counts(&self) -> [usize; 4] {
+        let Some(doc) = &self.canvas.doc else { return [0; 4] };
+        let drawn = doc.edges.len();
+        let links = self.canvas_wikilinks().len();
+        let lifted = doc.nodes.iter().filter(|n| n.blocks().is_some()).count();
+        let shapes = doc
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind.as_str(), "shape" | "ink") || (n.kind == "text" && n.prop_bool("sticky") == Some(true)))
+            .count();
+        [drawn, links, lifted, shapes]
+    }
+
     /// Nudges all selected cards by `(dx, dy)` world points.
     pub fn canvas_nudge(&mut self, dx: f32, dy: f32) {
         if self.canvas.selected.is_empty() || self.canvas.parse_error.is_some() {
@@ -1521,12 +2252,17 @@ impl App {
         let Some(before) = self.canvas.doc.clone() else { return };
         self.push_canvas_undo(before);
         if let Some(doc) = &mut self.canvas.doc {
+            let mut move_set: HashSet<String> = self.canvas.selected.iter().cloned().collect();
+            for sid in self.canvas.selected.clone() {
+                move_set.extend(group_descendants(doc, &sid));
+            }
             for n in &mut doc.nodes {
-                if self.canvas.selected.iter().any(|s| s == &n.id) {
+                if move_set.contains(&n.id) {
                     n.x = (n.x + dx as f64).round();
                     n.y = (n.y + dy as f64).round();
                 }
             }
+            refit_groups(doc);
         }
         self.save_active_canvas();
     }
@@ -1572,11 +2308,21 @@ impl App {
         }
     }
 
-    /// `Esc` on a canvas: steps out one level at a time (text editor -> stepped-in card ->
-    /// non-Select tool -> selection).
+    /// `Esc` on a canvas: steps out one level at a time (editor -> stepped-in card ->
+    /// non-Select tool -> entered group -> selection).
     pub fn canvas_esc(&mut self, tx: &mut Tx) -> bool {
         if self.canvas.editing_text.is_some() {
             self.canvas_commit_text_edit();
+            self.keys_to_note(tx);
+            return true;
+        }
+        if self.canvas.editing_edge.is_some() {
+            self.canvas_commit_edge_edit();
+            self.keys_to_note(tx);
+            return true;
+        }
+        if self.canvas.editing_group.is_some() {
+            self.canvas_commit_group_edit();
             self.keys_to_note(tx);
             return true;
         }
@@ -1588,6 +2334,14 @@ impl App {
         }
         if self.canvas.tool != CanvasTool::Select {
             self.canvas.tool = CanvasTool::Select;
+            self.canvas.connect_from = None;
+            return true;
+        }
+        if let Some(gid) = self.canvas.group_scope.pop() {
+            self.canvas.selected = vec![gid];
+            return true;
+        }
+        if self.canvas.selected_edge.take().is_some() {
             return true;
         }
         if !self.canvas.selected.is_empty() {
@@ -1620,6 +2374,16 @@ impl App {
             }
             if is_y && !m.shift {
                 return self.canvas_redo(tx);
+            }
+            let is_g = matches!(&ev.key, Key::Command('g'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("g"));
+            if is_g {
+                if m.shift {
+                    self.canvas_ungroup_selected(tx);
+                } else {
+                    self.canvas_group_selected(tx);
+                }
+                return true;
             }
             let is_a = matches!(&ev.key, Key::Command('a'))
                 || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("a"));
@@ -1671,23 +2435,42 @@ impl App {
             }
         }
 
+        if m == Mods::default() || (m.shift && !ctrl && !m.alt && !m.logo && matches!(ev.key, Key::Tab)) {
+            if matches!(ev.key, Key::Tab) {
+                self.canvas_tab_next(m.shift);
+                return true;
+            }
+        }
         if m == Mods::default() {
             match &ev.key {
                 Key::Enter => {
+                    if let Some(eid) = self.canvas.selected_edge.clone() {
+                        self.canvas_start_edge_edit(&eid, tx);
+                        return true;
+                    }
                     if !self.canvas.selected.is_empty() {
                         self.canvas_step_in(tx);
                         return true;
                     }
                 }
                 Key::Delete | Key::Backspace => {
+                    if let Some(eid) = self.canvas.selected_edge.clone() {
+                        self.canvas_delete_edge(&eid, tx);
+                        return true;
+                    }
                     if !self.canvas.selected.is_empty() {
                         self.canvas_delete_selected(tx);
                         return true;
                     }
                 }
                 Key::Text(t) => match t.to_ascii_lowercase().as_str() {
-                    "v" => { self.canvas.tool = CanvasTool::Select; return true; }
-                    "h" => { self.canvas.tool = CanvasTool::Hand; return true; }
+                    "v" => { self.canvas.tool = CanvasTool::Select; self.canvas.connect_from = None; return true; }
+                    "h" => { self.canvas.tool = CanvasTool::Hand; self.canvas.connect_from = None; return true; }
+                    "c" => {
+                        self.canvas.tool = CanvasTool::Connect;
+                        self.canvas.connect_from = self.canvas.selected.last().cloned();
+                        return true;
+                    }
                     "n" => { self.canvas_new_note(tx); return true; }
                     "t" => {
                         let c = self.canvas_view_center_world();

@@ -11,6 +11,7 @@ pub mod canvas_overview;
 pub mod canvas_toolbar;
 pub mod choice;
 pub mod chrome;
+pub mod connection_dot;
 pub mod dialog;
 pub mod diff_view;
 pub mod empty_state;
@@ -53,6 +54,8 @@ pub use choice::{
 };
 #[allow(unused_imports)]
 pub use chrome::{Control, DOTS_W, MARK, MARK_ON_INK, bar_sep, dots, label, name_tip, padded};
+#[allow(unused_imports)]
+pub use connection_dot::{ConnectionDot, ConnectionDotSize};
 #[allow(unused_imports)]
 pub use dialog::{
     BLOOM_MARGIN, BLOOM_MAX_W, BLOOM_PAD, BloomPlacement, POPUP_SCROLL_FADE, POPUP_VIEWPORT_MARGIN, SCROLL_FADE,

@@ -10,17 +10,21 @@ use rune::{
 
 use super::V;
 use super::components::{
-    Button, CanvasOverview, CanvasToolItem, CanvasToolbar, Hint, IconButton, IconButtonSize,
-    OverviewItem, input_focus_ring_when, label, popup_frame, selection_overlay,
+    BarAction, Button, CanvasOverview, CanvasToolItem, CanvasToolbar, ConnectionDot, Hint,
+    IconButton, IconButtonSize, OverviewItem, checkbox_box, input_focus_ring_when, popup_frame,
+    section_header, selection_bar, selection_overlay,
 };
-use super::icons::{CANVAS, COPY, CURSOR, FILE_PLUS, FILE_TEXT, FIT, HAND, MINUS, PLUS};
+use super::icons::{
+    CANVAS, COPY, CURSOR, FILE_PLUS, FILE_TEXT, FIT, FOLDER, HAND, LINE_SEGMENT, MINUS, PLUS,
+    ROWS, TRASH,
+};
 use super::styles::{self, medium, mono, mono_line, sans, scale, weight};
 use super::tokens::{Elevation, Zone, radius, size, space};
 use crate::app::{App, Mode};
-use crate::canvas::{self, CanvasNode};
+use crate::canvas::{self, CanvasEdge, CanvasNode};
 use crate::canvas_app::{
-    CanvasDrag, CanvasTool, LOD_ZOOM, ResizeHandle, WORLD_HALF, is_note_path, mode_label,
-    node_text, node_view_and_layout,
+    CanvasDrag, CanvasTool, LOD_ZOOM, PortSide, ResizeHandle, WORLD_HALF, in_group_scope,
+    is_note_path, mode_label, node_text, node_view_and_layout,
 };
 use crate::md;
 use crate::note_view::NoteViewSpec;
@@ -210,7 +214,8 @@ pub(super) fn view(v: V) -> El {
         .live_offset(&s.canvas.live_pan)
         .live_scale(&s.canvas.live_zoom);
 
-    for node in &doc.nodes {
+    // 1. Groups first (background frames behind member cards).
+    for node in doc.nodes.iter().filter(|n| n.kind == "group") {
         let nx0 = node.x as f32;
         let ny0 = node.y as f32;
         let nw = (node.width as f32).max(40.0);
@@ -218,7 +223,33 @@ pub(super) fn view(v: V) -> El {
         if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
             continue;
         }
-        world = world.child(card_el(v, node, cam.zoom));
+        world = world.child(group_el(v, node, doc));
+    }
+
+    // 2. Non-group cards.
+    for node in doc.nodes.iter().filter(|n| n.kind != "group") {
+        let nx0 = node.x as f32;
+        let ny0 = node.y as f32;
+        let nw = (node.width as f32).max(40.0);
+        let nh = (node.height as f32).max(40.0);
+        if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
+            continue;
+        }
+        world = world.child(card_el(v, node, doc, cam.zoom));
+    }
+
+    // 3. Lines layer: auto-drawn [[wikilinks]], user-drawn edges + labels, and live connect rubber-band.
+    let (lines_shape, edge_labels) = build_edges_layer(v, doc);
+    world = world.child(
+        rune::canvas(lines_shape)
+            .key("canvas-lines")
+            .pin(Some(0.0), Some(0.0), None, None)
+            .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+            .paint_order(16)
+            .inert(),
+    );
+    for lbl_el in edge_labels {
+        world = world.child(lbl_el);
     }
 
     // Alignment snap guides (thin accent hairlines while dragging or resizing).
@@ -338,6 +369,37 @@ pub(super) fn view(v: V) -> El {
         );
     }
 
+    // Context-aware floating selection bar when 2+ cards are selected (`Threads.dc.html`).
+    if s.canvas.selected.len() >= 2 && s.canvas.drag.is_none() {
+        let count = s.canvas.selected.len();
+        let bar = selection_bar(
+            p,
+            "canvas-selection-bar",
+            format!("{count} selected"),
+            vec![
+                BarAction::new(
+                    "canvas-sel-group",
+                    &FOLDER,
+                    "Group",
+                    crate::keymap::label_of("Ctrl+G"),
+                    |s, tx| s.canvas_group_selected(tx),
+                ),
+                BarAction::new("canvas-sel-lineup", &ROWS, "Line up", String::new(), |s, tx| {
+                    s.canvas_line_up_selected(tx)
+                }),
+                BarAction::new("canvas-sel-connect", &LINE_SEGMENT, "Connect", String::new(), |s, tx| {
+                    s.canvas_connect_selected(tx)
+                }),
+            ],
+            vec![BarAction::quiet("canvas-sel-remove", &TRASH, "Remove", |s, tx| {
+                s.canvas_delete_selected(tx)
+            })],
+            "canvas-sel-clear",
+            |s, _| s.canvas.selected.clear(),
+        );
+        stage = stage.child(bar);
+    }
+
     // Floating Tool Bar (bottom-center).
     let toolbar = CanvasToolbar::new(
         p,
@@ -349,7 +411,10 @@ pub(super) fn view(v: V) -> El {
                 label: "Select".into(),
                 shortcut: "V",
                 active: s.canvas.tool == CanvasTool::Select,
-                on_press: Box::new(|s, _| s.canvas.tool = CanvasTool::Select),
+                on_press: Box::new(|s, _| {
+                    s.canvas.tool = CanvasTool::Select;
+                    s.canvas.connect_from = None;
+                }),
             },
             CanvasToolItem {
                 key: "canvas-tool-hand".into(),
@@ -357,7 +422,10 @@ pub(super) fn view(v: V) -> El {
                 label: "Move canvas".into(),
                 shortcut: "H",
                 active: s.canvas.tool == CanvasTool::Hand,
-                on_press: Box::new(|s, _| s.canvas.tool = CanvasTool::Hand),
+                on_press: Box::new(|s, _| {
+                    s.canvas.tool = CanvasTool::Hand;
+                    s.canvas.connect_from = None;
+                }),
             },
             CanvasToolItem {
                 key: "canvas-tool-note".into(),
@@ -379,6 +447,17 @@ pub(super) fn view(v: V) -> El {
                 }),
             },
             CanvasToolItem {
+                key: "canvas-tool-connect".into(),
+                glyph: &LINE_SEGMENT,
+                label: "Connect".into(),
+                shortcut: "C",
+                active: s.canvas.tool == CanvasTool::Connect,
+                on_press: Box::new(|s, _| {
+                    s.canvas.tool = CanvasTool::Connect;
+                    s.canvas.connect_from = s.canvas.selected.last().cloned();
+                }),
+            },
+            CanvasToolItem {
                 key: "canvas-tool-insert".into(),
                 glyph: &PLUS,
                 label: "Insert".into(),
@@ -389,7 +468,7 @@ pub(super) fn view(v: V) -> El {
         ],
     )
     .el();
-    let tb_w = 5.0 * 32.0 + 4.0 * space::PX_4 + 2.0 * space::PX_6 + 2.0;
+    let tb_w = 6.0 * 32.0 + 5.0 * space::PX_4 + 2.0 * space::PX_6 + 2.0;
     stage = stage.child(
         el().pin(Some(((sw - tb_w) * 0.5).max(8.0)), None, None, Some(space::PX_16))
             .paint_order(50)
@@ -435,8 +514,310 @@ pub(super) fn view(v: V) -> El {
     stage
 }
 
+/// Renders a `type: "group"` frame behind its members (`Threads.dc.html`).
+fn group_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let id = node.id.clone();
+    let nx = node.x as f32;
+    let ny = node.y as f32;
+    let nw = (node.width as f32).max(120.0);
+    let nh = (node.height as f32).max(80.0);
+    let selected = s.canvas.is_selected(&id);
+    let active_scope = s.canvas.group_scope.last().map(String::as_str) == Some(id.as_str());
+    let in_scope = in_group_scope(doc, &id, &s.canvas.group_scope);
+    let fill = crate::roles::mix(p.bg, p.ink, if p.dark { 0.06 } else { 0.045 }).alpha(if active_scope { 0.85 } else { 0.72 });
+    let border_col = if selected || active_scope { c.accent } else { c.hairline };
+    let border_w = if selected || active_scope { 1.5 } else { 1.0 };
+
+    let g_name = node.prop_str("name").unwrap_or("Group");
+    let header = if let Some((eid, ed, _)) = &s.canvas.editing_group
+        && eid == &id
+    {
+        text_input(ed, sans(scale::CONTROL, weight::SEMIBOLD))
+            .key(format!("canvas-group-edit:{id}"))
+            .single_line()
+            .w(180.0)
+            .color(c.strong)
+            .caret(c.accent, c.selection)
+            .on_edit(|s: &mut App| s.canvas_group_edit_mut())
+            .on_input_change(|s: &mut App, _| s.canvas_sync_group_edit())
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if matches!(ev.key, Key::Enter | Key::Escape) && ev.mods == Mods::default() {
+                    s.canvas_commit_group_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.canvas_commit_group_edit();
+                }
+            })
+    } else {
+        let id_ren = id.clone();
+        text(g_name.to_string())
+            .key(format!("canvas-group-name:{id}"))
+            .font(sans(scale::CONTROL, weight::SEMIBOLD))
+            .color(if active_scope { c.accent } else { c.dim })
+            .on_double_press(move |s: &mut App, tx: &mut Tx| s.canvas_start_group_edit(&id_ren, tx))
+    };
+
+    let id_press = id.clone();
+    let id_dbl = id.clone();
+    let id_drag = id.clone();
+    let id_menu = id.clone();
+
+    let mut frame = el()
+        .key(format!("canvas-card:{id}"))
+        .pin(Some(nx + WORLD_HALF), Some(ny + WORLD_HALF), None, None)
+        .size(nw, nh)
+        .radius(radius::DIALOG)
+        .fill(fill)
+        .border(border_w, border_col)
+        .border_layout()
+        .opacity(if in_scope { 1.0 } else { 0.32 })
+        .paint_order(4)
+        .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
+            s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
+        })
+        .child(
+            row()
+                .pin(Some(space::PX_12), Some(space::PX_8), Some(space::PX_12), None)
+                .center_y()
+                .child(header),
+        );
+
+    if !active_scope {
+        frame = frame
+            .on_press(move |s: &mut App, tx: &mut Tx| s.canvas_card_press(&id_press, tx.mods().shift, tx))
+            .on_double_press(move |s: &mut App, tx: &mut Tx| s.canvas_card_double_press(&id_dbl, tx))
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.canvas_card_drag(&id_drag, d, tx));
+    }
+
+    if selected && s.canvas.selected.len() == 1 && !active_scope {
+        frame = attach_connection_dots(frame, p, &id, nw, nh, false);
+    }
+    frame
+}
+
+/// Attaches the four `ConnectionDot` handles (N/E/S/W) around a selected card or group.
+fn attach_connection_dots(mut host: El, p: &crate::theme::Pal, id: &str, nw: f32, nh: f32, active: bool) -> El {
+    let half = 6.0;
+    let ports: [(PortSide, &'static str, Option<f32>, Option<f32>, Option<f32>, Option<f32>); 4] = [
+        (PortSide::N, "n", Some(nw * 0.5 - half), Some(-half), None, None),
+        (PortSide::E, "e", None, Some(nh * 0.5 - half), Some(-half), None),
+        (PortSide::S, "s", Some(nw * 0.5 - half), None, None, Some(-half)),
+        (PortSide::W, "w", Some(-half), Some(nh * 0.5 - half), None, None),
+    ];
+    for (side, tag, l, t, r, b) in ports {
+        let id_d = id.to_string();
+        let dot = ConnectionDot::new(p, format!("canvas-port-{id}-{tag}"), format!("Connect from {tag}"))
+            .active(active)
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.canvas_port_drag(&id_d, side, d, tx))
+            .el()
+            .pin(l, t, r, b)
+            .paint_order(32);
+        host = host.child(dot);
+    }
+    host
+}
+
+/// Computes nearest port anchors `(from_pt, to_pt, ctrl1, ctrl2)` between two boxes in world space.
+fn route_bezier(a: &CanvasNode, b: &CanvasNode) -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
+    let ac = [(a.x + a.width * 0.5) as f32, (a.y + a.height * 0.5) as f32];
+    let bc = [(b.x + b.width * 0.5) as f32, (b.y + b.height * 0.5) as f32];
+    let dx = bc[0] - ac[0];
+    let dy = bc[1] - ac[1];
+    let (p0, dir0, p1, dir1) = if dx.abs() >= dy.abs() {
+        if dx >= 0.0 {
+            ([(a.x + a.width) as f32, ac[1]], [1.0, 0.0], [b.x as f32, bc[1]], [-1.0, 0.0])
+        } else {
+            ([a.x as f32, ac[1]], [-1.0, 0.0], [(b.x + b.width) as f32, bc[1]], [1.0, 0.0])
+        }
+    } else if dy >= 0.0 {
+        ([ac[0], (a.y + a.height) as f32], [0.0, 1.0], [bc[0], b.y as f32], [0.0, -1.0])
+    } else {
+        ([ac[0], a.y as f32], [0.0, -1.0], [bc[0], (b.y + b.height) as f32], [0.0, 1.0])
+    };
+    let dist = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
+    let pull = (dist * 0.35).clamp(28.0, 120.0);
+    let c0 = [p0[0] + dir0[0] * pull, p0[1] + dir0[1] * pull];
+    let c1 = [p1[0] + dir1[0] * pull, p1[1] + dir1[1] * pull];
+    (p0, p1, c0, c1)
+}
+
+/// Samples a cubic Bézier curve + arrowhead into `shape` in world-plane coordinates (`+ WORLD_HALF`).
+fn push_bezier_arrow(shape: Shape, p0: [f32; 2], c0: [f32; 2], c1: [f32; 2], p1: [f32; 2], width: f32, col: Color) -> (Shape, [f32; 2]) {
+    let steps = 22usize;
+    let mut pts = Vec::with_capacity(steps + 1);
+    let mut mid = p0;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let u = 1.0 - t;
+        let x = u * u * u * p0[0] + 3.0 * u * u * t * c0[0] + 3.0 * u * t * t * c1[0] + t * t * t * p1[0];
+        let y = u * u * u * p0[1] + 3.0 * u * u * t * c0[1] + 3.0 * u * t * t * c1[1] + t * t * t * p1[1];
+        if i == steps / 2 {
+            mid = [x, y];
+        }
+        pts.push([x + WORLD_HALF, y + WORLD_HALF]);
+    }
+    let mut s = shape.stroke(pts, width, col);
+    // Arrowhead at p1 aligned with tangent (p1 - c1)
+    let tx = p1[0] - c1[0];
+    let ty = p1[1] - c1[1];
+    let len = tx.hypot(ty).max(1e-3);
+    let ux = tx / len;
+    let uy = ty / len;
+    let head = 7.5;
+    let wing = 4.2;
+    let tip = [p1[0] + WORLD_HALF, p1[1] + WORLD_HALF];
+    let left = [tip[0] - ux * head - uy * wing, tip[1] - uy * head + ux * wing];
+    let right = [tip[0] - ux * head + uy * wing, tip[1] - uy * head - ux * wing];
+    s = s.stroke(vec![left, tip, right], width, col);
+    (s, mid)
+}
+
+/// Builds the vector `Shape` for all visible canvas lines (auto wikilinks + user edges + live drag)
+/// plus interactive label/midpoint pills for user-drawn edges.
+fn build_edges_layer(v: V, doc: &canvas::CanvasDoc) -> (Shape, Vec<El>) {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let mut shape = Shape::new();
+    let mut labels = Vec::new();
+
+    // 1. Auto-drawn [[wikilink]] lines between notes currently on the canvas.
+    if s.canvas.show.note_links {
+        let link_col = c.accent.alpha(if p.dark { 0.55 } else { 0.45 });
+        for (from_id, to_id) in s.canvas_wikilinks() {
+            let (Some(a), Some(b)) = (
+                doc.nodes.iter().find(|n| n.id == from_id),
+                doc.nodes.iter().find(|n| n.id == to_id),
+            ) else {
+                continue;
+            };
+            let (p0, p1, c0, c1) = route_bezier(a, b);
+            (shape, _) = push_bezier_arrow(shape, p0, c0, c1, p1, 1.5, link_col);
+        }
+    }
+
+    // 2. User-drawn edges + interactive labels.
+    if s.canvas.show.drawn_lines {
+        for edge in &doc.edges {
+            let (Some(a), Some(b)) = (
+                doc.nodes.iter().find(|n| n.id == edge.from),
+                doc.nodes.iter().find(|n| n.id == edge.to),
+            ) else {
+                continue;
+            };
+            let is_path = edge.is_path();
+            let is_sel = s.canvas.selected_edge.as_deref() == Some(edge.id.as_str());
+            let col = if is_sel || is_path { c.accent } else { c.dim };
+            let lw = if is_sel || is_path { 2.0 } else { 1.5 };
+            let (p0, p1, c0, c1) = route_bezier(a, b);
+            let mid;
+            (shape, mid) = push_bezier_arrow(shape, p0, c0, c1, p1, lw, col);
+            labels.push(edge_label_el(v, edge, mid, is_sel));
+        }
+    }
+
+    // 3. Active rubber-band connect preview while dragging from a ConnectionDot.
+    if let Some(CanvasDrag::Connect { from_world, cur_world, .. }) = &s.canvas.drag {
+        let dx = cur_world[0] - from_world[0];
+        let c0 = [from_world[0] + dx * 0.4, from_world[1]];
+        let c1 = [cur_world[0] - dx * 0.4, cur_world[1]];
+        (shape, _) = push_bezier_arrow(shape, *from_world, c0, c1, *cur_world, 2.0, c.accent);
+    }
+
+    (shape, labels)
+}
+
+fn edge_label_el(v: V, edge: &CanvasEdge, mid: [f32; 2], selected: bool) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let eid = edge.id.clone();
+
+    if let Some((ed_id, ed, _)) = &s.canvas.editing_edge
+        && ed_id == &eid
+    {
+        return el()
+            .key(format!("canvas-edge-label:{eid}"))
+            .pin(Some(mid[0] - 64.0 + WORLD_HALF), Some(mid[1] - 13.0 + WORLD_HALF), None, None)
+            .w(128.0)
+            .px(space::PX_6)
+            .py(2.0)
+            .radius(radius::CONTROL)
+            .fill(p.bg)
+            .border(1.5, c.accent)
+            .paint_order(26)
+            .child(
+                text_input(ed, sans(scale::SMALL, weight::REGULAR))
+                    .key(format!("canvas-edge-edit:{eid}"))
+                    .single_line()
+                    .w_full()
+                    .color(c.strong)
+                    .hint("Label…", c.faint)
+                    .caret(c.accent, c.selection)
+                    .on_edit(|s: &mut App| s.canvas_edge_edit_mut())
+                    .on_input_change(|s: &mut App, _| s.canvas_sync_edge_edit())
+                    .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                        if matches!(ev.key, Key::Enter | Key::Escape) && ev.mods == Mods::default() {
+                            s.canvas_commit_edge_edit();
+                            s.keys_to_note(tx);
+                            return true;
+                        }
+                        false
+                    })
+                    .on_focus_change(|s: &mut App, focused, _| {
+                        if !focused {
+                            s.canvas_commit_edge_edit();
+                        }
+                    }),
+            );
+    }
+
+    let eid_p = eid.clone();
+    let eid_d = eid.clone();
+    let eid_m = eid.clone();
+    let has_text = !edge.label.trim().is_empty();
+    let pill = if has_text {
+        let tw = rune::text::measure(&edge.label, &[], sans(scale::SMALL, weight::MEDIUM), None).0;
+        let pw = (tw + 14.0).max(36.0);
+        el().key(format!("canvas-edge-label:{eid}"))
+            .pin(Some(mid[0] - pw * 0.5 + WORLD_HALF), Some(mid[1] - 11.0 + WORLD_HALF), None, None)
+            .px(space::PX_6)
+            .py(2.0)
+            .radius(radius::CONTROL)
+            .fill(p.bg)
+            .border(if selected { 1.5 } else { 1.0 }, if selected { c.accent } else { c.hairline })
+            .cursor(Cursor::Pointer)
+            .paint_order(22)
+            .child(text(edge.label.clone()).font(sans(scale::SMALL, weight::MEDIUM)).color(if selected { c.accent } else { c.dim }))
+    } else {
+        // Subtle midpoint hit target for selecting/labeling/right-clicking an unlabeled line.
+        el().key(format!("canvas-edge-label:{eid}"))
+            .pin(Some(mid[0] - 8.0 + WORLD_HALF), Some(mid[1] - 8.0 + WORLD_HALF), None, None)
+            .size(16.0, 16.0)
+            .radius(8.0)
+            .fill(if selected { c.accent.alpha(0.22) } else { Color::TRANSPARENT })
+            .border(if selected { 1.5 } else { 0.0 }, c.accent)
+            .cursor(Cursor::Pointer)
+            .paint_order(22)
+    };
+    pill.on_press(move |s: &mut App, tx: &mut Tx| s.canvas_select_edge(&eid_p, tx))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.canvas_start_edge_edit(&eid_d, tx))
+        .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
+            s.canvas.selected_edge = Some(eid_m.clone());
+            s.open_menu(crate::layer::MenuOf::CanvasEdge(eid_m.clone()), (at.x, at.y), tx);
+        })
+}
+
 /// Renders one card on the canvas world plane (live note, text card, image, or missing note).
-fn card_el(v: V, node: &CanvasNode, zoom: f32) -> El {
+fn card_el(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, zoom: f32) -> El {
     let p = v.p;
     let s = v.s;
     let c = Roles::new(p);
@@ -448,8 +829,11 @@ fn card_el(v: V, node: &CanvasNode, zoom: f32) -> El {
     let selected = s.canvas.is_selected(&id);
     let single_sel = selected && s.canvas.selected.len() == 1;
     let stepped_in = s.canvas.stepped_in.as_deref() == Some(id.as_str());
-    let border_col = if stepped_in || selected { c.accent } else { c.hairline };
-    let border_w = if stepped_in { 2.0 } else if selected { 1.5 } else { 1.0 };
+    let connect_src = s.canvas.connect_from.as_deref() == Some(id.as_str());
+    let connect_hover = matches!(&s.canvas.drag, Some(CanvasDrag::Connect { hover_target: Some(t), .. }) if t == &id);
+    let in_scope = in_group_scope(doc, &id, &s.canvas.group_scope);
+    let border_col = if stepped_in || selected || connect_src || connect_hover { c.accent } else { c.hairline };
+    let border_w = if stepped_in || connect_hover { 2.0 } else if selected || connect_src { 1.5 } else { 1.0 };
 
     let inner = match node.kind.as_str() {
         "file" => file_card_body(v, node, nw, nh, zoom, stepped_in),
@@ -479,6 +863,7 @@ fn card_el(v: V, node: &CanvasNode, zoom: f32) -> El {
             .fill(c.bg)
             .border(border_w, border_col)
             .border_layout()
+            .opacity(if in_scope { 1.0 } else { 0.32 })
             .paint_order(if stepped_in { 25 } else if selected { 18 } else { 10 })
             .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
                 s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
@@ -509,38 +894,31 @@ fn card_el(v: V, node: &CanvasNode, zoom: f32) -> El {
             });
     }
 
-    // Resize handles on a single selected card (corners + edges) when not stepped in.
+    // Resize handles & 4 ConnectionDot ports on a single selected card when not stepped in.
     if single_sel && !stepped_in && !editing_this {
+        card = attach_connection_dots(card, p, &id, nw, nh, connect_src);
         let hs = (10.0 / zoom.max(0.4)).clamp(8.0, 18.0);
         let half = hs * 0.5;
-        let handles: [(ResizeHandle, &'static str, Cursor, Option<f32>, Option<f32>, Option<f32>, Option<f32>); 8] = [
+        let handles: [(ResizeHandle, &'static str, Cursor, Option<f32>, Option<f32>, Option<f32>, Option<f32>); 4] = [
             (ResizeHandle::Nw, "nw", Cursor::Pointer, Some(-half), Some(-half), None, None),
             (ResizeHandle::Ne, "ne", Cursor::Pointer, None, Some(-half), Some(-half), None),
             (ResizeHandle::Se, "se", Cursor::Pointer, None, None, Some(-half), Some(-half)),
             (ResizeHandle::Sw, "sw", Cursor::Pointer, Some(-half), None, None, Some(-half)),
-            (ResizeHandle::N, "n", Cursor::Pointer, Some(nw * 0.5 - half), Some(-half), None, None),
-            (ResizeHandle::S, "s", Cursor::Pointer, Some(nw * 0.5 - half), None, None, Some(-half)),
-            (ResizeHandle::W, "w", Cursor::Pointer, Some(-half), Some(nh * 0.5 - half), None, None),
-            (ResizeHandle::E, "e", Cursor::Pointer, None, Some(nh * 0.5 - half), Some(-half), None),
         ];
         for (h, tag, cur, l, t, r, b) in handles {
             let id_h = id.clone();
-            let is_corner = matches!(h, ResizeHandle::Nw | ResizeHandle::Ne | ResizeHandle::Se | ResizeHandle::Sw);
-            let mut h_el = el()
+            let h_el = el()
                 .key(format!("canvas-resize-{id}-{tag}"))
                 .pin(l, t, r, b)
                 .size(hs, hs)
                 .cursor(cur)
                 .paint_order(30)
+                .radius(hs * 0.5)
+                .fill(p.bg)
+                .border(1.5, c.accent)
                 .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
                     s.canvas_resize_drag(&id_h, h, d, tx);
                 });
-            if is_corner {
-                h_el = h_el
-                    .radius(hs * 0.5)
-                    .fill(p.bg)
-                    .border(1.5, c.accent);
-            }
             card = card.child(h_el);
         }
     }
@@ -908,21 +1286,61 @@ fn parse_error_view(v: V, rel: &str, err: &canvas::CanvasParseError) -> El {
         )
 }
 
-/// Right panel shell for a canvas tab (`Show` / `Nearby` / `The path reads as`, populated in Stages 4–8).
+/// Right panel for a canvas tab (`Show` layer toggles with live counts; `Nearby` and
+/// `The path reads as` added in Stage 8).
 pub(super) fn panel(v: V) -> El {
     let p = v.p;
+    let s = v.s;
     let c = Roles::panel(p);
+    let counts = s.canvas_show_counts();
+    let show = s.canvas.show;
+
+    let show_row = |key: &'static str, name: &'static str, on: bool, count: usize, toggle: fn(&mut App)| -> El {
+        row()
+            .key(key)
+            .w_full()
+            .h(size::CONTROL_PANEL)
+            .px(space::PX_6)
+            .gap(space::PX_8)
+            .center_y()
+            .radius(radius::CONTROL)
+            .hover(c.hover)
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut App| toggle(s))
+            .child(checkbox_box(p, on))
+            .child(
+                text(name)
+                    .font(sans(scale::CONTROL, weight::REGULAR))
+                    .color(if on { c.text } else { c.dim })
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                text(count.to_string())
+                    .font(sans(scale::SMALL, weight::REGULAR).features(styles::INTER_FEATURES_COUNT))
+                    .color(c.faint),
+            )
+    };
+
     col()
         .key("canvas-panel")
         .w(super::OUTLINE_W)
         .h_full()
         .px(space::PX_12)
         .py(space::PX_12)
-        .gap(space::PX_8)
-        .child(label("CANVAS", sans(scale::CAPTION, weight::SEMIBOLD), c.faint))
-        .child(
-            text("Canvas details appear here.")
-                .font(sans(scale::SMALL, weight::REGULAR))
-                .color(c.dim),
-        )
+        .gap(space::PX_4)
+        .child(section_header(p, "SHOW", false))
+        .child(show_row("canvas-show-lines", "Lines you drew", show.drawn_lines, counts[0], |s| {
+            s.canvas.show.drawn_lines = !s.canvas.show.drawn_lines;
+        }))
+        .child(show_row("canvas-show-links", "Links between notes", show.note_links, counts[1], |s| {
+            s.canvas.show.note_links = !s.canvas.show.note_links;
+        }))
+        .child(show_row("canvas-show-lifted", "Lifted blocks", show.lifted_blocks, counts[2], |s| {
+            s.canvas.show.lifted_blocks = !s.canvas.show.lifted_blocks;
+        }))
+        .child(show_row("canvas-show-shapes", "Shapes and stickies", show.shapes_stickies, counts[3], |s| {
+            s.canvas.show.shapes_stickies = !s.canvas.show.shapes_stickies;
+        }))
 }

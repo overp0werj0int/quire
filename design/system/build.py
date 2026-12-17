@@ -368,6 +368,11 @@ def components():
         [("Sizes (max 2)", "Sm 148 × 96 pt compact overview; Md 184 × 118 pt standard overview"),
          ("Surface", "popup_frame (radius FIELD, Elevation::Popup), scaled card/group silhouettes + accent viewport rectangle, click/drag to pan"),
          ("Used by", "Canvas Mode (ui/canvas.rs)")]))
+    c.append(comp("canvas.connection-dot", "Canvas connection dot", "ui/components/connection_dot.rs ConnectionDot / ConnectionDotSize",
+        '<span class="q-dot" style="width:12px;height:12px;border:1.5px solid currentColor;border-radius:999px;display:inline-block"></span>',
+        [("Sizes (max 2)", "Sm 8 pt compact port dot; Md 12 pt standard port dot"),
+         ("Interaction", "Drag from any side port to draw a Bézier line to another card or into empty space to create a connected card"),
+         ("Used by", "Canvas Mode (ui/canvas.rs)")]))
     c.append(comp("dialog", "Dialog", "ui/components/dialog.rs dialog_frame",
         '<span class="q-dialog"><span class="q-dtitle">Lock this note</span><span class="q-dtext">Choose a password. Quire cannot recover it.</span>'
         '<span class="q-input" style="width:100%">Password</span><span class="q-dfoot"><span class="q-btn q-btn-outline">Cancel</span><span class="q-btn q-btn-primary">Lock</span></span></span>',
