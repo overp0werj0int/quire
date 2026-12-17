@@ -47,16 +47,17 @@ pub(crate) struct Frame {
 }
 
 impl App {
-    /// Where the nodes are drawn now: their places in the layout, or on the way there from
-    /// the last change's (MAP-043).
-    pub fn map_drawn(&self) -> Rc<Drawn> {
-        let laid = self.map_laid();
-        let tree = self.map_tree();
+    /// Where the nodes are drawn now for `view` (`None` = `Primary`): their places in the layout,
+    /// or on the way there from the last change's (MAP-043).
+    pub fn map_drawn_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Rc<Drawn> {
+        let laid = self.map_laid_of(view);
+        let tree = self.map_tree_of(view);
         let now = self.now.get();
-        let rel = self.active.clone().unwrap_or_default();
-        let r = self.map.relayout.as_ref().filter(|r| r.rel == rel && now - r.start < RELAYOUT);
+        let rel = self.note_of(view).unwrap_or("").to_string();
+        let map = self.map_of(view);
+        let r = map.relayout.as_ref().filter(|r| r.rel == rel && now - r.start < RELAYOUT);
         let start = r.map(|r| r.start);
-        if let Some(f) = &*self.map.frame.borrow()
+        if let Some(f) = &*map.frame.borrow()
             && Rc::ptr_eq(&f.target, &laid)
             && Rc::ptr_eq(&f.tree, &tree)
             && (f.now, f.start) == (now, start)
@@ -71,8 +72,14 @@ impl App {
             }
             None => Drawn { laid: laid.clone(), fade: Vec::new() },
         });
-        *self.map.frame.borrow_mut() = Some(Frame { rel, now, start, target: laid, tree, drawn: drawn.clone() });
+        *map.frame.borrow_mut() = Some(Frame { rel, now, start, target: laid, tree, drawn: drawn.clone() });
         drawn
+    }
+
+    /// Where the nodes are drawn now: their places in the layout, or on the way there from
+    /// the last change's (MAP-043).
+    pub fn map_drawn(&self) -> Rc<Drawn> {
+        self.map_drawn_of(None)
     }
 
     /// After a change to the map shown, its text or its folds: the nodes glide from where the
@@ -106,11 +113,16 @@ impl App {
         tx.wake_after(Duration::from_millis(16));
     }
 
+    /// A relayout glide runs on the map shown in `view` (`None` = `Primary`).
+    pub fn map_gliding_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> bool {
+        self.map_of(view).relayout.as_ref().is_some_and(|r| Some(r.rel.as_str()) == self.note_of(view))
+    }
+
     /// A relayout glide runs on the map shown. Rune's own layout motion stays off the map's
     /// world meanwhile: it pairs elements by key, and a node's key is its source line, which a
     /// move or an insertion changes.
     pub fn map_gliding(&self) -> bool {
-        self.map.relayout.as_ref().is_some_and(|r| Some(r.rel.as_str()) == self.active.as_deref())
+        self.map_gliding_of(None)
     }
 
     /// Before each frame: the glide's next step. True while it runs, and on its last frame.

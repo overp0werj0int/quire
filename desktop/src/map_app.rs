@@ -463,9 +463,14 @@ impl App {
         self.map_tree_of(None)
     }
 
+    /// The version of the text `map_tree_of(view)` was built from.
+    fn map_ver_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> u64 {
+        self.map_of(view).tree.borrow().as_ref().map_or(0, |(v, _)| *v)
+    }
+
     /// The version of the text `map_tree` was built from.
     fn map_ver(&self) -> u64 {
-        self.map.tree.borrow().as_ref().map_or(0, |(v, _)| *v)
+        self.map_ver_of(None)
     }
 
     /// The map view for `view` (`None` = `Primary`), or None with no note shown.
@@ -489,10 +494,15 @@ impl App {
         self.map.views.get_mut(&a)
     }
 
+    /// The selected node's index in `view` (`None` = `Primary`): the root when the selection is gone.
+    pub fn map_selected_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> usize {
+        let t = self.map_tree_of(view);
+        self.map_view_of(view).and_then(|v| t.find(v.selected)).unwrap_or(ROOT)
+    }
+
     /// The selected node's index: the root when the selection is gone.
     pub fn map_selected(&self) -> usize {
-        let t = self.map_tree();
-        self.map_view().and_then(|v| t.find(v.selected)).unwrap_or(ROOT)
+        self.map_selected_of(None)
     }
 
     /// The first line of the nearest heading of level `max` or above that holds the selected
@@ -520,26 +530,28 @@ impl App {
         None
     }
 
-    /// The layout of the note shown, run again only when the text, the folds, the text size or
-    /// the fonts change (MAP-045).
-    pub fn map_laid(&self) -> Rc<Laid> {
-        let t = self.map_tree();
+    /// The layout of the note shown in `view` (`None` = `Primary`), run again only when the text,
+    /// the folds, the text size or the fonts change (MAP-045).
+    pub fn map_laid_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Rc<Laid> {
+        let map = self.map_of(view);
+        let t = self.map_tree_of(view);
         let b = self.settings().size as f32;
         let (prose, mono, prose_id, mono_id) = self.fonts();
         let epoch = rune::text::font_epoch();
         let empty = Folds::default();
-        let (folds, fold_ver, branch_id) = self.map_view().map_or((&empty, None, None), |v| (&v.folds, Some(v.fold_ver), v.branch_only));
+        let (folds, fold_ver, branch_id) = self.map_view_of(view).map_or((&empty, None, None), |v| (&v.folds, Some(v.fold_ver), v.branch_only));
         let branch_root = branch_id.and_then(|id| t.find(id)).filter(|&i| i != ROOT);
         let pics = self.images.epoch.get();
         let m = Metrics::new(b, &t.opts);
-        let active = self.active.as_deref().unwrap_or("");
-        let mut sizes = self.map.sizes.borrow_mut();
+        let active = self.note_of(view).unwrap_or("");
+        let mut sizes = map.sizes.borrow_mut();
         if (sizes.0, sizes.1, sizes.2) != (epoch, prose_id, mono_id) {
             *sizes = (epoch, prose_id, mono_id, HashMap::new());
         }
         let cache = &mut sizes.3;
-        let ts_key: TreeSizesKey = (self.map_ver(), b.to_bits(), m.max_w.to_bits(), epoch, prose_id, mono_id, pics);
-        let mut ts_ref = self.map.tree_sizes.borrow_mut();
+        let ver = self.map_ver_of(view);
+        let ts_key: TreeSizesKey = (ver, b.to_bits(), m.max_w.to_bits(), epoch, prose_id, mono_id, pics);
+        let mut ts_ref = map.tree_sizes.borrow_mut();
         if ts_ref.as_ref().is_none_or(|(k, v)| *k != ts_key || v.len() != t.nodes.len()) {
             *ts_ref = Some((ts_key, vec![None; t.nodes.len()]));
         }
@@ -552,15 +564,15 @@ impl App {
             }
             let nw = m.wrap_w(&n.kind);
             let key = (n.src, tier(&t, i), b.to_bits(), nw.to_bits(), if n.pictures() { pics } else { 0 });
-            let [w, h] = *cache.entry(key).or_insert_with(|| sizer.get_or_insert_with(|| crate::ui::MapSizer::new(self)).size(&t, i, nw));
+            let [w, h] = *cache.entry(key).or_insert_with(|| sizer.get_or_insert_with(|| crate::ui::MapSizer::for_view(self, view)).size(&t, i, nw));
             let full = [w + task_room(n, b), h];
             fast_sizes[i] = Some(full);
             full
         };
         // The node being edited takes its field's live size, so its neighbours make room as
         // the text grows (MAP-016). A node already named keeps at least its own size.
-        let field = self.map.inline.as_ref().filter(|e| e.rel == active).and_then(|e| {
-            let i = self.map_editing().filter(|&i| i < t.nodes.len())?;
+        let field = map.inline.as_ref().filter(|e| e.rel == active).and_then(|e| {
+            let i = self.map_editing_of(view).filter(|&i| i < t.nodes.len())?;
             let nw = m.wrap_w(&t.nodes[i].kind);
             let room = task_room(&t.nodes[i], b);
             let (least, floor) = match e.what {
@@ -574,8 +586,8 @@ impl App {
             Some((i, fw + room, fh.max(floor)))
         });
         let field_key = field.map(|(i, w, h)| (i, w.to_bits(), h.to_bits()));
-        let key: LaidKey = (active.to_string(), self.map_ver(), fold_ver, branch_id, b.to_bits(), epoch, prose_id, mono_id, pics, field_key);
-        if let Some((k, l)) = &*self.map.laid.borrow()
+        let key: LaidKey = (active.to_string(), ver, fold_ver, branch_id, b.to_bits(), epoch, prose_id, mono_id, pics, field_key);
+        if let Some((k, l)) = &*map.laid.borrow()
             && *k == key
         {
             return l.clone();
@@ -592,40 +604,60 @@ impl App {
             },
             |i| pill_size(t.nodes[i].end - i - 1, chip).1,
         ));
-        *self.map.laid.borrow_mut() = Some((key, laid.clone()));
+        *map.laid.borrow_mut() = Some((key, laid.clone()));
         laid
+    }
+
+    /// The layout of the note shown, run again only when the text, the folds, the text size or
+    /// the fonts change (MAP-045).
+    pub fn map_laid(&self) -> Rc<Laid> {
+        self.map_laid_of(None)
+    }
+
+    /// The canvas's size for `view` (`None` = `Primary`), or its configured spec/window size.
+    pub fn map_size_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> [f32; 2] {
+        match self.map_of(view).size.get() {
+            [w, h] if w > 0.0 && h > 0.0 => [w, h],
+            _ => match view {
+                Some(sp) => [sp.size[0].max(1.0), sp.size[1].max(1.0)],
+                None => [self.view_w.get().max(1.0), self.view_h.get().max(1.0)],
+            },
+        }
     }
 
     /// The canvas's size, or a guess from the window before it has been laid out.
     pub fn map_size(&self) -> [f32; 2] {
-        match self.map.size.get() {
-            [w, h] if w > 0.0 && h > 0.0 => [w, h],
-            _ => [self.view_w.get().max(1.0), self.view_h.get().max(1.0)],
-        }
+        self.map_size_of(None)
+    }
+
+    /// The camera `view` (`None` = `Primary`) draws with.
+    pub fn map_camera_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> ([f32; 2], f32) {
+        self.map_view_of(view).map_or(([0.0, 0.0], 1.0), |v| (v.pan, v.zoom))
     }
 
     /// The camera the view draws with.
     pub fn map_camera(&self) -> ([f32; 2], f32) {
-        self.map_view().map_or(([0.0, 0.0], 1.0), |v| (v.pan, v.zoom))
+        self.map_camera_of(None)
+    }
+
+    /// The zoom the canvas HUD displays for `view`.
+    pub fn map_target_zoom_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> f32 {
+        self.map_of(view).glide.as_ref().map_or_else(|| self.map_camera_of(view).1, |g| g.to.1)
     }
 
     /// The zoom the canvas HUD displays: the glide target while a zoom glide is in flight so
     /// the readout updates immediately rather than lagging mid-glide.
     pub fn map_target_zoom(&self) -> f32 {
-        self.map.glide.as_ref().map_or_else(|| self.map_camera().1, |g| g.to.1)
+        self.map_target_zoom_of(None)
     }
 
-    /// The world rectangle the view mounts nodes in: the last one while it still holds the
-    /// canvas and its overscan and the camera has not zoomed far into it, else a fresh one that
-    /// reaches `REACH` past the canvas when a pan left it. After a zoom it mounts only the
-    /// overscan: a zoom outgrows any mount within a few steps, and a wide mount at low zoom
-    /// holds hundreds of nodes.
-    pub fn map_region(&self) -> [f32; 4] {
-        let ([px, py], z) = self.map_camera();
-        let [w, h] = self.map_size();
+    /// The world rectangle `view` (`None` = `Primary`) mounts nodes in.
+    pub fn map_region_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> [f32; 4] {
+        let ([px, py], z) = self.map_camera_of(view);
+        let [w, h] = self.map_size_of(view);
         let past = |m: f32| [(-px - m) / z, (-py - m) / z, (w - px + m) / z, (h - py + m) / z];
         let need = past(OVERSCAN);
-        let Some(v) = self.map_view() else { return need };
+        let Some(v) = self.map_view_of(view) else { return need };
         if let Some((r, at)) = v.mount.get()
             && r[0] <= need[0]
             && r[1] <= need[1]
@@ -641,11 +673,20 @@ impl App {
         r
     }
 
-    /// The nodes and links the view mounts: whatever meets `map_region`. Links are by child.
-    pub fn map_mounted(&self) -> (Vec<usize>, Vec<usize>) {
-        let t = self.map_tree();
-        let l = self.map_drawn().laid.clone();
-        let [x0, y0, x1, y1] = self.map_region();
+    /// The world rectangle the view mounts nodes in: the last one while it still holds the
+    /// canvas and its overscan and the camera has not zoomed far into it, else a fresh one that
+    /// reaches `REACH` past the canvas when a pan left it. After a zoom it mounts only the
+    /// overscan: a zoom outgrows any mount within a few steps, and a wide mount at low zoom
+    /// holds hundreds of nodes.
+    pub fn map_region(&self) -> [f32; 4] {
+        self.map_region_of(None)
+    }
+
+    /// The nodes and links `view` (`None` = `Primary`) mounts: whatever meets `map_region_of`.
+    pub fn map_mounted_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> (Vec<usize>, Vec<usize>) {
+        let t = self.map_tree_of(view);
+        let l = self.map_drawn_of(view).laid.clone();
+        let [x0, y0, x1, y1] = self.map_region_of(view);
         let meets = |[a0, b0, a1, b1]: [f32; 4]| a1 >= x0 && a0 <= x1 && b1 >= y0 && b0 <= y1;
         let mut nodes = Vec::new();
         let mut links = Vec::new();
@@ -661,6 +702,26 @@ impl App {
         (nodes, links)
     }
 
+    /// The nodes and links the view mounts: whatever meets `map_region`. Links are by child.
+    pub fn map_mounted(&self) -> (Vec<usize>, Vec<usize>) {
+        self.map_mounted_of(None)
+    }
+
+    /// The zoom level used for detail switches in `view` (`None` = `Primary`).
+    pub fn map_detail_zoom_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> f32 {
+        match &self.map_of(view).glide {
+            Some(g) => {
+                let cur = self.map_camera_of(view).1;
+                if g.to.1 > g.from.1 && cur >= 0.50 {
+                    g.to.1
+                } else {
+                    g.from.1.min(g.to.1)
+                }
+            }
+            None => self.map_camera_of(view).1,
+        }
+    }
+
     /// The zoom level used for detail switches (`LITE_ZOOM`, `hit_bucket`, compact card chips).
     /// During a zoom-out glide (`to < from`), pin detail to `min(from, to)` so cards simplify
     /// immediately without mid-glide thrashing. During a zoom-in glide (`to > from`, e.g. `F2`
@@ -668,17 +729,7 @@ impl App {
     /// to `to` once `cur >= 0.50` (when only ~12–20 nodes sit in view) so visible cards upgrade
     /// smoothly mid-glide instead of popping in after motion stops.
     pub fn map_detail_zoom(&self) -> f32 {
-        match &self.map.glide {
-            Some(g) => {
-                let cur = self.map_camera().1;
-                if g.to.1 > g.from.1 && cur >= 0.50 {
-                    g.to.1
-                } else {
-                    g.from.1.min(g.to.1)
-                }
-            }
-            None => self.map_camera().1,
-        }
+        self.map_detail_zoom_of(None)
     }
 
     fn map_signature(&self) -> u64 {
@@ -742,7 +793,19 @@ impl App {
     pub(crate) fn poll_map(&mut self, t: f64, tx: &mut Tx) -> bool {
         let mut committed = self.place_due() | self.poll_field(tx) | self.poll_zoom_edit(tx) | self.poll_drag(t, tx) | self.poll_relayout(t, tx);
         let node_menu = matches!(self.menu(), Some(m) if matches!(m.of, crate::layer::MenuOf::Node(_)));
-        let focused = node_menu || tx.focused().is_none_or(|k| k == crate::focus::NOTE || k == FIELD);
+        let focused = node_menu
+            || if self.active_view == crate::note_view::ViewId::Primary {
+                tx.focused().is_none_or(|k| k == crate::focus::NOTE || k == FIELD)
+            } else {
+                let stepped = self.canvas.stepped_in.as_deref()
+                    == match &self.active_view {
+                        crate::note_view::ViewId::Card(id) => Some(id.as_str()),
+                        _ => None,
+                    };
+                stepped
+                    && (tx.focused().is_none_or(|k| k == "canvas-stage")
+                        || self.tx_focused_base(tx).is_some_and(|k| k == FIELD))
+            };
         if self.map.canvas_focused != focused {
             self.map.canvas_focused = focused;
             committed = true;
@@ -776,7 +839,8 @@ impl App {
     /// lift throws it on (`map_throw`).
     pub fn map_wheel(&mut self, e: &rune::WheelEvent, tx: &mut Tx) {
         let t = e.time.unwrap_or_else(|| tx.clock());
-        let (dx, dy) = if e.mods.shift && e.dx == 0.0 { (e.dy, 0.0) } else { (e.dx, e.dy) };
+        let cz = self.active_view_zoom.max(0.05);
+        let (dx, dy) = if e.mods.shift && e.dx == 0.0 { (e.dy / cz, 0.0) } else { (e.dx / cz, e.dy / cz) };
         if e.phase == rune::GesturePhase::Ended && (dx, dy) == (0.0, 0.0) {
             if self.map.throw.released(t, tx.clock(), self.map_size(), e.mods) {
                 tx.wake_after(Duration::ZERO);
@@ -849,7 +913,7 @@ impl App {
         edit.set_selection(0, n);
         edit.focused = true;
         self.map.zoom_edit = Some(ZoomEdit { edit, held: false });
-        tx.focus(ZOOM_FIELD, false);
+        tx.focus(self.vk(ZOOM_FIELD), false);
     }
 
     /// Applies the typed zoom percentage (clamped to `10..=400%`) and returns focus to the map.
@@ -884,7 +948,7 @@ impl App {
             self.map.zoom_edit = None;
             return true;
         }
-        if tx.focused() == Some(ZOOM_FIELD) {
+        if self.tx_focused_base(tx) == Some(ZOOM_FIELD) {
             if let Some(z) = &mut self.map.zoom_edit {
                 z.held = true;
             }
@@ -930,6 +994,9 @@ impl App {
     /// `[x0, y0, x1, y1]` (MAP-035).
     fn map_free(&self) -> [f32; 4] {
         let [w, h] = self.map_size();
+        if self.active_view != crate::note_view::ViewId::Primary {
+            return [0.0, 0.0, w, h];
+        }
         let left = if self.drawer() == Some(crate::app::Drawer::Sidebar) && !self.focus && self.view_w.get() < crate::app::SIDEBAR_DOCK_W {
             crate::page::SIDEBAR_W
         } else {
@@ -1097,11 +1164,9 @@ impl App {
         })
     }
 
-    /// Returns all currently selected top-level non-root node indices in document order.
-    /// When `multi_sel` is non-empty, returns ONLY valid top-level nodes from `multi_sel`;
-    /// falls back to keyboard focus `v.selected` only when `multi_sel` is empty (decision 0016).
-    pub fn map_selected_group(&self, t: &Tree) -> Vec<usize> {
-        let Some(v) = self.map_view() else { return Vec::new() };
+    /// Returns all currently selected top-level non-root node indices in document order for `view`.
+    pub fn map_selected_group_of(&self, view: Option<&crate::note_view::NoteViewSpec>, t: &Tree) -> Vec<usize> {
+        let Some(v) = self.map_view_of(view) else { return Vec::new() };
         if !v.multi_sel.is_empty() {
             let raw: Vec<usize> = v.multi_sel.iter().filter_map(|&id| t.find(id)).collect();
             return map::top_level_selection(t, &raw);
@@ -1110,6 +1175,13 @@ impl App {
             return map::top_level_selection(t, &[i]);
         }
         Vec::new()
+    }
+
+    /// Returns all currently selected top-level non-root node indices in document order.
+    /// When `multi_sel` is non-empty, returns ONLY valid top-level nodes from `multi_sel`;
+    /// falls back to keyboard focus `v.selected` only when `multi_sel` is empty (decision 0016).
+    pub fn map_selected_group(&self, t: &Tree) -> Vec<usize> {
+        self.map_selected_group_of(None, t)
     }
 
     /// `Shift+Arrows` (`map.select-*`): moves keyboard focus while extending selection from the
@@ -1397,11 +1469,16 @@ impl App {
         self.map_select(target, tx);
     }
 
+    /// Active Show Branch Only root index in `view`'s map tree, if isolated on a non-root branch.
+    pub fn map_branch_root_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<usize> {
+        let id = self.map_view_of(view)?.branch_only?;
+        let t = self.map_tree_of(view);
+        t.find(id).filter(|&i| i != ROOT)
+    }
+
     /// Active Show Branch Only root index in the current map tree, if isolated on a non-root branch.
     pub fn map_branch_root(&self) -> Option<usize> {
-        let id = self.map_view()?.branch_only?;
-        let t = self.map_tree();
-        t.find(id).filter(|&i| i != ROOT)
+        self.map_branch_root_of(None)
     }
 
     /// Isolates the map to only branch `i` and its descendants, unfolding `i` and fitting it in view.
@@ -1839,6 +1916,32 @@ impl App {
     /// its left/top edge on an already-placed map (nudging the selected node clear only if a
     /// newly docked sidebar/outline now covers it), and the camera's first place once known.
     pub fn map_laid_out(&mut self, [x, y, w, h]: [f32; 4], tx: &mut Tx) {
+        if self.active_view != crate::note_view::ViewId::Primary {
+            let cz = self.active_view_zoom.max(0.05);
+            let local = [(w / cz).max(1.0), (h / cz).max(1.0)];
+            let old_size = self.map.size.get();
+            self.map.origin.set([x, y]);
+            self.map.size.set(local);
+            let placed = old_size[0] > 0.0 && self.map_view().is_some_and(|v| v.placed);
+            let resized = placed && ((old_size[0] - local[0]).abs() > 2.0 || (old_size[1] - local[1]).abs() > 2.0);
+            if resized {
+                let stepped = self.canvas.stepped_in.as_deref()
+                    == match &self.active_view {
+                        crate::note_view::ViewId::Card(id) => Some(id.as_str()),
+                        _ => None,
+                    };
+                if !stepped {
+                    let cam = if self.map_tree().nodes.len() == 1 {
+                        self.opening_camera(self.map_selected())
+                    } else {
+                        self.fitted(1.0)
+                    };
+                    self.set_camera(cam.0, cam.1);
+                }
+            }
+            self.place_due();
+            return;
+        }
         let old_origin = self.map.origin.get();
         let old_size = self.map.size.get();
         let (old_pan, old_z) = self.map.glide.as_ref().map_or_else(|| self.map_camera(), |g| g.to);
@@ -1897,6 +2000,13 @@ impl App {
     /// size. The canvas reports its size only when it changes, so a note opened while the map
     /// shows is placed from `poll_map`.
     pub(crate) fn place_due(&mut self) -> bool {
+        if self.active_view != crate::note_view::ViewId::Primary
+            && self.map.size.get()[0] <= 0.0
+            && self.view_w.get() > 0.0
+            && self.view_h.get() > 0.0
+        {
+            self.map.size.set([self.view_w.get(), self.view_h.get()]);
+        }
         let due = self.mode == Mode::Map && self.map.size.get()[0] > 0.0 && !self.active_locked() && self.map_view_mut().is_some_and(|v| !v.placed);
         if due {
             self.place_camera();
@@ -1913,6 +2023,14 @@ impl App {
         let t = self.map_tree();
         let sel = self.map_selected();
         let alone = t.nodes.len() == 1;
+        if self.active_view != crate::note_view::ViewId::Primary {
+            let cam = if alone { self.opening_camera(sel) } else { self.fitted(1.0) };
+            self.set_camera(cam.0, cam.1);
+            if let Some(v) = self.map_view_mut() {
+                v.placed = true;
+            }
+            return;
+        }
         let mut fit = self.fit_camera();
         if fit.1 < FIT_FLOOR && !alone {
             fit = self.fold_to_fit(&t, sel).unwrap_or(fit);
@@ -2692,19 +2810,45 @@ pub enum Place {
 }
 
 impl App {
-    /// The node being edited in place, by index in the tree shown.
-    pub fn map_editing(&self) -> Option<usize> {
-        let e = self.map.inline.as_ref().filter(|e| Some(e.rel.as_str()) == self.active.as_deref())?;
+    /// The node being edited in place in `view` (`None` = `Primary`), by index in the tree shown.
+    pub fn map_editing_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<usize> {
+        let note = self.note_of(view)?;
+        let e = self.map_of(view).inline.as_ref().filter(|e| e.rel == note)?;
+        let text = self.text_of(view);
         Some(match e.what {
-            Editing::Node(i) if self.active_text() == e.base => i,
+            Editing::Node(i) if text == e.base => i,
             // The note changed outside the app under the field (MAP-068): it stays on its node.
             Editing::Node(i) => {
-                let t = self.map_tree();
-                let s = map::diff(&e.base, self.active_text());
-                map::follow(&e.tree, &t, &s, e.tree.nodes[i].id).and_then(|id| t.find(id)).unwrap_or_else(|| self.map_selected())
+                let t = self.map_tree_of(view);
+                let s = map::diff(&e.base, text);
+                map::follow(&e.tree, &t, &s, e.tree.nodes[i].id)
+                    .and_then(|id| t.find(id))
+                    .unwrap_or_else(|| self.map_selected_of(view))
             }
-            Editing::New(_) => self.map_selected(),
+            Editing::New(_) => self.map_selected_of(view),
         })
+    }
+
+    /// The node being edited in place, by index in the tree shown.
+    pub fn map_editing(&self) -> Option<usize> {
+        self.map_editing_of(None)
+    }
+
+    /// Mutable access to the inline `TextEdit` for `scope`, used directly by `rune::text_input::on_edit`.
+    pub fn map_inline_edit_mut(&mut self, scope: &crate::note_view::ViewScope) -> &mut TextEdit {
+        match scope {
+            crate::note_view::ViewScope::Primary => match &mut self.map.inline {
+                Some(e) => &mut e.edit,
+                None => &mut self.map.spare,
+            },
+            crate::note_view::ViewScope::Mounted { id, .. } => {
+                let slot = self.view_slots.entry(id.clone()).or_default();
+                match &mut slot.map.inline {
+                    Some(e) => &mut e.edit,
+                    None => &mut slot.map.spare,
+                }
+            }
+        }
     }
 
     /// Opens the Edit Sheet directly on the selected node's own lines (used by Image/Gallery
@@ -2905,18 +3049,29 @@ impl App {
         }
     }
 
-    /// The zoom the add toolbar is sized for (MAP-087): where a camera glide ends, else the zoom.
-    pub fn map_bar_zoom(&self) -> f32 {
-        self.map.glide.as_ref().map_or_else(|| self.map_camera().1, |g| g.to.1)
+    /// The zoom the add toolbar is sized for in `view`.
+    pub fn map_bar_zoom_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> f32 {
+        self.map_of(view).glide.as_ref().map_or_else(|| self.map_camera_of(view).1, |g| g.to.1)
     }
 
-    /// The new node the field names, while it names one in the note shown.
-    pub fn map_new_node(&self) -> Option<NewNode> {
-        let e = self.map.inline.as_ref().filter(|e| Some(e.rel.as_str()) == self.active.as_deref())?;
+    /// The zoom the add toolbar is sized for (MAP-087): where a camera glide ends, else the zoom.
+    pub fn map_bar_zoom(&self) -> f32 {
+        self.map_bar_zoom_of(None)
+    }
+
+    /// The new node the field names in `view`, while it names one in the note shown.
+    pub fn map_new_node_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> Option<NewNode> {
+        let note = self.note_of(view)?;
+        let e = self.map_of(view).inline.as_ref().filter(|e| e.rel == note)?;
         match e.what {
             Editing::New(new) => Some(new),
             Editing::Node(_) => None,
         }
+    }
+
+    /// The new node the field names, while it names one in the note shown.
+    pub fn map_new_node(&self) -> Option<NewNode> {
+        self.map_new_node_of(None)
     }
 
     /// The map shows the new node the field names, as its kind, in a preview of the note the
@@ -3156,7 +3311,7 @@ impl App {
         let original = edit.text.clone();
         self.map.inline = Some(Inline { rel, base, tree, what, edit, multi, preview, anchor, held: false, edit_return_cam, last_hash, original, armed_esc: None });
         self.ac_reset();
-        tx.focus(FIELD, false);
+        tx.focus(self.vk(FIELD), false);
         if let Editing::Node(i) = what {
             self.frame_inline_edit(i, tx);
         }
@@ -3410,8 +3565,9 @@ impl App {
     /// Before each frame: a field that lost focus, or whose note or mode went, commits.
     /// While focused, re-checks visibility whenever the typed text or caret changes.
     fn poll_field(&mut self, tx: &mut Tx) -> bool {
+        let focused = self.tx_focused_base(tx) == Some(FIELD) && self.mode == Mode::Map;
         let Some(e) = &mut self.map.inline else { return false };
-        if tx.focused() == Some(FIELD) && self.mode == Mode::Map {
+        if focused {
             e.held = true;
             let h = edit_hash(&e.edit);
             if h != e.last_hash {

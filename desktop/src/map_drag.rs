@@ -63,7 +63,8 @@ impl App {
     fn map_point(&self, d: &Drag) -> [f32; 2] {
         let [x, y] = d.window_point();
         let [ox, oy] = self.map.origin.get();
-        [x - ox, y - oy]
+        let cz = self.active_view_zoom.max(0.05);
+        [(x - ox) / cz, (y - oy) / cz]
     }
 
     /// The world point under canvas point `c`.
@@ -136,7 +137,8 @@ impl App {
                     return;
                 }
                 if let Some([x, y]) = self.map.drag_from {
-                    self.map_move([x + d.dx, y + d.dy], z, tx);
+                    let cz = self.active_view_zoom.max(0.05);
+                    self.map_move([x + d.dx / cz, y + d.dy / cz], z, tx);
                 }
             }
             Phase::Up => {

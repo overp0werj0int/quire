@@ -1296,7 +1296,7 @@ impl<'a> Cx<'a> {
 
     /// The reader's renderer for the map's labels and cards, marking `find`'s matches.
     pub(super) fn map(v: V<'a>, look: &'a Look, find: Option<&'a Hl>) -> Cx<'a> {
-        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent), sidenotes_active: false, note_path: None }
+        Cx { v, look, doc: None, find, selectable: false, page_chrome: false, link_line: true, diagrams: false, tags: Some(super::components::TagTone::Accent), sidenotes_active: false, note_path: v.view.map(|sp| sp.note.as_str()) }
     }
 
     /// Associates this context with a specific note path for relative images and task toggles.

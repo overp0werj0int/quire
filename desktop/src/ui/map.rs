@@ -134,7 +134,12 @@ pub(crate) struct Sizer<'a> {
 
 impl<'a> Sizer<'a> {
     pub(crate) fn new(s: &'a App) -> Sizer<'a> {
-        let v = V::bare(s);
+        Self::for_view(s, None)
+    }
+
+    pub(crate) fn for_view(s: &'a App, view: Option<&'a crate::note_view::NoteViewSpec>) -> Sizer<'a> {
+        let mut v = V::bare(s);
+        v.view = view;
         Sizer { v, look: map_look(v) }
     }
 
@@ -181,245 +186,26 @@ fn spoken(t: &Tree, i: usize, folded: bool, hidden: usize) -> String {
     s
 }
 
-/// Renders any note's live Mind Map (`Both`, `Right`, `Left`, `Down`, `Up`) inside an explicit
-/// viewport `spec.size` with its own independent camera, folds, and non-clashing element keys.
-/// Reuses the exact real `map_layout::layout`, `tapered_with_tail`, `brace`, `label`, and `card::card`.
-pub(super) fn canvas_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
-    let s = v.s;
-    let text_str = s.note_text_for(&spec.note);
-    let layout_ov = spec.map_layout_override();
-    let sizer = Sizer::new(s);
-    let b_sz = s.settings().size as f32;
-    let pill_font_init = super::styles::ui(crate::page::r(b_sz * 0.72).max(10.0), super::styles::weight::MEDIUM, 14.0);
-    let (t, l) = s.map_laid_for(&spec.id, &spec.note, layout_ov, pill_font_init, |tree, i, w| sizer.size(tree, i, w));
-    let th = crate::note_view::text_hash(text_str);
-    let (_pan, zoom) = s.map_fit_instance(&spec.id, &l, spec.size, th);
-    let (live_pan, live_zoom, folds) = s.note_views.with_instance(&spec.id, |st| {
-        (st.map_live_pan.clone(), st.map_live_zoom.clone(), st.map_folds.clone())
-    });
-
-    let look = map_look(v);
-    let cx = Cx::map(v, &look, None).with_note(&spec.note);
-    let c = &look.c;
-    let (b, prose, mono) = (look.b, look.family, look.mono);
-    let lite = zoom < map_app::LITE_ZOOM;
-
-    let mut world = el()
-        .key(spec.id.key("map-world"))
-        .pin(Some(-W), Some(-W), None, None)
-        .size(2.0 * W, 2.0 * W)
-        .live_offset(&live_pan)
-        .live_scale(&live_zoom);
-
-    // 1. Links (exact real tapered Bézier ribbons) and vertical braces.
-    for i in 0..t.nodes.len() {
-        let Some(p) = l.at[i] else { continue };
-        if let Some(br) = l.branch(&t, i) {
-            let end = br.end;
-            let [x0, y0, x1, y1] = br.bbox(end);
-            let (bw, bh) = (x1 - x0, y1 - y0);
-            let color = branch_color(c, t.nodes[i].branch);
-            let rel_pt = |[x, y]: [f32; 2]| [x - x0, y - y0];
-            let segs: Vec<_> = br.segments().into_iter().map(|seg| seg.map(rel_pt)).collect();
-            let shape = tapered_with_tail(Shape::new(), &segs, end.map(rel_pt), br.lw, color);
-            let nk = node_key(&t, i);
-            let tail = key_tail(&nk);
-            world = world.child(
-                el().key(spec.id.key(&format!("map-link:{tail}")))
-                    .pin(Some(x0 + W), Some(y0 + W), None, None)
-                    .size(bw, bh)
-                    .inert()
-                    .child(rune::canvas(shape).size(bw, bh).inert()),
-            );
-        }
-        if p.braced() {
-            let line_h = p.line_room();
-            let line_top = p.line_top();
-            let lw = line_width(p.depth);
-            let color = branch_color(c, t.nodes[i].branch);
-            let nk = node_key(&t, i);
-            let tail = key_tail(&nk);
-            world = world.child(
-                el().key(spec.id.key(&format!("map-brace:{tail}")))
-                    .pin(Some(p.x + W), Some(p.y + line_top + W), None, None)
-                    .size(p.w, line_h)
-                    .inert()
-                    .child(
-                        rune::canvas(brace(Shape::new(), [0.0, 0.0], [p.w, line_h], p.overlined(), lw, color))
-                            .size(p.w, line_h)
-                            .inert(),
-                    ),
-            );
-        }
-    }
-
-    // 2. Nodes (exact real labels, cards, and task checkboxes).
-    for i in 0..t.nodes.len() {
-        let Some(p) = l.at[i] else { continue };
-        let n = &t.nodes[i];
-        let nk = node_key(&t, i);
-        let tail = key_tail(&nk);
-        let tier = map_app::tier(&t, i);
-        let st = map_app::style(tier, b, prose, mono);
-        let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
-        let ink = if done { c.dim } else { c.text };
-        let body_el = match &n.body {
-            Body::Card(bl) => {
-                if lite && !matches!(bl.kind, crate::blocks::Kind::Image { .. } | crate::blocks::Kind::Gallery { .. }) {
-                    card::lite(&cx, bl, p.w - 2.0 * l.metrics.pad_x, p.h - l.metrics.pad_b, tail)
-                } else if let Some((el, _)) = card::card(&cx, bl, i, "", None) {
-                    el
-                } else {
-                    el()
-                }
-            }
-            _ => {
-                let r = label(&cx, n, st, ink);
-                let len = r.text.len();
-                let mut rt = rune::rich(r.text, r.spans).font(st).color(ink).wrap();
-                if done && len > 0 {
-                    rt = rt.strike(0, len, Some(ink));
-                }
-                rt
-            }
-        };
-        let mut node_box = el()
-            .key(spec.id.key(&format!("map-node:{tail}")))
-            .pin(Some(p.x + W), Some(p.y + W), None, None)
-            .size(p.w, p.h)
-            .px(l.metrics.pad_x)
-            .pt(l.metrics.pad_b * 0.5);
-        if i == ROOT {
-            node_box = node_box
-                .fill(c.bg)
-                .radius(super::tokens::radius::FIELD)
-                .border(1.5, branch_color(c, 0));
-        }
-        if let NodeKind::Item { task: task @ (crate::blocks::Task::Todo | crate::blocks::Task::Done), .. } = n.kind {
-            let is_done = task == crate::blocks::Task::Done;
-            let room = map_app::task_room(n, b);
-            let mut row_box = rune::row().w_full().gap(4.0).items_start();
-            let cb = super::components::checkbox_box_sized(v.p, is_done, super::components::CheckboxSize::Sm, 1.0);
-            let cb_wrap = if spec.interactive {
-                let rel_c = spec.note.clone();
-                let ln = n.own.start;
-                el().size(room, st.line_px())
-                    .center()
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |s: &mut App| s.toggle_task_in(&rel_c, ln, !is_done))
-                    .child(cb)
-            } else {
-                el().size(room, st.line_px()).center().child(cb)
-            };
-            row_box = row_box.child(cb_wrap).child(body_el.grow(1.0).min_w(0.0));
-            node_box = node_box.child(row_box);
-        } else {
-            node_box = node_box.child(body_el);
-        }
-        world = world.child(node_box);
-
-        // Fold indicator rings / +N pills when children exist.
-        if !n.children.is_empty() {
-            let pill_font = super::styles::ui(crate::page::r(b * 0.72).max(10.0), super::styles::weight::MEDIUM, 14.0);
-            for (nth, ring) in l.rings(&t, i, &folds).into_iter().enumerate() {
-                let d = ring.side.dir;
-                let vid = spec.id.clone();
-                let rel_c = spec.note.clone();
-                let lay_c = layout_ov;
-                let color = branch_color(c, if i == ROOT { 0 } else { n.branch });
-                let [rx, ry] = p.ring(d);
-                if ring.folded {
-                    let hidden = ring.side.nodes.len();
-                    let (_count, size) = map_app::pill_size(hidden, pill_font);
-                    let [px, py, pw, ph] = p.pill_box(d, size);
-                    let badge = super::components::fold_pill(
-                        v.p,
-                        spec.id.key(&format!("map-pill:{tail}:{nth}")),
-                        hidden,
-                        format!("Unfold, {hidden} hidden"),
-                        ph,
-                        0.0,
-                        1.5,
-                        color,
-                        c.bg,
-                        Roles::readable_on(c.dim, c.bg, 4.8),
-                        pill_font,
-                        move |s: &mut App, _| {
-                            s.map_toggle_fold_in(&vid, &rel_c, lay_c, i, d);
-                        },
-                    )
-                    .size(pw, ph)
-                    .pin(Some(px + W), Some(py + W), None, None);
-                    world = world.child(if spec.interactive { badge } else { badge.inert() });
-                } else {
-                    let mut ring_el = el()
-                        .key(spec.id.key(&format!("map-fold:{tail}:{nth}")))
-                        .pin(Some(rx - FOLD_DOT_R + W), Some(ry - FOLD_DOT_R + W), None, None)
-                        .size(FOLD_DOT_R * 2.0, FOLD_DOT_R * 2.0)
-                        .radius(FOLD_DOT_R)
-                        .border(1.5, color)
-                        .fill(c.bg);
-                    if spec.interactive {
-                        ring_el = ring_el
-                            .cursor(rune::Cursor::Pointer)
-                            .on_press(move |s: &mut App| s.map_toggle_fold_in(&vid, &rel_c, lay_c, i, d));
-                    } else {
-                        ring_el = ring_el.inert();
-                    }
-                    world = world.child(ring_el);
-                }
-            }
-        }
-    }
-
-    let mut frame = el()
-        .key(spec.id.key("map-canvas"))
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(c.bg)
-        .clip_rounded(0.0)
-        .child(world);
-
-    if spec.interactive {
-        let vid_w = spec.id.clone();
-        let vid_d = spec.id.clone();
-        frame = frame
-            .on_wheel(move |s: &mut App, ev: WheelEvent, _tx: &mut Tx| {
-                if ev.mods.ctrl || ev.mods.cmd {
-                    let f = if ev.dy > 0.0 { 1.1 } else { 1.0 / 1.1 };
-                    s.map_zoom_in(&vid_w, f, ev.x, ev.y);
-                } else {
-                    s.map_pan_in(&vid_w, ev.dx, ev.dy);
-                }
-                true
-            })
-            .on_drag(move |s: &mut App, d: &mut Drag, _tx: &mut Tx| {
-                s.map_pan_drag_in(&vid_d, d);
-            });
-    }
-    frame
-}
-
 pub(super) fn canvas(v: V) -> El {
     let s = v.s;
+    let sc = v.scope();
     let look = map_look(v);
     let cx = Cx::map(v, &look, None);
     let c = &look.c;
-    let t = s.map_tree();
-    let drawn = s.map_drawn();
+    let map_st = v.map();
+    let t = s.map_tree_of(v.view);
+    let drawn = s.map_drawn_of(v.view);
     let l = drawn.laid.clone();
-    let cam = s.map_camera();
-    let (nodes, links) = s.map_mounted();
-    let sel = s.map_selected();
-    let view = s.map_view();
+    let cam = s.map_camera_of(v.view);
+    let (nodes, links) = s.map_mounted_of(v.view);
+    let sel = s.map_selected_of(v.view);
+    let view = s.map_view_of(v.view);
     let rings = |i: usize| view.filter(|_| !t.nodes[i].children.is_empty()).map_or(Vec::new(), |v| l.rings(&t, i, &v.folds));
     let (b, prose, mono) = (look.b, look.family, look.mono);
     // A fold circle's or task box's target is at least 24 points on screen (MAP-041, MAP-073).
     // Pin detail level during active camera glides (`map_detail_zoom`) so zooming across
     // `LITE_ZOOM` or `hit_bucket` boundaries never mounts/rebuilds dozens of cards mid-glide.
-    let dz = s.map_detail_zoom();
+    let dz = s.map_detail_zoom_of(v.view);
     let bucket_zoom = 2f32.powi(map_app::hit_bucket(dz));
     let target = 24.0 / bucket_zoom;
     let hit = target.max(2.0 * FOLD_HIT_BACK);
@@ -430,19 +216,19 @@ pub(super) fn canvas(v: V) -> El {
     let no_hover = dz < map_app::NO_HOVER_ZOOM;
     let plain_label = dz < map_app::PLAIN_LABEL_ZOOM;
     let mut world = el()
-        .key("map-world")
+        .key(v.key("map-world"))
         .pin(Some(-W), Some(-W), None, None)
         .size(2.0 * W, 2.0 * W)
-        .transition(if s.mode_swapped { super::swap() } else { rune::Transition::none() })
+        .transition(if v.is_primary() && s.mode_swapped { super::swap() } else { rune::Transition::none() })
         .child_exit(rune::Transition::none());
-    if let Some(v) = view {
-        world = world.live_offset(&v.live_pan).live_scale(&v.live_zoom);
+    if let Some(mv) = view {
+        world = world.live_offset(&mv.live_pan).live_scale(&mv.live_zoom);
     }
-    if s.map_gliding() {
+    if s.map_gliding_of(v.view) {
         world = world.instant_changes();
     }
     // The subtree(s) a drag carries dim where they were (MAP-026, decision 0016).
-    let drag = s.map.node_drag.as_ref().filter(|g| g.active);
+    let drag = map_st.node_drag.as_ref().filter(|g| g.active);
     let moved_ranges: Vec<std::ops::Range<usize>> = drag
         .map(|g| {
             g.nodes
@@ -454,10 +240,10 @@ pub(super) fn canvas(v: V) -> El {
         .unwrap_or_default();
     let is_moved = |i: usize| moved_ranges.iter().any(|r| r.contains(&i));
     let dim = |i: usize| drawn.alpha(i) * if is_moved(i) { 0.35 } else { 1.0 };
-    let editing = s.map_editing();
+    let editing = s.map_editing_of(v.view);
     // The field over the node being edited: its place, room left of the text, style and size.
     let field_at = editing.and_then(|i| {
-        let (e, p) = (s.map.inline.as_ref()?, l.at[i]?);
+        let (e, p) = (map_st.inline.as_ref()?, l.at[i]?);
         let room = map_app::task_room(&t.nodes[i], b);
         let st = map_app::style(map_app::tier(&t, i), b, prose, mono);
         Some((i, p, room, st, map_app::field_size(&e.edit.text, p.w - 2.0 * l.metrics.pad_x - room, st, l.metrics.wrap_w(&t.nodes[i].kind))))
@@ -472,11 +258,11 @@ pub(super) fn canvas(v: V) -> El {
         let r = crate::map_layout::glass_rect(g, w, h, l.metrics.pad_b);
         (r, super::components::GLASS_R.min(r[3] / 2.0))
     });
-    let lit = if s.map.canvas_focused { 1.0 } else { 0.6 };
+    let lit = if map_st.canvas_focused { 1.0 } else { 0.6 };
     let rim = (1.0 / cam.1.max(map_app::ZOOM_MIN)).max(1.0);
     let sel_glass = glass.map(|([x, y, w, h], rad)| {
         super::components::Highlight::spatial("map", v.p, c, [x + W, y + W, w, h])
-            .keys("map-glass", "map-selection")
+            .keys(v.key("map-glass"), v.key("map-selection"))
             .backdrop(super::components::GlassBackdrop::OpaqueBase)
             .radius(rad)
             .rim(rim)
@@ -488,8 +274,7 @@ pub(super) fn canvas(v: V) -> El {
     }
     // Explicitly selected map nodes (including focused when also selected) share the exact
     // `GLASS_PAD`/`GLASS_R` footprint (decision 0016).
-    let multi_sel_boxes: Vec<(usize, [f32; 4], f32)> = s
-        .map_view()
+    let multi_sel_boxes: Vec<(usize, [f32; 4], f32)> = view
         .filter(|mv| !mv.multi_sel.is_empty())
         .map(|mv| {
             nodes
@@ -506,8 +291,8 @@ pub(super) fn canvas(v: V) -> El {
         })
         .unwrap_or_default();
     // The add toolbar by a new node's glass (MAP-087), at Source's size on screen.
-    let bar = s.map_new_node().zip(glass).zip(editing).map(|((new, (g, _)), i)| {
-        let k = 1.0 / s.map_bar_zoom();
+    let bar = s.map_new_node_of(v.view).zip(glass).zip(editing).map(|((new, (g, _)), i)| {
+        let k = 1.0 / s.map_bar_zoom_of(v.view);
         (new, map_app::kind_bar_box(&l, i, g, k), k)
     });
     if plain_label {
@@ -515,17 +300,17 @@ pub(super) fn canvas(v: V) -> El {
         for &i in &links {
             let a = dim(i);
             if a < 0.999 {
-                world = world.child(link(&t, &l, i, c, a, true));
+                world = world.child(link(v, &t, &l, i, c, a, true));
             } else {
                 static_links.push(i);
             }
         }
-        if let Some(batch) = links_batch(&t, &l, &static_links, c) {
+        if let Some(batch) = links_batch(v, &t, &l, &static_links, c) {
             world = world.child(batch);
         }
     } else {
         for &i in &links {
-            world = world.child(link(&t, &l, i, c, dim(i), false));
+            world = world.child(link(v, &t, &l, i, c, dim(i), false));
         }
     }
     // Paint vertical curly brackets in the links layer (before selection masks) so the opaque
@@ -544,13 +329,13 @@ pub(super) fn canvas(v: V) -> El {
             let tail = key_tail(&node_key(&t, i)).to_string();
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (p.w.to_bits(), line_h.to_bits(), p.overlined(), lw.to_bits(), color_bits(branch)).hash(&mut h);
-            let shape = rune::memo(format!("map-brace-s:{tail}"), h.finish(), move || {
+            let shape = rune::memo(v.key(&format!("map-brace-s:{tail}")), h.finish(), move || {
                 rune::canvas(brace(Shape::new(), [0.0, 0.0], [p.w, line_h], p.overlined(), lw, branch))
                     .size(p.w, line_h)
                     .inert()
             });
             world = world.child(
-                el().key(format!("map-brace:{tail}"))
+                el().key(v.key(&format!("map-brace:{tail}")))
                     .pin(Some(p.x + W), Some(p.y + line_top + W), None, None)
                     .size(p.w, line_h)
                     .opacity(dim(i))
@@ -563,7 +348,7 @@ pub(super) fn canvas(v: V) -> El {
     // node text, borders, and fold rings paint cleanly above.
     if let Some(([x, y, w, h], rad)) = glass {
         world = world.child(
-            el().key("map-sel-mask")
+            el().key(v.key("map-sel-mask"))
                 .pin(Some(x + W), Some(y + W), None, None)
                 .size(w, h)
                 .radius(rad)
@@ -576,7 +361,7 @@ pub(super) fn canvas(v: V) -> El {
             continue;
         }
         world = world.child(
-            el().key(format!("map-multi-sel-mask:{}", t.nodes[i].id))
+            el().key(v.key(&format!("map-multi-sel-mask:{}", t.nodes[i].id)))
                 .pin(Some(r[0] + W), Some(r[1] + W), None, None)
                 .size(r[2], r[3])
                 .radius(rad)
@@ -584,9 +369,9 @@ pub(super) fn canvas(v: V) -> El {
                 .inert(),
         );
     }
-    let query = s.find_query();
+    let query = v.is_primary().then(|| s.find_query()).flatten();
     let opts = s.find_opts();
-    let matcher = s.find_matcher().ok().flatten();
+    let matcher = v.is_primary().then(|| s.find_matcher().ok().flatten()).flatten();
     let cur = matcher.as_ref().and_then(|_| s.map_hits().get(s.reader.find.cur).copied());
     for &i in &nodes {
         let found = query.zip(matcher.as_ref()).map(|(q, m)| Found {
@@ -617,7 +402,7 @@ pub(super) fn canvas(v: V) -> El {
         world = world.child(
             super::components::selection_overlay(
                 v.p,
-                format!("map-multi-sel:{}", t.nodes[i].id),
+                v.key(&format!("map-multi-sel:{}", t.nodes[i].id)),
                 rad,
                 border_w,
                 border_alpha,
@@ -628,14 +413,14 @@ pub(super) fn canvas(v: V) -> El {
     }
     let p_pal = v.p;
     for &i in &nodes {
-        let of = RingOf { t: &t, l: &l, i, editing: editing == Some(i), lite, hit, p: p_pal, c, font: map_app::ui_chip_font(b) };
+        let of = RingOf { v, t: &t, l: &l, i, editing: editing == Some(i), lite, hit, p: p_pal, c, font: map_app::ui_chip_font(b) };
         for (nth, r) in rings(i).iter().enumerate() {
             world = world.children(fold(&of, r, nth).into_iter().flatten().map(|e| e.opacity(dim(i))));
         }
     }
     // Show Branch Only: small return-to-full-map icon on the side opposite to the branch's
     // expansion when focused on the isolated branch (hoverable on the branch row too).
-    if let Some(br) = s.map_branch_root()
+    if let Some(br) = s.map_branch_root_of(v.view)
         && editing != Some(br)
         && let Some(p) = l.at[br]
     {
@@ -651,21 +436,22 @@ pub(super) fn canvas(v: V) -> El {
         let tip = s.keymap.tip("Show full map", "map.branch-only");
         let tail = key_tail(&node_key(&t, br)).to_string();
         let branch_col = branch_color(c, t.nodes[br].branch);
-        let btn = super::components::IconButton::new(p_pal, "map-branch-back", ic, tip)
+        let sc_back = sc.clone();
+        let btn = super::components::IconButton::new(p_pal, v.key("map-branch-back"), ic, tip)
             .size(super::components::IconButtonSize::Sm)
             .zone(super::tokens::Zone::Page)
             .tint(branch_col, branch_col)
             .cursor_pointer(true)
-            .on_press(|s: &mut App, tx| s.map_exit_branch_only(tx))
+            .on_press(move |s: &mut App, tx| s.in_view(&sc_back, |s| s.map_exit_branch_only(tx)))
             .radius(bw / 2.0)
             .fill(c.bg)
             .border(1.5, branch_col)
             .border_layout();
         let wrap = el()
-            .key("map-branch-back-wrap")
+            .key(v.key("map-branch-back-wrap"))
             .pin(Some(bx + W), Some(by + W), None, None)
             .size(bw, bh)
-            .hover_group_shared(format!("map-row:{tail}"))
+            .hover_group_shared(v.key(&format!("map-row:{tail}")))
             .hover_motion(motion::hover_fade(), motion::hover_fade())
             .group_opacity(if focused_on_branch { 1.0 } else { 0.0 }, 1.0)
             .child(btn);
@@ -680,7 +466,7 @@ pub(super) fn canvas(v: V) -> El {
     if let Some(g) = drag
         && let Some(at) = g.drop
     {
-        world = world.child(drop_mark(&t, &l, at, c, cam.1));
+        world = world.child(drop_mark(v, &t, &l, at, c, cam.1));
     }
     let ghost_el = drag.and_then(|g| {
         let m = t.find(g.node)?;
@@ -688,49 +474,54 @@ pub(super) fn canvas(v: V) -> El {
             Some(crate::map::Add::Child(j)) => l.child_mark_bottom(j).map(|y| cam.0[1] + y * cam.1),
             _ => None,
         };
-        let mut gh = ghost(&cx, &t, m, g.at, s.map_size(), child_bottom, g.refused);
+        let mut gh = ghost(&cx, &t, m, g.at, s.map_size_of(v.view), child_bottom, g.refused);
         if g.nodes.len() > 1 {
             gh = gh.child(super::components::drag_stack_badge(
                 v.p,
-                "map-drag-stack-badge",
+                v.key("map-drag-stack-badge"),
                 g.nodes.len(),
             ));
         }
         Some(gh)
     });
-    let marquee_el = s.map.marquee.as_ref().map(|mq| {
+    let marquee_el = map_st.marquee.as_ref().map(|mq| {
         let r = mq.rect();
-        super::components::selection_overlay(v.p, "map-marquee", super::tokens::radius::INNER, 1.5, 0.75)
+        super::components::selection_overlay(v.p, v.key("map-marquee"), super::tokens::radius::INNER, 1.5, 0.75)
             .pin(Some(r[0]), Some(r[1]), None, None)
             .size(r[2], r[3])
             .paint_order(25)
     });
     let map_multi_bar = {
-        let has_multi = s.map_view().is_some_and(|v| !v.multi_sel.is_empty());
-        let group = if has_multi { s.map_selected_group(&t) } else { Vec::new() };
+        let has_multi = view.is_some_and(|mv| !mv.multi_sel.is_empty());
+        let group = if has_multi { s.map_selected_group_of(v.view, &t) } else { Vec::new() };
         (!group.is_empty() && drag.is_none()).then(|| {
             let summary = if group.len() == 1 {
                 "1 node selected".to_string()
             } else {
                 format!("{} nodes selected", group.len())
             };
+            let sc_mv = sc.clone();
+            let sc_dl = sc.clone();
+            let sc_cl = sc.clone();
             super::components::selection_bar(
                 v.p,
-                "map-multi-bar",
+                v.key("map-multi-bar"),
                 summary,
                 vec![super::components::BarAction::new(
-                    "map-multi-move",
+                    v.key("map-multi-move"),
                     &super::icons::ARROW_RIGHT,
                     "Move",
                     s.keymap.label("map.move-to-heading"),
-                    |s, tx| s.map_move_menu(tx),
+                    move |s, tx| s.in_view(&sc_mv, |s| s.map_move_menu(tx)),
                 )],
-                vec![super::components::BarAction::quiet("map-multi-del", &super::icons::TRASH, "Delete nodes", |s, tx| {
-                    s.map_delete(tx)
+                vec![super::components::BarAction::quiet(v.key("map-multi-del"), &super::icons::TRASH, "Delete nodes", move |s, tx| {
+                    s.in_view(&sc_dl, |s| s.map_delete(tx))
                 })],
-                "map-multi-clear",
-                |s: &mut App, _| {
-                    s.map_clear_multi();
+                v.key("map-multi-clear"),
+                move |s: &mut App, _| {
+                    s.in_view(&sc_cl, |s| {
+                        s.map_clear_multi();
+                    });
                 },
             )
         })
@@ -742,12 +533,14 @@ pub(super) fn canvas(v: V) -> El {
         let badge = (t.props > 0).then(|| map_app::badge(t.props, &l, font)).flatten();
         let badge_under = badge.is_some() && l.badge_under();
         if let Some((badge, [x, y, _, h])) = badge {
+            let props_key = v.key("map-props");
+            let sc_pr = sc.clone();
             let props_btn = super::components::Highlight::chrome(v.p, super::tokens::Zone::Page)
-                .key("map-props")
+                .key(props_key.clone())
                 .apply(
                     super::focus::stop(
                         rune::row()
-                            .key("map-props")
+                            .key(props_key)
                             .h(h)
                             .px(map_app::BADGE_PAD)
                             .center_y()
@@ -756,7 +549,7 @@ pub(super) fn canvas(v: V) -> El {
                             .role("button")
                             .label(badge.clone())
                             .cursor(rune::Cursor::Pointer)
-                            .control(|s: &mut App, tx: &mut Tx| s.map_props(tx))
+                            .control(move |s: &mut App, tx: &mut Tx| s.in_view(&sc_pr, |s| s.map_props(tx)))
                             .pin(Some(x + W), Some(y + W), None, None)
                             .child(text(badge).font(font).color(c.dim)),
                     ),
@@ -771,7 +564,7 @@ pub(super) fn canvas(v: V) -> El {
             let hint_x = p.x + p.w / 2.0 - hint_w / 2.0;
             world = world.child(
                 text(hint_text)
-                    .key("map-hint")
+                    .key(v.key("map-hint"))
                     .font(hint_font)
                     .color(c.dim)
                     .pin(Some(hint_x + W), Some(y + W), None, None),
@@ -779,19 +572,24 @@ pub(super) fn canvas(v: V) -> El {
         }
     }
     // The sheet rings itself while files hover over it (RD-97); the canvas would cover that.
-    let ring = s.drop_over.then(|| {
-        el().key("map-drop")
+    let ring = (v.is_primary() && s.drop_over).then(|| {
+        el().key(v.key("map-drop"))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .inert()
             .box_shadow(rune::Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 2.0, color: v.p.acc, inset: true })
     });
     let map_ac_fallback = field_at.map(|(_, p, _, _, _)| [cam.0[0] + p.x * cam.1, cam.0[1] + p.bottom() * cam.1 + 6.0]);
-    let map_ac_pop = super::editor::ac_popover_for(v, crate::writer::AcTarget::MapInline, map_ac_fallback);
-    el().key("map-canvas")
+    let map_ac_pop = v.is_primary().then(|| super::editor::ac_popover_for(v, crate::writer::AcTarget::MapInline, map_ac_fallback)).flatten();
+    let sc_lay = sc.clone();
+    let sc_whl = sc.clone();
+    let sc_mag = sc.clone();
+    let sc_drg = sc;
+    el().key(v.key("map-canvas"))
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .w_full()
+        .h_full()
         .fill(c.bg)
         .clip_soft(0.0)
         .transition(rune::Transition::none())
@@ -803,35 +601,39 @@ pub(super) fn canvas(v: V) -> El {
         .children(marquee_el)
         .children(map_multi_bar)
         .children(map_ac_pop)
-        .on_layout_tx(|s: &mut App, r, tx| s.map_laid_out(r, tx))
-        .on_wheel(|s: &mut App, e: WheelEvent, tx: &mut Tx| {
+        .on_layout_tx(move |s: &mut App, r, tx| s.in_view(&sc_lay, |s| s.map_laid_out(r, tx)))
+        .on_wheel(move |s: &mut App, e: WheelEvent, tx: &mut Tx| {
             s.touch_activity();
-            // The window sends Ctrl + wheel as a pinch (`on_magnify`); a wheel that still holds
-            // Ctrl zooms the same way.
-            if e.mods.cmd {
-                s.map_zoom_about(e.x, e.y, 1.0 - e.dy / 200.0, tx);
-                return true;
-            }
-            s.map_wheel(&e, tx);
-            true
+            s.in_view(&sc_whl, |s| {
+                // The window sends Ctrl + wheel as a pinch (`on_magnify`); a wheel that still holds
+                // Ctrl zooms the same way.
+                if e.mods.cmd {
+                    s.map_zoom_about(e.x, e.y, 1.0 - e.dy / 200.0, tx);
+                    return true;
+                }
+                s.map_wheel(&e, tx);
+                true
+            })
         })
-        .on_magnify(|s: &mut App, e: MagnifyEvent, tx: &mut Tx| {
+        .on_magnify(move |s: &mut App, e: MagnifyEvent, tx: &mut Tx| {
             s.touch_activity();
-            s.map_zoom_about(e.x, e.y, 1.0 + e.delta, tx);
-            true
+            s.in_view(&sc_mag, |s| {
+                s.map_zoom_about(e.x, e.y, 1.0 + e.delta, tx);
+                true
+            })
         })
         .pointer_buttons([PointerButton::Middle])
-        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
             if matches!(d.phase, rune::Phase::Down | rune::Phase::Up) {
                 s.touch_activity();
             }
-            s.map_pan_drag(d, tx);
+            s.in_view(&sc_drg, |s| s.map_pan_drag(d, tx));
         })
 }
 
 /// Batches all opaque links at extreme overview zoom (`< PLAIN_LABEL_ZOOM`) into one vector
 /// shape element, slashing hundreds of scene nodes and edges during 10% Fit fold/unfold frames.
-fn links_batch(t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
+fn links_batch(v: V, t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
     let segs: Vec<(Branch, Color)> = links.iter().filter_map(|&i| Some((l.branch(t, i)?, branch_color(c, t.nodes[i].branch)))).collect();
     if segs.is_empty() {
         return None;
@@ -851,7 +653,7 @@ fn links_batch(t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
     for (b, color) in &segs {
         (b.dir, rel(b.from).map(f32::to_bits), rel(b.to).map(f32::to_bits), rel(b.entry).map(f32::to_bits), b.lw.to_bits(), color_bits(*color)).hash(&mut hash);
     }
-    let shape_el = rune::memo("map-links-batch".to_string(), hash.finish(), move || {
+    let shape_el = rune::memo(v.key("map-links-batch"), hash.finish(), move || {
         let mut shape = Shape::new();
         for (b, color) in segs {
             let mut path = Path::new().move_to(rel(b.from));
@@ -873,7 +675,7 @@ fn links_batch(t: &Tree, l: &Laid, links: &[usize], c: &Roles) -> Option<El> {
 
 /// The branch into node `i` and, unless `plain` (where the node draws its own), the node's
 /// underline as its last stroke, so the curve runs on into the line with nothing to meet.
-fn link(t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El {
+fn link(v: V, t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El {
     let Some(b) = l.branch(t, i) else { return el() };
     let end = if plain { (b.to != b.entry).then_some(b.entry) } else { b.end };
     let [x0, y0, x1, y1] = b.bbox(end);
@@ -882,13 +684,13 @@ fn link(t: &Tree, l: &Laid, i: usize, c: &Roles, alpha: f32, plain: bool) -> El 
     let color = branch_color(c, t.nodes[i].branch);
     // Memoize the stroked Bézier shape by its geometry from its own corner, so rigid subtree
     // translations during fold/unfold relayout glides never re-tessellate unchanged links.
-    let shape = rune::memo(format!("map-link-s:{tail}"), b.hash(end, color_bits(color)), move || {
+    let shape = rune::memo(v.key(&format!("map-link-s:{tail}")), b.hash(end, color_bits(color)), move || {
         let rel = |[x, y]: [f32; 2]| [x - x0, y - y0];
         let segs: Vec<_> = b.segments().into_iter().map(|s| s.map(rel)).collect();
         let shape = tapered_with_tail(Shape::new(), &segs, end.map(rel), b.lw, color);
         rune::canvas(shape).size(w, h).inert()
     });
-    el().key(format!("map-link:{tail}"))
+    el().key(v.key(&format!("map-link:{tail}")))
         .pin(Some(x0 + W), Some(y0 + W), None, None)
         .size(w, h)
         .opacity(alpha)
@@ -1087,28 +889,32 @@ fn brace(shape: Shape, [x, y]: [f32; 2], [w, h]: [f32; 2], up: bool, lw: f32, co
 
 /// The inline field over the node being edited, in the label's place and style (MAP-016).
 fn field(v: V, p: Place, room: f32, st: rune::TextStyle, w: f32, m: &crate::map_layout::Metrics) -> El {
-    let Some(e) = &v.s.map.inline else { return el() };
+    let Some(e) = &v.map().inline else { return el() };
+    let sc = v.scope();
+    let sc_e = sc.clone();
+    let sc_c = sc.clone();
+    let sc_p = sc.clone();
+    let sc_k = sc;
     let x = p.x + p.label_pads(m.pad_x, room)[0] + W;
     let y = p.y + p.content(m.pad_b).0 + W;
-    super::editor::with_edit_menu(
-        rune::text_input(&e.edit, st)
-            .key(map_app::FIELD)
-            .label("Node text")
-            .color(v.p.ink)
-            .caret(v.p.ink, v.p.sel)
-            .spellcheck(v.s.settings().spellcheck)
-            .on_edit(|s: &mut App| match &mut s.map.inline {
-                Some(e) => &mut e.edit,
-                None => &mut s.map.spare,
-            })
-            .on_input_change(|s: &mut App, _| s.map_inline_changed())
-            .on_input_paste(|s: &mut App, content, tx| s.paste_content(content, tx))
-            .on_input_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| s.map_field_key(ev, tx))
-            .w(w)
-            .wrap_anywhere(),
-        map_app::FIELD,
-    )
-    .pin(Some(x), Some(y), None, None)
+    let input = rune::text_input(&e.edit, st)
+        .key(v.key(map_app::FIELD))
+        .label("Node text")
+        .color(v.p.ink)
+        .caret(v.p.ink, v.p.sel)
+        .spellcheck(v.s.settings().spellcheck)
+        .on_edit(move |s: &mut App| s.map_inline_edit_mut(&sc_e))
+        .on_input_change(move |s: &mut App, _| s.in_view(&sc_c, |s| s.map_inline_changed()))
+        .on_input_paste(move |s: &mut App, content, tx| s.in_view(&sc_p, |s| s.paste_content(content, tx)))
+        .on_input_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| s.in_view(&sc_k, |s| s.map_field_key(ev, tx)))
+        .w(w)
+        .wrap_anywhere();
+    let input = if v.is_primary() {
+        super::editor::with_edit_menu(input, map_app::FIELD)
+    } else {
+        input
+    };
+    input.pin(Some(x), Some(y), None, None)
 }
 
 /// The add toolbar by a new node's glass, its top-left corner at `at` (MAP-087): the types the
@@ -1123,9 +929,11 @@ fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
     use super::icons::{BULLETS, HEADING, NUMBERS, PARAGRAPH, TASK};
     use crate::map::NewKind;
     let p = v.p;
+    let sc = v.scope();
     let tip = |name: &str, id: &str| v.s.keymap.tip(name, id);
     let btn = |key: &str, glyph: &'static rune::Icon, help: String, kind: NewKind, on: bool, run: fn(&mut App, &mut Tx)| {
-        IconButton::new(p, key, glyph, help)
+        let sc = sc.clone();
+        IconButton::new(p, v.key(key), glyph, help)
             .size(IconButtonSize::Sm)
             .zone(super::tokens::Zone::Chrome)
             .inner_radius()
@@ -1133,7 +941,7 @@ fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
             .cursor_pointer(true)
             .toggle(ToggleKind::Radio(on))
             .disabled(!new.kinds.has(kind))
-            .on_press(move |s: &mut App, tx: &mut Tx| run(s, tx))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc, |s| run(s, tx)))
     };
     let level = match new.kind {
         NewKind::Heading(l) => Some(l),
@@ -1144,7 +952,7 @@ fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
     let is = |kind: NewKind| new.kind == kind;
     toolbar_surface(
         rune::row()
-            .key("map-kinds")
+            .key(v.key("map-kinds"))
             .pin(Some(x + W), Some(y + W), None, None)
             .h(map_app::KIND_BAR_H * k)
             .px(MINI_BAR_PX * k)
@@ -1161,7 +969,7 @@ fn kind_bar(v: V, new: map_app::NewNode, [x, y]: [f32; 2], k: f32) -> El {
     .on_press(|_: &mut App| {})
     .child(btn("map-kind-paragraph", &PARAGRAPH, tip("Paragraph", "mapedit.paragraph"), NewKind::Paragraph, is(NewKind::Paragraph), |s, tx| s.map_pick_kind(NewKind::Paragraph, tx)))
     .child(btn("map-kind-heading", &HEADING, heading_tip, heading, matches!(new.kind, NewKind::Heading(_)), |s, tx| s.map_pick_heading(tx)))
-    .child(bar_sep(p, "map-kinds-sep", 14.0 * k).w(k).mx(2.0 * k))
+    .child(bar_sep(p, v.key("map-kinds-sep"), 14.0 * k).w(k).mx(2.0 * k))
     .child(btn("map-kind-bullets", &BULLETS, tip("Bulleted list", "mapedit.bulleted"), NewKind::Bullet, is(NewKind::Bullet), |s, tx| s.map_pick_kind(NewKind::Bullet, tx)))
     .child(btn("map-kind-numbers", &NUMBERS, tip("Numbered list", "mapedit.numbered"), NewKind::Number, is(NewKind::Number), |s, tx| s.map_pick_kind(NewKind::Number, tx)))
     .child(btn("map-kind-task", &TASK, tip("Task", "mapedit.task"), NewKind::Task, is(NewKind::Task), |s, tx| s.map_pick_kind(NewKind::Task, tx)))
@@ -1233,7 +1041,8 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         _ => c.text,
     };
     let branch = branch_color(c, n.branch);
-    let key = node_key(t, i);
+    let key = cx.v.key(&node_key(t, i));
+    let sc = cx.v.scope();
     let room = map_app::task_room(n, b);
     let (pad_x, pad_b) = (l.metrics.pad_x, l.metrics.pad_b);
     let [label_x, label_end] = p.label_pads(pad_x, room);
@@ -1246,7 +1055,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     // The content sits on the line, or hangs under it.
     let (top, content_h) = p.content(pad_b);
     let room_at = [(cell[0] - p.x).max(lo), cell[1] - p.y - top, (cell[2] - p.x).min(hi), cell[3] - p.y - top];
-    let tail = key_tail(&key).to_string();
+    let tail = key_tail(&node_key(t, i)).to_string();
     // Below `PLAIN_LABEL_ZOOM` (0.20×, where rows are <= 5 px tall), mount text nodes as a
     // single flat plain-text element with its line on `border_sides`, skipping rich inline
     // code-chip background spans, hover animations, and wrapper containers.
@@ -1277,12 +1086,16 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         if !n.children.is_empty() {
             e = e.expanded(!folded);
         }
+        let sc1 = sc.clone();
+        let sc2 = sc.clone();
+        let sc3 = sc.clone();
+        let sc4 = sc;
         return e
-            .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(cx.v.p, n, i, b, style, box_x, target, room_at, c, true, true))))
-            .on_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
-            .on_double_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
-            .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
-            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx));
+            .children((room > 0.0).then(|| el().pin(Some(0.0), Some(top), None, None).size(p.w, content_h).child(task_box(cx.v, n, i, b, style, box_x, target, room_at, c, true, true))))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc1, |s| s.map_click(i, false, tx)))
+            .on_double_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc2, |s| s.map_click(i, true, tx)))
+            .on_secondary_press(move |s: &mut App, at, tx| s.in_view(&sc3, |s| s.map_node_menu(i, Some((at.x, at.y)), tx)))
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc4, |s| s.map_node_drag(i, d, tx)));
     }
     let copied = matches!(&n.body, Body::Card(bl) if super::preview::code::copied(cx, bl.lines.start));
     let wrapped = matches!(&n.body, Body::Card(bl) if matches!(bl.kind, crate::blocks::Kind::Code { .. }) && cx.v.s.code_is_wrapped(bl.lines.start));
@@ -1294,7 +1107,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     let pics = if n.pictures() { cx.v.s.images.epoch.get() } else { 0 };
     (std::ptr::from_ref(cx.v.p) as usize, cx.v.s.names_gen, cx.look.family, cx.look.mono, copied, wrapped, pics, (lite, plain_label), target.to_bits(), chip_compact.map(f32::to_bits), room_at.map(f32::to_bits), found).hash(&mut h);
     p.dir.hash(&mut h);
-    let body_key = format!("map-body:{tail}");
+    let body_key = cx.v.key(&format!("map-body:{tail}"));
     let body_tail = tail.clone();
     let grow = super::components::Highlight::scale_for(p.w, p.h, !selected || lite);
     let body = rune::memo(body_key.clone(), h.finish(), move || {
@@ -1325,10 +1138,10 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
                         * st.line_height)
                         .min(content_h);
                     rune::col()
-                        .key(format!("map-text-clip:{body_tail}"))
+                        .key(cx.v.key(&format!("map-text-clip:{body_tail}")))
                         .size(inner_w, content_h)
                         .child(el().size(inner_w, clip_h).clip_rounded(0.0).child(text_el))
-                        .child(super::components::overflow_dots_row(format!("map-text-more:{body_tail}"), c.dim))
+                        .child(super::components::overflow_dots_row(cx.v.key(&format!("map-text-more:{body_tail}")), c.dim))
                 } else {
                     text_el.clip_soft(0.0)
                 }
@@ -1341,7 +1154,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
             .pin(Some(0.0), Some(top), None, None)
             .size(p.w, content_h)
             .scale(grow)
-            .children((room > 0.0).then(|| task_box(cx.v.p, n, i, b, st, box_x, target, room_at, c, lite, plain_label)))
+            .children((room > 0.0).then(|| task_box(cx.v, n, i, b, st, box_x, target, room_at, c, lite, plain_label)))
             .children(label_el);
         el().key(body_key)
             .pin(Some(0.0), Some(0.0), None, None)
@@ -1360,18 +1173,22 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
     if !n.children.is_empty() {
         e = e.expanded(!folded);
         if !folded && !editing && !lite {
-            e = e.hover_group_shared(format!("map-row:{tail}")).hover_motion(motion::hover_fade(), motion::hover_fade());
+            e = e.hover_group_shared(cx.v.key(&format!("map-row:{tail}"))).hover_motion(motion::hover_fade(), motion::hover_fade());
         } else if show_hover {
             e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
         }
     } else if show_hover {
         e = e.hover_group().hover_motion(motion::hover_fade(), motion::hover_fade());
     }
+    let sc1 = sc.clone();
+    let sc2 = sc.clone();
+    let sc3 = sc.clone();
+    let sc4 = sc;
     e = e
-        .on_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, false, tx))
-        .on_double_press(move |s: &mut App, tx: &mut Tx| s.map_click(i, true, tx))
-        .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
-        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx));
+        .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc1, |s| s.map_click(i, false, tx)))
+        .on_double_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc2, |s| s.map_click(i, true, tx)))
+        .on_secondary_press(move |s: &mut App, at, tx| s.in_view(&sc3, |s| s.map_node_menu(i, Some((at.x, at.y)), tx)))
+        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.in_view(&sc4, |s| s.map_node_drag(i, d, tx)));
     if show_hover {
         // Match the selection outline's exact symmetrical footprint (`glass_rect`) and radius
         // (`GLASS_R`) so hovering previews the exact card footprint that selecting outlines.
@@ -1380,7 +1197,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         let [hw, hh] = [gr[2], gr[3]];
         let hrad = super::components::GLASS_R.min(hh / 2.0);
         e = e.child(
-            el().key(format!("map-hover:{tail}"))
+            el().key(cx.v.key(&format!("map-hover:{tail}")))
                 .pin(Some(-px), Some(-py), None, None)
                 .size(hw, hh)
                 .radius(hrad)
@@ -1398,7 +1215,7 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
 /// clear of its label text (MAP-053, MAP-073).
 #[allow(clippy::too_many_arguments)]
 fn task_box(
-    p: &crate::theme::Pal,
+    v: V,
     n: &crate::map::Node,
     i: usize,
     b: f32,
@@ -1410,6 +1227,8 @@ fn task_box(
     lite: bool,
     plain_label: bool,
 ) -> El {
+    let p = v.p;
+    let sc = v.scope();
     let done = matches!(n.kind, NodeKind::Item { task: crate::blocks::Task::Done, .. });
     let bx = crate::page::task_box(b);
     let hit = target.max(bx);
@@ -1424,13 +1243,13 @@ fn task_box(
     let bx_el = super::components::checkbox_box_sized(p, done, super::components::CheckboxSize::Sm, scale)
         .pin(Some(bx_x - x0), Some(bx_y - y0), None, None);
     let mut hit_el = el()
-        .key(format!("map-task:{}", n.own.start + 1))
+        .key(v.key(&format!("map-task:{}", n.own.start + 1)))
         .size(x1 - x0, y1 - y0)
         .role("checkbox")
         .checked(done)
         .label(if done { "Done" } else { "To do" })
         .cursor(rune::Cursor::Pointer)
-        .on_press(move |s: &mut App, tx: &mut Tx| s.map_task_click(i, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| s.in_view(&sc, |s| s.map_task_click(i, tx)))
         .pin(Some(x0), Some(y0), None, None);
     if !lite {
         let accent = Roles::readable_on(c.accent, c.bg, GRAPHIC);
@@ -1452,6 +1271,7 @@ fn task_box(
 
 /// A node whose rings are drawn: how it is shown, and the size its targets aim for.
 struct RingOf<'a> {
+    v: V<'a>,
     t: &'a Tree,
     l: &'a Laid,
     i: usize,
@@ -1465,24 +1285,30 @@ struct RingOf<'a> {
 
 /// A press on node `i`'s ring or pill on side `d`: fold or unfold what it hides, and everything
 /// under that with Ctrl.
-fn fold_press(i: usize, d: crate::map_geom::Dir) -> impl Fn(&mut App, &mut Tx) + 'static {
+fn fold_press(sc: crate::note_view::ViewScope, i: usize, d: crate::map_geom::Dir) -> impl Fn(&mut App, &mut Tx) + 'static {
     move |s, tx| {
-        let all = tx.mods().cmd;
-        s.map_toggle(i, Some(d), all, tx);
-        s.keys_to_note(tx);
+        s.in_view(&sc, |s| {
+            let all = tx.mods().cmd;
+            s.map_toggle(i, Some(d), all, tx);
+            s.keys_to_note(tx);
+        });
     }
 }
 
 /// A node's `nth` fold ring and its hit target, or the `+N` pill in the ring's place.
-fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring: &crate::map_layout::Ring, nth: usize) -> [Option<El>; 3] {
+fn fold(&RingOf { v, t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring: &crate::map_layout::Ring, nth: usize) -> [Option<El>; 3] {
     let (mut dot, mut target, mut pill) = (None, None, None);
     let (d, folded) = (ring.side.dir, ring.folded);
     let tail = key_tail(&node_key(t, i)).to_string();
     let branch = branch_color(c, t.nodes[i].branch);
     let (Some(p), Some([x0, y0, x1, y1])) = (l.at[i], l.ring_hit(i, d, hit)) else { return [dot, target, pill] };
     let [cx, cy] = p.ring(d);
+    let sc = v.scope();
     // A node with a ring on each side keys the second by its number.
-    let key = |name: &str| if nth == 0 { format!("{name}:{tail}") } else { format!("{name}:{tail}:{}", nth + 1) };
+    let key = |name: &str| {
+        let base = if nth == 0 { format!("{name}:{tail}") } else { format!("{name}:{tail}:{}", nth + 1) };
+        v.key(&base)
+    };
     if folded {
         let hidden = ring.side.nodes.len();
         let (_count, size) = map_app::pill_size(hidden, font);
@@ -1501,7 +1327,7 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
                 c.bg,
                 Roles::readable_on(c.dim, c.bg, 4.8),
                 font,
-                fold_press(i, d),
+                fold_press(sc.clone(), i, d),
             )
             .size(w, h)
             .pin(Some(x + W), Some(y + W), None, None),
@@ -1535,7 +1361,7 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
                         .role("button")
                         .label(if folded { "Unfold" } else { "Fold" })
                         .cursor(rune::Cursor::Pointer)
-                        .control(fold_press(i, d)),
+                        .control(fold_press(sc, i, d)),
                 ),
             );
         if !folded && !lite {
@@ -1572,7 +1398,7 @@ fn fold(&RingOf { t, l, i, editing, lite, hit, p: pal, c, font }: &RingOf, ring:
                     .child(minus)
             });
             hit_el = hit_el
-                .hover_group_shared(format!("map-row:{tail}"))
+                .hover_group_shared(v.key(&format!("map-row:{tail}")))
                 .hover_motion(motion::hover_fade(), motion::hover_fade())
                 .child(visuals);
         }
@@ -1658,7 +1484,7 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
         }));
     let ref_row = refused.map(|why| {
         rune::row()
-            .key("map-ghost-refused")
+            .key(cx.v.key("map-ghost-refused"))
             .center_y()
             .gap(4.0)
             .child(rune::icon(&super::icons::WARNING, 12.0).color(ref_ink))
@@ -1666,7 +1492,7 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
     });
     super::tokens::Elevation::Popup.apply(
         rune::col()
-            .key("map-ghost")
+            .key(cx.v.key("map-ghost"))
             .pin(Some(x), Some(y), None, None)
             .w(ghost_w)
             .max_w(GHOST_MAX_W)
@@ -1689,7 +1515,7 @@ fn ghost(cx: &Cx, t: &Tree, i: usize, pointer: [f32; 2], canvas_size: [f32; 2], 
 /// Where a drop would put the node: an accent bar above or below the target for Before and
 /// After, or a tinted box round it with a stub of a branch for Child (MAP-026). Its label names
 /// the zone and the target's key.
-fn drop_mark(t: &Tree, l: &Laid, at: crate::map::Add, c: &Roles, zoom: f32) -> El {
+fn drop_mark(v: V, t: &Tree, l: &Laid, at: crate::map::Add, c: &Roles, zoom: f32) -> El {
     use crate::map::Add;
     let Some(mark) = l.drop_mark(at, zoom.max(map_app::ZOOM_MIN)) else { return el() };
     let accent = Roles::readable_on(c.accent, c.bg, GRAPHIC);
@@ -1710,7 +1536,7 @@ fn drop_mark(t: &Tree, l: &Laid, at: crate::map::Add, c: &Roles, zoom: f32) -> E
         Add::After(_) => "After",
         Add::Child(_) => "Child",
     };
-    e.key("map-drop").label(format!("{zone} {}", node_key(t, at.node()))).inert()
+    e.key(v.key("map-drop")).label(format!("{zone} {}", node_key(t, at.node()))).inert()
 }
 
 /// Quiet bottom-right canvas zoom pill (`map-zoom-hud`, MAP-064): `−`, clickable tabular-mono

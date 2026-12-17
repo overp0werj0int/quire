@@ -1803,6 +1803,15 @@ impl App {
                             }
                             tx.focus(ViewId::Card(id).key("board-columns"), false);
                         }
+                        Mode::Map => {
+                            if let Some(sc) = self.canvas_node_view_scope(&id) {
+                                self.in_view(&sc, |s| {
+                                    s.map_view_mut();
+                                    s.place_due();
+                                });
+                            }
+                            tx.focus("canvas-stage", false);
+                        }
                         _ => {}
                     }
                 }

@@ -67,7 +67,7 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
         Mode::Source => editor::source_in(v, spec),
         Mode::Edit => wysiwym::wysiwym_in(v, spec),
         Mode::Preview => preview::preview_in(v, spec),
-        Mode::Map => map::canvas_in(v, spec),
+        Mode::Map => map::canvas(cv),
         Mode::Board => board::board(cv),
     };
 

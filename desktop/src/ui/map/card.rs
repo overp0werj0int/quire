@@ -47,7 +47,7 @@ pub(super) fn lite(cx: &Cx, bl: &Block, w: f32, h: f32, tail: &str) -> El {
     }
     let edge = Roles::readable_on(c.on_page(c.hairline), c.bg, 3.0);
     let ink = Roles::readable_on(c.dim, c.on_page(c.panel), 4.8);
-    el().key(format!("map-lite:{tail}"))
+    el().key(cx.v.key(&format!("map-lite:{tail}")))
         .size(w, h)
         .radius(4.0)
         .fill(c.panel)
@@ -88,7 +88,7 @@ pub(super) fn card(cx: &Cx, bl: &Block, i: usize, tail: &str, _chip_compact: Opt
         Kind::Gallery { items } => gallery(cx, items, i, tail),
         _ => return None,
     };
-    Some((e.key(format!("map-card:{tail}")), size))
+    Some((e.key(cx.v.key(&format!("map-card:{tail}"))), size))
 }
 
 /// A card drawn by a reader builder (Quote or HTML): `inner` at its natural size `[w, h]`, capped
@@ -108,7 +108,7 @@ fn capped(cx: &Cx, inner: El, [w, h]: [f32; 2], cap: f32, tail: &str) -> (El, [f
     let mut out = el().size(w, shown).child(body);
     if overflows {
         out = out.child(
-            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+            overflow_dots_badge(cx.v.key(&format!("map-card-more:{tail}")), c.on_page(c.panel), c.hairline, c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
@@ -147,7 +147,7 @@ fn alert(cx: &Cx, kind: crate::blocks::Alert, blocks: &[Block], tone: Tone, tail
         .child(title.pin(Some(pad), Some(pad), None, None).w(inner_w))
         .child(body)
         .child(
-            overflow_dots_badge(format!("map-card-more:{tail}"), surf, border, cx.look.c.dim)
+            overflow_dots_badge(cx.v.key(&format!("map-card-more:{tail}")), surf, border, cx.look.c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     (out, [w, total_h])
@@ -246,7 +246,7 @@ fn code(cx: &Cx, lang: &str, src: &str, pid: Option<usize>, at: usize, tail: &st
         .child(clip);
     if overflows {
         out = out.child(
-            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+            overflow_dots_badge(cx.v.key(&format!("map-card-more:{tail}")), c.on_page(c.panel), c.hairline, c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
@@ -273,7 +273,7 @@ fn diagram(cx: &Cx, src: &str, tail: &str) -> Option<(El, [f32; 2])> {
     let [pw, ph] = [(dw * k).ceil(), (dh * k).ceil()];
     let [w, h] = [pw + 2.0 * pad + 2.0, ph + 2.0 * pad + 2.0];
     let pic = el()
-        .key(format!("map-diagram:{tail}"))
+        .key(cx.v.key(&format!("map-diagram:{tail}")))
         .pin(Some(pad + 1.0), Some(pad + 1.0), None, None)
         .size(pw, ph)
         .child(drawing.el.scale(k).origin(0.0, 0.0));
@@ -360,7 +360,7 @@ fn diff(cx: &Cx, lang: &str, _src: &str, lines: &[DiffLine], (added, removed): (
         .child(body);
     if overflows {
         inner = inner.child(
-            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+            overflow_dots_badge(cx.v.key(&format!("map-card-more:{tail}")), c.on_page(c.panel), c.hairline, c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
@@ -409,7 +409,7 @@ fn table(cx: &Cx, t: &Table, tone: Tone, tail: &str) -> (El, [f32; 2]) {
         .child(grid);
     if overflows {
         out = out.child(
-            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+            overflow_dots_badge(cx.v.key(&format!("map-card-more:{tail}")), c.on_page(c.panel), c.hairline, c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
@@ -424,7 +424,7 @@ fn image(cx: &Cx, img: &Img, tail: &str) -> (El, [f32; 2]) {
     let max_w = cx.look.width;
     let max_h = crate::map_layout::card_max_h(cx.look.b);
     let (pic, [pw, ph]) = thumb(cx, img, [max_w, max_h]);
-    let out = el().size(pw, ph).child(pic.key(format!("map-pic:{tail}")));
+    let out = el().size(pw, ph).child(pic.key(cx.v.key(&format!("map-pic:{tail}"))));
     (out, [pw, ph])
 }
 
@@ -488,7 +488,7 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
     let max_h = crate::map_layout::card_max_h(b);
     let h = full_h.min(max_h).ceil();
     let overflows = full_h > max_h + 1.0;
-    let mut out = rune::col().key(format!("map-gallery:{tail}")).size(w, h).padding(pad).gap(gap).radius(4.0).fill(c.panel);
+    let mut out = rune::col().key(cx.v.key(&format!("map-gallery:{tail}"))).size(w, h).padding(pad).gap(gap).radius(4.0).fill(c.panel);
     if overflows {
         out = out.clip_rounded(4.0);
     }
@@ -498,15 +498,16 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
         for (k, t, [tw, _]) in line {
             let it = &items[k];
             let tip = if it.title.is_empty() { &it.img.alt } else { &it.title };
+            let sc = cx.v.scope();
             let mut tile = el()
-                .key(format!("map-thumb:{tail}:{k}"))
+                .key(cx.v.key(&format!("map-thumb:{tail}:{k}")))
                 .size(tw, lh)
                 .radius(4.0)
                 .fill(c.raised)
                 .center()
                 .child(t)
                 .cursor(rune::Cursor::Pointer)
-                .on_press(move |s: &mut App, tx: &mut rune::Tx| s.map_lightbox(i, k, tx));
+                .on_press(move |s: &mut App, tx: &mut rune::Tx| s.in_view(&sc, |s| s.map_lightbox(i, k, tx)));
             if !tip.is_empty() {
                 tile = tile.help(tip.clone());
             }
@@ -516,7 +517,7 @@ fn gallery(cx: &Cx, items: &[GalleryItem], i: usize, tail: &str) -> (El, [f32; 2
     }
     if overflows {
         out = out.child(
-            overflow_dots_badge(format!("map-card-more:{tail}"), c.on_page(c.panel), c.hairline, c.dim)
+            overflow_dots_badge(cx.v.key(&format!("map-card-more:{tail}")), c.on_page(c.panel), c.hairline, c.dim)
                 .pin(None, None, Some(6.0), Some(6.0)),
         );
     }
