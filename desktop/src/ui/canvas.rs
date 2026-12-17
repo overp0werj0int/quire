@@ -324,32 +324,51 @@ pub(super) fn view(v: V) -> El {
     let sw = if sr[2] > 1.0 { sr[2] } else { v.vw }.max(320.0);
     let sh = if sr[3] > 1.0 { sr[3] } else { v.vh }.max(240.0);
 
-    // Dot grid spacing adapts smoothly to zoom (keeps dots readable when zoomed far out).
-    let mut step = 24.0 * cam.zoom;
-    while step < 14.0 {
-        step *= 2.0;
-    }
-    while step > 56.0 {
-        step *= 0.5;
-    }
+    // Dot grid spacing adapts smoothly to zoom; geometry is pan-invariant and shifted on the GPU
+    // by `live_dot_pan` so panning never needs a CPU rebuild (`N1`).
+    let step = App::canvas_dot_step(cam.zoom);
     let bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.03 } else { 0.025 });
     let dot_col = if p.dark {
         p.line.alpha(0.55)
     } else {
         crate::roles::mix(p.bg, p.ink, 0.22)
     };
-    let dots = rune::canvas(dot_grid_shape(sw, sh, cam.pan[0], cam.pan[1], step, 1.25, dot_col))
-        .key("canvas-dots")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .inert();
+    let dots = rune::canvas(dot_grid_shape(
+        sw + step * 2.0,
+        sh + step * 2.0,
+        0.0,
+        0.0,
+        step,
+        1.25,
+        dot_col,
+    ))
+    .key("canvas-dots")
+    .pin(Some(0.0), Some(0.0), None, None)
+    .size(sw + step * 2.0, sh + step * 2.0)
+    .live_offset(&s.canvas.live_dot_pan)
+    .inert();
 
-    // Visible world bounding box + margin for LOD & culling (keeps 20+ notes smooth).
+    // Visible world bounding box + wide cull window (`N1`):
+    // - Up to 48 nodes: render all nodes so panning never hides a far card or needs a rebuild.
+    // - Above 48 nodes: keep a wide `cull_bounds` window (1.5× viewport margin) and reuse it
+    //   until `canvas_pan_can_live_only()` detects the camera leaving it and triggers a rebuild.
     let vis = s.canvas_visible_world();
-    let margin = 200.0 / cam.zoom.max(0.2);
-    let vx0 = vis[0] - margin;
-    let vy0 = vis[1] - margin;
-    let vx1 = vis[0] + vis[2] + margin;
-    let vy1 = vis[1] + vis[3] + margin;
+    let cull_rect: Option<[f32; 4]> = if doc.nodes.len() <= 48 {
+        s.canvas.cull_bounds.set(None);
+        None
+    } else {
+        let existing = s.canvas.cull_bounds.get().filter(|b| {
+            vis[0] >= b[0] && vis[1] >= b[1] && vis[0] + vis[2] <= b[2] && vis[1] + vis[3] <= b[3]
+        });
+        let b = existing.unwrap_or_else(|| {
+            let mx = (vis[2] * 1.5).max(800.0 / cam.zoom.max(0.2));
+            let my = (vis[3] * 1.5).max(800.0 / cam.zoom.max(0.2));
+            let nb = [vis[0] - mx, vis[1] - my, vis[0] + vis[2] + mx, vis[1] + vis[3] + my];
+            s.canvas.cull_bounds.set(Some(nb));
+            nb
+        });
+        Some(b)
+    };
 
     let mut world = el()
         .key("canvas-world")
@@ -358,7 +377,6 @@ pub(super) fn view(v: V) -> El {
         .live_offset(&s.canvas.live_pan)
         .live_scale(&s.canvas.live_zoom);
 
-    // 1. Groups first (background frames behind member cards).
     // 1. Groups (behind cards); S12: folded groups hide their members.
     let folded_hidden = s.canvas_folded_member_ids();
     for node in doc.nodes.iter().filter(|n| n.kind == "group") {
@@ -370,7 +388,9 @@ pub(super) fn view(v: V) -> El {
         let folded = node.prop_bool("folded") == Some(true);
         let nw = (node.width as f32).max(40.0);
         let nh = if folded { 36.0 } else { (node.height as f32).max(40.0) };
-        if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
+        if let Some([vx0, vy0, vx1, vy1]) = cull_rect
+            && (nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1)
+        {
             continue;
         }
         world = world.child(group_el(v, node, doc));
@@ -391,7 +411,9 @@ pub(super) fn view(v: V) -> El {
         let ny0 = node.y as f32;
         let nw = (node.width as f32).max(28.0);
         let nh = (node.height as f32).max(28.0);
-        if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
+        if let Some([vx0, vy0, vx1, vy1]) = cull_rect
+            && (nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1)
+        {
             continue;
         }
         let step_num = path_order.iter().position(|id| id == &node.id).map(|i| i + 1);
@@ -711,6 +733,10 @@ pub(super) fn view(v: V) -> El {
         let ov_bottom = if narrow_bottom { 64.0 } else { space::PX_16 };
         let overview = CanvasOverview::new(p, "canvas-overview", items, vis)
             .size(ov_size)
+            .live_viewport(&s.canvas.live_ov_pan, |xf| {
+                s.canvas.ov_xform.set(Some(xf));
+                s.sync_canvas_live(cam);
+            })
             .on_pan(|s: &mut App, world, tx: &mut Tx| s.canvas_center_on_world(world, tx))
             .el();
         stage = stage.child(

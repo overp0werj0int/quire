@@ -208,9 +208,15 @@ pub struct CanvasState {
 
     /// Per-canvas camera (`canvas_rel -> CanvasCamera`).
     pub cameras: HashMap<String, CanvasCamera>,
-    /// GPU live pan & zoom for the active canvas world plane.
+    /// GPU live pan & zoom for the active canvas world plane, periodic dot grid, and overview frame (`N1`).
     pub live_pan: Live<[f32; 2]>,
     pub live_zoom: Live<f32>,
+    pub live_dot_pan: Live<[f32; 2]>,
+    pub live_ov_pan: Live<[f32; 2]>,
+    /// Cached overview projection `[x0, y0, ox, oy, scale]` used to update `live_ov_pan` during pan.
+    pub ov_xform: Cell<Option<[f32; 5]>>,
+    /// World bounds `[x0, y0, x1, y1]` for which the current card list was built (when `nodes.len() > 48`).
+    pub cull_bounds: Cell<Option<[f32; 4]>>,
     /// Last laid-out window rect `[x, y, w, h]` of `"canvas-stage"`.
     pub stage_rect: Cell<[f32; 4]>,
 
@@ -307,6 +313,10 @@ impl Default for CanvasState {
             cameras: HashMap::new(),
             live_pan: Live::new([80.0, 60.0]),
             live_zoom: Live::new(1.0),
+            live_dot_pan: Live::new([0.0, 0.0]),
+            live_ov_pan: Live::new([0.0, 0.0]),
+            ov_xform: Cell::new(None),
+            cull_bounds: Cell::new(None),
             stage_rect: Cell::new([0.0, 48.0, 1024.0, 720.0]),
             tool: CanvasTool::Select,
             show: CanvasShow::default(),
@@ -381,6 +391,8 @@ impl CanvasState {
         self.glide = None;
         self.space_held = false;
         self.space_opened_peek = false;
+        self.ov_xform.set(None);
+        self.cull_bounds.set(None);
         self.doc_gen = self.doc_gen.wrapping_add(1);
     }
 
@@ -631,12 +643,59 @@ impl App {
             .unwrap_or_default()
     }
 
+    /// Adaptive dot grid pitch in stage-local pixels for `zoom`.
+    pub fn canvas_dot_step(zoom: f32) -> f32 {
+        let mut step = 24.0 * zoom.max(0.05);
+        while step < 14.0 {
+            step *= 2.0;
+        }
+        while step > 56.0 {
+            step *= 0.5;
+        }
+        step
+    }
+
+    /// Updates all GPU `Live` transforms (`live_pan`, `live_zoom`, `live_dot_pan`, `live_ov_pan`)
+    /// for `cam` so panning moves world, dot grid, and overview frame with zero rebuilds (`N1`).
+    pub fn sync_canvas_live(&self, cam: CanvasCamera) {
+        self.canvas.live_pan.set(cam.pan);
+        self.canvas.live_zoom.set(cam.zoom);
+        let step = Self::canvas_dot_step(cam.zoom);
+        self.canvas.live_dot_pan.set([
+            cam.pan[0].rem_euclid(step) - step,
+            cam.pan[1].rem_euclid(step) - step,
+        ]);
+        if let Some([x0, y0, ox, oy, scale]) = self.canvas.ov_xform.get() {
+            let wx = -cam.pan[0] / cam.zoom;
+            let wy = -cam.pan[1] / cam.zoom;
+            self.canvas.live_ov_pan.set([ox + (wx - x0) * scale, oy + (wy - y0) * scale]);
+        }
+    }
+
+    /// True when the active camera's visible world lies inside the currently-built card cull
+    /// window, so a pure pan event may safely call `tx.live_only()` without leaving newly entering
+    /// cards missing or violating Rune's live-only contract (`N1`).
+    pub fn canvas_pan_can_live_only(&self) -> bool {
+        let Some(doc) = &self.canvas.doc else { return false };
+        if doc.nodes.len() <= 48 {
+            return true;
+        }
+        let Some([cx0, cy0, cx1, cy1]) = self.canvas.cull_bounds.get() else {
+            return false;
+        };
+        let vis = self.canvas_visible_world();
+        vis[0] >= cx0 && vis[1] >= cy0 && vis[0] + vis[2] <= cx1 && vis[1] + vis[3] <= cy1
+    }
+
     pub(crate) fn set_canvas_camera(&mut self, cam: CanvasCamera) {
+        let prev_zoom = self.canvas_camera().zoom;
         if let Some(rel) = self.active_canvas().map(str::to_string) {
             self.canvas.cameras.insert(rel, cam);
         }
-        self.canvas.live_pan.set(cam.pan);
-        self.canvas.live_zoom.set(cam.zoom);
+        if (cam.zoom - prev_zoom).abs() > 1e-4 {
+            self.canvas.cull_bounds.set(None);
+        }
+        self.sync_canvas_live(cam);
     }
 
     /// Converts a window-space point `[wx, wy]` to canvas world coordinates.
@@ -675,8 +734,7 @@ impl App {
         let prev = self.canvas.stage_rect.get();
         self.canvas.stage_rect.set(rect);
         let cam = self.canvas_camera();
-        self.canvas.live_pan.set(cam.pan);
-        self.canvas.live_zoom.set(cam.zoom);
+        self.sync_canvas_live(cam);
         if !cam.fitted && rect[2] > 64.0 && rect[3] > 64.0 {
             let has_nodes = self.canvas.doc.as_ref().is_some_and(|d| !d.nodes.is_empty());
             if has_nodes {
@@ -688,6 +746,8 @@ impl App {
             }
         } else if prev == rect {
             tx.live_only();
+        } else {
+            self.canvas.cull_bounds.set(None);
         }
     }
 
@@ -699,8 +759,7 @@ impl App {
         let raw = self.canvases().get(&rel).cloned().unwrap_or_default();
         if self.canvas.loaded_path.as_deref() == Some(rel.as_str()) && self.canvas.loaded_raw == raw {
             let cam = self.canvas_camera();
-            self.canvas.live_pan.set(cam.pan);
-            self.canvas.live_zoom.set(cam.zoom);
+            self.sync_canvas_live(cam);
             return;
         }
         let switched = self.canvas.loaded_path.as_deref() != Some(rel.as_str());
@@ -733,8 +792,8 @@ impl App {
             }
         }
         let cam = self.canvas_camera();
-        self.canvas.live_pan.set(cam.pan);
-        self.canvas.live_zoom.set(cam.zoom);
+        self.canvas.cull_bounds.set(None);
+        self.sync_canvas_live(cam);
     }
 
     /// Opens an existing `.canvas` file in a workspace tab.
@@ -1113,7 +1172,11 @@ impl App {
         cam.pan[1] += ev.dy;
         cam.fitted = true;
         self.set_canvas_camera(cam);
-        tx.live_only();
+        if self.canvas_pan_can_live_only() {
+            tx.live_only();
+        } else {
+            self.canvas.cull_bounds.set(None);
+        }
         true
     }
 
@@ -1243,7 +1306,11 @@ impl App {
         cam.pan[1] = sr[3] * 0.5 - world[1] * cam.zoom;
         cam.fitted = true;
         self.set_canvas_camera(cam);
-        tx.live_only();
+        if self.canvas_pan_can_live_only() {
+            tx.live_only();
+        } else {
+            self.canvas.cull_bounds.set(None);
+        }
     }
 
     /// Focuses and selects a specific card by ID (used by lifted-block placeholders & Find).
@@ -1314,7 +1381,11 @@ impl App {
                     cam.fitted = true;
                     self.set_canvas_camera(cam);
                     self.canvas.drag = Some(CanvasDrag::Pan { last: wp });
-                    tx.live_only();
+                    if self.canvas_pan_can_live_only() {
+                        tx.live_only();
+                    } else {
+                        self.canvas.cull_bounds.set(None);
+                    }
                 }
                 Some(CanvasDrag::Marquee { start, base, .. }) => {
                     let a = self.canvas_win_to_world(start);

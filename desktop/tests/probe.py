@@ -403,6 +403,70 @@ def contrast(els, key):
     return low, len(texts), len(marks), min(texts, default=None), min(marks, default=None)
 
 
+def _png_has_color(path, hexcol):
+    """True if the 8-bit RGB/RGBA PNG at `path` contains >= 12 pixels near `#RRGGBB`."""
+    import struct, zlib
+    if not os.path.exists(path):
+        return False
+    h = hexcol.lstrip("#")
+    if len(h) != 6:
+        return False
+    tr, tg, tb = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    data = open(path, "rb").read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    pos, w, ht, ct, idat = 8, 0, 0, 0, bytearray()
+    while pos + 8 <= len(data):
+        ln, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if kind == b"IHDR":
+            w, ht, bd, ct = struct.unpack(">IIBB", chunk[:10])
+            if bd != 8 or ct not in (2, 6):
+                return False
+        elif kind == b"IDAT":
+            idat.extend(chunk)
+        elif kind == b"IEND":
+            break
+    bpp = 4 if ct == 6 else 3
+    stride = w * bpp
+    raw = zlib.decompress(bytes(idat))
+    prev = bytearray(stride)
+    hits = 0
+    idx = 0
+    for _ in range(ht):
+        ft = raw[idx]
+        idx += 1
+        row = bytearray(raw[idx:idx + stride])
+        idx += stride
+        if ft == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ft == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ft == 3:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ft == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+        for i in range(0, stride, bpp):
+            if abs(row[i] - tr) <= 18 and abs(row[i + 1] - tg) <= 18 and abs(row[i + 2] - tb) <= 18:
+                hits += 1
+                if hits >= 12:
+                    return True
+        prev = row
+    return False
+
+
 def rect(els, key):
     e = next((e for e in els if e.get("key") == key), None)
     return e.get("rect") if e else None
@@ -483,6 +547,17 @@ def answer(what, els, home):
         notes = os.path.join(os.path.dirname(home), "notes")
         hits = sorted(glob.glob(os.path.join(notes, pat)))
         return "%s: %s" % (what, ", ".join("%s (%d bytes)" % (os.path.relpath(h, notes), os.path.getsize(h)) for h in hits) or "none")
+    if what.startswith("filehas:"):
+        spec = what[8:]
+        rel, _, needle = spec.partition("=")
+        path = os.path.join(os.path.dirname(home), "notes", rel)
+        found = os.path.exists(path) and needle in open(path, errors="replace").read()
+        return "%s: %s" % (what, "true" if found else "false")
+    if what.startswith("pnghas:"):
+        spec = what[7:]
+        rel, _, hexcol = spec.partition("=")
+        path = os.path.join(os.path.dirname(home), "notes", rel)
+        return "%s: %s" % (what, "true" if _png_has_color(path, hexcol) else "false")
     if what.startswith("state:"):
         import glob
         found = glob.glob(os.path.join(os.path.dirname(home), "state.json")) + glob.glob(os.path.join(home, ".config", "*", "state.json"))

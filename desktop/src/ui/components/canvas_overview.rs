@@ -6,7 +6,7 @@
 //! to two sizes: `CanvasOverviewSize::Sm` (148 × 96 pt) and `CanvasOverviewSize::Md` (184 × 118
 //! pt).
 
-use rune::{Drag, El, Shape, Tx, el};
+use rune::{Drag, El, Live, Shape, Tx, el};
 
 use super::popup_frame;
 use crate::app::App;
@@ -48,6 +48,10 @@ pub struct CanvasOverview<'a> {
     items: Vec<OverviewItem>,
     /// Current viewport in world coordinates `[x, y, w, h]`.
     viewport: [f32; 4],
+    /// Optional GPU live offset for the viewport indicator frame so panning never needs a rebuild.
+    live_viewport: Option<&'a Live<[f32; 2]>>,
+    /// Optional callback receiving `[x0, y0, ox, oy, scale]` so callers can sync `live_viewport`.
+    on_xform: Option<Box<dyn FnOnce([f32; 5]) + 'a>>,
     on_pan: Option<Box<dyn Fn(&mut App, [f32; 2], &mut Tx)>>,
 }
 
@@ -64,12 +68,25 @@ impl<'a> CanvasOverview<'a> {
             size: CanvasOverviewSize::Md,
             items,
             viewport,
+            live_viewport: None,
+            on_xform: None,
             on_pan: None,
         }
     }
 
     pub fn size(mut self, size: CanvasOverviewSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Drives the viewport indicator frame position via a `Live<[f32; 2]>` offset (`N1`).
+    pub fn live_viewport(
+        mut self,
+        live: &'a Live<[f32; 2]>,
+        on_xform: impl FnOnce([f32; 5]) + 'a,
+    ) -> Self {
+        self.live_viewport = Some(live);
+        self.on_xform = Some(Box::new(on_xform));
         self
     }
 
@@ -86,18 +103,31 @@ impl<'a> CanvasOverview<'a> {
         let inner_w = (w - 2.0 * pad).max(16.0);
         let inner_h = (h - 2.0 * pad).max(16.0);
 
-        // Compute world bounding box union of all items and the current viewport.
-        let mut x0 = self.viewport[0];
-        let mut y0 = self.viewport[1];
-        let mut x1 = self.viewport[0] + self.viewport[2].max(1.0);
-        let mut y1 = self.viewport[1] + self.viewport[3].max(1.0);
+        // Compute world bounding box from items only (falling back to viewport when empty) so
+        // panning the camera never shifts the minimap scale or forces a CPU view rebuild (`N1`).
+        let (mut x0, mut y0, mut x1, mut y1) = if let Some(first) = self.items.first() {
+            (
+                first.rect[0],
+                first.rect[1],
+                first.rect[0] + first.rect[2].max(1.0),
+                first.rect[1] + first.rect[3].max(1.0),
+            )
+        } else {
+            (
+                self.viewport[0],
+                self.viewport[1],
+                self.viewport[0] + self.viewport[2].max(1.0),
+                self.viewport[1] + self.viewport[3].max(1.0),
+            )
+        };
         for it in &self.items {
             x0 = x0.min(it.rect[0]);
             y0 = y0.min(it.rect[1]);
             x1 = x1.max(it.rect[0] + it.rect[2]);
             y1 = y1.max(it.rect[1] + it.rect[3]);
         }
-        let margin = 80.0;
+        let span = (x1 - x0).max(y1 - y0).max(400.0);
+        let margin = (span * 0.22).max(180.0);
         x0 -= margin;
         y0 -= margin;
         x1 += margin;
@@ -108,6 +138,9 @@ impl<'a> CanvasOverview<'a> {
         let scale = (inner_w / bw).min(inner_h / bh);
         let ox = pad + (inner_w - bw * scale) * 0.5;
         let oy = pad + (inner_h - bh * scale) * 0.5;
+        if let Some(cb) = self.on_xform {
+            cb([x0, y0, ox, oy, scale]);
+        }
 
         let to_mini = |r: [f32; 4]| -> [f32; 4] {
             [
@@ -132,18 +165,35 @@ impl<'a> CanvasOverview<'a> {
             shape = shape.rounded_rect(mr, 1.5, if it.selected { sel_fill } else { card_fill });
         }
 
-        // Viewport indicator frame
-        let vr = to_mini(self.viewport);
-        let vx0 = vr[0].clamp(2.0, w - 4.0);
-        let vy0 = vr[1].clamp(2.0, h - 4.0);
-        let vx1 = (vr[0] + vr[2]).clamp(vx0 + 4.0, w - 2.0);
-        let vy1 = (vr[1] + vr[3]).clamp(vy0 + 4.0, h - 2.0);
-        shape = shape.rounded_rect([vx0, vy0, vx1 - vx0, vy1 - vy0], 2.0, c.accent.alpha(0.08));
-        shape = shape.stroke(
-            vec![[vx0, vy0], [vx1, vy0], [vx1, vy1], [vx0, vy1], [vx0, vy0]],
-            1.25,
-            c.accent,
-        );
+        // Viewport indicator frame: driven by `live_viewport` when provided so wheel/drag pan
+        // updates the frame on the GPU with zero tree diffs (`N1`).
+        let vw_mini = (self.viewport[2] * scale).clamp(6.0, w - 4.0);
+        let vh_mini = (self.viewport[3] * scale).clamp(6.0, h - 4.0);
+        let vp_el = if let Some(live_vp) = self.live_viewport {
+            Some(
+                el().key(format!("{}-vp", self.key))
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .size(vw_mini, vh_mini)
+                    .radius(2.0)
+                    .fill(c.accent.alpha(0.08))
+                    .border(1.25, c.accent)
+                    .live_offset(live_vp)
+                    .inert(),
+            )
+        } else {
+            let vr = to_mini(self.viewport);
+            let vx0 = vr[0].clamp(2.0, w - 4.0);
+            let vy0 = vr[1].clamp(2.0, h - 4.0);
+            let vx1 = (vr[0] + vr[2]).clamp(vx0 + 4.0, w - 2.0);
+            let vy1 = (vr[1] + vr[3]).clamp(vy0 + 4.0, h - 2.0);
+            shape = shape.rounded_rect([vx0, vy0, vx1 - vx0, vy1 - vy0], 2.0, c.accent.alpha(0.08));
+            shape = shape.stroke(
+                vec![[vx0, vy0], [vx1, vy0], [vx1, vy1], [vx0, vy1], [vx0, vy0]],
+                1.25,
+                c.accent,
+            );
+            None
+        };
 
         let mut frame = popup_frame(el(), p)
             .key(self.key)
@@ -152,7 +202,8 @@ impl<'a> CanvasOverview<'a> {
             .clip_rounded(radius::FIELD)
             .role("region")
             .label("Canvas overview")
-            .child(rune::canvas(shape).size(w, h).inert());
+            .child(rune::canvas(shape).size(w, h).inert())
+            .children(vp_el);
 
         if let Some(on_pan) = self.on_pan {
             frame = frame

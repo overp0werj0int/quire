@@ -1,0 +1,19 @@
+Panning by wheel past the initial cull margin brings far cards into view without going blank or relying on debug self-check rebuilds (N1).
+note: Start.md
+state: {"left_open": true}
+at: 3.0
+events: tap:canvas:Canvases|C.canvas@0.3 tap:canvas-card:a@0.8 key:f@1.0 wheel:-1,0,764,425@2.0 wheel:-3000,0,764,425@2.04
+expect: text:canvas-card:b: 'Far card'
+--- before
+# Start
+--- file Canvases/C.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"a","type":"text","x":0,"y":0,"width":240,"height":120,"props":{"text":"Near card"}},
+  {"id":"b","type":"text","x":2400,"y":0,"width":240,"height":120,"props":{"text":"Far card"}}
+ ],
+ "edges": []
+}
+--- after
+# Start
