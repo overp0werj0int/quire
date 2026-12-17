@@ -118,6 +118,8 @@ pub(super) fn menu(v: V, m: &Menu, source: motion::InputSource) -> Card {
         MenuOf::AttachmentSort => list(v, key, m.at, 160.0, None, 0.0, attachment_sort_menu(v)),
         MenuOf::Attachment(rel) => list(v, key, m.at, 212.0, None, 0.0, attachment_tile_menu(v, rel)),
         MenuOf::OpenTabs => open_tabs_menu(v, key, m.at),
+        MenuOf::CanvasCard(id) => list(v, key, m.at, 212.0, None, 0.0, canvas_card_menu(v, id)),
+        MenuOf::CanvasEmpty(world) => list(v, key, m.at, 200.0, None, 0.0, canvas_empty_menu(*world)),
     };
     Card { el: el.transition(motion::modal_fade(source)), plane: None }
 }
@@ -182,6 +184,114 @@ fn folder(v: V, key: &str, at: (f32, f32)) -> El {
         ..item(&icons::FOLDER_OPEN, "More…", Box::new(|s, tx| s.go_welcome(tx)))
     }));
     list(v, key, at, min_w, None, 0.0, entries)
+}
+
+/// Context menu on a canvas card (`MenuOf::CanvasCard`).
+fn canvas_card_menu(v: V, id: &str) -> Vec<Entry> {
+    let node = v
+        .s
+        .canvas
+        .doc
+        .as_ref()
+        .and_then(|d| d.nodes.iter().find(|n| n.id == id));
+    let mut entries = Vec::new();
+    let Some(node) = node else {
+        return entries;
+    };
+    let id1 = id.to_string();
+    let id2 = id.to_string();
+    let id3 = id.to_string();
+    match node.kind.as_str() {
+        "file" => {
+            if let Some(rel) = node.file.clone()
+                && crate::canvas_app::is_note_path(&rel)
+            {
+                let rel_open = rel.clone();
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-step-in"),
+                    keys: Some(keymap::label_of("Enter")),
+                    ..item(&icons::PENCIL, "Step into note", Box::new(move |s, tx| {
+                        s.canvas.selected = vec![id1.clone()];
+                        s.canvas_step_in(tx);
+                    }))
+                }));
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-layout"),
+                    keys: Some("L".into()),
+                    ..item(&icons::LAYOUT_RIGHT, "Change view & layout…", Box::new(move |s, tx| {
+                        s.canvas_open_layout_picker(&id2, tx);
+                    }))
+                }));
+                entries.push(entry(Item {
+                    key: Some("canvas-menu-open-tab"),
+                    ..item(&icons::EXTERNAL, "Open note in tab", Box::new(move |s, tx| {
+                        s.open_file(&rel_open, None, tx);
+                    }))
+                }));
+            }
+        }
+        "text" => {
+            entries.push(entry(Item {
+                key: Some("canvas-menu-edit"),
+                keys: Some(keymap::label_of("Enter")),
+                ..item(&icons::PENCIL, "Edit text", Box::new(move |s, tx| {
+                    s.canvas_start_text_edit(&id1, tx);
+                }))
+            }));
+            entries.push(entry(Item {
+                key: Some("canvas-menu-make-note"),
+                ..item(&icons::FILE_PLUS, "Make it a note", Box::new(move |s, tx| {
+                    s.canvas_make_card_a_note(&id2, tx);
+                }))
+            }));
+        }
+        _ => {}
+    }
+    push_sep(&mut entries);
+    entries.push(entry(Item {
+        key: Some("canvas-menu-remove"),
+        keys: Some(keymap::label_of("Delete")),
+        destructive: true,
+        ..item(&icons::TRASH, "Remove from canvas", Box::new(move |s, tx| {
+            s.canvas_remove_card(&id3, tx);
+        }))
+    }));
+    entries
+}
+
+/// Context menu on empty canvas table space (`MenuOf::CanvasEmpty`).
+fn canvas_empty_menu(world: [f32; 2]) -> Vec<Entry> {
+    vec![
+        entry(Item {
+            key: Some("canvas-menu-insert"),
+            keys: Some("I".into()),
+            ..item(&icons::PLUS, "Insert note or attachment…", Box::new(|s, tx| {
+                s.canvas_open_insert(tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-menu-new-text"),
+            keys: Some("T".into()),
+            ..item(&icons::FILE_TEXT, "New text card", Box::new(move |s, tx| {
+                s.canvas_new_text_card(world, "", true, tx);
+            }))
+        }),
+        entry(Item {
+            key: Some("canvas-menu-new-note"),
+            keys: Some("N".into()),
+            ..item(&icons::FILE_PLUS, "New note here", Box::new(|s, tx| {
+                s.canvas_new_note(tx);
+            }))
+        }),
+        Entry::Sep,
+        entry(Item {
+            key: Some("canvas-menu-fit"),
+            keys: Some("F".into()),
+            ..item(&icons::FIT, "Fit to view", Box::new(|s, _| {
+                s.canvas_fit_all(false);
+            }))
+        }),
+    ]
 }
 
 /// A recent folder row's context menu on the welcome screen.

@@ -26,6 +26,8 @@ VERIFIED_COMPONENTS = {
     "components/action_card.rs": "fsm_welcome_action_card_and_inputs",
     "components/badge.rs": "fsm_palette_menu_and_tag_badge",
     "components/button.rs": "fsm_buttons_inputs_and_toast",
+    "components/canvas_overview.rs": "fsm_canvas_toolbar_and_overview",
+    "components/canvas_toolbar.rs": "fsm_canvas_toolbar_and_overview",
     "components/choice.rs": "fsm_settings_controls_and_sizes",
     "components/chrome.rs": "fsm_buttons_inputs_and_toast",
     "components/dialog.rs": "fsm_settings_controls_and_sizes",
@@ -678,6 +680,32 @@ def fsm_inline_draining_undo_row(tmp, fast, bin_path):
     check(parse_rect(rt2.get("rect:trash-restore:gone.md")) is not None, f"gone.md should be back in Trash list after Undo: {rt2}")
 
 
+def fsm_canvas_toolbar_and_overview(tmp, fast=False, bin_path=None):
+    """CanvasToolbar (components/canvas_toolbar.rs) and CanvasOverview (components/canvas_overview.rs):
+    toolbar mounts with Select/Hand/New/Text/Insert buttons, switches active tool on click/key,
+    and overview mounts with viewport frame once a card is placed on the canvas."""
+    folder = os.path.join(tmp, "canvas-fsm")
+    os.makedirs(os.path.join(folder, "Canvases"), exist_ok=True)
+    with open(os.path.join(folder, "Note.md"), "w") as f:
+        f.write("# Hello\n\nBody text.\n")
+    with open(os.path.join(folder, "Canvases", "Board.canvas"), "w") as f:
+        f.write('{\n "version": 1,\n "nodes": [\n  {"id":"n1","type":"file","file":"Note.md","x":40,"y":40,"width":320,"height":360,"props":{"view":"preview"}}\n ],\n "edges": []\n}\n')
+
+    r, _ = run_probe(
+        "tap:canvas:Canvases|Board.canvas@0.2 tap:canvas-tool-hand@0.6 tap:canvas-tool-select@0.9",
+        ["rect:canvas-toolbar", "role:canvas-toolbar", "rect:canvas-tool-select", "rect:canvas-tool-hand", "rect:canvas-overview", "role:canvas-overview"],
+        ["--folder", folder, "--open", "Note.md", "--state", '{"left_open":true}', "--at", "1.3"],
+        fast=fast,
+        bin_path=bin_path,
+    )
+    tb = parse_rect(r.get("rect:canvas-toolbar"))
+    ov = parse_rect(r.get("rect:canvas-overview"))
+    check(tb is not None and tb[2] > 100.0 and tb[3] >= 36.0, f"canvas-toolbar expected mounted: {r}")
+    check(r.get("role:canvas-toolbar") == "toolbar", f"canvas-toolbar role expected toolbar: {r}")
+    check(ov is not None and approx(ov[2], 184.0) and approx(ov[3], 118.0), f"canvas-overview Md expected 184x118: {r}")
+    check(r.get("role:canvas-overview") == "region", f"canvas-overview role expected region: {r}")
+
+
 TESTS = [
     fsm_buttons_inputs_and_toast,
     fsm_icon_buttons_and_find_toggles,
@@ -688,6 +716,7 @@ TESTS = [
     fsm_welcome_action_card_and_inputs,
     fsm_diff_view_and_panel_card,
     fsm_inline_draining_undo_row,
+    fsm_canvas_toolbar_and_overview,
 ]
 
 

@@ -272,6 +272,10 @@ pub enum MenuOf {
     Attachment(String),
     /// Top-bar open tabs dropdown under `tabs-menu-btn`.
     OpenTabs,
+    /// Right-click context menu on a card inside an open canvas.
+    CanvasCard(String),
+    /// Right-click context menu on empty canvas table space (world coordinates).
+    CanvasEmpty([f32; 2]),
 }
 
 impl MenuOf {
@@ -296,6 +300,8 @@ impl MenuOf {
             Self::AttachmentSort => "att-sort-menu",
             Self::Attachment(_) => "att-menu",
             Self::OpenTabs => "tabs-menu",
+            Self::CanvasCard(_) => "canvas-card-menu",
+            Self::CanvasEmpty(_) => "canvas-empty-menu",
         }
     }
 }

@@ -10,7 +10,7 @@ use crate::layer::{board_tile_key, preview_tile_key, tile_key};
 use crate::map::Layout as MapLayout;
 use crate::roles::Roles;
 use crate::ui::V;
-use crate::ui::components::{choice_card, kbd, popup_frame};
+use crate::ui::components::{Button, choice_card, kbd, popup_frame, seg, segmented_sm};
 use crate::ui::icons::CHECK;
 use crate::ui::layer::Card;
 use crate::ui::styles::{sans, scale, weight};
@@ -35,6 +35,11 @@ struct LayoutTile {
 }
 
 pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
+    if v.s.is_canvas_tab()
+        && let Some(card_id) = v.s.canvas.picker_node.clone()
+    {
+        return canvas_layouts(v, &card_id, source);
+    }
     let c = Roles::new(v.p);
     let mode = v.s.mode;
     let (tiles, foot_text): (Vec<LayoutTile>, &'static str) = match mode {
@@ -156,6 +161,263 @@ pub(in crate::ui) fn layouts(v: V, source: motion::InputSource) -> Card {
                     s.map_set_layout(l, tx);
                     true
                 }
+            }
+        });
+    Card { el: card.transition(motion::modal_fade(source)), plane: None }
+}
+
+/// Canvas mode extension of the shared layout picker (`SPEC.md` decision 2 & `shot-placing.png`):
+/// lets the user choose any of the 5 real views (`Source | Edit | Preview | Map | Board`) and any
+/// of that view's real layouts while the placed card updates live behind the picker.
+fn canvas_layouts(v: V, card_id: &str, source: motion::InputSource) -> Card {
+    use crate::canvas_app::node_view_and_layout;
+    use crate::note_view::ViewLayout;
+
+    let c = Roles::new(v.p);
+    let node_opt = v
+        .s
+        .canvas
+        .doc
+        .as_ref()
+        .and_then(|d| d.nodes.iter().find(|n| n.id == card_id));
+    let (note_name, cur_mode, cur_layout, note_text) = match node_opt {
+        Some(n) => {
+            let rel = n.file.as_deref().unwrap_or("");
+            let (m, l) = node_view_and_layout(n);
+            (crate::md::base(rel).to_string(), m, l, v.s.note_text_for(rel))
+        }
+        None => ("Note".to_string(), Mode::Preview, None, ""),
+    };
+
+    let modes = [
+        (Mode::Source, "Source", "canvas-pick-view-source"),
+        (Mode::Edit, "Edit", "canvas-pick-view-edit"),
+        (Mode::Preview, "Preview", "canvas-pick-view-preview"),
+        (Mode::Map, "Map", "canvas-pick-view-map"),
+        (Mode::Board, "Board", "canvas-pick-view-board"),
+    ];
+    let cid_seg = card_id.to_string();
+    let view_segs: Vec<_> = modes
+        .into_iter()
+        .map(|(m, lbl, key)| {
+            let cid = cid_seg.clone();
+            seg(lbl, m == cur_mode, move |s: &mut App, tx: &mut Tx| {
+                s.canvas_set_card_view(&cid, m, None, tx);
+            })
+            .key(key)
+        })
+        .collect();
+    let view_bar = segmented_sm(v.p, "canvas-view-tabs", "View", view_segs);
+
+    let cid_tile = card_id.to_string();
+    let tiles: Vec<LayoutTile> = match cur_mode {
+        Mode::Preview => {
+            let now = match cur_layout {
+                Some(ViewLayout::Preview(l)) => l,
+                _ => crate::front_matter::preview_layout_of(note_text),
+            };
+            PreviewLayout::ALL
+                .into_iter()
+                .map(|l| {
+                    let cid = cid_tile.clone();
+                    LayoutTile {
+                        key: preview_tile_key(l),
+                        name: l.name(),
+                        current: l == now,
+                        plate: super::preview::layout_schematic(v.p, l),
+                        pick: Box::new(move |s: &mut App, tx: &mut Tx| {
+                            s.canvas_set_card_view(&cid, Mode::Preview, Some(ViewLayout::Preview(l)), tx);
+                        }),
+                    }
+                })
+                .collect()
+        }
+        Mode::Board => {
+            let now = match cur_layout {
+                Some(ViewLayout::Board(l)) => l,
+                _ => crate::board::layout_of(note_text),
+            };
+            BoardLayout::ALL
+                .into_iter()
+                .map(|l| {
+                    let cid = cid_tile.clone();
+                    LayoutTile {
+                        key: board_tile_key(l),
+                        name: l.name(),
+                        current: l == now,
+                        plate: super::board::layout_schematic(v.p, l),
+                        pick: Box::new(move |s: &mut App, tx: &mut Tx| {
+                            s.canvas_set_card_view(&cid, Mode::Board, Some(ViewLayout::Board(l)), tx);
+                        }),
+                    }
+                })
+                .collect()
+        }
+        Mode::Map => {
+            let now = match cur_layout {
+                Some(ViewLayout::Map(l)) => l,
+                _ => MapLayout::Both,
+            };
+            MapLayout::ALL
+                .into_iter()
+                .map(|l| {
+                    let cid = cid_tile.clone();
+                    LayoutTile {
+                        key: tile_key(l),
+                        name: l.name(),
+                        current: l == now,
+                        plate: super::map::layout_schematic(v.p, l),
+                        pick: Box::new(move |s: &mut App, tx: &mut Tx| {
+                            s.canvas_set_card_view(&cid, Mode::Map, Some(ViewLayout::Map(l)), tx);
+                        }),
+                    }
+                })
+                .collect()
+        }
+        Mode::Source | Mode::Edit => Vec::new(),
+    };
+
+    let count = tiles.len();
+    let per = count.clamp(1, 3);
+    let mut grid = col()
+        .key("layout-tiles")
+        .gap(GAP)
+        .role("radiogroup")
+        .label("Layout")
+        .focus_group();
+    if count > 0 {
+        let mut tile_iter = tiles.into_iter().enumerate();
+        let mut remaining = count;
+        while remaining > 0 {
+            let take = remaining.min(per);
+            let mut line = row().gap(GAP);
+            for _ in 0..take {
+                if let Some((idx, item)) = tile_iter.next() {
+                    line = line.child(tile(v, &c, item, idx));
+                }
+            }
+            grid = grid.child(line);
+            remaining -= take;
+        }
+    } else {
+        grid = grid.child(
+            text(if cur_mode == Mode::Source {
+                "Plain Markdown source editor inside this card."
+            } else {
+                "Live formatted Markdown editor inside this card."
+            })
+            .font(sans(scale::SMALL, weight::REGULAR))
+            .color(c.dim),
+        );
+    }
+
+    let w = (per.max(3) as f32 * TILE_W + (per.max(3) - 1) as f32 * GAP + 2.0 * PAD).max(368.0);
+    let anchor = v.s.canvas.picker_anchor.unwrap_or([v.vw * 0.5 - w * 0.5, v.shell_frame().bar_bottom() + 24.0]);
+    let x = anchor[0].clamp(EDGE, (v.vw - w - EDGE).max(EDGE));
+    let y = anchor[1].clamp(v.shell_frame().bar_bottom() + EDGE, (v.vh - 280.0).max(EDGE));
+
+    let header = row()
+        .key("layouts-header")
+        .h(crate::ui::tokens::size::CONTROL_BAR)
+        .gap(crate::ui::tokens::space::GAP_CONTROL)
+        .center_y()
+        .child(
+            text(format!("Open {note_name} as"))
+                .font(sans(scale::CONTROL, weight::SEMIBOLD))
+                .color(c.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            Button::ghost(v.p, "layouts-done", "Done")
+                .sm()
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    s.canvas.picker_node = None;
+                    s.close_layers(tx);
+                }),
+        );
+    let foot = text("Keys 1 to 5 change the view, arrows the layout. This canvas remembers it.")
+        .font(sans(scale::SMALL, weight::REGULAR))
+        .color(v.p.mute)
+        .wrap();
+
+    let cid_key = card_id.to_string();
+    let card = popup_frame(col(), v.p)
+        .key("layouts")
+        .role("dialog")
+        .label("Choose view and layout")
+        .absolute(x, y)
+        .w(w)
+        .padding(PAD)
+        .gap(10.0)
+        .radius(radius::FIELD)
+        .child(header)
+        .child(view_bar)
+        .child(grid)
+        .child(foot)
+        .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+            if ev.mods != rune::Mods::default() {
+                return false;
+            }
+            match &ev.key {
+                rune::Key::Enter | rune::Key::Escape => {
+                    s.canvas.picker_node = None;
+                    s.close_layers(tx);
+                    true
+                }
+                rune::Key::Text(t) => match t.as_str() {
+                    "1" => { s.canvas_set_card_view(&cid_key, Mode::Source, None, tx); true }
+                    "2" => { s.canvas_set_card_view(&cid_key, Mode::Edit, None, tx); true }
+                    "3" => { s.canvas_set_card_view(&cid_key, Mode::Preview, None, tx); true }
+                    "4" => { s.canvas_set_card_view(&cid_key, Mode::Map, None, tx); true }
+                    "5" => { s.canvas_set_card_view(&cid_key, Mode::Board, None, tx); true }
+                    _ => false,
+                },
+                rune::Key::Left | rune::Key::Right => {
+                    let dir: i32 = if ev.key == rune::Key::Right { 1 } else { -1 };
+                    let cur = s
+                        .canvas
+                        .doc
+                        .as_ref()
+                        .and_then(|d| d.nodes.iter().find(|n| n.id == cid_key))
+                        .map(node_view_and_layout);
+                    let Some((m, l)) = cur else { return false };
+                    match m {
+                        Mode::Preview => {
+                            let all = PreviewLayout::ALL;
+                            let idx = match l {
+                                Some(ViewLayout::Preview(p)) => all.iter().position(|&x| x == p).unwrap_or(0),
+                                _ => 0,
+                            };
+                            let next = all[(idx as i32 + dir).rem_euclid(all.len() as i32) as usize];
+                            s.canvas_set_card_view(&cid_key, Mode::Preview, Some(ViewLayout::Preview(next)), tx);
+                            true
+                        }
+                        Mode::Map => {
+                            let all = MapLayout::ALL;
+                            let idx = match l {
+                                Some(ViewLayout::Map(ml)) => all.iter().position(|&x| x == ml).unwrap_or(0),
+                                _ => 0,
+                            };
+                            let next = all[(idx as i32 + dir).rem_euclid(all.len() as i32) as usize];
+                            s.canvas_set_card_view(&cid_key, Mode::Map, Some(ViewLayout::Map(next)), tx);
+                            true
+                        }
+                        Mode::Board => {
+                            let all = BoardLayout::ALL;
+                            let idx = match l {
+                                Some(ViewLayout::Board(bl)) => all.iter().position(|&x| x == bl).unwrap_or(0),
+                                _ => 0,
+                            };
+                            let next = all[(idx as i32 + dir).rem_euclid(all.len() as i32) as usize];
+                            s.canvas_set_card_view(&cid_key, Mode::Board, Some(ViewLayout::Board(next)), tx);
+                            true
+                        }
+                        _ => false,
+                    }
+                }
+                _ => false,
             }
         });
     Card { el: card.transition(motion::modal_fade(source)), plane: None }

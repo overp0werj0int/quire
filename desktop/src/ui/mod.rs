@@ -330,7 +330,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .on_any_press(|s: &mut App, _, ev, tx| s.zen_pointer_press(ev.window_x, ev.window_y, tx))
             .on_pointer_move_local(|s: &mut App, ev, tx| s.zen_pointer_move(ev.window_x, ev.window_y, ev.pressing, tx));
     }
-    if s.map_editable() {
+    if s.is_canvas_tab() && s.layer().is_none() && s.canvas.stepped_in.is_none() && s.canvas.editing_text.is_none() {
+        root = root.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {
+            s.canvas_paste(content, tx);
+        });
+    } else if s.map_editable() {
         // A copied image or image file goes in as an image node (MAP-048), text as a node.
         root = root.on_paste_content(|s: &mut App, content: &rune::ClipboardContent, tx: &mut rune::Tx| {
             if !s.paste_content(content, tx) {

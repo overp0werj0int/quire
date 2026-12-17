@@ -313,6 +313,20 @@ impl App {
         self.link_images(&rels, tx)
     }
 
+    /// Saves raw bytes into `Attachments/<unique name>` and refreshes the attachments folder list.
+    pub fn save_attachment_bytes(&mut self, base_name: &str, bytes: &[u8]) -> Option<String> {
+        let root = self.vault.as_ref().map(|v| v.path.clone())?;
+        let dir = root.join(ATTACHMENTS);
+        let name = unique(&dir, base_name);
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| crate::vault::write_atomic(&dir.join(&name), bytes)) {
+            self.notice = Some(format!("Could not save the image: {e}"));
+            return None;
+        }
+        self.ensure_attachments_folder_listed();
+        self.images.forget_index();
+        Some(format!("{ATTACHMENTS}/{name}"))
+    }
+
     /// Saves pasted PNG bytes into `Attachments/` and links them at the caret.
     pub fn paste_image(&mut self, png: &[u8], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };

@@ -7,6 +7,8 @@
 pub mod action_card;
 pub mod badge;
 pub mod button;
+pub mod canvas_overview;
+pub mod canvas_toolbar;
 pub mod choice;
 pub mod chrome;
 pub mod dialog;
@@ -41,6 +43,10 @@ pub use badge::{
 };
 #[allow(unused_imports)]
 pub use button::{Button, ButtonSize, ButtonVariant};
+#[allow(unused_imports)]
+pub use canvas_overview::{CanvasOverview, CanvasOverviewSize, OverviewItem};
+#[allow(unused_imports)]
+pub use canvas_toolbar::{CanvasToolItem, CanvasToolbar, CanvasToolbarSize};
 #[allow(unused_imports)]
 pub use choice::{
     CHECKBOX_STROKE_W, CheckboxSize, checkbox_box, checkbox_box_sized, checkbox_box_typeset, checkbox_control, choice_card, choice_pill,

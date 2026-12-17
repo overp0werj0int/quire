@@ -754,6 +754,34 @@ pub(super) fn scroll_fade() -> rune::ScrollFade {
     rune::ScrollFade::strength(40.0).full_at(1.0).linear()
 }
 
+/// Renders a short standalone Markdown string (such as a canvas `text` card) using Quire's real
+/// block renderer (`blocks::build` + `Cx::top_block`).
+pub(super) fn render_markdown(v: V, key: String, src: &str, width: f32) -> El {
+    let doc = crate::blocks::build(src);
+    let look = look_for(v, width.max(80.0), crate::front_matter::PreviewLayout::Default);
+    let gaps = page::gaps(look.b, &doc.blocks);
+    let cx = Cx {
+        v,
+        look: &look,
+        doc: Some(&doc),
+        find: None,
+        selectable: false,
+        page_chrome: false,
+        link_line: false,
+        diagrams: true,
+        tags: None,
+        sidenotes_active: false,
+        note_path: None,
+    };
+    let tone = Tone { color: look.c.text, size: look.b, lead: look.lead, contained: true, quote_depth: 0 };
+    let mut col_el = col().key(key).w_full();
+    for (i, bl) in doc.blocks.iter().enumerate() {
+        let gap = if i == 0 { 0.0 } else { gaps.get(i).copied().unwrap_or(0.0) };
+        col_el = col_el.child(el().w_full().pt(gap).child(cx.top_block(bl, tone).w_full()));
+    }
+    col_el
+}
+
 /// Renders any note's live Preview (`Default` or `Typeset`) inside an explicit viewport size
 /// (`spec.size`) with non-clashing keys (`spec.id`), heading-depth filtering, lifted-block
 /// filtering, and inline lifted-out placeholders. Reuses the exact real `Cx::top_block` renderer.

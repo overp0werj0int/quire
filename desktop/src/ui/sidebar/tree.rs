@@ -445,13 +445,28 @@ fn note_row(v: V, path: &str, depth: usize, on: bool) -> El {
             .on_press_pointer(move |s: &mut App, _| s.toggle_pin(&pin_path))
             .pin(None, Some((ROW_H - TARGET) / 2.0), Some(pin_right), None)
     });
+    let on_canvas = v.s.is_canvas_tab()
+        && v.s
+            .canvas
+            .doc
+            .as_ref()
+            .is_some_and(|d| d.nodes.iter().any(|n| n.file.as_deref() == Some(path)));
+    let canvas_dot = on_canvas.then(|| {
+        el().key(row_key("on-canvas-dot", path))
+            .size(5.0, 5.0)
+            .radius(2.5)
+            .fill(c.accent)
+            .mr(4.0)
+            .inert()
+    });
     if locked || conflict {
         r.gap(6.0)
             .child(head)
+            .children(canvas_dot)
             .children(note_status_icons(v.p, "tree", path, conflict, locked.then_some(unlocked)))
             .children(pin_btn)
     } else {
-        r.child(head).children(pin_btn)
+        r.child(head).children(canvas_dot).children(pin_btn)
     }
 }
 

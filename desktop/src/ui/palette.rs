@@ -129,9 +129,10 @@ fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool
 fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let p = v.p;
     let q = &pal.q;
-    let moving = d.mode == PalMode::MoveFolder;
+    let moving = matches!(d.mode, PalMode::MoveFolder | PalMode::CanvasInsert);
     let input_lbl = match d.mode {
         PalMode::MoveFolder => "Move to folder",
+        PalMode::CanvasInsert => "Insert on canvas",
         PalMode::All => "Command palette",
         PalMode::Files => "Quick switcher",
         PalMode::Commands => "Commands",
@@ -141,6 +142,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     };
     let input_ph = match d.mode {
         PalMode::MoveFolder => "Choose destination folder…",
+        PalMode::CanvasInsert => "Insert a note or attachment…",
         PalMode::All => "Search notes, commands, headings, tasks, #tags…",
         PalMode::Files => "Find a note by name…",
         PalMode::Commands => "Type a command…",
@@ -150,6 +152,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     };
     let list_lbl = match d.mode {
         PalMode::MoveFolder => "Folders",
+        PalMode::CanvasInsert => "Insert",
         PalMode::All => "Results",
         PalMode::Files => "Notes",
         PalMode::Commands => "Commands",
@@ -509,6 +512,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
 
     let dialog_lbl = match d.mode {
         PalMode::MoveFolder => "Move to folder",
+        PalMode::CanvasInsert => "Insert on canvas",
         PalMode::All => "Command palette",
         PalMode::Commands => "Commands",
         PalMode::Files => "Quick switcher",
@@ -549,7 +553,7 @@ fn on_pal_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(d) = pal_data(s, dark) else { return false };
     let n = d.items.len().max(1);
     // `Tab` / `Shift+Tab` cycles inline scope pills cleanly while keeping focus on the input.
-    if ev.key == Key::Tab && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.logo && d.mode != PalMode::MoveFolder {
+    if ev.key == Key::Tab && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.logo && !matches!(d.mode, PalMode::MoveFolder | PalMode::CanvasInsert) {
         if let Some(p) = s.pal_mut() {
             let dir = if ev.mods.shift { -1 } else { 1 };
             p.mode = p.mode.cycle(dir);

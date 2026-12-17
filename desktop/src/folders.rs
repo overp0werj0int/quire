@@ -647,7 +647,17 @@ impl App {
                 }
                 if dn.active {
                     let (x, y) = (dn.x, dn.y);
-                    tx.element_at(x, y, |s: &mut App, picked, _| {
+                    tx.element_at(x, y, move |s: &mut App, picked, _| {
+                        let over_canvas = s.is_canvas_tab()
+                            && picked.as_ref().is_some_and(|p| p.path().contains("canvas-stage"));
+                        if over_canvas {
+                            s.canvas.drop_hover = Some([x, y]);
+                            if let Some(dn) = &mut s.dragging {
+                                dn.target = None;
+                            }
+                            return;
+                        }
+                        s.canvas.drop_hover = None;
                         let target = picked.and_then(|p| folder_at(p.path()));
                         if let Some(dn) = &mut s.dragging {
                             dn.target = target.filter(|f| {
@@ -662,11 +672,20 @@ impl App {
                 }
             }
             Phase::Up => {
+                let over_canvas = self.canvas.drop_hover.take();
                 if let Some(dn) = self.dragging.take()
                     && dn.active
-                    && let Some(t) = dn.target
                 {
-                    self.move_note(&dn.path, &t, tx);
+                    if let Some(pt) = over_canvas {
+                        self.canvas_drop_sidebar_note(&dn.path, pt, tx);
+                    } else if self.is_canvas_tab() && {
+                        let sr = self.canvas.stage_rect.get();
+                        dn.x >= sr[0] && dn.x <= sr[0] + sr[2] && dn.y >= sr[1] && dn.y <= sr[1] + sr[3]
+                    } {
+                        self.canvas_drop_sidebar_note(&dn.path, [dn.x, dn.y], tx);
+                    } else if let Some(t) = dn.target {
+                        self.move_note(&dn.path, &t, tx);
+                    }
                 }
             }
         }

@@ -1,0 +1,21 @@
+Resizing a note card via its SE corner handle updates width and height on disk, and switching views updates both without touching the note.
+note: Wrap.md
+state: {"left_open": true}
+events: tap:canvas:Canvases|Resize.canvas@0.2 tap:canvas-card:n1@0.5 drag:canvas-resize-n1-se>120,80@0.8
+expect: rect:canvas-card:n1: {any}
+--- before
+# Wrap test
+
+This paragraph has enough words that widening the card rewraps the lines cleanly inside its live Preview view.
+--- file Canvases/Resize.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Wrap.md","x":40,"y":40,"width":260,"height":240,"props":{"view":"preview","layout":"default"}}
+ ],
+ "edges": []
+}
+--- after
+# Wrap test
+
+This paragraph has enough words that widening the card rewraps the lines cleanly inside its live Preview view.

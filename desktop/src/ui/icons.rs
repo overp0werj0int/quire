@@ -351,6 +351,53 @@ pub static LAYOUT_PREVIEW_TYPESET: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="28" y="28" width="200" height="200" rx="16"/><path d="M72 68H152M58 108H146M58 140H146M58 172H132M174 108H200M174 128H196M174 166H200"/></g>"#,
 };
 
+// Canvas toolbar icons (Phosphor-style 256x256 geometric strokes)
+pub static CURSOR: Icon = Icon {
+    name: "CURSOR",
+    view: 256.0,
+    body: r#"<path d="M52,40 L108,212 L134,146 L202,120 Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>"#,
+};
+pub static HAND: Icon = Icon {
+    name: "HAND",
+    view: 256.0,
+    body: r#"<path d="M88,124V56a12,12,0,0,1,24,0V116M112,116V44a12,12,0,0,1,24,0V116M136,116V56a12,12,0,0,1,24,0V124M160,124V84a12,12,0,0,1,24,0V152a64,64,0,0,1-128,0V108a12,12,0,0,1,24,0v24" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub static STICKY: Icon = Icon {
+    name: "STICKY",
+    view: 256.0,
+    body: r#"<path d="M48,48H208V156L156,208H48ZM156,208V156H208" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub static RECTANGLE: Icon = Icon {
+    name: "RECTANGLE",
+    view: 256.0,
+    body: r#"<rect x="36" y="56" width="184" height="144" rx="16" fill="none" stroke="currentColor" stroke-width="16"/>"#,
+};
+pub static CIRCLE: Icon = Icon {
+    name: "CIRCLE",
+    view: 256.0,
+    body: r#"<circle cx="128" cy="128" r="88" fill="none" stroke="currentColor" stroke-width="16"/>"#,
+};
+pub static DIAMOND: Icon = Icon {
+    name: "DIAMOND",
+    view: 256.0,
+    body: r#"<path d="M128,32 L224,128 L128,224 L32,128 Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>"#,
+};
+pub static LINE_SEGMENT: Icon = Icon {
+    name: "LINE_SEGMENT",
+    view: 256.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"><circle cx="64" cy="192" r="20"/><circle cx="192" cy="64" r="20"/><path d="M78,178 L178,78"/></g>"#,
+};
+pub static SCRIBBLE: Icon = Icon {
+    name: "SCRIBBLE",
+    view: 256.0,
+    body: r#"<path d="M40,180 C68,68 112,68 120,136 C128,204 168,200 184,116 C194,68 212,96 220,148" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>"#,
+};
+pub static PLAY: Icon = Icon {
+    name: "PLAY",
+    view: 256.0,
+    body: r#"<path d="M76,48 L208,128 L76,208 Z" fill="currentColor" stroke="currentColor" stroke-width="12" stroke-linejoin="round"/>"#,
+};
+
 /// The icon for a preview layout, shown in the title bar's Layout button.
 pub fn preview_icon_of(layout: crate::front_matter::PreviewLayout) -> &'static Icon {
     use crate::front_matter::PreviewLayout;

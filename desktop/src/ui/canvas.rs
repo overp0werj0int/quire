@@ -1,16 +1,33 @@
-//! Canvas workspace view (Stage 1: breadcrumb, read-only parse error display, dotted table
-//! surface with empty-canvas help line, and right panel shell).
+//! Canvas workspace view (Stages 1 & 3: breadcrumb, read-only parse error display, infinite
+//! dotted table with GPU pan/zoom, LOD culling, live note cards in all 5 views & layouts,
+//! Markdown text cards, image cards, select/marquee/move/resize/snap, `CanvasToolbar`,
+//! `CanvasOverview`, and zoom HUD).
 
-use rune::{El, Key, KeyEvent, Mods, Shape, Tx, col, el, icon, row, text, text_input};
+use rune::{
+    Color, Cursor, Drag, El, Key, KeyEvent, MagnifyEvent, Mods, PointerButton, Shape, Tx,
+    WheelEvent, col, el, icon, row, text, text_input,
+};
 
 use super::V;
-use super::components::{Button, Hint, IconButton, IconButtonSize, input_focus_ring_when, label};
-use super::icons::{CANVAS, COPY};
+use super::components::{
+    Button, CanvasOverview, CanvasToolItem, CanvasToolbar, Hint, IconButton, IconButtonSize,
+    OverviewItem, input_focus_ring_when, label, popup_frame, selection_overlay,
+};
+use super::icons::{CANVAS, COPY, CURSOR, FILE_PLUS, FILE_TEXT, FIT, HAND, MINUS, PLUS};
 use super::styles::{self, medium, mono, mono_line, sans, scale, weight};
-use super::tokens::{Zone, radius, size, space};
-use crate::app::App;
-use crate::canvas;
+use super::tokens::{Elevation, Zone, radius, size, space};
+use crate::app::{App, Mode};
+use crate::canvas::{self, CanvasNode};
+use crate::canvas_app::{
+    CanvasDrag, CanvasTool, LOD_ZOOM, ResizeHandle, WORLD_HALF, is_note_path, mode_label,
+    node_text, node_view_and_layout,
+};
+use crate::md;
+use crate::note_view::NoteViewSpec;
 use crate::roles::Roles;
+
+/// Height of the quiet filename header strip on a note/image card.
+const CARD_HEADER_H: f32 = 28.0;
 
 /// Title bar breadcrumb for an open canvas (`Canvases / <name>`), reusing the shared inline
 /// titlebar rename field (`"rename"`).
@@ -104,14 +121,27 @@ pub(super) fn crumb(v: V) -> El {
         .child(title)
 }
 
-/// Top-bar tools for a canvas tab (placeholder expanded in Stages 3–8).
-pub(super) fn layout_tools(_v: V, r: El) -> El {
+/// Top-bar tools for a canvas tab (`Undo` when history is non-empty).
+pub(super) fn layout_tools(v: V, mut r: El) -> El {
+    let p = v.p;
+    let s = v.s;
+    if s.canvas.parse_error.is_none() && s.canvas_can_undo() {
+        r = r.child(
+            Button::ghost(p, "canvas-undo", "Undo")
+                .sm()
+                .zone(Zone::Chrome)
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    s.canvas_undo(tx);
+                })
+                .no_window_drag(),
+        );
+    }
     r
 }
 
 /// Builds a dotted background `Shape` covering `w × h` at spacing `step`.
-pub(crate) fn dot_grid_shape(w: f32, h: f32, ox: f32, oy: f32, step: f32, r: f32, color: rune::Color) -> Shape {
-    let step = step.max(8.0);
+pub(crate) fn dot_grid_shape(w: f32, h: f32, ox: f32, oy: f32, step: f32, r: f32, color: Color) -> Shape {
+    let step = step.max(12.0);
     let mut shape = Shape::new();
     let sx = ((ox % step) + step) % step;
     let sy = ((oy % step) + step) % step;
@@ -129,8 +159,8 @@ pub(crate) fn dot_grid_shape(w: f32, h: f32, ox: f32, oy: f32, step: f32, r: f32
 }
 
 /// Main canvas viewport. When the `.canvas` file cannot be parsed, renders a read-only text view
-/// with the failing line named (and never overwrites disk). Otherwise renders the dotted canvas
-/// surface with the empty-canvas help line when empty.
+/// with the failing line named (and never overwrites disk). Otherwise renders the infinite dotted
+/// table with live cards, toolbar, overview minimap, and zoom HUD.
 pub(super) fn view(v: V) -> El {
     let p = v.p;
     let s = v.s;
@@ -141,17 +171,80 @@ pub(super) fn view(v: V) -> El {
     if let Some(err) = &s.canvas.parse_error {
         return parse_error_view(v, rel, err);
     }
-    let node_count = s.canvas.doc.as_ref().map_or(0, |d| d.nodes.len());
+    let Some(doc) = &s.canvas.doc else {
+        return el().key("canvas-empty").grow(1.0);
+    };
+
+    let cam = s.canvas_camera();
+    let sr = s.canvas.stage_rect.get();
+    let sw = sr[2].max(v.vw).max(400.0);
+    let sh = sr[3].max(v.vh).max(300.0);
+
+    // Dot grid spacing adapts smoothly to zoom (keeps dots readable when zoomed far out).
+    let mut step = 24.0 * cam.zoom;
+    while step < 14.0 {
+        step *= 2.0;
+    }
+    while step > 56.0 {
+        step *= 0.5;
+    }
     let bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.03 } else { 0.025 });
-    let dot_col = p.line.alpha(if p.dark { 0.45 } else { 0.7 });
-    let dw = v.vw.max(400.0);
-    let dh = v.vh.max(300.0);
-    let dots = rune::canvas(dot_grid_shape(dw, dh, 12.0, 12.0, 24.0, 1.1, dot_col))
+    let dot_col = p.line.alpha(if p.dark { 0.45 } else { 0.72 });
+    let dots = rune::canvas(dot_grid_shape(sw, sh, cam.pan[0], cam.pan[1], step, 1.1, dot_col))
         .key("canvas-dots")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
 
-    let mut stage = col()
+    // Visible world bounding box + margin for LOD & culling (keeps 20+ notes smooth).
+    let vis = s.canvas_visible_world();
+    let margin = 200.0 / cam.zoom.max(0.2);
+    let vx0 = vis[0] - margin;
+    let vy0 = vis[1] - margin;
+    let vx1 = vis[0] + vis[2] + margin;
+    let vy1 = vis[1] + vis[3] + margin;
+
+    let mut world = el()
+        .key("canvas-world")
+        .pin(Some(-WORLD_HALF), Some(-WORLD_HALF), None, None)
+        .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+        .live_offset(&s.canvas.live_pan)
+        .live_scale(&s.canvas.live_zoom);
+
+    for node in &doc.nodes {
+        let nx0 = node.x as f32;
+        let ny0 = node.y as f32;
+        let nw = (node.width as f32).max(40.0);
+        let nh = (node.height as f32).max(40.0);
+        if nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1 {
+            continue;
+        }
+        world = world.child(card_el(v, node, cam.zoom));
+    }
+
+    // Alignment snap guides (thin accent hairlines while dragging or resizing).
+    if !s.canvas.snap_guides.is_empty() {
+        let mut gshape = Shape::new();
+        let gw = 1.0 / cam.zoom.max(0.25);
+        for g in &s.canvas.snap_guides {
+            let (a, b) = if g.vertical {
+                ([g.at + WORLD_HALF, g.lo + WORLD_HALF], [g.at + WORLD_HALF, g.hi + WORLD_HALF])
+            } else {
+                ([g.lo + WORLD_HALF, g.at + WORLD_HALF], [g.hi + WORLD_HALF, g.at + WORLD_HALF])
+            };
+            gshape = gshape.stroke(vec![a, b], gw, c.accent.alpha(0.85));
+        }
+        world = world.child(
+            rune::canvas(gshape)
+                .key("canvas-snap-guides")
+                .pin(Some(0.0), Some(0.0), None, None)
+                .size(WORLD_HALF * 2.0, WORLD_HALF * 2.0)
+                .paint_order(40)
+                .inert(),
+        );
+    }
+
+    let cursor = if s.canvas.tool == CanvasTool::Hand { Cursor::Grab } else { Cursor::Default };
+    let mut stage = el()
         .key("canvas-stage")
         .grow(1.0)
         .w_full()
@@ -160,41 +253,583 @@ pub(super) fn view(v: V) -> El {
         .min_h(0.0)
         .fill(bg)
         .clip_rounded(0.0)
-        .child(dots);
+        .cursor(cursor)
+        .on_layout_tx(|s: &mut App, r, tx| s.canvas_stage_laid_out(r, tx))
+        .on_wheel(|s: &mut App, ev: WheelEvent, tx: &mut Tx| {
+            s.touch_activity();
+            s.canvas_wheel(&ev, tx);
+            true
+        })
+        .on_magnify(|s: &mut App, ev: MagnifyEvent, tx: &mut Tx| {
+            s.touch_activity();
+            s.canvas_magnify(&ev, tx);
+            true
+        })
+        .pointer_buttons([PointerButton::Middle])
+        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            s.canvas_stage_drag(d, false, tx);
+        })
+        .on_secondary_press(|s: &mut App, at, tx: &mut Tx| {
+            s.canvas_open_empty_menu((at.x, at.y), tx);
+        })
+        .child(dots)
+        .child(world);
 
-    if node_count == 0 {
-        let help = row()
-            .key("canvas-empty-help")
-            .grow(1.0)
+    // Empty-canvas quiet help line (`SPEC.md` decision 6).
+    if doc.nodes.is_empty() {
+        stage = stage.child(
+            row()
+                .key("canvas-empty-help")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .justify_center()
+                .center_y()
+                .inert()
+                .child(
+                    text("Drop notes here, or press I to insert.")
+                        .font(sans(scale::BODY, weight::REGULAR))
+                        .color(c.faint),
+                ),
+        );
+    }
+
+    // Marquee selection rectangle in stage-local coordinates.
+    if let Some(CanvasDrag::Marquee { start, cur, .. }) = &s.canvas.drag {
+        let x0 = start[0].min(cur[0]) - sr[0];
+        let y0 = start[1].min(cur[1]) - sr[1];
+        let mw = (start[0] - cur[0]).abs();
+        let mh = (start[1] - cur[1]).abs();
+        if mw > 2.0 || mh > 2.0 {
+            stage = stage.child(
+                selection_overlay(p, "canvas-marquee", radius::INNER, 1.5, 0.75)
+                    .pin(Some(x0), Some(y0), None, None)
+                    .size(mw, mh)
+                    .paint_order(45),
+            );
+        }
+    }
+
+    // Sidebar drop target subtle highlight border while dragging a note over the canvas.
+    if s.canvas.drop_hover.is_some() {
+        stage = stage.child(
+            selection_overlay(p, "canvas-drop-ring", radius::INNER, 2.0, 0.8)
+                .pin(Some(4.0), Some(4.0), Some(4.0), Some(4.0))
+                .paint_order(48),
+        );
+    }
+
+    // Floating Overview minimap (bottom-left) when canvas has cards.
+    if !doc.nodes.is_empty() {
+        let items: Vec<OverviewItem> = doc
+            .nodes
+            .iter()
+            .map(|n| OverviewItem {
+                rect: [n.x as f32, n.y as f32, n.width as f32, n.height as f32],
+                is_group: n.kind == "group",
+                selected: s.canvas.is_selected(&n.id),
+            })
+            .collect();
+        let overview = CanvasOverview::new(p, "canvas-overview", items, vis)
+            .on_pan(|s: &mut App, world, tx: &mut Tx| s.canvas_center_on_world(world, tx))
+            .el();
+        stage = stage.child(
+            el().pin(Some(space::PX_16), None, None, Some(space::PX_16))
+                .paint_order(50)
+                .child(overview),
+        );
+    }
+
+    // Floating Tool Bar (bottom-center).
+    let toolbar = CanvasToolbar::new(
+        p,
+        "canvas-toolbar",
+        vec![
+            CanvasToolItem {
+                key: "canvas-tool-select".into(),
+                glyph: &CURSOR,
+                label: "Select".into(),
+                shortcut: "V",
+                active: s.canvas.tool == CanvasTool::Select,
+                on_press: Box::new(|s, _| s.canvas.tool = CanvasTool::Select),
+            },
+            CanvasToolItem {
+                key: "canvas-tool-hand".into(),
+                glyph: &HAND,
+                label: "Move canvas".into(),
+                shortcut: "H",
+                active: s.canvas.tool == CanvasTool::Hand,
+                on_press: Box::new(|s, _| s.canvas.tool = CanvasTool::Hand),
+            },
+            CanvasToolItem {
+                key: "canvas-tool-note".into(),
+                glyph: &FILE_PLUS,
+                label: "New note".into(),
+                shortcut: "N",
+                active: false,
+                on_press: Box::new(|s, tx| s.canvas_new_note(tx)),
+            },
+            CanvasToolItem {
+                key: "canvas-tool-text".into(),
+                glyph: &FILE_TEXT,
+                label: "Text card".into(),
+                shortcut: "T",
+                active: false,
+                on_press: Box::new(|s, tx| {
+                    let center = s.canvas_view_center_world();
+                    s.canvas_new_text_card(center, "", true, tx);
+                }),
+            },
+            CanvasToolItem {
+                key: "canvas-tool-insert".into(),
+                glyph: &PLUS,
+                label: "Insert".into(),
+                shortcut: "I",
+                active: false,
+                on_press: Box::new(|s, tx| s.canvas_open_insert(tx)),
+            },
+        ],
+    )
+    .el();
+    let tb_w = 5.0 * 32.0 + 4.0 * space::PX_4 + 2.0 * space::PX_6 + 2.0;
+    stage = stage.child(
+        el().pin(Some(((sw - tb_w) * 0.5).max(8.0)), None, None, Some(space::PX_16))
+            .paint_order(50)
+            .child(toolbar),
+    );
+
+    // Floating Zoom HUD (bottom-right: - | % | + | Fit).
+    let pct = format!("{}%", (cam.zoom * 100.0).round() as i32);
+    let zoom_hud = popup_frame(row(), p)
+        .key("canvas-zoom-hud")
+        .px(space::PX_4)
+        .py(space::PX_4)
+        .gap(space::PX_2)
+        .center_y()
+        .radius(radius::FIELD)
+        .child(
+            IconButton::new(p, "canvas-zoom-out", &MINUS, "Zoom out")
+                .size(IconButtonSize::Sm)
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_zoom_step(1.0 / 1.2, tx)),
+        )
+        .child(
+            Button::ghost(p, "canvas-zoom-pct", pct)
+                .sm()
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_zoom_reset(tx)),
+        )
+        .child(
+            IconButton::new(p, "canvas-zoom-in", &PLUS, "Zoom in")
+                .size(IconButtonSize::Sm)
+                .on_press(|s: &mut App, tx: &mut Tx| s.canvas_zoom_step(1.2, tx)),
+        )
+        .child(
+            Button::ghost(p, "canvas-fit", "Fit")
+                .sm()
+                .leading(icon(&FIT, 12.0).color(c.dim))
+                .on_press(|s: &mut App, _tx: &mut Tx| s.canvas_fit_all(true)),
+        );
+    stage = stage.child(
+        el().pin(None, None, Some(space::PX_16), Some(space::PX_16))
+            .paint_order(50)
+            .child(zoom_hud),
+    );
+
+    stage
+}
+
+/// Renders one card on the canvas world plane (live note, text card, image, or missing note).
+fn card_el(v: V, node: &CanvasNode, zoom: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let id = node.id.clone();
+    let nx = node.x as f32;
+    let ny = node.y as f32;
+    let nw = (node.width as f32).max(60.0);
+    let nh = (node.height as f32).max(48.0);
+    let selected = s.canvas.is_selected(&id);
+    let single_sel = selected && s.canvas.selected.len() == 1;
+    let stepped_in = s.canvas.stepped_in.as_deref() == Some(id.as_str());
+    let border_col = if stepped_in || selected { c.accent } else { c.hairline };
+    let border_w = if stepped_in { 2.0 } else if selected { 1.5 } else { 1.0 };
+
+    let inner = match node.kind.as_str() {
+        "file" => file_card_body(v, node, nw, nh, zoom, stepped_in),
+        "text" => text_card_body(v, node, nw, nh, zoom),
+        other => el()
             .w_full()
-            .justify_center()
-            .center_y()
+            .h_full()
+            .fill(c.bg)
+            .center()
             .child(
-                text("Drop notes here, or press I to insert.")
+                text(format!("{other} ({id})"))
+                    .font(sans(scale::SMALL, weight::REGULAR))
+                    .color(c.faint),
+            ),
+    };
+
+    let id_press = id.clone();
+    let id_dbl = id.clone();
+    let id_drag = id.clone();
+    let id_menu = id.clone();
+
+    let mut card = Elevation::Card.apply(
+        el().key(format!("canvas-card:{id}"))
+            .pin(Some(nx + WORLD_HALF), Some(ny + WORLD_HALF), None, None)
+            .size(nw, nh)
+            .radius(radius::FIELD)
+            .fill(c.bg)
+            .border(border_w, border_col)
+            .border_layout()
+            .paint_order(if stepped_in { 25 } else if selected { 18 } else { 10 })
+            .on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
+                s.canvas_open_card_menu(&id_menu, (at.x, at.y), tx);
+            })
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(radius::FIELD)
+                    .clip_rounded(radius::FIELD)
+                    .child(inner),
+            ),
+        p,
+        1.0,
+    );
+
+    // When NOT stepped in (and not inline-editing a text card), clicking selects, double-clicking
+    // steps in, and dragging moves the card.
+    let editing_this = s.canvas.editing_text.as_ref().is_some_and(|(eid, _, _)| eid == &id);
+    if !stepped_in && !editing_this {
+        card = card
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.canvas_card_press(&id_press, tx.mods().shift, tx);
+            })
+            .on_double_press(move |s: &mut App, tx: &mut Tx| {
+                s.canvas_card_double_press(&id_dbl, tx);
+            })
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+                s.canvas_card_drag(&id_drag, d, tx);
+            });
+    }
+
+    // Resize handles on a single selected card (corners + edges) when not stepped in.
+    if single_sel && !stepped_in && !editing_this {
+        let hs = (10.0 / zoom.max(0.4)).clamp(8.0, 18.0);
+        let half = hs * 0.5;
+        let handles: [(ResizeHandle, &'static str, Cursor, Option<f32>, Option<f32>, Option<f32>, Option<f32>); 8] = [
+            (ResizeHandle::Nw, "nw", Cursor::Pointer, Some(-half), Some(-half), None, None),
+            (ResizeHandle::Ne, "ne", Cursor::Pointer, None, Some(-half), Some(-half), None),
+            (ResizeHandle::Se, "se", Cursor::Pointer, None, None, Some(-half), Some(-half)),
+            (ResizeHandle::Sw, "sw", Cursor::Pointer, Some(-half), None, None, Some(-half)),
+            (ResizeHandle::N, "n", Cursor::Pointer, Some(nw * 0.5 - half), Some(-half), None, None),
+            (ResizeHandle::S, "s", Cursor::Pointer, Some(nw * 0.5 - half), None, None, Some(-half)),
+            (ResizeHandle::W, "w", Cursor::Pointer, Some(-half), Some(nh * 0.5 - half), None, None),
+            (ResizeHandle::E, "e", Cursor::Pointer, None, Some(nh * 0.5 - half), Some(-half), None),
+        ];
+        for (h, tag, cur, l, t, r, b) in handles {
+            let id_h = id.clone();
+            let is_corner = matches!(h, ResizeHandle::Nw | ResizeHandle::Ne | ResizeHandle::Se | ResizeHandle::Sw);
+            let mut h_el = el()
+                .key(format!("canvas-resize-{id}-{tag}"))
+                .pin(l, t, r, b)
+                .size(hs, hs)
+                .cursor(cur)
+                .paint_order(30)
+                .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+                    s.canvas_resize_drag(&id_h, h, d, tx);
+                });
+            if is_corner {
+                h_el = h_el
+                    .radius(hs * 0.5)
+                    .fill(p.bg)
+                    .border(1.5, c.accent);
+            }
+            card = card.child(h_el);
+        }
+    }
+
+    card
+}
+
+/// Renders a `type: "file"` card: live note (Source/Edit/Preview/Map/Board), image, attachment,
+/// or missing-note recovery card, with LOD title-only mode below `LOD_ZOOM` (`0.35`).
+fn file_card_body(v: V, node: &CanvasNode, nw: f32, nh: f32, zoom: f32, stepped_in: bool) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let rel = node.file.as_deref().unwrap_or("");
+    let display_name = if is_note_path(rel) {
+        md::base(rel).to_string()
+    } else {
+        std::path::Path::new(rel)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(rel)
+            .to_string()
+    };
+
+    // LOD below 35% zoom: crisp card showing note title at a readable screen-compensated size.
+    if zoom < LOD_ZOOM {
+        let title_px = (13.5 / zoom.max(0.12)).clamp(14.0, 44.0);
+        let (mode, _) = node_view_and_layout(node);
+        return col()
+            .key(format!("canvas-lod:{}", node.id))
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .px(16.0)
+            .py(14.0)
+            .center()
+            .gap(8.0)
+            .child(
+                text(display_name)
+                    .font(sans(title_px, weight::SEMIBOLD))
+                    .color(c.strong)
+                    .wrap(),
+            )
+            .children(is_note_path(rel).then(|| {
+                text(mode_label(mode))
+                    .font(sans((10.5 / zoom.max(0.15)).clamp(11.0, 26.0), weight::REGULAR))
+                    .color(c.faint)
+            }));
+    }
+
+    // Image attachment card.
+    if md::is_image(rel) {
+        let img_opt = s
+            .vault
+            .as_ref()
+            .and_then(|vault| s.images.file(&vault.path.join(rel)));
+        let header = card_header_bar(v, &node.id, &display_name, None, stepped_in);
+        let box_w = (nw - 16.0).max(24.0);
+        let box_h = (nh - CARD_HEADER_H - 16.0).max(24.0);
+        let body = if let Some(img) = img_opt
+            && let Some([iw, ih]) = img.size().filter(|[w, h]| *w > 0 && *h > 0)
+        {
+            let k = (box_w / iw as f32).min(box_h / ih as f32);
+            let w = (iw as f32 * k).round().clamp(1.0, box_w);
+            let h = (ih as f32 * k).round().clamp(1.0, box_h);
+            el().w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .center()
+                .child(el().pixels(img.pixels()).size(w, h).role("img").label(display_name))
+        } else {
+            el().w_full()
+                .grow(1.0)
+                .center()
+                .child(text(display_name).font(sans(scale::CONTROL, weight::REGULAR)).color(c.faint))
+        };
+        return col().w_full().h_full().child(header).child(body);
+    }
+
+    // Non-Markdown attachment card (PDF, audio, CSV, etc.).
+    if !is_note_path(rel) {
+        let ext = std::path::Path::new(rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("file")
+            .to_uppercase();
+        return row()
+            .w_full()
+            .h_full()
+            .px(space::PX_16)
+            .gap(space::PX_12)
+            .center_y()
+            .child(icon(&FILE_TEXT, 22.0).color(c.dim))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(text(display_name).font(medium(scale::BODY)).color(c.strong).truncate())
+                    .child(text(ext).font(sans(scale::SMALL, weight::REGULAR)).color(c.faint)),
+            );
+    }
+
+    // Missing / deleted note card (`Behaviour` board: keeps empty card with name + Restore / Remove).
+    if !s.files().contains_key(rel) {
+        let in_trash = s.trash_entries.iter().any(|e| e.original_rel == rel);
+        let rel_restore = rel.to_string();
+        let id_rem = node.id.clone();
+        return col()
+            .key(format!("canvas-missing:{}", node.id))
+            .w_full()
+            .h_full()
+            .fill(c.bg)
+            .center()
+            .gap(space::PX_8)
+            .px(space::PX_16)
+            .child(text(display_name).font(medium(scale::BODY)).color(c.strong).truncate())
+            .child(
+                text(if in_trash { "Moved to trash" } else { "Note not found" })
+                    .font(sans(scale::SMALL, weight::REGULAR))
+                    .color(c.faint),
+            )
+            .child(
+                row()
+                    .gap(space::PX_6)
+                    .children(in_trash.then(|| {
+                        Button::outline(p, format!("canvas-restore:{}", node.id), "Restore")
+                            .sm()
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                s.canvas_restore_missing_note(&rel_restore, tx);
+                            })
+                    }))
+                    .child(
+                        Button::ghost(p, format!("canvas-remove:{}", node.id), "Remove")
+                            .sm()
+                            .on_press(move |s: &mut App, tx: &mut Tx| {
+                                s.canvas_remove_card(&id_rem, tx);
+                            }),
+                    ),
+            );
+    }
+
+    // Live Quire note view (`Source`, `Edit`, `Preview`, `Map`, `Board` in any layout!).
+    let (mode, layout) = node_view_and_layout(node);
+    let view_h = (nh - CARD_HEADER_H).max(40.0);
+    let mut spec = NoteViewSpec::card(node.id.clone(), rel.to_string(), mode, layout, [nw, view_h]);
+    spec.interactive = stepped_in;
+    if let Some(ml) = node.props.get("maxLevel").and_then(|v| v.as_u64()) {
+        spec.max_level = Some(ml as usize);
+    }
+
+    let header = card_header_bar(v, &node.id, rel, Some(mode), stepped_in);
+    let live_view = super::note_view::render(v, &spec);
+
+    col()
+        .w_full()
+        .h_full()
+        .child(header)
+        .child(
+            el().key(format!("canvas-body:{}", node.id))
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .clip_rounded(0.0)
+                .child(live_view),
+        )
+}
+
+/// Quiet top header strip on a canvas card (`Film brief.md` + optional view/layout chip).
+fn card_header_bar(v: V, id: &str, title: &str, mode: Option<Mode>, stepped_in: bool) -> El {
+    let p = v.p;
+    let c = Roles::new(p);
+    let id_drag = id.to_string();
+    let id_pick = id.to_string();
+    let header_bg = crate::roles::mix(p.bg, p.ink, if p.dark { 0.04 } else { 0.02 });
+    let mut bar = row()
+        .key(format!("canvas-head:{id}"))
+        .w_full()
+        .h(CARD_HEADER_H)
+        .px(space::PX_10)
+        .gap(space::PX_6)
+        .center_y()
+        .fill(header_bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.hairline.alpha(0.65))
+        .border_layout()
+        .child(
+            text(title.to_string())
+                .font(sans(scale::SMALL, weight::MEDIUM))
+                .color(if stepped_in { c.accent } else { c.dim })
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        );
+    if stepped_in {
+        bar = bar.on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            s.canvas_card_drag(&id_drag, d, tx);
+        });
+    }
+    if let Some(m) = mode {
+        bar = bar.child(
+            Button::ghost(p, format!("canvas-view-btn:{id}"), mode_label(m))
+                .sm()
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.canvas_open_layout_picker(&id_pick, tx);
+                }),
+        );
+    }
+    bar
+}
+
+/// Renders a `type: "text"` card: inline `text_input` when editing, else rendered Quire Markdown.
+fn text_card_body(v: V, node: &CanvasNode, nw: f32, _nh: f32, zoom: f32) -> El {
+    let p = v.p;
+    let s = v.s;
+    let c = Roles::new(p);
+    let raw = node_text(node);
+
+    if zoom < LOD_ZOOM {
+        let first = raw.lines().find(|l| !l.trim().is_empty()).unwrap_or("Text card");
+        let title_px = (12.5 / zoom.max(0.12)).clamp(13.0, 38.0);
+        return el()
+            .w_full()
+            .h_full()
+            .px(12.0)
+            .py(10.0)
+            .center()
+            .child(text(first.to_string()).font(sans(title_px, weight::MEDIUM)).color(c.strong).wrap());
+    }
+
+    if let Some((eid, ed, _)) = &s.canvas.editing_text
+        && eid == &node.id
+    {
+        let field = text_input(ed, sans(scale::BODY, weight::REGULAR))
+            .key(format!("canvas-text-edit:{}", node.id))
+            .w_full()
+            .h_full()
+            .color(c.text)
+            .hint("Write something…", c.faint)
+            .caret(c.accent, c.selection)
+            .on_edit(|s: &mut App| s.canvas_text_edit_mut())
+            .on_input_change(|s: &mut App, _| s.canvas_sync_text_edit())
+            .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+                if ev.key == Key::Escape && ev.mods == Mods::default() {
+                    s.canvas_commit_text_edit();
+                    s.keys_to_note(tx);
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, focused, _| {
+                if !focused {
+                    s.canvas_commit_text_edit();
+                }
+            });
+        return el()
+            .w_full()
+            .h_full()
+            .px(space::PX_12)
+            .py(space::PX_10)
+            .child(field);
+    }
+
+    if raw.trim().is_empty() {
+        return el()
+            .w_full()
+            .h_full()
+            .px(space::PX_12)
+            .py(space::PX_10)
+            .child(
+                text("Double-click to write…")
                     .font(sans(scale::BODY, weight::REGULAR))
                     .color(c.faint),
             );
-        stage = stage.child(help);
-    } else {
-        let summary = row()
-            .key("canvas-summary")
-            .grow(1.0)
-            .w_full()
-            .justify_center()
-            .center_y()
-            .child(
-                text(format!(
-                    "{} — {} {}",
-                    canvas::canvas_name(rel),
-                    node_count,
-                    if node_count == 1 { "card" } else { "cards" }
-                ))
-                .font(medium(scale::BODY))
-                .color(c.dim),
-            );
-        stage = stage.child(summary);
     }
-    stage
+
+    el().w_full()
+        .h_full()
+        .px(space::PX_12)
+        .py(space::PX_10)
+        .clip_rounded(0.0)
+        .child(super::preview::render_markdown(
+            v,
+            format!("canvas-text-md:{}", node.id),
+            raw,
+            (nw - 24.0).max(80.0),
+        ))
 }
 
 /// Read-only view for an unparseable `.canvas` file: names the failing line and displays the raw
@@ -240,7 +875,7 @@ fn parse_error_view(v: V, rel: &str, err: &canvas::CanvasParseError) -> El {
             .py(1.0)
             .gap(space::PX_12)
             .radius(radius::INNER)
-            .fill(if is_bad { p.err.alpha(0.16) } else { rune::Color::TRANSPARENT })
+            .fill(if is_bad { p.err.alpha(0.16) } else { Color::TRANSPARENT })
             .child(
                 text(format!("{ln:>4}"))
                     .font(code_style)
@@ -249,12 +884,15 @@ fn parse_error_view(v: V, rel: &str, err: &canvas::CanvasParseError) -> El {
             .child(
                 text(line.to_string())
                     .font(code_style)
-                    .color(if is_bad { err_ink } else { p.ink }),
+                    .color(if is_bad { c.strong } else { c.text })
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
             );
         lines_col = lines_col.child(row_el);
     }
     col()
-        .key("canvas-readonly-stage")
+        .key("canvas-error-view")
         .grow(1.0)
         .w_full()
         .h_full()
@@ -262,20 +900,29 @@ fn parse_error_view(v: V, rel: &str, err: &canvas::CanvasParseError) -> El {
         .min_h(0.0)
         .fill(p.bg)
         .child(banner)
-        .child(super::components::panel_scroll("canvas-raw-scroll", lines_col).grow(1.0))
+        .child(
+            super::components::panel_scroll("canvas-error-scroll", lines_col)
+                .grow(1.0)
+                .w_full()
+                .min_h(0.0),
+        )
 }
 
-/// Right panel content when a canvas tab is open (Stage 4 & Stage 8 populate Show, Nearby, Path).
+/// Right panel shell for a canvas tab (`Show` / `Nearby` / `The path reads as`, populated in Stages 4–8).
 pub(super) fn panel(v: V) -> El {
     let p = v.p;
     let c = Roles::panel(p);
-    let body = col()
-        .key("canvas-panel-body")
-        .w_full()
+    col()
+        .key("canvas-panel")
+        .w(super::OUTLINE_W)
+        .h_full()
         .px(space::PX_12)
         .py(space::PX_12)
         .gap(space::PX_8)
-        .child(super::components::section_header(p, "Show", false))
-        .child(label("Canvas controls", styles::control(), c.faint));
-    super::outline::outline_shell(v, None, body, Vec::new())
+        .child(label("CANVAS", sans(scale::CAPTION, weight::SEMIBOLD), c.faint))
+        .child(
+            text("Canvas details appear here.")
+                .font(sans(scale::SMALL, weight::REGULAR))
+                .color(c.dim),
+        )
 }

@@ -179,6 +179,9 @@ pub const FIELDS: &[&str] = &["search", "outline-filter", "find-input", "replace
 /// Whether the element keyed `key` is one of the page's text fields.
 pub fn field(key: &str) -> bool {
     FIELDS.contains(&key)
+        || key.starts_with("canvas-text-edit:")
+        || key.ends_with(":editor")
+        || key.contains(":wysiwym-edit:")
 }
 
 /// Whether `key` is any text input across the page, editor, or modals (so pointer hover on

@@ -1,0 +1,50 @@
+Stepping into a tall note card with Enter mounts its live scroll viewport so wheel scrolls the note until Esc steps back out.
+note: Long.md
+state: {"left_open": true}
+events: tap:canvas:Canvases|Scroll.canvas@0.2 tap:canvas-card:n1@0.5 key:Enter@0.8 wheel:0,-160,400,240@1.1
+expect: rect:cv:n1:preview-scroll: {any}
+expect: rect:canvas-card:n1: {any}
+--- before
+# Long note
+
+Paragraph 1 with enough words to fill a tall preview card.
+
+Paragraph 2 with enough words to fill a tall preview card.
+
+Paragraph 3 with enough words to fill a tall preview card.
+
+Paragraph 4 with enough words to fill a tall preview card.
+
+Paragraph 5 with enough words to fill a tall preview card.
+
+Paragraph 6 with enough words to fill a tall preview card.
+
+Paragraph 7 with enough words to fill a tall preview card.
+
+Paragraph 8 with enough words to fill a tall preview card.
+--- file Canvases/Scroll.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Long.md","x":40,"y":40,"width":320,"height":220,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Long note
+
+Paragraph 1 with enough words to fill a tall preview card.
+
+Paragraph 2 with enough words to fill a tall preview card.
+
+Paragraph 3 with enough words to fill a tall preview card.
+
+Paragraph 4 with enough words to fill a tall preview card.
+
+Paragraph 5 with enough words to fill a tall preview card.
+
+Paragraph 6 with enough words to fill a tall preview card.
+
+Paragraph 7 with enough words to fill a tall preview card.
+
+Paragraph 8 with enough words to fill a tall preview card.

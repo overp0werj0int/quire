@@ -1241,7 +1241,7 @@ pub(super) fn source_in(v: V, spec: &crate::note_view::NoteViewSpec) -> El {
     let para_styles = crate::writer::paragraph_styles(&hangs, gutter);
 
     let fallback = TextEdit::new(doc);
-    let edit_ref = s.edits.get(&spec.note).filter(|ed| ed.text == doc).unwrap_or(&fallback);
+    let edit_ref = s.edits.get(&spec.note).unwrap_or(&fallback);
     let rel_ed = spec.note.clone();
     let rel_ch = spec.note.clone();
     let mut input = text_input(edit_ref, style)

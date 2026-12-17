@@ -453,6 +453,8 @@ pub enum Action {
     Create(String),
     Cmd(Run),
     Move { note: String, folder: String },
+    CanvasInsertNote(String),
+    CanvasInsertAttachment(String),
 }
 
 pub struct Item {
@@ -822,6 +824,51 @@ pub fn pal_data_for(s: &App, dark: bool, mode: PalMode, raw_q: &str, raw_idx: us
     let total;
 
     match mode {
+        PalMode::CanvasInsert => {
+            let (mut note_items, note_total, _) = build_note_items(s, q, 60, false);
+            for it in &mut note_items {
+                if let Action::Open(path) = &it.action {
+                    it.action = Action::CanvasInsertNote(path.clone());
+                }
+            }
+            let mut att_items = Vec::new();
+            if let Some(v) = &s.vault {
+                for rel in crate::images::list(&v.path) {
+                    let name = std::path::Path::new(&rel)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&rel)
+                        .to_string();
+                    let matched = if q.is_empty() {
+                        Some((0.0f32, Vec::new()))
+                    } else {
+                        md::fuzzy(q, &name)
+                    };
+                    if let Some((_, idxs)) = matched {
+                        att_items.push(Item {
+                            section: PalSection::Notes,
+                            prefix: String::new(),
+                            segs: segs(&name, &idxs),
+                            sub_prefix: String::new(),
+                            sub: "Attachment".into(),
+                            icon: if md::is_image(&rel) { CmdIcon::Image } else { CmdIcon::FileText },
+                            destructive: false,
+                            done: false,
+                            action: Action::CanvasInsertAttachment(rel),
+                            locked: false,
+                            unlocked: false,
+                            conflict: false,
+                        });
+                    }
+                }
+            }
+            total = note_total + att_items.len();
+            if total > 0 {
+                section_counts.push((PalSection::Notes, total));
+            }
+            items = note_items;
+            items.extend(att_items);
+        }
         PalMode::MoveFolder => {
             let note = move_path.unwrap_or_default();
             let cur_dir = md::dir(note);
@@ -1065,6 +1112,14 @@ pub fn run(s: &mut App, action: Action, tx: &mut Tx) {
         Action::Create(q) => s.new_note(Some(&q), tx),
         Action::Cmd(f) => f(s, tx),
         Action::Move { note, folder } => s.move_note(&note, &folder, tx),
+        Action::CanvasInsertNote(path) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_note_at(&path, center, true, tx);
+        }
+        Action::CanvasInsertAttachment(path) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_attachment_at(&path, center, tx);
+        }
     }
 }
 
@@ -1082,6 +1137,14 @@ pub fn run_new_tab(s: &mut App, action: Action, tx: &mut Tx) {
         Action::Create(q) => s.new_note(Some(&q), tx),
         Action::Cmd(f) => f(s, tx),
         Action::Move { note, folder } => s.move_note(&note, &folder, tx),
+        Action::CanvasInsertNote(path) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_note_at(&path, center, true, tx);
+        }
+        Action::CanvasInsertAttachment(path) => {
+            let center = s.canvas_view_center_world();
+            s.canvas_place_attachment_at(&path, center, tx);
+        }
     }
 }
 

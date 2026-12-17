@@ -63,6 +63,14 @@ fn page_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, stop: Option<Pane>) -> bool
     if vault && s.is_attachments_tab() && stop.is_none() && !field && s.attachments_key(ev, tx) {
         return true;
     }
+    if vault && s.is_canvas_tab() && stop.is_none() {
+        if matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default() && s.canvas_esc(tx) {
+            return true;
+        }
+        if !field && s.canvas_key(ev, tx) {
+            return true;
+        }
+    }
     // The Menu key on the note in Preview opens the page's block menu (Shift+F10 routes through
     // `reader.block-menu` in `Ctx::Reader` so it is discoverable and rebindable).
     if vault && s.mode == crate::app::Mode::Preview && crate::focus::on_note(tx) && matches!(ev.key, rune::Key::ContextMenu) && !crate::focus::chord(ev) {

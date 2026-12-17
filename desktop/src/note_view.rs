@@ -357,10 +357,10 @@ impl App {
                 let [x0, y0, x1, y1] = laid.bounds;
                 let bw = (x1 - x0).max(1.0);
                 let bh = (y1 - y0).max(1.0);
-                let pad = 20.0f32.min(size[0] * 0.12).min(size[1] * 0.12);
+                let pad = 24.0f32.min(size[0] * 0.10).min(size[1] * 0.10);
                 let avail_w = (size[0] - 2.0 * pad).max(16.0);
                 let avail_h = (size[1] - 2.0 * pad).max(16.0);
-                let zoom = (avail_w / bw).min(avail_h / bh).clamp(0.12, 1.0);
+                let zoom = ((avail_w / bw).min(avail_h / bh) * 0.92).clamp(0.12, 1.0);
                 let cx = (x0 + x1) * 0.5;
                 let cy = (y0 + y1) * 0.5;
                 let pan = [size[0] * 0.5 - cx * zoom, size[1] * 0.5 - cy * zoom];
@@ -451,17 +451,14 @@ impl App {
         });
     }
 
-    /// Ensures a live `TextEdit` exists in `self.edits` for `rel`, synced with the vault's text.
+    /// Ensures a live `TextEdit` exists in `self.edits` for `rel` (never clobbering in-flight
+    /// keystrokes before `on_input_change` commits them via `after_edit_for`).
     pub fn ensure_edit_for(&mut self, rel: &str) -> &mut rune::TextEdit {
-        let cur_text = self.note_text_for(rel).to_string();
-        let entry = self.edits.entry(rel.to_string()).or_insert_with(|| rune::TextEdit::new(&cur_text));
-        if entry.text != cur_text {
-            let a = entry.anchor.min(cur_text.len());
-            let f = entry.focus.min(cur_text.len());
-            entry.replace_text(cur_text);
-            entry.set_selection(a, f);
+        if !self.edits.contains_key(rel) {
+            let cur_text = self.note_text_for(rel).to_string();
+            self.edits.insert(rel.to_string(), rune::TextEdit::new(&cur_text));
         }
-        entry
+        self.edits.get_mut(rel).expect("inserted above")
     }
 
     /// Commits a live edit made in `self.edits[rel]` back to the vault (autosave, undo, sync).
@@ -548,6 +545,8 @@ impl App {
         }
     }
 
-    /// Focuses/selects a lifted target card on the active canvas (wired in Stage 3 & Stage 6).
-    pub fn canvas_focus_card(&mut self, _card_id: &str) {}
+    /// Focuses/selects a lifted target card on the active canvas.
+    pub fn canvas_focus_card(&mut self, card_id: &str) {
+        self.canvas_focus_card_impl(card_id);
+    }
 }

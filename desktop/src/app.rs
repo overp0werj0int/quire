@@ -112,6 +112,7 @@ pub enum PalMode {
     Tasks,
     Tags,
     MoveFolder,
+    CanvasInsert,
 }
 
 impl PalMode {
@@ -147,6 +148,7 @@ impl PalMode {
             PalMode::Tasks => "Tasks",
             PalMode::Tags => "Tags",
             PalMode::MoveFolder => "Move",
+            PalMode::CanvasInsert => "Insert",
         }
     }
 
@@ -159,6 +161,7 @@ impl PalMode {
             PalMode::Tasks => "pal-scope-tasks",
             PalMode::Tags => "pal-scope-tags",
             PalMode::MoveFolder => "pal-scope-move",
+            PalMode::CanvasInsert => "pal-scope-canvas-insert",
         }
     }
 }
@@ -1552,7 +1555,7 @@ impl App {
         self.mark_dirty(rel);
     }
 
-    fn rebuild_names(&mut self) {
+    pub(crate) fn rebuild_names(&mut self) {
         self.names = Names::build(self.files());
         self.names_gen += 1;
     }

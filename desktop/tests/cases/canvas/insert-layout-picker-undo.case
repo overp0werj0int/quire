@@ -1,0 +1,28 @@
+Inserting a note via I opens the shared layout picker, switching view and layout writes them to .canvas without touching note front matter, and Delete removes only the card while Undo restores it.
+note: Plan.md
+state: {"left_open": true}
+events: tap:canvas:Canvases|Work.canvas@0.2 key:i@0.5 key:Enter@0.9 key:5@1.2 key:Right@1.5 key:Enter@1.8 key:Delete@2.1 key:z+ctrl@2.5
+expect: rect:canvas-card:n1: {any}
+expect: rect:cv:n1:board-canvas: {any}
+--- before
+# Plan
+
+## Todo
+- [ ] Alpha task
+
+## Done
+- [x] Beta task
+--- file Canvases/Work.canvas
+{
+ "version": 1,
+ "nodes": [],
+ "edges": []
+}
+--- after
+# Plan
+
+## Todo
+- [ ] Alpha task
+
+## Done
+- [x] Beta task
