@@ -1155,7 +1155,7 @@ fn run_canvas(args: &[String]) -> i32 {
                 .unwrap_or(&pos[0])
                 .to_string();
             let out_path = std::path::Path::new(&pos[1]);
-            match crate::canvas_app::render_canvas_to_png(&ctx.root, &rel, dark, out_path) {
+            match crate::ui::canvas::render_canvas_to_png(&ctx.root, &rel, dark, out_path) {
                 Ok((w, h)) => {
                     let bytes = std::fs::metadata(out_path).map(|m| m.len()).unwrap_or(0);
                     if as_json {

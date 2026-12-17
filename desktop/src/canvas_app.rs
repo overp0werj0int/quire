@@ -631,7 +631,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn set_canvas_camera(&mut self, cam: CanvasCamera) {
+    pub(crate) fn set_canvas_camera(&mut self, cam: CanvasCamera) {
         if let Some(rel) = self.active_canvas().map(str::to_string) {
             self.canvas.cameras.insert(rel, cam);
         }
@@ -5033,123 +5033,6 @@ impl App {
         }
         self.save_active_canvas();
     }
-
-    // -------------------------------------------------------------------------
-    // Stage 9: Image export (PNG)
-    // -------------------------------------------------------------------------
-
-    /// Exports the active canvas to `Attachments/<CanvasName>.png` (zero external deps).
-    pub fn canvas_export_png(&mut self, dark: bool, tx: &mut Tx) -> Option<String> {
-        let rel = self.active_canvas()?.to_string();
-        let cname = canvas::canvas_name(&rel).to_string();
-        let vault_root = self.vault.as_ref()?.path.clone();
-        self.flush_dirty_notes(true);
-        self.save_active_canvas();
-        let att_dir = vault_root.join(crate::images::ATTACHMENTS);
-        let _ = std::fs::create_dir_all(&att_dir);
-        let filename = format!("{}.png", md::clean_name(&cname));
-        let out_path = att_dir.join(&filename);
-        match render_canvas_to_png(&vault_root, &rel, dark, &out_path) {
-            Ok(_) => {
-                let att_rel = format!("{}/{filename}", crate::images::ATTACHMENTS);
-                self.toast(&format!("Exported {att_rel}"), tx);
-                Some(att_rel)
-            }
-            Err(err) => {
-                self.toast(&format!("Export failed: {err}"), tx);
-                None
-            }
-        }
-    }
-}
-
-/// Renders `canvas_rel` inside `vault_root` using Quire's real Rune offscreen renderer (real live
-/// Preview/Map/Board/Source/Edit cards, stickies, shapes, ink, scenes, links, PDF cards, nested
-/// canvases, live piles, groups, lines, and labels) and writes a crisp PNG to `out_path` (`M12`).
-pub fn render_canvas_to_png(
-    vault_root: &std::path::Path,
-    canvas_rel: &str,
-    dark: bool,
-    out_path: &std::path::Path,
-) -> Result<(u32, u32), String> {
-    let mut app = crate::app::init();
-    let mut tx = rune::Tx::default();
-    app.persist.settings.theme = if dark { "dark".into() } else { "light".into() };
-    app.open_vault(vault_root.to_path_buf(), &mut tx);
-    app.open_canvas(canvas_rel, &mut tx);
-    if let Some(err) = &app.canvas.parse_error {
-        return Err(format!("cannot parse {canvas_rel}: {err}"));
-    }
-    let Some(doc) = app.canvas.doc.clone() else {
-        return Err(format!("canvas not found: {canvas_rel}"));
-    };
-
-    let (min_x, min_y, max_x, max_y) = if doc.nodes.is_empty() {
-        (0.0f32, 0.0f32, 800.0f32, 500.0f32)
-    } else {
-        let mut x0 = f32::MAX;
-        let mut y0 = f32::MAX;
-        let mut x1 = f32::MIN;
-        let mut y1 = f32::MIN;
-        for n in &doc.nodes {
-            x0 = x0.min(n.x as f32);
-            y0 = y0.min(n.y as f32);
-            x1 = x1.max((n.x + n.width.max(40.0)) as f32);
-            y1 = y1.max((n.y + n.height.max(32.0)) as f32);
-        }
-        (x0, y0, x1, y1)
-    };
-    let pad = 44.0f32;
-    let span_w = (max_x - min_x).max(320.0);
-    let span_h = (max_y - min_y).max(200.0);
-    let max_logical = 1800.0f32;
-    let zoom = (1.0f32)
-        .min((max_logical - 2.0 * pad) / span_w)
-        .min((max_logical - 2.0 * pad) / span_h)
-        .clamp(0.35, 1.0);
-    let logical_w = (span_w * zoom + 2.0 * pad).ceil().clamp(480.0, max_logical);
-    let logical_h = (span_h * zoom + 2.0 * pad).ceil().clamp(320.0, max_logical);
-    let scale = if logical_w * 2.0 <= 3600.0 && logical_h * 2.0 <= 3600.0 { 2.0f32 } else { 1.5f32 };
-
-    app.canvas.stage_rect.set([0.0, 0.0, logical_w, logical_h]);
-    app.canvas.selected.clear();
-    app.canvas.selected_edge = None;
-    app.canvas.stepped_in = None;
-    app.set_canvas_camera(CanvasCamera {
-        pan: [pad - min_x * zoom, pad - min_y * zoom],
-        zoom,
-        fitted: true,
-    });
-    app.canvas_ensure_view_slots();
-
-    let mut rt = rune::Runtime::new(
-        app,
-        crate::ui::canvas::export_view,
-        (logical_w, logical_h),
-        rune::Env::new(dark, scale),
-    );
-    for bytes in crate::theme::fonts() {
-        rt.add_font(bytes.to_vec());
-    }
-    rt.set_font_families("Inter Variable", crate::ui::styles::ui_mono_name());
-    rt.set_font_smoothing(crate::smoothing());
-    // Settle layout, virtual preview rows, Map layouts, and Board columns before GPU draw.
-    rt.frame(0.0);
-    rt.frame(0.05);
-    rt.frame(0.05);
-
-    let gpu = rune::render::Gpu::headless();
-    let mut renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
-    rt.set_srgb_blend(renderer.srgb_blend());
-    rt.frame(0.05);
-    let pw = (logical_w * scale).round().max(1.0) as u32;
-    let ph = (logical_h * scale).round().max(1.0) as u32;
-    let target = rune::render::Offscreen::new(&gpu.device, pw, ph);
-    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
-    let rgba = target.read(&gpu.device);
-    rune::render::write_png(out_path, pw, ph, &rgba)
-        .map_err(|e| format!("{}: {e}", out_path.display()))?;
-    Ok((pw, ph))
 }
 
 /// Pushes overlapping non-group neighbour cards outward with `gutter` clearance after `anchor_id`
