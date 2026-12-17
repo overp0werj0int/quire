@@ -244,13 +244,11 @@ pub(super) fn canvas(v: V) -> El {
     // The selected node sits under a glass card (MAP-055). Only its content grows under the glass
     // (`node`); its underline, links and fold ring stay put, so no line moves or breaks there.
     let glass = nodes.contains(&sel).then(|| l.at[sel]).flatten().map(|g| {
-        let lw = g.line_room();
         let [w, h] = match field_at {
             Some((i, _, room, _, [fw, fh])) if i == sel => [g.w.max(fw + room + 2.0 * l.metrics.pad_x), g.h.max(fh + l.metrics.pad_b)],
             _ => [g.w, g.h],
         };
-        let [px, py] = crate::map_layout::GLASS_PAD;
-        let r = [g.x - px, g.y - py, w + 2.0 * px, h + lw + 2.0 * py];
+        let r = crate::map_layout::glass_rect(g, w, h, l.metrics.pad_b);
         (r, super::components::GLASS_R.min(r[3] / 2.0))
     });
     let lit = if s.map.canvas_focused { 1.0 } else { 0.6 };
@@ -273,15 +271,13 @@ pub(super) fn canvas(v: V) -> El {
         .map_view()
         .filter(|mv| !mv.multi_sel.is_empty())
         .map(|mv| {
-            let [px, py] = crate::map_layout::GLASS_PAD;
             nodes
                 .iter()
                 .copied()
                 .filter(|&i| mv.multi_sel.contains(&t.nodes[i].id))
                 .filter_map(|i| {
                     let g = l.at[i]?;
-                    let lw = g.line_room();
-                    let r = [g.x - px, g.y - py, g.w + 2.0 * px, g.h + lw + 2.0 * py];
+                    let r = crate::map_layout::glass_rect(g, g.w, g.h, l.metrics.pad_b);
                     let rad = super::components::GLASS_R.min(r[3] / 2.0);
                     Some((i, r, rad))
                 })
@@ -1157,10 +1153,11 @@ fn node(cx: &Cx, t: &Tree, l: &Laid, i: usize, st: State) -> El {
         .on_secondary_press(move |s: &mut App, at, tx| s.map_node_menu(i, Some((at.x, at.y)), tx))
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| s.map_node_drag(i, d, tx));
     if show_hover {
-        // Match the selection outline's exact padding (`GLASS_PAD`) and radius (`GLASS_R`) so
-        // hovering previews the exact card footprint that selecting outlines.
-        let [px, py] = crate::map_layout::GLASS_PAD;
-        let [hw, hh] = [p.w + 2.0 * px, p.h + line_h + 2.0 * py];
+        // Match the selection outline's exact symmetrical footprint (`glass_rect`) and radius
+        // (`GLASS_R`) so hovering previews the exact card footprint that selecting outlines.
+        let gr = crate::map_layout::glass_rect(p, p.w, p.h, pad_b);
+        let [px, py] = [p.x - gr[0], p.y - gr[1]];
+        let [hw, hh] = [gr[2], gr[3]];
         let hrad = super::components::GLASS_R.min(hh / 2.0);
         e = e.child(
             el().key(format!("map-hover:{tail}"))
@@ -1711,6 +1708,22 @@ mod tests {
                 (mask_rect[idx] - sel_rect[idx]).abs() < 0.5,
                 "map-sel-mask rect {mask_rect:?} must match map-selection rect {sel_rect:?}"
             );
+        }
+        // On horizontal branch nodes, the selection outline must be vertically symmetrical around
+        // the text/content box (excluding the masked underline's `pad_b + line_room`) while still
+        // extending past the underline itself.
+        {
+            let t = rt.state.map_tree();
+            let l = rt.state.map_laid();
+            let a = t.nodes.iter().position(|n| n.id == branch_a_id).expect("Branch A");
+            let p = l.at[a].expect("Branch A placed");
+            let gr = crate::map_layout::glass_rect(p, p.w, p.h, l.metrics.pad_b);
+            let content_top = p.y;
+            let content_bot = p.y + (p.h - l.metrics.pad_b);
+            let top_pad = content_top - gr[1];
+            let bot_pad = (gr[1] + gr[3]) - content_bot;
+            assert!((top_pad - bot_pad).abs() < 0.01, "outline must be vertically symmetrical around content: top={top_pad}, bot={bot_pad}");
+            assert!(gr[1] + gr[3] >= p.bottom(), "mask bottom {} must still cover underline bottom {}", gr[1] + gr[3], p.bottom());
         }
         let multi_mask_rect = els[multi_mask].rect;
         let multi_sel_rect = els[multi_rim].rect;

@@ -1221,13 +1221,20 @@ fn map_long_text_node_caps_to_golden_ratio_card_with_overflow_clip() {
         !rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(format!("map-text-more:{short_tail}").as_str())),
         "short text node ({short_r:?}) must not mount triple-dots overflow indicator"
     );
-    // Unselected node hover highlight matches selection glass padding (`GLASS_PAD = [12, 10]`).
+    // Unselected node hover highlight matches the symmetrical selection glass (`glass_rect`),
+    // excluding the masked underline's `pad_b + line_room` on horizontal branch nodes.
     let hover_r = rect(&rt, &format!("map-hover:{short_tail}"));
-    let [gx, gy] = crate::map_layout::GLASS_PAD;
+    let expected_glass = {
+        let t = rt.state.map_tree();
+        let l = rt.state.map_laid();
+        let idx = t.nodes.iter().position(|n| n.label == "Short task").expect("Short task node");
+        let p = l.at[idx].expect("Short leaf placed");
+        crate::map_layout::glass_rect(p, p.w, p.h, l.metrics.pad_b)
+    };
     assert!(
-        ((hover_r[2] - short_r[2]) / zoom - 2.0 * gx).abs() < 1.5
-            && ((hover_r[3] - short_r[3]) / zoom - 2.0 * gy).abs() < 1.5,
-        "map-hover ({hover_r:?}) must match selection glass padding around map-node ({short_r:?}) at zoom {zoom}"
+        (hover_r[2] / zoom - expected_glass[2]).abs() < 1.5
+            && (hover_r[3] / zoom - expected_glass[3]).abs() < 1.5,
+        "map-hover ({hover_r:?}) must match glass_rect ({expected_glass:?}) at zoom {zoom}"
     );
 
     // A medium-long heading on a horizontal layout stays on a single line (wider than leaf wrap 350, <= 490).
@@ -1997,8 +2004,8 @@ fn zen_quiet_chrome_recession_layout_stability_wake_and_reduced_motion() {
     rt.pointer_move(640.0, 400.0);
     rt.frame(DT);
 
-    // 1. Before typing: focus-hint and progress are fully visible.
-    assert!(op_of(&rt, "focus-hint") > 0.99);
+    // 1. Before typing: progress is visible, while focus-hint stays hidden until top-bar hover.
+    assert!(op_of(&rt, "focus-hint") < 0.01);
     assert!(op_of(&rt, "progress") > 0.99);
     let hint_r0 = rect_of(&rt, "focus-hint");
     let bar_r0 = rect_of(&rt, "titlebar");
@@ -2010,14 +2017,14 @@ fn zen_quiet_chrome_recession_layout_stability_wake_and_reduced_motion() {
         rt.frame(DT); // ~583 ms < 800 ms
     }
     assert!(!rt.state.chrome_receded(), "must stay awake before 800 ms");
-    assert!(op_of(&rt, "focus-hint") > 0.99);
+    assert!(op_of(&rt, "progress") > 0.99);
 
     rt.key(KeyEvent { key: Key::Text("b".into()), mods: Mods::default() });
     for _ in 0..45 {
         rt.frame(DT); // past 800 ms + spring settle
     }
     assert!(rt.state.chrome_receded(), "chrome recedes after 800 ms of active typing");
-    assert!(op_of(&rt, "focus-hint") < 0.01, "focus-hint fades to 0%: {}", op_of(&rt, "focus-hint"));
+    assert!(op_of(&rt, "focus-hint") < 0.01, "focus-hint stays hidden: {}", op_of(&rt, "focus-hint"));
     assert!(op_of(&rt, "progress") < 0.01, "progress fades to 0%: {}", op_of(&rt, "progress"));
     assert_rect_eq(rect_of(&rt, "focus-hint"), hint_r0, "focus-hint rect unchanged");
     assert_rect_eq(rect_of(&rt, "titlebar"), bar_r0, "titlebar rect unchanged");
@@ -2031,14 +2038,14 @@ fn zen_quiet_chrome_recession_layout_stability_wake_and_reduced_motion() {
         rt.frame(DT);
     }
     assert!(rt.state.chrome_receded(), "11 px jitter stays receded");
-    assert!(op_of(&rt, "focus-hint") < 0.01);
+    assert!(op_of(&rt, "progress") < 0.01);
 
     rt.pointer_move(649.0, 406.0); // +4 px = 15 px > 12 px
     for _ in 0..45 {
         rt.frame(DT);
     }
     assert!(!rt.state.chrome_receded(), "> 12 px pointer move wakes chrome");
-    assert!(op_of(&rt, "focus-hint") > 0.99, "focus-hint wakes back to 100%: {}", op_of(&rt, "focus-hint"));
+    assert!(op_of(&rt, "progress") > 0.99, "progress wakes back to 100%: {}", op_of(&rt, "progress"));
 
     // 4. Esc wakes receded chrome instantaneously while staying in Zen Source; second Esc goes to Preview.
     rt.key(KeyEvent { key: Key::Text("c".into()), mods: Mods::default() });
@@ -2050,7 +2057,7 @@ fn zen_quiet_chrome_recession_layout_stability_wake_and_reduced_motion() {
     rt.frame(DT);
     assert!(!rt.state.chrome_receded(), "Esc wakes receded chrome");
     assert!(rt.state.focus && rt.state.mode == Mode::Source, "first Esc stays in Zen Source");
-    assert!(op_of(&rt, "focus-hint") > 0.99, "Esc wake snaps instantaneously with no fade lag: {}", op_of(&rt, "focus-hint"));
+    assert!(op_of(&rt, "progress") > 0.99, "Esc wake snaps instantaneously with no fade lag: {}", op_of(&rt, "progress"));
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     for _ in 0..5 {
         rt.frame(DT);

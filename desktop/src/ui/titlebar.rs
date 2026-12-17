@@ -491,19 +491,17 @@ fn focus_bar(v: V) -> El {
     } else {
         (if w <= v.vw - left - right { full } else { fallback }, left)
     };
-    let hint = super::quiet_chrome(
-        row()
-            .key("focus-hint")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .pl(left)
-            .pr(right)
-            .justify_center()
-            .center_y()
-            .inert()
-            .child(label(words, sans(12.0, 400.0), p.mute)),
-        v,
-    );
     let pill_shown = if v.s.chrome_receded() || v.s.zen_edge_open().is_some() { 0.0 } else { 1.0 };
+    let hint = row()
+        .key("focus-hint")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pl(left)
+        .pr(right)
+        .justify_center()
+        .center_y()
+        .inert()
+        .group_opacity(0.0, pill_shown)
+        .child(label(words, sans(12.0, 400.0), p.mute));
     let inner = row()
         .key("focus-inner")
         .h(BAR_H)

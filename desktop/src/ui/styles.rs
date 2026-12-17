@@ -218,7 +218,7 @@ pub fn mono_code(size: f32, lh: f32) -> TextStyle {
 /// `asc - cap == desc = 0.2412 em` so uppercase letters and digits sit dead-centered vertically
 /// inside square keycaps alongside the normalized geometric keycap symbols).
 pub fn keys(size: f32) -> TextStyle {
-    ui(size, weight::MEDIUM, px(size * 1.27))
+    ui(size, weight::REGULAR, px(size * 1.3))
 }
 
 /// A tooltip's text: its plain action name on one line in the panel family.
@@ -435,8 +435,8 @@ mod tests {
         assert_eq!(crate::theme::UI_MONO_FALLBACK, Family::Named("JetBrains Mono"));
         assert!(fixed_advance(Family::Named("JetBrains Mono")));
         assert!(fixed_advance(Family::Named("Berkeley Mono")));
-        assert_eq!(keys(scale::SMALL).family, SANS, "keycaps use Inter Variable Medium for symmetric centering");
-        assert_eq!(keys(scale::SMALL).weight, weight::MEDIUM);
+        assert_eq!(keys(scale::CAPTION).family, SANS, "keycaps use Inter Variable Regular matching geometric icon strokes");
+        assert_eq!(keys(scale::CAPTION).weight, weight::REGULAR);
         assert_eq!(literal(scale::MONO_SM).family, ui_mono, "literals take Linear UI monospace");
         assert_eq!(tooltip().family, panel_family(), "tooltips stay in the panel family (Inter Variable by default)");
         assert_eq!(tooltip().size, scale::SMALL);

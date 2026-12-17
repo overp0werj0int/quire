@@ -256,7 +256,7 @@ def components():
     c.append(comp("kbd", "Key cap", "ui/components/kbd.rs Keycap / kbd / key_hint / normalize_label; ui/icons.rs keycap_icon",
         '<span class="q-kbd">B</span><span class="q-kbd-row"><span class="q-kbd">⇧</span><span class="q-kbd">B</span></span><span class="q-kbd-row"><span class="q-kbd">⌃</span><span class="q-kbd">⇧</span><span class="q-kbd">K</span></span><span class="q-kbd-row"><span class="q-kbd">↑</span><span class="q-kbd">↓</span></span><span class="q-kbd">⇥</span><span class="q-kbd">␣</span><span class="q-kbd">⏎</span><span class="q-kbd">⎋</span>',
         [("Split rounded squares", "20 × 20 pt exact squares (18 × 18 pt inner box, 3 pt gap between split keys); multi-char keys share 20 pt height with 5 pt horizontal padding"),
-         ("Typography & ink parity", "11 pt Inter Variable Medium (8.00 pt cap-height, symmetric asc-cap == desc) paired with 10.24 pt centered geometric keycap SVGs (200/256 ink = 8.00 pt, 5.00 pt margin from every square side)"),
+         ("Typography & ink parity", "10 pt Inter Variable Regular (7.28 pt cap-height, ~0.92 pt stroke, symmetric asc-cap == desc) paired with 10.24 pt centered geometric keycap SVGs (200/256 ink = 8.00 pt, 0.96 pt stroke)"),
          ("Casing & Shift rule", "All letter keycaps display as uppercase capitals, and any shifted shortcut displays the ⇧ icon explicitly (b → B, B → ⇧ B, g g → G G, M → ⇧ M); never bare lowercase or implicit Shift"),
          ("Radius", "4 (INNER)"), ("Fill and edge", "raised; 1 hairline"), ("Ink", "panel dim, at least 4.5:1"),
          ("Helpers", "Keycap::new(), Keycap::chord(), kbd(), kbd_spacer(), kbd_measure_w(), key_hint()")]))

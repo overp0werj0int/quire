@@ -3046,8 +3046,8 @@ impl App {
         let dx = least(px + p.x * z, px + (p.x + w) * z, x0, x1);
         // A new node's add toolbar sits above or under its glass, and shows with it (MAP-087).
         let (top, bot) = if matches!(e.what, Editing::New(_)) {
-            let [gx, gy] = map_layout::GLASS_PAD;
-            let [_, by, _, bh] = kind_bar_box(&l, i, [p.x - gx, p.y - gy, w + 2.0 * gx, h + 2.0 * gy], 1.0 / z);
+            let gr = map_layout::glass_rect(p, w, p.h.max(fh + l.metrics.pad_b), l.metrics.pad_b);
+            let [_, by, _, bh] = kind_bar_box(&l, i, gr, 1.0 / z);
             (p.y.min(by), (p.y + h).max(by + bh))
         } else {
             (p.y, p.y + h)

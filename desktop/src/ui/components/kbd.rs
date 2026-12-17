@@ -3,14 +3,14 @@
 //! `radius::INNER` `4 pt`, `1 pt panel.hairline` border, `panel.raised` fill, `panel.dim` ink
 //! `>= 4.5:1`, `3 pt` gap between split keys in a chord).
 //!
-//! Typography and icon geometry are matched to the hundredth of a point:
-//! - Characters render in `Inter Variable` Medium (`11 pt`), whose OS/2 metrics satisfy
-//!   `ascent - capHeight == descent == 0.2412 em` and `capHeight = 0.7275 em` (`8.00 pt` ink),
-//!   centering uppercase glyphs mathematically in both axes with `5.00 pt` clearance inside the
-//!   `18 × 18 pt` inner square.
+//! Typography and icon geometry are matched optically:
+//! - Characters render in `Inter Variable` Regular (`10 pt`), whose OS/2 metrics satisfy
+//!   `ascent - capHeight == descent == 0.2412 em` and `capHeight = 0.7275 em` (`7.28 pt` ink,
+//!   `~0.92 pt` stem stroke), matching the stroke weight and visual density of the geometric
+//!   symbol SVGs while centering uppercase glyphs mathematically inside the `18 × 18 pt` inner box.
 //! - Symbolic keys (`⌃ ⌘ ⌥ ⇧ ⏎ ⇥ ⎋ ␣ ⌫ ⌦ ↑ ↓ ← → ↖ ↘ ⇞ ⇟`) render as uniform-stroke centered
-//!   geometric SVGs (`200/256` outer ink span) at `10.24 pt` (`8.00 pt` exact ink span, `5.00 pt`
-//!   clearance from the square sides).
+//!   geometric SVGs (`200/256` outer ink span, `0.96 pt` stroke) at `10.24 pt` (`8.00 pt` exact
+//!   ink span, `5.00 pt` clearance from the square sides).
 
 use rune::{Color, El, icon, row, text};
 
@@ -23,9 +23,10 @@ use crate::ui::tokens::{radius, space};
 
 /// Canonical square keycap side (including `1 pt` border on each side -> `18 × 18 pt` inner box).
 pub const KBD_SIDE: f32 = 20.0;
-/// `Inter Variable` Medium at `11 pt` -> `8.00 pt` cap-height ink (`5.00 pt` margin on `18 pt` inner square).
-pub const KBD_FONT: f32 = scale::SMALL;
-pub const KBD_LH: f32 = 14.0;
+/// `Inter Variable` Regular at `10 pt` -> `7.28 pt` cap-height ink (`~0.92 pt` stroke, matching
+/// the `0.96 pt` stroke of the geometric keycap symbols).
+pub const KBD_FONT: f32 = scale::CAPTION;
+pub const KBD_LH: f32 = 13.0;
 /// Geometric keycap icon box (`10.24 * 200/256 = 8.00 pt` ink span, matching `11 pt` cap-height ink).
 pub const KBD_ICON: f32 = 10.24;
 /// Horizontal gap between split keycaps in a chord (`[⌃] [⇧] [K]`).

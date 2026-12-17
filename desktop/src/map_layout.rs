@@ -85,9 +85,23 @@ pub fn heading_max_w(b: f32) -> f32 {
     r(card_max_h(b) * 3.5)
 }
 
-/// How far the selection glass (MAP-055) reaches past its node's box: left and right, then
-/// above the node and below its underline.
+/// How far the selection glass (MAP-055) reaches past its node's content box: left and right,
+/// then symmetrically above and below the content.
 pub const GLASS_PAD: [f32; 2] = [12.0, 10.0];
+
+/// Selection and hover glass footprint `[x, y, w, h]` around a node whose box is `g` (expanded to
+/// `[w, h]` during inline editing). Horizontal branch nodes (`depth > 0 && !g.braced()`) exclude
+/// the masked underline's `pad_b + line_room` from the bottom edge so the outline sits vertically
+/// symmetrical around the content while `GLASS_PAD[1]` (`10 pt`) still completely covers the line.
+pub fn glass_rect(g: Place, w: f32, h: f32, pad_b: f32) -> [f32; 4] {
+    let [px, py] = GLASS_PAD;
+    let body_h = if g.depth > 0 && !g.braced() {
+        (h - pad_b).max(0.0)
+    } else {
+        h + g.line_room()
+    };
+    [g.x - px, g.y - py, w + 2.0 * px, body_h + 2.0 * py]
+}
 /// How far a branch's straight arm extends outside the selection outline before curving toward
 /// its parent, so the branch crosses the outline edge perpendicularly.
 pub const ARM_OUTSIDE: f32 = 6.0;

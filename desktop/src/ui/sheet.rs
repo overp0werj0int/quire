@@ -115,7 +115,7 @@ fn edit_footer(v: V, sh: &Sheet, dirty: bool, armed: bool, return_to_preview: bo
                 .grow(1.0)
                 .shrink()
                 .min_w(0.0)
-                .gap(space::PX_8)
+                .gap(space::PX_12)
                 .center_y()
                 .child(
                     row()

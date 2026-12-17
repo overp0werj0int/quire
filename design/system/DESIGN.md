@@ -297,10 +297,10 @@ autocomplete popup, formatting toolbar, and undo toasts):
   (`KBD_SPLIT_GAP`). Single-character and symbolic keys are exact `20 × 20 pt` squares (`18 × 18 pt`
   inner box inside `1 pt` hairline border); multi-character labels (`F1`, `Right-click`) share the
   exact `20 pt` height with `5 pt` horizontal padding.
-- **Typography & exact optical ink centering**: characters render in `Inter Variable` Medium
-  (`11 pt`, `styles::keys`, `INTER_FEATURES`), whose metrics satisfy `ascent - capHeight == descent`
-  (`0.2412 em` each) and `capHeight = 0.7275 em` (`8.00 pt` ink, `5.00 pt` clearance inside the
-  `18 × 18 pt` inner square). Every symbolic key (`⌃ ⌘ ⌥ ⇧ ⏎ ⇥ ⎋ ␣ ⌫ ⌦ ↑ ↓ ← → ↖ ↘ ⇞ ⇟`) renders
+- **Typography & exact optical ink centering**: characters render in `Inter Variable` Regular
+  (`10 pt`, `styles::keys`, `INTER_FEATURES`), whose metrics satisfy `ascent - capHeight == descent`
+  (`0.2412 em` each) and `capHeight = 0.7275 em` (`7.28 pt` ink, `~0.92 pt` stem stroke matching
+  the `0.96 pt` stroke of the geometric symbols). Every symbolic key (`⌃ ⌘ ⌥ ⇧ ⏎ ⇥ ⎋ ␣ ⌫ ⌦ ↑ ↓ ← → ↖ ↘ ⇞ ⇟`) renders
   as a uniform-stroke centered geometric SVG (`200/256` ink span) at `10.24 pt` (`8.00 pt` exact
   ink span, `5.00 pt` clearance from square sides).
 - **Automatic normalization & casing**: `components/kbd.rs` (`normalize_label`) and

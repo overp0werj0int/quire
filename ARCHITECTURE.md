@@ -379,8 +379,11 @@ what the layer holds shows whole on the frame of the key too: under a plane with
   `App::poll_quiet_typing`, `P-ZEN-04`) is controlled by `Settings::quiet_while_typing` in
   Settings → Appearance (default on in Zen mode and Paragraph Focus): after `800 ms` of active
   typing (`QUIET_TYPING_DELAY_SECS`), `ui::quiet_chrome` fades non-focused chrome and hints
-  (`focus-hint`, `zen-actions` hover reveal, `titlebar`, `left-zone`, `toolbar`, docked `sidebar`,
-  docked `outline`, and `progress`) strictly via opacity to `0%` without collapsing layout bounds.
+  (`titlebar`, `left-zone`, `toolbar`, docked `sidebar`, docked `outline`, and `progress`) strictly
+  via opacity to `0%` without collapsing layout bounds, while Zen mode's top `focus-hint`
+  (`N words · Esc to leave zen mode`) and `zen-actions` pill stay hidden at rest
+  (`group_opacity(0.0, pill_shown)`) and fade in only while the pointer is inside the top bar
+  (suppressed while receded or when a Zen edge drawer is open).
   It wakes on deliberate pointer movement (`> 12 px` cumulative Euclidean travel,
   `QUIET_TYPING_WAKE_PX`, filtering resting-hand jitter), input blur, keyboard pane/search/rename
   jumps, layer opens, or `Esc` (instant wake via `Anim::INSTANT`, `P-MOT-01`, staying in Source
