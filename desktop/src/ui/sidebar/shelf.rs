@@ -205,9 +205,9 @@ fn tab(v: V, t: &Shelved, on: bool, sections: usize, out: bool, show_dir: bool, 
             (md::base(p).to_string(), folder, p.clone())
         }
         Shelved::Attachments => (
-            "attachments/".to_string(),
+            crate::attachments::ATTACHMENTS_TAB.to_string(),
             s.vault.as_ref().map_or_else(String::new, |v| v.name.clone()),
-            "attachments/".to_string(),
+            crate::attachments::ATTACHMENTS_TAB.to_string(),
         ),
         Shelved::File(f) => {
             let name = f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());

@@ -9,4 +9,4 @@ The plan behind [[Board]]. #launch
 - Mobile reader
 - Shared folders
 
-![Activation chart](attachments/chart.png)
+![Activation chart](Attachments/chart.png)

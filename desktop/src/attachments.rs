@@ -1,4 +1,4 @@
-//! Vault attachments gallery model: scanning `attachments/`, indexing live + `.trash/` note
+//! Vault attachments gallery model: scanning `Attachments/`, indexing live + `.trash/` note
 //! backlinks with line numbers and Markdown excerpts, lightweight image header & EXIF metadata,
 //! filtering, sorting, middle-elision, quiet `Unlinked` badges, trash-safe cleanup sweep, and
 //! Gallery Tab + Inspector state (`P-ATT-01`, `P-ATT-02`, `P-ATT-03`).
@@ -21,7 +21,7 @@ use crate::md;
 use crate::vault::Op;
 
 /// Canonical tab identifier for the vault's Attachments Gallery Tab in `App::tabs` and `Session`.
-pub const ATTACHMENTS_TAB: &str = "attachments/";
+pub const ATTACHMENTS_TAB: &str = "Attachments/";
 
 /// Active filter pill in the Gallery Tab top bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -80,12 +80,12 @@ impl AttachmentSort {
     }
 }
 
-/// Raw on-disk metadata for one file under `attachments/`.
+/// Raw on-disk metadata for one file under `Attachments/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScannedAttachment {
-    /// Vault-relative path, `/`-separated (e.g. `"attachments/photo.png"`).
+    /// Vault-relative path, `/`-separated (e.g. `"Attachments/photo.png"`).
     pub rel: String,
-    /// Path relative to `attachments/` (filename for top-level files).
+    /// Path relative to `Attachments/` (filename for top-level files).
     pub name: String,
     /// Lowercased file extension without leading dot, or empty string.
     pub ext: String,
@@ -121,9 +121,9 @@ pub struct AttachmentDetails {
 /// One attachment item enriched with its linking notes across the vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentItem {
-    /// Vault-relative path, `/`-separated (e.g. `"attachments/photo.png"`).
+    /// Vault-relative path, `/`-separated (e.g. `"Attachments/photo.png"`).
     pub rel: String,
-    /// Display name relative to `attachments/` (filename for top-level files).
+    /// Display name relative to `Attachments/` (filename for top-level files).
     pub name: String,
     /// Lowercased extension without leading dot, or empty string.
     pub ext: String,
@@ -193,13 +193,13 @@ impl AttachmentsInventory {
 pub struct AttachmentsState {
     pub filter: AttachmentFilter,
     pub sort: AttachmentSort,
-    /// Selected attachment by vault-relative path (`"attachments/..."`).
+    /// Selected attachment by vault-relative path (`"Attachments/..."`).
     pub selected: Option<String>,
     /// Whether the `236 pt` right inspector panel is open when docked on the Gallery Tab (`P-ATT-02`).
     pub inspector_open: bool,
     /// Most recent responsive grid column count written by `ui::attachments::gallery`.
     pub grid_cols: Cell<usize>,
-    /// Monotonic counter bumped whenever files inside `attachments/` or `.trash/` change.
+    /// Monotonic counter bumped whenever files inside `Attachments/` or `.trash/` change.
     pub scan_gen: u64,
     /// Last pointer click `(rel, app_time)` for double-click activation.
     pub last_click: Option<(String, f64)>,
@@ -258,7 +258,7 @@ impl AttachmentsState {
         self.clean_armed_at = None;
     }
 
-    /// Marks the on-disk `attachments/` and `.trash/` scans stale so the next access rescans disk.
+    /// Marks the on-disk `Attachments/` and `.trash/` scans stale so the next access rescans disk.
     pub fn invalidate(&mut self) {
         self.scan_gen = self.scan_gen.wrapping_add(1);
         *self.raw_cache.borrow_mut() = None;
@@ -1289,8 +1289,8 @@ pub fn format_exif_date(raw: &str) -> Option<String> {
     Some(date)
 }
 
-/// Relative Markdown link copied on `Ctrl+C` (`![alt](attachments/foo.png)` for images,
-/// `[name](attachments/foo.pdf)` for non-image files).
+/// Relative Markdown link copied on `Ctrl+C` (`![alt](Attachments/foo.png)` for images,
+/// `[name](Attachments/foo.pdf)` for non-image files).
 pub fn markdown_link(item: &AttachmentItem) -> String {
     let file = item.rel.rsplit('/').next().unwrap_or(&item.rel);
     let path = md::link_path(&item.rel);
@@ -1434,15 +1434,15 @@ impl App {
         matches!(self.active_tab_kind(), Some(TabKind::Attachments))
     }
 
-    /// True when the open Folder-mode vault has an `attachments/` folder.
+    /// True when the open Folder-mode vault has an `Attachments/` folder.
     pub fn has_attachments_folder(&self) -> bool {
         let Some(v) = &self.vault else { return false };
         v.scope == crate::vault::Scope::Folder
             && (v.folders.iter().any(|f| f == ATTACHMENTS) || v.path.join(ATTACHMENTS).is_dir())
     }
 
-    /// Ensures `"attachments"` is listed in `vault.folders` and invalidates the gallery cache
-    /// after inserting or pasting an image into `attachments/`.
+    /// Ensures `"Attachments"` is listed in `vault.folders` and invalidates the gallery cache
+    /// after inserting or pasting an image into `Attachments/`.
     pub(crate) fn ensure_attachments_folder_listed(&mut self) {
         if let Some(v) = &mut self.vault
             && v.scope == crate::vault::Scope::Folder
@@ -1454,7 +1454,7 @@ impl App {
         self.invalidate_attachments();
     }
 
-    /// Marks the cached `attachments/` listing stale so the next view rescans disk.
+    /// Marks the cached `Attachments/` listing stale so the next view rescans disk.
     pub fn invalidate_attachments(&mut self) {
         self.attachments.invalidate();
     }
@@ -1985,7 +1985,7 @@ mod tests {
     use super::*;
 
     fn mk(name: &str, is_image: bool, size: u64, modified_ns: u128, linked: &[&str]) -> AttachmentItem {
-        let rel = format!("attachments/{name}");
+        let rel = format!("{ATTACHMENTS}/{name}");
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         AttachmentItem {
             rel: rel.clone(),
@@ -2060,37 +2060,37 @@ mod tests {
     #[test]
     fn compute_backlinks_finds_markdown_relative_and_wiki_embeds_skipping_locked() {
         let scanned = vec![
-            ScannedAttachment { rel: "attachments/hero.png".into(), name: "hero.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 1 },
-            ScannedAttachment { rel: "attachments/My Doc.pdf".into(), name: "My Doc.pdf".into(), ext: "pdf".into(), is_image: false, size: 200, modified_ns: 2 },
-            ScannedAttachment { rel: "attachments/orphan.png".into(), name: "orphan.png".into(), ext: "png".into(), is_image: true, size: 50, modified_ns: 3 },
+            ScannedAttachment { rel: "Attachments/hero.png".into(), name: "hero.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 1 },
+            ScannedAttachment { rel: "Attachments/My Doc.pdf".into(), name: "My Doc.pdf".into(), ext: "pdf".into(), is_image: false, size: 200, modified_ns: 2 },
+            ScannedAttachment { rel: "Attachments/orphan.png".into(), name: "orphan.png".into(), ext: "png".into(), is_image: true, size: 50, modified_ns: 3 },
         ];
         let mut files = BTreeMap::new();
-        files.insert("Home.md".into(), "![Hero](attachments/hero.png)\n[Spec](attachments/My%20Doc.pdf)\n".into());
-        files.insert("Docs/Sub.md".into(), "See ![](../attachments/hero.png) and ![[My Doc.pdf]].\n```\n![fake](attachments/orphan.png)\n```\n".into());
-        files.insert("Secret.md".into(), format!("{}\n![x](attachments/orphan.png)\n", crate::lock::MAGIC));
+        files.insert("Home.md".into(), "![Hero](Attachments/hero.png)\n[Spec](Attachments/My%20Doc.pdf)\n".into());
+        files.insert("Docs/Sub.md".into(), "See ![](../Attachments/hero.png) and ![[My Doc.pdf]].\n```\n![fake](Attachments/orphan.png)\n```\n".into());
+        files.insert("Secret.md".into(), format!("{}\n![x](Attachments/orphan.png)\n", crate::lock::MAGIC));
 
         let links = compute_backlinks(&scanned, &files);
-        let hero = links.get("attachments/hero.png").expect("hero backlinks");
+        let hero = links.get("Attachments/hero.png").expect("hero backlinks");
         assert_eq!(hero.len(), 2);
         assert_eq!(hero[0].note_path, "Docs/Sub.md");
         assert_eq!(hero[0].line, 0);
         assert_eq!(hero[0].count, 1);
-        assert_eq!(hero[0].excerpt, "See ![](../attachments/hero.png) and ![[My Doc.pdf]].");
+        assert_eq!(hero[0].excerpt, "See ![](../Attachments/hero.png) and ![[My Doc.pdf]].");
         assert_eq!(hero[1].note_path, "Home.md");
         assert_eq!(hero[1].line, 0);
-        assert_eq!(hero[1].excerpt, "![Hero](attachments/hero.png)");
+        assert_eq!(hero[1].excerpt, "![Hero](Attachments/hero.png)");
 
-        let doc = links.get("attachments/My Doc.pdf").expect("pdf backlinks");
+        let doc = links.get("Attachments/My Doc.pdf").expect("pdf backlinks");
         assert_eq!(doc.iter().map(|b| (b.note_path.as_str(), b.line)).collect::<Vec<_>>(), vec![("Docs/Sub.md", 0), ("Home.md", 1)]);
-        assert!(!links.contains_key("attachments/orphan.png"));
+        assert!(!links.contains_key("Attachments/orphan.png"));
     }
 
     #[test]
     fn markdown_link_encodes_spaces_and_distinguishes_images_from_files() {
         let img = mk("My Shot.png", true, 100, 1, &[]);
-        assert_eq!(markdown_link(&img), "![My Shot](attachments/My%20Shot.png)");
+        assert_eq!(markdown_link(&img), "![My Shot](Attachments/My%20Shot.png)");
         let pdf = mk("Q4 Report.pdf", false, 200, 1, &[]);
-        assert_eq!(markdown_link(&pdf), "[Q4 Report.pdf](attachments/Q4%20Report.pdf)");
+        assert_eq!(markdown_link(&pdf), "[Q4 Report.pdf](Attachments/Q4%20Report.pdf)");
     }
 
     #[test]
@@ -2112,7 +2112,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quire-att-e2e-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("vault");
-        let att_dir = vault.join("attachments");
+        let att_dir = vault.join("Attachments");
         std::fs::create_dir_all(&att_dir).unwrap();
         // SAFETY: caller holds `scroll_tests::ENV`.
         unsafe {
@@ -2137,7 +2137,7 @@ mod tests {
         std::fs::write(att_dir.join(long_png), [png, &[0u8; 512]].concat()).unwrap();
         std::fs::write(
             vault.join("Overview.md"),
-            format!("# Overview\n\n![alpha](attachments/alpha.png)\n![long](attachments/{long_png})\n"),
+            format!("# Overview\n\n![alpha](Attachments/alpha.png)\n![long](Attachments/{long_png})\n"),
         )
         .unwrap();
 
@@ -2153,12 +2153,12 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
 
-        // 1. Clicking `dir:attachments` in the sidebar tree opens the Gallery Tab (`TabKind::Attachments`).
+        // 1. Clicking `dir:Attachments` in the sidebar tree opens the Gallery Tab (`TabKind::Attachments`).
         let att_row = rt
             .elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some("dir:attachments") && !e.exiting)
-            .expect("dir:attachments in vault tree");
+            .find(|e| e.key.as_deref() == Some("dir:Attachments") && !e.exiting)
+            .expect("dir:Attachments in vault tree");
         let (ax, ay) = (att_row.rect[0] + att_row.rect[2] * 0.5, att_row.rect[1] + att_row.rect[3] * 0.5);
         rt.pointer_move(ax, ay);
         rt.pointer_down(ax, ay);
@@ -2173,7 +2173,7 @@ mod tests {
         assert!(els.iter().any(|e| e.key.as_deref() == Some("att-gallery") && !e.exiting));
         let thumb0 = els
             .iter()
-            .find(|e| e.key.as_deref() == Some("att-thumb:attachments|alpha.png") && !e.exiting)
+            .find(|e| e.key.as_deref() == Some("att-thumb:Attachments|alpha.png") && !e.exiting)
             .expect("alpha.png thumbnail");
         assert!((thumb0.rect[2] - 160.0).abs() < 0.5 && (thumb0.rect[3] - 120.0).abs() < 0.5, "4:3 160x120 tile: {:?}", thumb0.rect);
 
@@ -2282,7 +2282,7 @@ mod tests {
         rt.update(|s, tx| {
             s.set_attachment_filter(AttachmentFilter::All);
             s.set_attachment_sort(AttachmentSort::Name);
-            s.attachments.selected = Some("attachments/alpha.png".into());
+            s.attachments.selected = Some("Attachments/alpha.png".into());
             s.keys_to_note(tx);
         });
         for _ in 0..10 {
@@ -2301,7 +2301,7 @@ mod tests {
         }
         assert_eq!(
             rt.state.attachments.selected.as_deref(),
-            Some("attachments/spec.pdf"),
+            Some("Attachments/spec.pdf"),
             "focused={foc:?} tab={:?} vis={:?}",
             rt.state.active_tab_kind(),
             rt.state.attachments_visible().iter().map(|i| i.rel.clone()).collect::<Vec<_>>()
@@ -2319,7 +2319,7 @@ mod tests {
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/alpha.png"));
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("Attachments/alpha.png"));
         rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
         for _ in 0..10 {
             rt.frame(1.0 / 60.0);
@@ -2354,7 +2354,7 @@ mod tests {
         // 6. Reopen Gallery, Delete moves `spec.pdf` to `.trash/`, Undo restores it cleanly.
         rt.update(|s, tx| {
             s.open_attachments(tx);
-            s.attachments.selected = Some("attachments/spec.pdf".into());
+            s.attachments.selected = Some("Attachments/spec.pdf".into());
         });
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
@@ -2364,8 +2364,8 @@ mod tests {
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(!att_dir.join("spec.pdf").exists(), "Delete moved spec.pdf out of attachments/");
-        assert!(vault.join(".trash/attachments - spec.pdf").is_file(), "spec.pdf landed in .trash/");
+        assert!(!att_dir.join("spec.pdf").exists(), "Delete moved spec.pdf out of Attachments/");
+        assert!(vault.join(".trash/Attachments - spec.pdf").is_file(), "spec.pdf landed in .trash/");
         assert!(rt.state.deleted.is_some(), "Undo toast armed");
 
         rt.update(|s, tx| s.undo_delete(tx));
@@ -2373,7 +2373,7 @@ mod tests {
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(att_dir.join("spec.pdf").is_file(), "Undo restored spec.pdf to attachments/");
+        assert!(att_dir.join("spec.pdf").is_file(), "Undo restored spec.pdf to Attachments/");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2547,7 +2547,7 @@ mod tests {
         assert_eq!(keys, vec!["Dimensions", "Size", "Modified", "Format", "Path", "Camera", "Taken"]);
 
         let plain = AttachmentItem {
-            rel: "attachments/readme".into(),
+            rel: "Attachments/readme".into(),
             name: "readme".into(),
             ext: String::new(),
             is_image: false,
@@ -2569,7 +2569,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quire-att-insp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("vault");
-        let att_dir = vault.join("attachments");
+        let att_dir = vault.join("Attachments");
         std::fs::create_dir_all(vault.join("Docs")).unwrap();
         std::fs::create_dir_all(&att_dir).unwrap();
         // SAFETY: caller holds `scroll_tests::ENV`.
@@ -2589,11 +2589,11 @@ mod tests {
             long_md.push_str(&format!("Paragraph {i} filler line with enough words to create vertical scroll height.\n\n"));
         }
         let img_line = long_md.lines().count();
-        long_md.push_str("See ![Photo](attachments/photo.jpg) below.\n\nTrailing paragraph.\n");
+        long_md.push_str("See ![Photo](Attachments/photo.jpg) below.\n\nTrailing paragraph.\n");
         std::fs::write(vault.join("LongNote.md"), &long_md).unwrap();
         std::fs::write(
             vault.join("Docs/Guide.md"),
-            "# Guide\n\nFirst ![](../attachments/photo.jpg)\n\nSecond ![[photo.jpg]]\n",
+            "# Guide\n\nFirst ![](../Attachments/photo.jpg)\n\nSecond ![[photo.jpg]]\n",
         )
         .unwrap();
 
@@ -2618,7 +2618,7 @@ mod tests {
         }
         assert!(!rt.state.persist.right_open, "note outline pref stays untouched");
         // Select photo.jpg explicitly (sort by Name puts notes.txt first, photo.jpg second).
-        rt.update(|s, tx| s.attachments_select("attachments/photo.jpg", tx));
+        rt.update(|s, tx| s.attachments_select("Attachments/photo.jpg", tx));
         for _ in 0..10 {
             rt.frame(1.0 / 60.0);
         }
@@ -2642,11 +2642,11 @@ mod tests {
                 .and_then(|e| e.text.clone())
         };
         assert_eq!(txt("insp-linked-header").as_deref(), Some("LINKED FROM · 2"));
-        assert_eq!(txt("insp-bl-excerpt-0").as_deref(), Some("First ![](../attachments/photo.jpg)"));
-        assert_eq!(txt("insp-bl-excerpt-1").as_deref(), Some("See ![Photo](attachments/photo.jpg) below."));
+        assert_eq!(txt("insp-bl-excerpt-0").as_deref(), Some("First ![](../Attachments/photo.jpg)"));
+        assert_eq!(txt("insp-bl-excerpt-1").as_deref(), Some("See ![Photo](Attachments/photo.jpg) below."));
         assert_eq!(txt("insp-val-dimensions").as_deref(), Some("640 × 480"));
         assert_eq!(txt("insp-val-format").as_deref(), Some("JPEG"));
-        assert_eq!(txt("insp-val-path").as_deref(), Some("attachments/photo.jpg"));
+        assert_eq!(txt("insp-val-path").as_deref(), Some("Attachments/photo.jpg"));
         assert_eq!(txt("insp-val-camera").as_deref(), Some("Fujifilm X100VI"));
         assert_eq!(txt("insp-val-taken").as_deref(), Some("2026-03-14 10:22"));
         assert!(els.iter().all(|e| e.key.as_deref() != Some("insp-copy-link") || e.exiting), "Copy link button removed from outline footer");
@@ -2658,7 +2658,7 @@ mod tests {
         );
 
         // Selecting unlinked non-image `notes.txt` omits empty Dimensions/Camera/Taken keys automatically.
-        rt.update(|s, tx| s.attachments_select("attachments/notes.txt", tx));
+        rt.update(|s, tx| s.attachments_select("Attachments/notes.txt", tx));
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
@@ -2672,7 +2672,7 @@ mod tests {
         );
 
         // Right-click menu on `photo.jpg` exposes `Copy link` & `Show in folder`; clicking `Copy link` toasts.
-        rt.update(|s, tx| s.open_attachment_menu("attachments/photo.jpg", (400.0, 260.0), tx));
+        rt.update(|s, tx| s.open_attachment_menu("Attachments/photo.jpg", (400.0, 260.0), tx));
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
@@ -2710,7 +2710,7 @@ mod tests {
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Source;
             s.open_attachments(tx);
-            s.attachments.selected = Some("attachments/photo.jpg".into());
+            s.attachments.selected = Some("Attachments/photo.jpg".into());
         });
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
@@ -2734,7 +2734,7 @@ mod tests {
         rt.update(|s, tx| {
             s.mode = crate::app::Mode::Map;
             s.open_attachments(tx);
-            s.attachments.selected = Some("attachments/photo.jpg".into());
+            s.attachments.selected = Some("Attachments/photo.jpg".into());
         });
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
@@ -2783,21 +2783,21 @@ mod tests {
     #[test]
     fn trash_notes_protect_attachments_from_unlinked_flag_and_cleanup() {
         let scanned = vec![
-            ScannedAttachment { rel: "attachments/live.png".into(), name: "live.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 1 },
-            ScannedAttachment { rel: "attachments/trashed-direct.png".into(), name: "trashed-direct.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 2 },
-            ScannedAttachment { rel: "attachments/trashed-sub.png".into(), name: "trashed-sub.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 3 },
-            ScannedAttachment { rel: "attachments/trashed-legacy.png".into(), name: "trashed-legacy.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 4 },
-            ScannedAttachment { rel: "attachments/trashed-wiki.png".into(), name: "trashed-wiki.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 5 },
-            ScannedAttachment { rel: "attachments/orphan.png".into(), name: "orphan.png".into(), ext: "png".into(), is_image: true, size: 120, modified_ns: 6 },
+            ScannedAttachment { rel: "Attachments/live.png".into(), name: "live.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 1 },
+            ScannedAttachment { rel: "Attachments/trashed-direct.png".into(), name: "trashed-direct.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 2 },
+            ScannedAttachment { rel: "Attachments/trashed-sub.png".into(), name: "trashed-sub.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 3 },
+            ScannedAttachment { rel: "Attachments/trashed-legacy.png".into(), name: "trashed-legacy.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 4 },
+            ScannedAttachment { rel: "Attachments/trashed-wiki.png".into(), name: "trashed-wiki.png".into(), ext: "png".into(), is_image: true, size: 100, modified_ns: 5 },
+            ScannedAttachment { rel: "Attachments/orphan.png".into(), name: "orphan.png".into(), ext: "png".into(), is_image: true, size: 120, modified_ns: 6 },
         ];
         let mut live = BTreeMap::new();
-        live.insert("Home.md".into(), "![live](attachments/live.png)\n".into());
+        live.insert("Home.md".into(), "![live](Attachments/live.png)\n".into());
         let trash_notes = vec![
-            ("Deleted.md".to_string(), "![direct](attachments/trashed-direct.png)\n".to_string()),
-            ("Docs/Sub.md".to_string(), "![sub](../attachments/trashed-sub.png)\n".to_string()),
-            ("Legacy.md".to_string(), "![legacy](../../attachments/trashed-legacy.png)\n".to_string()),
+            ("Deleted.md".to_string(), "![direct](Attachments/trashed-direct.png)\n".to_string()),
+            ("Docs/Sub.md".to_string(), "![sub](../Attachments/trashed-sub.png)\n".to_string()),
+            ("Legacy.md".to_string(), "![legacy](../../Attachments/trashed-legacy.png)\n".to_string()),
             ("Archive/Old.md".to_string(), "Embed ![[trashed-wiki.png]]\n".to_string()),
-            ("Locked.md".to_string(), format!("{}\n![x](attachments/orphan.png)\n", crate::lock::MAGIC)),
+            ("Locked.md".to_string(), format!("{}\n![x](Attachments/orphan.png)\n", crate::lock::MAGIC)),
         ];
 
         let backlinks = compute_backlinks(&scanned, &live);
@@ -2833,7 +2833,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quire-att-p03-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("vault");
-        let att_dir = vault.join("attachments");
+        let att_dir = vault.join("Attachments");
         std::fs::create_dir_all(&att_dir).unwrap();
         // SAFETY: caller holds `scroll_tests::ENV`.
         unsafe {
@@ -2854,8 +2854,8 @@ mod tests {
         std::fs::write(att_dir.join("trashed-ref.png"), png).unwrap();
         std::fs::write(att_dir.join("orphan-a.png"), png).unwrap();
         std::fs::write(att_dir.join("orphan-b.txt"), b"unused attachment payload").unwrap();
-        std::fs::write(vault.join("Home.md"), "# Home\n\n![live](attachments/live.png)\n").unwrap();
-        std::fs::write(vault.join("TempNote.md"), "# Temp\n\n![trashed](attachments/trashed-ref.png)\n").unwrap();
+        std::fs::write(vault.join("Home.md"), "# Home\n\n![live](Attachments/live.png)\n").unwrap();
+        std::fs::write(vault.join("TempNote.md"), "# Temp\n\n![trashed](Attachments/trashed-ref.png)\n").unwrap();
 
         let app = crate::app::init();
         let mut rt = rune::Runtime::new(app, crate::ui::view, (1280.0, 800.0), rune::Env { system_dark: false, scale: 1.0 });
@@ -2878,13 +2878,13 @@ mod tests {
 
         // 1. Quiet `Unlinked` badge appears ONLY on truly unlinked tiles (never on live or trashed-ref).
         let els = rt.elements();
-        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-unlinked:attachments|orphan-a.png") && !e.exiting));
-        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-unlinked:attachments|orphan-b.txt") && !e.exiting));
-        assert!(els.iter().all(|e| e.key.as_deref() != Some("att-unlinked:attachments|live.png") || e.exiting));
-        assert!(els.iter().all(|e| e.key.as_deref() != Some("att-unlinked:attachments|trashed-ref.png") || e.exiting));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-unlinked:Attachments|orphan-a.png") && !e.exiting));
+        assert!(els.iter().any(|e| e.key.as_deref() == Some("att-unlinked:Attachments|orphan-b.txt") && !e.exiting));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("att-unlinked:Attachments|live.png") || e.exiting));
+        assert!(els.iter().all(|e| e.key.as_deref() != Some("att-unlinked:Attachments|trashed-ref.png") || e.exiting));
 
         // Selecting trashed-ref.png shows Trash protection message in inspector.
-        rt.update(|s, tx| s.attachments_select("attachments/trashed-ref.png", tx));
+        rt.update(|s, tx| s.attachments_select("Attachments/trashed-ref.png", tx));
         for _ in 0..6 {
             rt.frame(1.0 / 60.0);
         }
@@ -2931,11 +2931,11 @@ mod tests {
         assert!(att_dir.join("trashed-ref.png").is_file(), "trashed-note attachment untouched");
         assert!(!att_dir.join("orphan-a.png").exists(), "orphan-a moved to .trash/");
         assert!(!att_dir.join("orphan-b.txt").exists(), "orphan-b moved to .trash/");
-        assert!(vault.join(".trash/attachments - orphan-a.png").is_file());
-        assert!(vault.join(".trash/attachments - orphan-b.txt").is_file());
+        assert!(vault.join(".trash/Attachments - orphan-a.png").is_file());
+        assert!(vault.join(".trash/Attachments - orphan-b.txt").is_file());
         assert!(rt.state.deleted.is_some(), "Undo toast armed after cleanup sweep");
 
-        // Undo restores BOTH cleaned attachments back into attachments/.
+        // Undo restores BOTH cleaned attachments back into Attachments/.
         rt.update(|s, tx| s.undo_delete(tx));
         rt.state.writer.wait(Duration::from_secs(2));
         for _ in 0..6 {
@@ -2987,10 +2987,10 @@ mod tests {
         assert!(!att_dir.join("orphan-a.png").exists());
         assert!(!att_dir.join("orphan-b.txt").exists());
 
-        // Restoring a cleaned attachment via Trash modal puts it back into attachments/.
+        // Restoring a cleaned attachment via Trash modal puts it back into Attachments/.
         rt.update(|s, tx| {
             s.poll(2.0, tx);
-            s.restore_trash("attachments - orphan-a.png", tx);
+            s.restore_trash("Attachments - orphan-a.png", tx);
         });
         rt.state.writer.wait(Duration::from_secs(2));
         rt.update(|s, tx| {
@@ -3007,7 +3007,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quire-att-scroll-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("notes");
-        let att_dir = vault.join("attachments");
+        let att_dir = vault.join("Attachments");
         std::fs::create_dir_all(&att_dir).unwrap();
         for i in 0..32 {
             std::fs::write(att_dir.join(format!("item-{i:02}.txt")), format!("payload {i}")).unwrap();
@@ -3057,7 +3057,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quire-att-zen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("notes");
-        let att_dir = vault.join("attachments");
+        let att_dir = vault.join("Attachments");
         std::fs::create_dir_all(&att_dir).unwrap();
         std::fs::write(att_dir.join("alpha.txt"), "hello").unwrap();
         std::fs::write(att_dir.join("beta.txt"), "world").unwrap();
@@ -3112,8 +3112,8 @@ mod tests {
 
         // Verify Zen padding parity (left == top from window edge), 32 pt tile spacing, and
         // filename centered on the thumbnail's vertical axis.
-        let k0 = thumb_key("attachments/alpha.txt");
-        let k1 = thumb_key("attachments/beta.txt");
+        let k0 = thumb_key("Attachments/alpha.txt");
+        let k1 = thumb_key("Attachments/beta.txt");
         let thumb0 = zen_els
             .iter()
             .find(|e| e.key.as_deref() == Some(k0.as_str()) && !e.exiting)
@@ -3161,12 +3161,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quire-att-find-help-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("notes");
-        let att_dir = vault.join("attachments");
+        let att_dir = vault.join("Attachments");
         std::fs::create_dir_all(&att_dir).unwrap();
         std::fs::write(att_dir.join("alpha-hero.png"), "a").unwrap();
         std::fs::write(att_dir.join("beta-chart.png"), "b").unwrap();
         std::fs::write(att_dir.join("gamma-hero.png"), "c").unwrap();
-        std::fs::write(vault.join("Roadmap.md"), "# Roadmap\n\n![chart](attachments/beta-chart.png)\n").unwrap();
+        std::fs::write(vault.join("Roadmap.md"), "# Roadmap\n\n![chart](Attachments/beta-chart.png)\n").unwrap();
         unsafe {
             std::env::set_var("HOME", &dir);
             std::env::set_var("XDG_CONFIG_HOME", dir.join("cfg"));
@@ -3204,7 +3204,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.find_count(), 2, "two attachments match `hero`");
-        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/alpha-hero.png"));
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("Attachments/alpha-hero.png"));
         let count_txt = rt
             .elements()
             .into_iter()
@@ -3217,7 +3217,7 @@ mod tests {
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/gamma-hero.png"));
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("Attachments/gamma-hero.png"));
 
         // Query matching a linking note name (`Roadmap`) finds `beta-chart.png`.
         rt.update(|s, tx| {
@@ -3228,7 +3228,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(rt.state.find_count(), 1);
-        assert_eq!(rt.state.attachments.selected.as_deref(), Some("attachments/beta-chart.png"));
+        assert_eq!(rt.state.attachments.selected.as_deref(), Some("Attachments/beta-chart.png"));
 
         // Esc closes Find cleanly.
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });

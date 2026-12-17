@@ -243,7 +243,7 @@ The editing actions also act in the sheet, because the sheet's editor is the wri
 - **KEY-135** [adapted: 0014] [verify: unit, script] map.copy-node (map): `Ctrl+C`. Copies the selected node's Markdown (`own_lines`) and toasts "Copied" (MAP-059).
 - **KEY-136** [adapted: 0014] [verify: unit, script] map.copy-subtree (map): `Ctrl+Shift+C`. Copies the selected node's whole subtree Markdown (`subtree_lines`) (MAP-059).
 - **KEY-137** [adapted: 0014] [verify: unit, script] map.copy-all (map): `Ctrl+Shift+A`. Copies the whole note and toasts "Copied the whole note" (MAP-059, RD-70).
-- **KEY-138** [adapted: 0014] [verify: unit, script] map.paste (map): `Ctrl+V`. Pastes a clipboard image into `attachments/` or single-line plain text as a new child or sibling (MAP-048).
+- **KEY-138** [adapted: 0014] [verify: unit, script] map.paste (map): `Ctrl+V`. Pastes a clipboard image into `Attachments/` or single-line plain text as a new child or sibling (MAP-048).
 - **KEY-176** [adapted: 0003] [verify: unit, script] map.toggle-sidebar (map): `b`, `B` or `Ctrl+B`. Runs `app.toggle-sidebar`.
 - **KEY-140** [adapted: 0014] [verify: unit, script] map.toggle-outline (map): `o` or `O`. Runs `app.toggle-outline` (MAP-067, RD-41).
 - **KEY-177** [adapted: 0003] [verify: unit, script] map.mode-preview (map): `p`. Switches to Preview mode.

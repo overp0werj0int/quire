@@ -640,7 +640,7 @@ fn files(v: V) -> El {
     let clean_desc = if s.note_mode() {
         "Available when editing a notes folder.".to_string()
     } else if unlinked_n == 0 {
-        "Every file in attachments/ is referenced by a note or Trash.".to_string()
+        "Every file in Attachments/ is referenced by a note or Trash.".to_string()
     } else {
         format!(
             "{} not referenced by any note or Trash. Cleaned files move to .trash/ for recovery.",

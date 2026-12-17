@@ -2,7 +2,7 @@
 
 What we watch in the first week. Numbers come from the [[Roadmap]].[^src]
 
-![Activation chart](../attachments/chart.png)
+![Activation chart](../Attachments/chart.png)
 
 | Measure | Today | Target | Owner |
 | --- | ---: | ---: | --- |

@@ -2,4 +2,4 @@
 
 What we would do again. #retro
 
-![Old icon](attachments/icon-study.png)
+![Old icon](Attachments/icon-study.png)

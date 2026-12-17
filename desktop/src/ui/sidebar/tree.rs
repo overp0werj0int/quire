@@ -316,7 +316,7 @@ fn count_or_add(v: V, f: &Folder) -> El {
     row().min_w(TARGET).h(TARGET).center_y().justify_end().pr(END_TEXT).child(count).child(add)
 }
 
-/// The `attachments/` folder row in the vault tree: opens the live Gallery Tab (`TabKind::Attachments`)
+/// The `Attachments/` folder row in the vault tree: opens the live Gallery Tab (`TabKind::Attachments`)
 /// instead of expanding a flat list of opaque filenames, showing an image glyph and live asset count.
 fn attachments_folder_row(v: V, f: &Folder, depth: usize, on: bool, att_count: usize) -> El {
     let c = Roles::panel(v.p);

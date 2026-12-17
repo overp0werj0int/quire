@@ -15,7 +15,7 @@ use crate::images::ATTACHMENTS;
 pub enum LayoutTarget {
     /// A single Markdown note (vault-relative path, e.g. `"Docs/Spec.md"`).
     File(String),
-    /// A vault folder (vault-relative path, e.g. `"attachments"`, future `"Journal"`).
+    /// A vault folder (vault-relative path, e.g. `"Attachments"`, future `"Journal"`).
     Folder(String),
     /// A synthetic / virtual workspace view not tied to one file or folder.
     Synthetic(&'static str),
@@ -27,7 +27,7 @@ pub type FileLayout = Mode;
 /// Layouts tied to a vault folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FolderLayout {
-    /// Live Attachments Gallery (`attachments/`).
+    /// Live Attachments Gallery (`Attachments/`).
     Attachments,
 }
 

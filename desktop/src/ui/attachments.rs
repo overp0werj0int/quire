@@ -61,7 +61,7 @@ pub(super) fn crumb(v: V) -> El {
         .min_w(0.0)
         .child(icon(&IMAGE, 14.0).color(c.dim))
         .child(
-            text("attachments/")
+            text(crate::attachments::ATTACHMENTS_TAB)
                 .font(sans(scale::BODY, weight::MEDIUM))
                 .color(p.ink)
                 .truncate()
@@ -146,7 +146,7 @@ pub(super) fn gallery(v: V) -> El {
     if inv.items.is_empty() {
         let empty = EmptyState::new(p, "att-empty", "No attachments yet")
             .icon(&IMAGE)
-            .subtitle("Paste, drop, or insert images into a note to collect them in attachments/.")
+            .subtitle("Paste, drop, or insert images into a note to collect them in Attachments/.")
             .el();
         return col()
             .key("att-gallery")
@@ -161,10 +161,10 @@ pub(super) fn gallery(v: V) -> El {
 
     if vis.is_empty() {
         let (title, sub) = match s.attachments.filter {
-            AttachmentFilter::Images => ("No images", "No image files are in attachments/."),
+            AttachmentFilter::Images => ("No images", "No image files are in Attachments/."),
             AttachmentFilter::Files => ("No other files", "All attachments in this folder are images."),
             AttachmentFilter::Unlinked => ("No unlinked attachments", "Every attachment is referenced by a note or Trash."),
-            AttachmentFilter::All => ("No attachments", "Add files to attachments/ to see them here."),
+            AttachmentFilter::All => ("No attachments", "Add files to Attachments/ to see them here."),
         };
         let reset = Button::outline(p, "att-show-all", "Show all")
             .sm()

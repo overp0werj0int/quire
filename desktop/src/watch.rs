@@ -62,7 +62,7 @@ fn snapshot(root: &Path, only: Option<&[String]>) -> BTreeMap<String, (SystemTim
     out
 }
 
-/// Lightweight fingerprint of files inside `<root>/attachments/` and `.md` files inside
+/// Lightweight fingerprint of files inside `<root>/Attachments/` and `.md` files inside
 /// `<root>/.trash/` so external additions or removals refresh an open Attachments Gallery Tab and
 /// its trash-safe unlinked status live.
 fn attachments_stamp(root: &Path) -> BTreeMap<String, (SystemTime, u64)> {

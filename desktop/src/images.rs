@@ -1,5 +1,5 @@
 //! Images in notes: where an image's file is, the web images the preview downloads, and the
-//! images you insert, paste or drop into a note. Inserted images go to `attachments/` in the
+//! images you insert, paste or drop into a note. Inserted images go to `Attachments/` in the
 //! notes folder, and the note links them with a path relative to its own folder.
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::md::{self, Img};
 
 /// The folder inside the notes folder that takes inserted images.
-pub const ATTACHMENTS: &str = "attachments";
+pub const ATTACHMENTS: &str = "Attachments";
 /// How many image files stay loaded before those no view still shows are let go.
 const KEEP_FILES: usize = 96;
 /// Larger files neither insert nor sync.
@@ -259,7 +259,7 @@ impl App {
     }
 
     /// Links image files at the caret of the active note. Files from outside the notes folder
-    /// are copied into `attachments/` first. False when none of the files is an image.
+    /// are copied into `Attachments/` first. False when none of the files is an image.
     pub fn insert_images(&mut self, paths: &[PathBuf], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
         if !self.has_active_note() {
@@ -308,7 +308,7 @@ impl App {
         self.link_images(&rels, tx)
     }
 
-    /// Saves pasted PNG bytes into `attachments/` and links them at the caret.
+    /// Saves pasted PNG bytes into `Attachments/` and links them at the caret.
     pub fn paste_image(&mut self, png: &[u8], tx: &mut Tx) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.path.clone()) else { return false };
         if !self.has_active_note() {

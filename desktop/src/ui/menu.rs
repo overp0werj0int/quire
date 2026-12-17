@@ -1451,7 +1451,7 @@ fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
                 (c, lbl, w)
             }
             Shelved::Attachments => {
-                let w = 14.0 + space::PX_6 + rune::text::measure("attachments/", &[], name_style, None).0;
+                let w = 14.0 + space::PX_6 + rune::text::measure(crate::attachments::ATTACHMENTS_TAB, &[], name_style, None).0;
                 let c = row()
                     .grow(1.0)
                     .shrink()
@@ -1459,8 +1459,8 @@ fn open_tabs_menu(v: V, key: &str, at: (f32, f32)) -> El {
                     .gap(space::PX_6)
                     .center_y()
                     .child(icon(&icons::IMAGE, 14.0).color(name_ink))
-                    .child(text("attachments/").font(name_style).color(name_ink).truncate().shrink().min_w(0.0));
-                (c, "attachments/".to_string(), w)
+                    .child(text(crate::attachments::ATTACHMENTS_TAB).font(name_style).color(name_ink).truncate().shrink().min_w(0.0));
+                (c, crate::attachments::ATTACHMENTS_TAB.to_string(), w)
             }
         };
 
@@ -1910,7 +1910,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let vault = dir.join("vault");
         std::fs::create_dir_all(vault.join("Docs/Guides")).unwrap();
-        std::fs::create_dir_all(vault.join("attachments")).unwrap();
+        std::fs::create_dir_all(vault.join("Attachments")).unwrap();
         std::fs::write(vault.join("Alpha.md"), "# Alpha\n\nBody.\n").unwrap();
         std::fs::write(vault.join("Docs/Guides/Beta.md"), "# Beta\n\nNested.\n").unwrap();
         let long_file = "A Very Long Note Filename That Must Truncate Before The Topbar Open Tabs Button.md";
@@ -2127,7 +2127,7 @@ mod tests {
         for _ in 0..10 {
             rt.frame(DT);
         }
-        assert_eq!(row_texts(&rt, "tabs-item:tab:attachments"), ["attachments/"]);
+        assert_eq!(row_texts(&rt, "tabs-item:tab:attachments"), ["Attachments/"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

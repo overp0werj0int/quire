@@ -24,7 +24,7 @@ Everything between **feature freeze** and the public release. Scope lives in [[R
 ## Next up
 
 - [ ] #design Pricing page rewrite
-  ![Pricing wireframe](attachments/wireframe.png)
+  ![Pricing wireframe](Attachments/wireframe.png)
 - [ ] #eng Migrate settings to the new schema
   - [ ] Write the migration
   - [x] Back up the old file first
@@ -62,9 +62,9 @@ Everything between **feature freeze** and the public release. Scope lives in [[R
 ## In review
 
 - [ ] #eng Activation funnel dashboard
-  ![Activation chart](attachments/chart.png)
+  ![Activation chart](Attachments/chart.png)
 - [ ] #design New app icon
-  ![Icon study](attachments/icon-study.png)
+  ![Icon study](Attachments/icon-study.png)
 - [ ] #research Beta survey results
   ```mermaid
   graph LR

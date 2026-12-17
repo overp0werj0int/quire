@@ -24,7 +24,7 @@ Decision: Quire has two separate modes.
 - Any other file is ignored, and the app starts as usual.
 
 In Note mode each note is a vault of its own (`Scope::Note` in `vault.rs`), rooted at the
-note's folder and holding only that note. So links, images and `attachments/` resolve beside
+note's folder and holding only that note. So links, images and `Attachments/` resolve beside
 the note, as they would in a folder, and nothing reads the rest of the folder. `App::notes`
 holds the Open list as full paths. The note shown is the open vault, and showing another
 note swaps it in, read again from disk. Two notes with one name from different folders stay
@@ -45,7 +45,7 @@ While in Note mode:
   that exists opens it as one more note.
 - Edits save as usual. Making, renaming, moving or deleting notes and folders is refused with a
   notice, and the command palette leaves those commands out. A pasted or dropped image still
-  goes to `attachments/` beside the note, because the user asked for that file there.
+  goes to `Attachments/` beside the note, because the user asked for that file there.
 - The watcher looks only at the shown note's file.
 - Nothing is added to the folder list, the folder that opens next or the stored sessions.
   Sync and the MCP server's in-app endpoint stay off.

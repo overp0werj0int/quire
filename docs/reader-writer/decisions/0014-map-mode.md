@@ -72,7 +72,7 @@ and `behavior/keymap.md` (`KEY-102` to `KEY-149`, plus `KEY-50` to `KEY-54`) def
   500 ms), dropping to 0 ms under Quire's reduced-motion gate (`PAGE-84`). Viewport
   virtualisation keeps pan and zoom frames live-only unless the mounted set changes, with worst
   frame under 16 ms and initial layout under 50 ms on a 2,000-node bench sample in `bench.rs`.
-- **Full Quire integration.** `[[wiki links]]`, `#tags`, task checkboxes, `attachments/` images,
+- **Full Quire integration.** `[[wiki links]]`, `#tags`, task checkboxes, `Attachments/` images,
   Find (expanding folded branches to reveal matches, with Map's structure edits disabled from the
   Find field), the Outline panel, Zen mode, Note mode (decision 0011), locked notes and live
   outside-change reloading all work in Map mode.

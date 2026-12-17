@@ -194,11 +194,11 @@ for m in ("board", "map", "preview", "source"):
 
 # ---- Attachments ----
 g = "06-attachments"
-GALLERY = "tap:dir:attachments@0.4"
+GALLERY = "tap:dir:Attachments@0.4"
 shot(g, "attachments", "Attachments gallery", GALLERY, "att-gallery", at=1.8)
 shot(g, "attachments-filter", "Filter menu", GALLERY + " tap:att-filter-btn@1.4", "att-filter-menu", at=2.2)
 shot(g, "attachments-sort", "Sort menu", GALLERY + " tap:att-sort-btn@1.4", "att-sort-menu", at=2.2)
-shot(g, "attachments-tile-menu", "Tile context menu", GALLERY + " rtap:att-tile:attachments|chart.png@1.4", "menu-att-open", at=2.2)
+shot(g, "attachments-tile-menu", "Tile context menu", GALLERY + " rtap:att-tile:Attachments|chart.png@1.4", "menu-att-open", at=2.2)
 shot(g, "attachments-unlinked", "Unlinked files", GALLERY + " tap:att-filter-btn@1.4 tap:att-filter-unlinked@1.8", "att-unlinked-bar", at=2.8)
 shot(g, "attachments-lightbox", "Image lightbox", GALLERY + " key:Right@1.4 type:_@1.8", "lightbox-*", at=2.8)
 shot(g, "attachments-find", "Find in the gallery", GALLERY + " key:f+cmd@1.4 type:cha@1.8", "att-gallery find-*", at=2.8)
