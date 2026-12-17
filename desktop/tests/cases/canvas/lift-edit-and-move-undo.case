@@ -1,0 +1,35 @@
+Ctrl+Z after editing a lifted line restores both the Markdown note and the card fingerprint together without breaking the card, and Ctrl+Z after moving a lifted line restores both source and destination notes and the lifted card (M6, M7).
+note: Brief.md
+state: {"left_open": true}
+at: 5.5
+events: tap:canvas:Canvases|L.canvas@0.2 tap:canvas-card:n1@0.5 key:l+shift@0.8 tap:canvas-lift-pick:2@1.1 key:Enter@1.4 type:_Really@1.7 key:Escape@2.1 key:z+cmd@2.5 drag:canvas-lifted-head:x1>300,40@3.0 tap:canvas-move-confirm@3.6 key:z+cmd@4.2 key:s+cmd@4.8
+expect: rect:canvas-lifted-changed:x1: None
+expect: text:canvas-lifted-head:x1: 'from Brief Put back'
+expect: file:Dest.md: Dest.md (22 bytes)
+--- before
+# Film brief
+
+## What it must say
+
+- There is no import.
+- One note, three shapes.
+--- file Dest.md
+# Other
+
+A line here.
+--- file Canvases/L.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Brief.md","x":0,"y":0,"width":320,"height":340,"props":{"view":"preview"}},
+  {"id":"n2","type":"file","file":"Dest.md","x":700,"y":0,"width":300,"height":300,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Film brief
+
+## What it must say
+
+- There is no import.
+- One note, three shapes.

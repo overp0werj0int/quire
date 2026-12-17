@@ -135,17 +135,20 @@ pub enum CanvasDrag {
     },
 }
 
-/// One entry in a canvas's unified undo/redo history.
+/// One atomic entry in a canvas's unified undo/redo history: may restore the canvas document,
+/// one or more modified notes (`(rel, previous_text)`), or both together in one step (M5–M7).
 #[derive(Clone, Debug)]
-pub enum UndoStep {
-    Canvas(CanvasDoc),
-    Note(String),
+pub struct UndoStep {
+    pub canvas: Option<CanvasDoc>,
+    pub notes: Vec<(String, String)>,
 }
 
 #[derive(Default)]
 struct CanvasHistory {
     undo: Vec<UndoStep>,
     redo: Vec<UndoStep>,
+    /// Timestamp & note path of the last typing-coalesced note-only step.
+    last_typing: Option<(String, f64)>,
 }
 
 /// Active Peek (`Space`) or Open-beside (`Ctrl+Enter`) view mounted over/beside a canvas.
@@ -238,6 +241,9 @@ pub struct CanvasState {
 
     /// Per-canvas unified undo/redo history.
     history: HashMap<String, CanvasHistory>,
+    /// Nesting guard preventing `in_view` auto-undo capture while applying undo/redo or compound
+    /// atomic canvas+note mutations.
+    pub(crate) suppress_auto_undo: usize,
 }
 
 impl Default for CanvasState {
@@ -277,6 +283,7 @@ impl Default for CanvasState {
             picker_node: None,
             picker_anchor: None,
             history: HashMap::new(),
+            suppress_auto_undo: 0,
         }
     }
 }
@@ -753,7 +760,7 @@ impl App {
         self.start_rename(tx);
     }
 
-    fn push_canvas_undo(&mut self, before: CanvasDoc) {
+    fn push_undo_step(&mut self, step: UndoStep) {
         let Some(rel) = self
             .active_canvas()
             .map(str::to_string)
@@ -762,11 +769,55 @@ impl App {
             return;
         };
         let hist = self.canvas.history.entry(rel).or_default();
-        hist.undo.push(UndoStep::Canvas(before));
+        hist.undo.push(step);
         if hist.undo.len() > UNDO_MAX {
             hist.undo.remove(0);
         }
         hist.redo.clear();
+        hist.last_typing = None;
+    }
+
+    fn push_canvas_undo(&mut self, before: CanvasDoc) {
+        self.push_undo_step(UndoStep {
+            canvas: Some(before),
+            notes: Vec::new(),
+        });
+    }
+
+    /// Records a note edit made inside a stepped-in card, Peek, or Open-beside view onto the
+    /// active canvas's unified undo stack in exact chronological order (`M5`).
+    pub(crate) fn push_canvas_note_undo(&mut self, note_rel: String, before_text: String, coalesce_typing: bool) {
+        if self.canvas.suppress_auto_undo > 0 {
+            return;
+        }
+        let Some(rel) = self
+            .active_canvas()
+            .map(str::to_string)
+            .or_else(|| self.canvas.loaded_path.clone().filter(|p| self.canvases().contains_key(p)))
+        else {
+            return;
+        };
+        let now = self.now.get();
+        let hist = self.canvas.history.entry(rel).or_default();
+        if coalesce_typing
+            && let Some((ref prev_note, prev_at)) = hist.last_typing
+            && prev_note == &note_rel
+            && now - prev_at < 0.6
+            && hist.undo.last().is_some_and(|s| s.canvas.is_none() && s.notes.len() == 1 && s.notes[0].0 == note_rel)
+        {
+            hist.last_typing = Some((note_rel, now));
+            hist.redo.clear();
+            return;
+        }
+        hist.undo.push(UndoStep {
+            canvas: None,
+            notes: vec![(note_rel.clone(), before_text)],
+        });
+        if hist.undo.len() > UNDO_MAX {
+            hist.undo.remove(0);
+        }
+        hist.redo.clear();
+        hist.last_typing = if coalesce_typing { Some((note_rel, now)) } else { None };
     }
 
     /// True if the active canvas has at least one undoable step.
@@ -776,78 +827,73 @@ impl App {
             .is_some_and(|h| !h.undo.is_empty())
     }
 
-    /// Steps one action back on the active canvas (canvas structure or stepped-in note edit).
+    fn apply_undo_step(&mut self, step: UndoStep) -> UndoStep {
+        let mut inverse_notes = Vec::with_capacity(step.notes.len());
+        self.canvas.suppress_auto_undo += 1;
+        for (note_rel, restore_text) in step.notes {
+            let cur_text = self.note_text_for(&note_rel).to_string();
+            inverse_notes.push((note_rel.clone(), cur_text));
+            self.canvas_write_note_text(&note_rel, restore_text);
+        }
+        let inverse_canvas = if let Some(restore_doc) = step.canvas {
+            let cur_doc = self.canvas.doc.clone();
+            self.canvas.doc = Some(restore_doc);
+            self.canvas.selected.retain(|id| {
+                self.canvas.doc.as_ref().is_some_and(|d| d.nodes.iter().any(|n| &n.id == id))
+            });
+            if let Some(ref st) = self.canvas.stepped_in
+                && !self.canvas.doc.as_ref().is_some_and(|d| d.nodes.iter().any(|n| &n.id == st))
+            {
+                self.canvas.stepped_in = None;
+            }
+            self.save_active_canvas();
+            cur_doc
+        } else {
+            None
+        };
+        self.canvas.suppress_auto_undo -= 1;
+        UndoStep {
+            canvas: inverse_canvas,
+            notes: inverse_notes,
+        }
+    }
+
+    /// Steps one action back on the active canvas (canvas structure, note edit, or both atomically).
     pub fn canvas_undo(&mut self, tx: &mut Tx) -> bool {
         self.canvas_commit_text_edit();
+        self.canvas_commit_edge_edit();
+        self.canvas_commit_group_edit();
+        self.canvas_commit_lifted_edit();
         let Some(rel) = self.active_canvas().map(str::to_string) else { return false };
-        let Some(step) = self.canvas.history.get_mut(&rel).and_then(|h| h.undo.pop()) else {
+        let Some(step) = self.canvas.history.get_mut(&rel).and_then(|h| {
+            h.last_typing = None;
+            h.undo.pop()
+        }) else {
             return false;
         };
-        match step {
-            UndoStep::Canvas(prev_doc) => {
-                if let Some(cur) = self.canvas.doc.clone() {
-                    self.canvas.history.entry(rel).or_default().redo.push(UndoStep::Canvas(cur));
-                }
-                self.canvas.doc = Some(prev_doc);
-                self.canvas.selected.retain(|id| {
-                    self.canvas.doc.as_ref().is_some_and(|d| d.nodes.iter().any(|n| &n.id == id))
-                });
-                if let Some(ref st) = self.canvas.stepped_in
-                    && !self.canvas.doc.as_ref().is_some_and(|d| d.nodes.iter().any(|n| &n.id == st))
-                {
-                    self.canvas.stepped_in = None;
-                }
-                self.save_active_canvas();
-                let _ = tx;
-                true
-            }
-            UndoStep::Note(note_rel) => {
-                if let Some(ed) = self.edits.get_mut(&note_rel) {
-                    let prev = ed.text.clone();
-                    ed.undo();
-                    if ed.text != prev {
-                        let next = ed.text.clone();
-                        self.set_text(&note_rel, next);
-                        self.canvas.history.entry(rel).or_default().redo.push(UndoStep::Note(note_rel));
-                        return true;
-                    }
-                }
-                false
-            }
-        }
+        let inverse = self.apply_undo_step(step);
+        self.canvas.history.entry(rel).or_default().redo.push(inverse);
+        let _ = tx;
+        true
     }
 
     /// Redoes one undone action on the active canvas.
     pub fn canvas_redo(&mut self, tx: &mut Tx) -> bool {
         self.canvas_commit_text_edit();
+        self.canvas_commit_edge_edit();
+        self.canvas_commit_group_edit();
+        self.canvas_commit_lifted_edit();
         let Some(rel) = self.active_canvas().map(str::to_string) else { return false };
-        let Some(step) = self.canvas.history.get_mut(&rel).and_then(|h| h.redo.pop()) else {
+        let Some(step) = self.canvas.history.get_mut(&rel).and_then(|h| {
+            h.last_typing = None;
+            h.redo.pop()
+        }) else {
             return false;
         };
-        match step {
-            UndoStep::Canvas(next_doc) => {
-                if let Some(cur) = self.canvas.doc.clone() {
-                    self.canvas.history.entry(rel).or_default().undo.push(UndoStep::Canvas(cur));
-                }
-                self.canvas.doc = Some(next_doc);
-                self.save_active_canvas();
-                let _ = tx;
-                true
-            }
-            UndoStep::Note(note_rel) => {
-                if let Some(ed) = self.edits.get_mut(&note_rel) {
-                    let prev = ed.text.clone();
-                    ed.redo();
-                    if ed.text != prev {
-                        let next = ed.text.clone();
-                        self.set_text(&note_rel, next);
-                        self.canvas.history.entry(rel).or_default().undo.push(UndoStep::Note(note_rel));
-                        return true;
-                    }
-                }
-                false
-            }
-        }
+        let inverse = self.apply_undo_step(step);
+        self.canvas.history.entry(rel).or_default().undo.push(inverse);
+        let _ = tx;
+        true
     }
 
     /// Saves the active parsed canvas to disk via `Writer`. Never overwrites an unparseable file,
@@ -3209,11 +3255,16 @@ impl App {
             size: [360.0, 400.0],
             zoom: 1.0,
         };
+        self.canvas.suppress_auto_undo += 1;
         self.in_view(&scope, |s| {
-            s.cur_edit().text = next;
+            let len = next.len();
+            let ed = s.cur_edit();
+            ed.text = next;
+            ed.set_selection(len, len);
             s.after_edit();
             s.flush_dirty_notes(true);
         });
+        self.canvas.suppress_auto_undo -= 1;
     }
 
     /// Opens the block/section lift picker menu beside note card `src_card_id` (`Shift+L`).
@@ -3336,7 +3387,8 @@ impl App {
     }
 
     /// Commits inline edits from a lifted block card straight into the real `.md` file and
-    /// refreshes `props.blocks[0]`'s content fingerprint so the lifted card stays attached.
+    /// refreshes `props.blocks[0]`'s content fingerprint so the lifted card stays attached,
+    /// recording BOTH the note text and canvas doc atomically in one undo step (`M6`).
     pub fn canvas_commit_lifted_edit(&mut self) {
         let Some((id, ed, rel, range)) = self.canvas.editing_lifted.take() else { return };
         let cur = self.note_text_for(&rel).to_string();
@@ -3344,21 +3396,25 @@ impl App {
         if next == cur {
             return;
         }
+        let before_canvas = self.canvas.doc.clone();
         self.canvas_write_note_text(&rel, next.clone());
         // Update the card's BlockRef fingerprint to match the newly edited line at `range.start`.
         let blocks = canvas::index_note_blocks(&next);
-        if let Some(updated) = blocks.iter().find(|b| b.lines.start == range.start)
-            && let Some(before) = self.canvas.doc.clone()
+        let updated_canvas = if let Some(updated) = blocks.iter().find(|b| b.lines.start == range.start)
+            && let Some(doc) = &mut self.canvas.doc
+            && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
+            && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
         {
-            if let Some(doc) = &mut self.canvas.doc
-                && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == id)
-                && let Ok(val) = serde_json::to_value(vec![updated.block_ref.clone()])
-            {
-                n.props.insert("blocks".into(), val);
-            }
-            self.push_canvas_undo(before);
+            n.props.insert("blocks".into(), val);
             self.save_active_canvas();
-        }
+            true
+        } else {
+            false
+        };
+        self.push_undo_step(UndoStep {
+            canvas: if updated_canvas { before_canvas } else { None },
+            notes: vec![(rel, cur)],
+        });
     }
 
     /// Re-binds a `"This line changed"` lifted card to the candidate block explicitly picked by the user.
@@ -3397,9 +3453,22 @@ impl App {
             return;
         };
         let (new_src, new_dst, _) = canvas::move_note_lines(&src_text, ib.section_lines, &dst_text);
+        let before_canvas = self.canvas.doc.clone();
         self.canvas_write_note_text(&src_rel, new_src);
         self.canvas_write_note_text(&dst_rel, new_dst);
-        self.canvas_remove_card(lifted_id, tx);
+        if let Some(doc) = &mut self.canvas.doc {
+            doc.nodes.retain(|n| n.id != lifted_id);
+            doc.edges.retain(|e| e.from != lifted_id && e.to != lifted_id);
+        }
+        self.canvas.selected.retain(|s| s != lifted_id);
+        if self.canvas.stepped_in.as_deref() == Some(lifted_id) {
+            self.canvas.stepped_in = None;
+        }
+        self.save_active_canvas();
+        self.push_undo_step(UndoStep {
+            canvas: before_canvas,
+            notes: vec![(src_rel, src_text), (dst_rel.clone(), dst_text)],
+        });
         self.toast(&format!("Moved text to {}", crate::md::base(&dst_rel)), tx);
     }
 

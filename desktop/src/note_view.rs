@@ -408,6 +408,11 @@ impl App {
         let prev_vh = self.view_h.replace(size[1]);
 
         let prev_layers_len = self.layers.len();
+        let capture_undo = self.canvas.loaded_path.is_some()
+            && self.canvas.suppress_auto_undo == 0
+            && !matches!(id, ViewId::Card(cid) if cid.starts_with("__lift_write:"))
+            && !self.is_note_locked_file(note);
+        let before_note_text = capture_undo.then(|| self.note_text_for(note).to_string());
 
         let out = f(self);
 
@@ -432,6 +437,14 @@ impl App {
         self.view_slots.insert(id.clone(), slot);
 
         self.refresh_layers_context_from(prev_layers_len);
+
+        if let Some(before) = before_note_text {
+            let after = self.note_text_for(note);
+            if after != before {
+                let coalesce = matches!(mode, Mode::Source | Mode::Edit);
+                self.push_canvas_note_undo(note.clone(), before, coalesce);
+            }
+        }
 
         if let Some(target) = navigated_to {
             self.pending_view_nav = Some(target);

@@ -1,0 +1,25 @@
+Canvas undo steps back through note edits and canvas moves in exact chronological order: 1st Ctrl+Z unticks the task while keeping the earlier card nudge, and 2nd Ctrl+Z undoes the nudge (M5).
+note: Plan.md
+state: {"left_open": true}
+at: 2.5
+events: tap:canvas:Canvases|Order.canvas@0.2 tap:canvas-card:p@0.5 key:Right@0.7 key:Enter@0.9 tap:marker@1.2 key:Escape@1.5 key:z+cmd@1.8 key:s+cmd@2.1
+expect: focus: canvas-stage (no ring)
+expect: rect:canvas-card:p: [532.0, 150.0, 475.0, 550.0]
+--- before
+# Plan
+
+- [ ] Ship unified undo
+- [ ] Keep order
+--- file Canvases/Order.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"p","type":"file","file":"Plan.md","x":40,"y":40,"width":380,"height":440,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Plan
+
+- [ ] Ship unified undo
+- [ ] Keep order
