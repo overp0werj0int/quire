@@ -1,0 +1,24 @@
+Esc in an Open-beside or Peek editor leaves the editor on the first press (keeping the pane open with live focus on its view container) and closes the pane on the second press (N3).
+note: Start.md
+state: {"left_open": true}
+at: 5.5
+events: tap:canvas:Canvases|C.canvas@0.2 tap:canvas-card:p@0.6 key:Enter+cmd@0.9 tap:canvas-beside-mode-source@1.2 tap:beside:editor@1.5 key:End+cmd@1.7 type:X@1.9 key:Escape@2.2 tap:beside:editor@2.5 key:End+cmd@2.7 type:Y@2.9 key:Escape@3.2 key:Escape@3.5 tap:canvas-card:p@3.8 type:_@4.0 tap:canvas-peek-mode-source@4.3 tap:peek:editor@4.6 key:Escape@4.9 key:s+cmd@5.15
+expect: rect:canvas-beside: None
+expect: focus: peek:note-keys (no ring)
+expect: filehas:N.md=XY: true
+--- before
+# Start
+--- file N.md
+# Title
+
+Body.
+--- file Canvases/C.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"p","type":"file","file":"N.md","x":40,"y":40,"width":340,"height":280,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Start

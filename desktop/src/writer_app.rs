@@ -821,6 +821,9 @@ impl App {
         if self.wake_quiet_typing(true) {
             return true;
         }
+        if self.active_view != crate::note_view::ViewId::Primary {
+            return false;
+        }
         if self.active.is_some() {
             self.show_mode(crate::app::Mode::Preview, tx);
             return true;

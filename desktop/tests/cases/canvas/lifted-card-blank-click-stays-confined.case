@@ -1,0 +1,37 @@
+Clicking blank space inside a stepped-in lifted card puts the caret at the end of the lifted lines rather than escaping into the last block of the note (N2).
+note: Brief.md
+state: {"left_open": true}
+at: 4.0
+events: tap:canvas:Canvases|C.canvas@0.2 tap:canvas-card:n1@0.6 key:l+shift@0.9 tap:canvas-lift-pick:2@1.2 tap:canvas-card:x1@1.6 key:Enter@1.9 tap:canvas-lifted-body:x1@2.3 type:ZZ@2.7 key:Escape@3.2 key:s+cmd@3.5
+expect: filehas:Brief.md=- There is no import.ZZ: true
+expect: filehas:Brief.md=Plain and short.ZZ: false
+--- before
+# Film brief
+
+## What it must say
+
+- There is no import.
+- One note, three shapes.
+
+## Tone
+
+Plain and short.
+--- file Canvases/C.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"n1","type":"file","file":"Brief.md","x":0,"y":0,"width":320,"height":340,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Film brief
+
+## What it must say
+
+- There is no import.ZZ
+- One note, three shapes.
+
+## Tone
+
+Plain and short.

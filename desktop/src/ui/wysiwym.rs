@@ -572,19 +572,7 @@ fn on_wysiwym_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if s.active_view != crate::note_view::ViewId::Primary {
-            s.wysiwym_commit_active();
-            s.wysiwym.active = None;
-            if s.canvas.lifted_edit_session.is_some() {
-                s.canvas_commit_lifted_edit();
-            }
-            if matches!(s.active_view, crate::note_view::ViewId::Card(_)) {
-                s.canvas.stepped_in = None;
-                tx.focus("canvas-stage", false);
-            } else if matches!(s.active_view, crate::note_view::ViewId::Peek) {
-                s.canvas_close_peek(tx);
-            } else if matches!(s.active_view, crate::note_view::ViewId::Beside) {
-                s.canvas_close_beside(tx);
-            }
+            s.canvas_escape_from_mounted_editor(tx);
             return true;
         }
         return s.writer_escape(tx);

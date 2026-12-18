@@ -54,6 +54,9 @@ pub struct WysiwymState {
     /// Last edited global byte offset per note path so re-entering an Edit card lands on the
     /// exact line and caret inside multi-line blocks such as lists (`F4`).
     pub remembered_byte: HashMap<String, usize>,
+    /// Snapshot of the note text that `remembered_byte` was measured against so edits made in
+    /// other views or from outside shift `remembered_byte` through `utf8_diff` (`N1`).
+    pub remembered_text: HashMap<String, String>,
 }
 
 /// Computes a UTF-8-safe minimal diff `(start, old_end, new_end)` between `old` and `new`
@@ -195,6 +198,7 @@ impl App {
         let caret_line = md::line_col(&synced_text, global_focus).0;
         self.wysiwym.remembered_line.insert(rel.clone(), caret_line);
         self.wysiwym.remembered_byte.insert(rel.clone(), global_focus);
+        self.wysiwym.remembered_text.insert(rel.clone(), synced_text.clone());
 
         if self.note_text(&rel).is_some() {
             self.ensure_edit_of(&rel);
@@ -241,14 +245,28 @@ impl App {
         if self.wysiwym.active.as_ref().is_some_and(|ab| ab.rel != rel && ab.dirty_in_block) {
             self.wysiwym_commit_active();
         }
-        let target_line = self
+        let mut target_line = self
             .wysiwym
             .remembered_line
             .get(&rel)
             .copied()
             .unwrap_or(0);
-        let target_byte = self.wysiwym.remembered_byte.get(&rel).copied();
-        let (lines, caret) = self.wysiwym_pick_block_for_line(target_line, target_byte, true);
+        let mut target_byte = self.wysiwym.remembered_byte.get(&rel).copied();
+        if let Some(lim) = self.canvas_lifted_edit_range() {
+            if target_line < lim.start || target_line >= lim.end {
+                target_line = lim.start;
+            }
+            let r = line_bytes(&text, &lim);
+            if target_byte.is_some_and(|b| b < r.start || b > r.end) {
+                target_byte = Some(r.end);
+            }
+        }
+        let (mut lines, caret) = self.wysiwym_pick_block_for_line(target_line, target_byte, true);
+        if let Some(lim) = self.canvas_lifted_edit_range() {
+            let ls = lines.start.max(lim.start);
+            let le = lines.end.min(lim.end).max(ls + 1);
+            lines = ls..le;
+        }
         self.wysiwym_set_active_block(&rel, &text, lines, caret);
     }
 
@@ -304,6 +322,7 @@ impl App {
         let caret_line = md::line_col(text, global_pos).0;
         self.wysiwym.remembered_line.insert(rel.to_string(), caret_line);
         self.wysiwym.remembered_byte.insert(rel.to_string(), global_pos);
+        self.wysiwym.remembered_text.insert(rel.to_string(), text.to_string());
         self.wysiwym.active = Some(ActiveBlock {
             rel: rel.to_string(),
             lines,
@@ -377,12 +396,36 @@ impl App {
     }
 
     /// Clicking empty canvas below the last block focuses the last block at its end (or activates
-    /// the empty note editor).
+    /// the empty note editor). When confined to a lifted card's line range (`N2`), stays inside
+    /// the lifted range instead of jumping to the end of the whole note.
     pub fn wysiwym_activate_trailing(&mut self, tx: &mut Tx) {
         if !self.editing_wysiwym() {
             return;
         }
         let doc = self.doc();
+        if let Some(lim) = self.canvas_lifted_edit_range() {
+            let lines = doc
+                .blocks
+                .iter()
+                .rev()
+                .find(|b| b.lines.start < lim.end && lim.start < b.lines.end)
+                .map(|b| {
+                    let ls = b.lines.start.max(lim.start);
+                    let le = b.lines.end.min(lim.end).max(ls + 1);
+                    ls..le
+                })
+                .unwrap_or(lim);
+            if self.wysiwym_active_lines().as_ref() == Some(&lines) {
+                if let Some(ab) = self.wysiwym.active.as_mut() {
+                    let n = ab.edit.text.len();
+                    ab.edit.set_selection(n, n);
+                }
+                self.focus_editor(tx);
+            } else {
+                self.wysiwym_activate_block(lines, CaretPos::End, tx);
+            }
+            return;
+        }
         let Some(last) = doc.blocks.last() else {
             self.wysiwym_activate_block(0..1, CaretPos::End, tx);
             return;
@@ -488,8 +531,10 @@ impl App {
             let gf = (block_start + ab.edit.focus.min(ab.edit.text.len())).min(ab.synced_text.len());
             let cl = md::line_col(&ab.synced_text, gf).0;
             let r = ab.rel.clone();
+            let snap = ab.synced_text.clone();
             self.wysiwym.remembered_line.insert(r.clone(), cl);
-            self.wysiwym.remembered_byte.insert(r, gf);
+            self.wysiwym.remembered_byte.insert(r.clone(), gf);
+            self.wysiwym.remembered_text.insert(r, snap);
         }
         self.ac_after_edit();
         self.quiet_record_typing(tx);
@@ -777,6 +822,9 @@ impl App {
         if let Some(byte) = self.wysiwym.remembered_byte.remove(from) {
             self.wysiwym.remembered_byte.insert(to.to_string(), byte);
         }
+        if let Some(txt) = self.wysiwym.remembered_text.remove(from) {
+            self.wysiwym.remembered_text.insert(to.to_string(), txt);
+        }
     }
 
     /// Clears active WYSIWYM state when switching vaults or dropping tabs.
@@ -784,6 +832,7 @@ impl App {
         self.wysiwym.active = None;
         self.wysiwym.remembered_line.clear();
         self.wysiwym.remembered_byte.clear();
+        self.wysiwym.remembered_text.clear();
     }
 }
 

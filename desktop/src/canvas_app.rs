@@ -1205,19 +1205,37 @@ impl App {
         true
     }
 
-    /// Steps cleanly out of a mounted Source editor back to `canvas-stage` on `Esc`.
+    /// Unified `Esc` handler from inside any mounted editor (`Source`, `Edit`, or lifted card)
+    /// following the Behaviour board's one-step-per-press ladder (`N3`):
+    /// - In `Peek` / `Open beside`: 1st `Esc` leaves the editor only (committing Edit if active
+    ///   and moving focus to `peek:note-keys` / `beside:note-keys` so the pane stays open with a
+    ///   live keyboard); 2nd `Esc` closes the pane through `ui/note_view.rs`.
+    /// - In a stepped-in `Card`: runs the `canvas_esc` priority order (committing Edit / lifted
+    ///   session and stepping out to `"canvas-stage"`).
     pub(crate) fn canvas_escape_from_mounted_editor(&mut self, tx: &mut Tx) {
+        if self.mode == Mode::Edit {
+            self.wysiwym_commit_active();
+            self.wysiwym.active = None;
+        }
         match self.active_view {
-            ViewId::Peek => {
-                self.canvas.peek = None;
-                tx.focus("canvas-stage", false);
-            }
-            ViewId::Beside => {
-                self.canvas.beside = None;
-                tx.focus("canvas-stage", false);
+            ViewId::Peek | ViewId::Beside => {
+                tx.focus(self.vk(crate::focus::NOTE), false);
             }
             ViewId::Card(_) => {
-                self.canvas.stepped_in = None;
+                // Inside `in_view`, `self.active` is temporarily the note path rather than the
+                // canvas path, so run the `canvas_esc` ladder directly and focus `"canvas-stage"`.
+                if self.canvas.play.is_some() {
+                    self.canvas_play_stop(tx);
+                } else if self.canvas.find_open {
+                    self.canvas_close_find(tx);
+                } else if self.canvas.peek.is_some() {
+                    self.canvas_close_peek(tx);
+                } else if self.canvas.lifted_edit_session.is_some() {
+                    self.canvas_commit_lifted_edit();
+                    self.canvas.stepped_in = None;
+                } else {
+                    self.canvas.stepped_in = None;
+                }
                 tx.focus("canvas-stage", false);
             }
             ViewId::Primary => {}

@@ -760,32 +760,44 @@ impl App {
             }
             p
         }
+        /// Maps byte offset `p` measured in `old_text` into `new_text` through `utf8_diff`:
+        /// positions before the edit stay, after it shift by the length delta, and inside it
+        /// land at the end of the replacement (`N1`, shared by Source and Edit views).
+        fn shift_byte_through_diff(p: usize, old_text: &str, new_text: &str) -> usize {
+            if old_text == new_text {
+                return clamp_char(new_text, p);
+            }
+            let (start, old_end, new_end) = crate::wysiwym::utf8_diff(old_text, new_text);
+            let raw = if p <= start {
+                p
+            } else if p >= old_end {
+                (p + new_end).saturating_sub(old_end)
+            } else {
+                new_end
+            };
+            clamp_char(new_text, raw)
+        }
         fn sync_text_edit(ed: &mut rune::TextEdit, new_text: &str) {
             if ed.text == new_text {
                 return;
             }
-            let (start, old_end, new_end) = crate::wysiwym::utf8_diff(&ed.text, new_text);
             let (a, f, focused) = (ed.anchor, ed.focus, ed.focused);
-            let shift = |p: usize| -> usize {
-                let raw = if p <= start {
-                    p
-                } else if p >= old_end {
-                    (p + new_end).saturating_sub(old_end)
-                } else {
-                    new_end
-                };
-                clamp_char(new_text, raw)
-            };
-            let (na, nf) = (shift(a), shift(f));
+            let na = shift_byte_through_diff(a, &ed.text, new_text);
+            let nf = shift_byte_through_diff(f, &ed.text, new_text);
             ed.replace_text(new_text.to_string());
             ed.set_selection(na, nf);
             ed.focused = focused;
         }
-        fn sync_wysiwym_active(ws: &mut WysiwymState, rel: &str, new_text: &str) {
-            if let Some(b) = ws.remembered_byte.get_mut(rel) {
-                *b = clamp_char(new_text, *b);
-                let cl = crate::md::line_col(new_text, *b).0;
-                ws.remembered_line.insert(rel.to_string(), cl);
+        fn sync_wysiwym_active(ws: &mut WysiwymState, rel: &str, old_text: Option<&str>, new_text: &str) {
+            if let Some(&old_b) = ws.remembered_byte.get(rel) {
+                let prev = ws.remembered_text.get(rel).map(String::as_str).or(old_text);
+                let new_b = match prev {
+                    Some(prev_s) => shift_byte_through_diff(old_b, prev_s, new_text),
+                    None => clamp_char(new_text, old_b),
+                };
+                ws.remembered_byte.insert(rel.to_string(), new_b);
+                ws.remembered_line.insert(rel.to_string(), crate::md::line_col(new_text, new_b).0);
+                ws.remembered_text.insert(rel.to_string(), new_text.to_string());
             }
             let Some(ab) = ws.active.as_mut() else { return };
             if ab.rel != rel || ab.synced_text == new_text {
@@ -822,6 +834,7 @@ impl App {
             let gf = clamp_char(new_text, block_start + ab.edit.focus.min(ab.edit.text.len()));
             ws.remembered_byte.insert(rel.to_string(), gf);
             ws.remembered_line.insert(rel.to_string(), crate::md::line_col(new_text, gf).0);
+            ws.remembered_text.insert(rel.to_string(), new_text.to_string());
         }
 
         // Reconcile any active lifted-card edit session for `rel` when updated from outside that card.
@@ -832,26 +845,56 @@ impl App {
             .filter(|sess| sess.rel == rel && exclude != Some(&ViewId::Card(sess.card_id.clone())))
             .map(|sess| sess.card_id.clone());
         if let Some(cid) = lifted_card_id {
-            let resolved_lines = self
+            let resolve_brefs = |s: &App, brefs: &[crate::canvas::BlockRef]| -> Option<std::ops::Range<usize>> {
+                let mut lo = usize::MAX;
+                let mut hi = 0usize;
+                for br in brefs {
+                    match s.canvas_resolve_block_cached(rel, br) {
+                        crate::canvas::ResolvedBlock::Exact(ib) => {
+                            lo = lo.min(ib.lines.start);
+                            hi = hi.max(ib.lines.end);
+                        }
+                        crate::canvas::ResolvedBlock::Changed { .. } => return None,
+                    }
+                }
+                (lo < hi).then_some(lo..hi)
+            };
+            let cur_resolved = self
                 .canvas
                 .doc
                 .as_ref()
                 .and_then(|d| d.nodes.iter().find(|n| n.id == cid))
                 .and_then(|n| n.blocks())
-                .and_then(|brefs| {
-                    let mut lo = usize::MAX;
-                    let mut hi = 0usize;
-                    for br in &brefs {
-                        match self.canvas_resolve_block_cached(rel, br) {
-                            crate::canvas::ResolvedBlock::Exact(ib) => {
-                                lo = lo.min(ib.lines.start);
-                                hi = hi.max(ib.lines.end);
-                            }
-                            crate::canvas::ResolvedBlock::Changed { .. } => return None,
-                        }
-                    }
-                    (lo < hi).then_some(lo..hi)
-                });
+                .and_then(|brefs| resolve_brefs(self, &brefs));
+            // N4: If the lifted card's current `blocks` hash reflects unsaved typing that was just
+            // discarded (e.g. "Use disk"), also check `sess.before_canvas`'s original `blocks`:
+            // if the disk note still holds the original lifted line, restore the card's block ref
+            // instead of stranding it on "This line changed".
+            let (resolved_lines, restored_blocks) = if let Some(lines) = cur_resolved {
+                (Some(lines), None)
+            } else {
+                let orig_brefs = self
+                    .canvas
+                    .lifted_edit_session
+                    .as_ref()
+                    .and_then(|sess| sess.before_canvas.nodes.iter().find(|n| n.id == cid))
+                    .and_then(|n| n.blocks());
+                if let Some(brefs) = orig_brefs
+                    && let Some(lines) = resolve_brefs(self, &brefs)
+                {
+                    (Some(lines), Some(brefs))
+                } else {
+                    (None, None)
+                }
+            };
+            if let Some(brefs) = restored_blocks
+                && let Ok(val) = serde_json::to_value(brefs)
+                && let Some(doc) = self.canvas.doc.as_mut()
+                && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == cid)
+            {
+                n.props.insert("blocks".into(), val);
+                self.save_active_canvas();
+            }
             match resolved_lines {
                 Some(new_lines) => {
                     if let Some(sess) = self.canvas.lifted_edit_session.as_mut() {
@@ -873,6 +916,11 @@ impl App {
                         ab.synced_text = new_text.to_string();
                         ab.base_text = new_text.to_string();
                         ab.dirty_in_block = false;
+                        let block_start = crate::sheet::line_bytes(new_text, &ab.lines).start;
+                        let gf = clamp_char(new_text, block_start + ab.edit.focus.min(ab.edit.text.len()));
+                        slot.wysiwym.remembered_byte.insert(rel.to_string(), gf);
+                        slot.wysiwym.remembered_line.insert(rel.to_string(), crate::md::line_col(new_text, gf).0);
+                        slot.wysiwym.remembered_text.insert(rel.to_string(), new_text.to_string());
                     }
                 }
                 None => {
@@ -893,7 +941,7 @@ impl App {
             if let Some(ed) = self.edits.get_mut(rel) {
                 sync_text_edit(ed, new_text);
             }
-            sync_wysiwym_active(&mut self.wysiwym, rel, new_text);
+            sync_wysiwym_active(&mut self.wysiwym, rel, old_text, new_text);
         }
         for (vid, slot) in self.view_slots.iter_mut() {
             if exclude == Some(vid) {
@@ -904,7 +952,7 @@ impl App {
             {
                 sync_text_edit(ed, new_text);
             }
-            sync_wysiwym_active(&mut slot.wysiwym, rel, new_text);
+            sync_wysiwym_active(&mut slot.wysiwym, rel, old_text, new_text);
         }
 
         if reconcile_spatial
@@ -1007,6 +1055,9 @@ impl App {
             }
             if let Some(byte) = slot.wysiwym.remembered_byte.remove(from) {
                 slot.wysiwym.remembered_byte.insert(to.to_string(), byte);
+            }
+            if let Some(txt) = slot.wysiwym.remembered_text.remove(from) {
+                slot.wysiwym.remembered_text.insert(to.to_string(), txt);
             }
             slot.reader.remap_position(from, to);
             if let Some(mv) = slot.map.views.remove(from) {
