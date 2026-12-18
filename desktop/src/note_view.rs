@@ -165,6 +165,9 @@ pub struct ViewSlot {
     pub wysiwym: WysiwymState,
     pub reader: Reader,
     pub wstate: WriterState,
+    /// Per-view Source `TextEdit` (`(note_rel, edit)`), kept strictly independent from
+    /// `App::edits[rel]` and from every other mounted view of the same note (`MF1`, `MF2`).
+    pub source_edit: Option<(String, rune::TextEdit)>,
 }
 
 /// Specification telling any of Quire's five real views what note, mode, layout, and viewport size
@@ -385,9 +388,10 @@ impl App {
     }
 
     /// Executes `f(self)` inside `scope`: for `Primary` runs directly; for a mounted view swaps
-    /// its full `ViewSlot` (`BoardState`, `MapState`, `WysiwymState`, `Reader`, `WriterState`)
-    /// and note/mode/layout/size context in, runs the existing `App` method unchanged, and swaps
-    /// everything back.
+    /// its full `ViewSlot` (`BoardState`, `MapState`, `WysiwymState`, `Reader`, `WriterState`,
+    /// and its per-view `source_edit`) and note/mode/layout/size context in, runs the existing
+    /// `App` method unchanged, swaps everything back, and syncs any note text change to every
+    /// other mounted editor of that note (`MF1`, `MF2`).
     pub fn in_view<R>(&mut self, scope: &ViewScope, f: impl FnOnce(&mut Self) -> R) -> R {
         let ViewScope::Mounted { id, note, mode, layout, size, zoom } = scope else {
             return f(self);
@@ -398,6 +402,12 @@ impl App {
         std::mem::swap(&mut self.wysiwym, &mut slot.wysiwym);
         std::mem::swap(&mut self.reader, &mut slot.reader);
         std::mem::swap(&mut self.wstate, &mut slot.wstate);
+        let prev_primary_edit = self.edits.remove(note);
+        if let Some((path, ed)) = slot.source_edit.take()
+            && path == *note
+        {
+            self.edits.insert(note.clone(), ed);
+        }
 
         let prev_active = std::mem::replace(&mut self.active, Some(note.clone()));
         let prev_mode = std::mem::replace(&mut self.mode, *mode);
@@ -408,6 +418,10 @@ impl App {
         let prev_vh = self.view_h.replace(size[1]);
 
         let prev_layers_len = self.layers.len();
+        let before_ver = (
+            self.vault.as_ref().map_or(0, |v| v.ver(note)),
+            self.unlocked.get(note).map_or(0, |u| u.ver),
+        );
         let capture_undo = self.canvas.loaded_path.is_some()
             && self.canvas.suppress_auto_undo == 0
             && !matches!(id, ViewId::Card(cid) if cid.starts_with("__lift_write:"))
@@ -429,6 +443,14 @@ impl App {
         self.mode = prev_mode;
         self.active = prev_active;
 
+        let mounted_edit = self.edits.remove(note);
+        if let Some(pe) = prev_primary_edit {
+            self.edits.insert(note.clone(), pe);
+        }
+        if let Some(ed) = mounted_edit {
+            slot.source_edit = Some((note.clone(), ed));
+        }
+
         std::mem::swap(&mut self.board, &mut slot.board);
         std::mem::swap(&mut self.map, &mut slot.map);
         std::mem::swap(&mut self.wysiwym, &mut slot.wysiwym);
@@ -438,9 +460,20 @@ impl App {
         if let Some(t) = slot.reader.toast.take() {
             self.reader.toast = Some(t);
         }
-        self.view_slots.insert(id.clone(), slot);
+        if !matches!(id, ViewId::Card(cid) if cid.starts_with("__lift_write:")) {
+            self.view_slots.insert(id.clone(), slot);
+        }
 
         self.refresh_layers_context_from(prev_layers_len);
+
+        let after_ver = (
+            self.vault.as_ref().map_or(0, |v| v.ver(note)),
+            self.unlocked.get(note).map_or(0, |u| u.ver),
+        );
+        if after_ver != before_ver {
+            let after_owned = self.note_text_for(note).to_string();
+            self.sync_note_editors_except(note, &after_owned, Some(id));
+        }
 
         let is_lifted_edit = matches!(id, ViewId::Card(cid) if self.canvas.lifted_edit_session.as_ref().is_some_and(|sess| sess.card_id == *cid));
         if let Some(before) = before_note_text {
@@ -666,6 +699,123 @@ impl App {
         let doc = Rc::new(blocks::build(text));
         self.note_views.docs.borrow_mut().insert(rel.to_string(), (h, doc.clone()));
         doc
+    }
+
+    /// Returns the independent Source `TextEdit` for `view` (`None` = `Primary` -> `App::edits`,
+    /// `Some(sp)` -> `ViewSlot::source_edit`), never sharing one `TextEdit` across two mounted
+    /// Source editors (`MF1`).
+    pub fn source_edit_of(&self, view: Option<&NoteViewSpec>) -> Option<&rune::TextEdit> {
+        match view {
+            None | Some(NoteViewSpec { id: ViewId::Primary, .. }) => {
+                self.active.as_deref().and_then(|a| self.edits.get(a))
+            }
+            Some(sp) => self
+                .view_slots
+                .get(&sp.id)
+                .and_then(|slot| slot.source_edit.as_ref().filter(|(p, _)| p == &sp.note).map(|(_, ed)| ed)),
+        }
+    }
+
+    /// Ensures an independent Source `TextEdit` exists for `(id, rel)` (`MF1`, `MF2`).
+    pub fn ensure_source_edit_for(&mut self, id: &ViewId, rel: &str) -> &mut rune::TextEdit {
+        if *id == ViewId::Primary {
+            return self.ensure_edit_for(rel);
+        }
+        let cur_text = self.note_text_for(rel).to_string();
+        let slot = self.view_slots.entry(id.clone()).or_default();
+        let needs_init = slot.source_edit.as_ref().is_none_or(|(p, _)| p != rel);
+        if needs_init {
+            let mut ed = rune::TextEdit::new(&cur_text);
+            let end = ed.text.len();
+            ed.set_selection(end, end);
+            slot.source_edit = Some((rel.to_string(), ed));
+        }
+        &mut slot.source_edit.as_mut().expect("initialized above").1
+    }
+
+    /// Synchronizes every other mounted Source and Edit (`WYSIWYM`) editor for `rel` to `new_text`,
+    /// adjusting each editor's caret/selection via UTF-8 diff without stealing focus or losing text
+    /// (`MF1`, `MF2`).
+    pub fn sync_note_editors_except(&mut self, rel: &str, new_text: &str, exclude: Option<&ViewId>) {
+        fn clamp_char(s: &str, mut p: usize) -> usize {
+            p = p.min(s.len());
+            while p > 0 && !s.is_char_boundary(p) {
+                p -= 1;
+            }
+            p
+        }
+        fn sync_text_edit(ed: &mut rune::TextEdit, new_text: &str) {
+            if ed.text == new_text {
+                return;
+            }
+            let (start, old_end, new_end) = crate::wysiwym::utf8_diff(&ed.text, new_text);
+            let (a, f, focused) = (ed.anchor, ed.focus, ed.focused);
+            let shift = |p: usize| -> usize {
+                let raw = if p <= start {
+                    p
+                } else if p >= old_end {
+                    (p + new_end).saturating_sub(old_end)
+                } else {
+                    new_end
+                };
+                clamp_char(new_text, raw)
+            };
+            let (na, nf) = (shift(a), shift(f));
+            ed.replace_text(new_text.to_string());
+            ed.set_selection(na, nf);
+            ed.focused = focused;
+        }
+        fn sync_wysiwym_active(ws: &mut WysiwymState, rel: &str, new_text: &str) {
+            let Some(ab) = ws.active.as_mut() else { return };
+            if ab.rel != rel || ab.synced_text == new_text {
+                return;
+            }
+            let (start, old_end, new_end) = crate::wysiwym::utf8_diff(&ab.synced_text, new_text);
+            let old_block_bytes = crate::sheet::line_bytes(&ab.synced_text, &ab.lines);
+            let old_nl = ab.synced_text[start..old_end].matches('\n').count() as isize;
+            let new_nl = new_text[start..new_end].matches('\n').count() as isize;
+            let line_delta = new_nl - old_nl;
+            if old_end <= old_block_bytes.start {
+                let ns = (ab.lines.start as isize + line_delta).max(0) as usize;
+                let ne = (ab.lines.end as isize + line_delta).max(ns as isize + 1) as usize;
+                ab.lines = ns..ne;
+            } else if start < old_block_bytes.end && line_delta != 0 {
+                let ne = (ab.lines.end as isize + line_delta).max(ab.lines.start as isize + 1) as usize;
+                ab.lines = ab.lines.start..ne;
+            }
+            let total_lines = new_text.split('\n').count().max(1);
+            let ls = ab.lines.start.min(total_lines.saturating_sub(1));
+            let le = ab.lines.end.clamp(ls + 1, total_lines);
+            ab.lines = ls..le;
+            let new_slice = if new_text.is_empty() {
+                ""
+            } else {
+                let r = crate::sheet::line_bytes(new_text, &ab.lines);
+                &new_text[r]
+            };
+            sync_text_edit(&mut ab.edit, new_slice);
+            ab.synced_text = new_text.to_string();
+            ab.base_text = new_text.to_string();
+            ab.dirty_in_block = false;
+        }
+
+        if exclude != Some(&ViewId::Primary) {
+            if let Some(ed) = self.edits.get_mut(rel) {
+                sync_text_edit(ed, new_text);
+            }
+            sync_wysiwym_active(&mut self.wysiwym, rel, new_text);
+        }
+        for (vid, slot) in self.view_slots.iter_mut() {
+            if exclude == Some(vid) {
+                continue;
+            }
+            if let Some((path, ed)) = slot.source_edit.as_mut()
+                && path == rel
+            {
+                sync_text_edit(ed, new_text);
+            }
+            sync_wysiwym_active(&mut slot.wysiwym, rel, new_text);
+        }
     }
 
     /// Ensures a live `TextEdit` exists in `self.edits` for `rel` (never clobbering in-flight

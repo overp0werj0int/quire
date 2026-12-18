@@ -176,6 +176,7 @@ fn wrap_wysiwym(v: V, look: &Look, page_col: El) -> El {
     if v.is_primary() {
         page_col
     } else {
+        let sc = v.scope();
         let live_scroll = v.reader().scroll.clone();
         col()
             .key(v.key(crate::reader::SCROLL))
@@ -187,6 +188,10 @@ fn wrap_wysiwym(v: V, look: &Look, page_col: El) -> El {
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .on_scroll_offset(move |at| {
                 live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.touch_activity();
+                s.in_view(&sc, |s| s.wysiwym_activate_trailing(tx));
             })
             .child(page_col)
     }

@@ -1522,7 +1522,7 @@ impl App {
     pub fn cur_edit_of(&mut self, scope: &crate::note_view::ViewScope) -> &mut TextEdit {
         match scope {
             crate::note_view::ViewScope::Primary => self.cur_edit(),
-            crate::note_view::ViewScope::Mounted { note, .. } => self.ensure_edit_for(note),
+            crate::note_view::ViewScope::Mounted { id, note, .. } => self.ensure_source_edit_for(id, note),
         }
     }
 
@@ -2435,7 +2435,10 @@ impl App {
                 e.replace_text(text.clone());
                 e.set_selection(a, b);
             }
-            self.store_unlocked(rel, text);
+            self.store_unlocked(rel, text.clone());
+            if self.active_view == crate::note_view::ViewId::Primary {
+                self.sync_note_editors_except(rel, &text, Some(&crate::note_view::ViewId::Primary));
+            }
             return;
         }
         if let Some(e) = self.edits.get_mut(rel)
@@ -2446,10 +2449,13 @@ impl App {
             e.set_selection(a, b);
         }
         if let Some(v) = &mut self.vault {
-            v.put(rel.to_string(), text);
+            v.put(rel.to_string(), text.clone());
             v.set_modified(rel.to_string(), now_ns());
         }
         self.mark_dirty(rel);
+        if self.active_view == crate::note_view::ViewId::Primary {
+            self.sync_note_editors_except(rel, &text, Some(&crate::note_view::ViewId::Primary));
+        }
     }
 
     // ---------- Folders ----------
@@ -3089,7 +3095,10 @@ impl App {
         if self.unlocked.contains_key(&a) {
             let changed = self.edits.get(&a).is_some_and(|e| self.unlocked.get(&a).is_some_and(|u| u.text != e.text));
             if changed && let Some(text) = self.edits.get(&a).map(|e| e.text.clone()) {
-                self.store_unlocked(&a, text);
+                self.store_unlocked(&a, text.clone());
+                if self.active_view == crate::note_view::ViewId::Primary {
+                    self.sync_note_editors_except(&a, &text, Some(&crate::note_view::ViewId::Primary));
+                }
             }
             return;
         }
@@ -3100,7 +3109,7 @@ impl App {
         if changed && let Some(text) = self.edits.get(&a).map(|e| e.text.clone()) {
             let old_key = self.active_text_key().to_owned();
             let old_text = self.vault.as_mut().and_then(|v| {
-                let prev = v.replace(a.clone(), text);
+                let prev = v.replace(a.clone(), text.clone());
                 v.set_modified(a.clone(), now_ns());
                 prev
             });
@@ -3112,6 +3121,9 @@ impl App {
                 self.on_single_line_edit(old_key, new_key, &old_text, self.active_text());
             }
             self.board_enforce_kanban(None);
+            if self.active_view == crate::note_view::ViewId::Primary {
+                self.sync_note_editors_except(&a, &text, Some(&crate::note_view::ViewId::Primary));
+            }
         }
     }
 

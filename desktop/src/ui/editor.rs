@@ -1216,7 +1216,7 @@ pub(super) fn source(v: V, width: f32, room: f32) -> El {
     let style = ed_style(v);
     let e = style.size;
     let set = s.settings();
-    let edit = v.note().and_then(|a| s.edits.get(a));
+    let edit = s.source_edit_of(v.view);
     let caret = edit.map_or(0, |ed| ed.focus.min(doc.len()));
     let focus = (is_primary && set.paragraph_focus).then(|| md::para_range(doc, caret));
     let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(room) };
@@ -1256,6 +1256,7 @@ pub(super) fn source(v: V, width: f32, room: f32) -> El {
         inner
     } else {
         let c = Roles::new(v.p);
+        let sc = v.scope();
         let live_scroll = v.reader().scroll.clone();
         col()
             .key(v.key(crate::reader::SCROLL))
@@ -1267,6 +1268,15 @@ pub(super) fn source(v: V, width: f32, room: f32) -> El {
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .on_scroll_offset(move |at| {
                 live_scroll.set([at.offset[1], at.max[1], at.viewport[1], at.viewport[0]]);
+            })
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.touch_activity();
+                s.in_view(&sc, |s| {
+                    let e = s.cur_edit();
+                    let n = e.text.len();
+                    e.set_selection(n, n);
+                    s.focus_editor(tx);
+                });
             })
             .child(el().w_full().px(room).pt(12.0).pb(16.0).child(inner))
     }
@@ -1289,7 +1299,7 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
     let e = style.size;
     let c = Roles::new(p);
     let ink = crate::writer::Ink::new(&c);
-    let edit = v.note().and_then(|a| s.edits.get(a));
+    let edit = s.source_edit_of(v.view);
     let caret = edit.map_or(0, |e| e.focus.min(doc.len()));
     let focus = (is_primary && s.settings().paragraph_focus).then(|| md::para_range(doc, caret));
     // The field reaches a gutter left of the column, and every line starts at the column, so

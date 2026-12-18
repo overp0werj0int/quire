@@ -55,7 +55,7 @@ pub struct WysiwymState {
 
 /// Computes a UTF-8-safe minimal diff `(start, old_end, new_end)` between `old` and `new`
 /// such that `&old[..start] == &new[..start]` and `&old[old_end..] == &new[new_end..]`.
-fn utf8_diff(old: &str, new: &str) -> (usize, usize, usize) {
+pub(crate) fn utf8_diff(old: &str, new: &str) -> (usize, usize, usize) {
     let (ob, nb) = (old.as_bytes(), new.as_bytes());
     let max_pref = ob.len().min(nb.len());
     let mut pref = 0;
@@ -448,11 +448,11 @@ impl App {
 
         if changed {
             if self.unlocked.contains_key(&rel) {
-                self.store_unlocked(&rel, new_note_text);
+                self.store_unlocked(&rel, new_note_text.clone());
             } else if !self.note_locked(&rel) {
                 let old_key = self.active_text_key().to_owned();
                 let old_text = self.vault.as_mut().and_then(|v| {
-                    let prev = v.replace(rel.clone(), new_note_text);
+                    let prev = v.replace(rel.clone(), new_note_text.clone());
                     v.set_modified(rel.clone(), crate::app::now_ns());
                     prev
                 });
@@ -464,6 +464,9 @@ impl App {
                     self.on_single_line_edit(old_key, new_key, &old_text, self.active_text());
                 }
                 self.board_enforce_kanban(None);
+            }
+            if self.active_view == crate::note_view::ViewId::Primary {
+                self.sync_note_editors_except(&rel, &new_note_text, Some(&crate::note_view::ViewId::Primary));
             }
         }
         self.ac_after_edit();

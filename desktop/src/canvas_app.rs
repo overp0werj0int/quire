@@ -2452,6 +2452,42 @@ impl App {
         let _ = tx;
     }
 
+    fn focus_mounted_scope(&mut self, scope: &crate::note_view::ViewScope, reset_source_caret_end: bool, tx: &mut Tx) {
+        let crate::note_view::ViewScope::Mounted { id, note, mode, .. } = scope else {
+            return;
+        };
+        match mode {
+            Mode::Source => {
+                let ed = self.ensure_source_edit_for(id, note);
+                if reset_source_caret_end {
+                    let end = ed.text.len();
+                    ed.set_selection(end, end);
+                }
+                tx.focus(id.key("editor"), false);
+            }
+            Mode::Edit => {
+                self.in_view(scope, |s| {
+                    s.wysiwym_ensure_active();
+                    s.focus_editor(tx);
+                });
+            }
+            Mode::Board => {
+                self.in_view(scope, |s| s.board_ensure_selection());
+                tx.focus(id.key(crate::focus::NOTE), false);
+            }
+            Mode::Map => {
+                self.in_view(scope, |s| {
+                    s.map_view_mut();
+                    s.place_due();
+                });
+                tx.focus(id.key(crate::focus::NOTE), false);
+            }
+            Mode::Preview => {
+                tx.focus(id.key(crate::focus::NOTE), false);
+            }
+        }
+    }
+
     /// Toggles modal Peek (`Space`) for the selected note card, rendering the real live view
     /// at reading/editing size via `ViewId::Peek`.
     pub fn canvas_toggle_peek(&mut self, tx: &mut Tx) {
@@ -2460,12 +2496,10 @@ impl App {
             return;
         }
         let Some(sv) = self.selected_note_side_view() else { return };
-        let mode = sv.mode;
         self.canvas.stepped_in = None;
         self.canvas.peek = Some(sv);
-        match mode {
-            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Peek.key("editor"), false),
-            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key(crate::focus::NOTE), false),
+        if let Some(sc) = self.canvas_peek_scope() {
+            self.focus_mounted_scope(&sc, true, tx);
         }
     }
 
@@ -2479,6 +2513,7 @@ impl App {
             });
         }
         self.canvas.peek = None;
+        self.canvas.space_opened_peek = false;
         self.keys_to_note(tx);
     }
 
@@ -2492,12 +2527,10 @@ impl App {
             }
         }
         let Some(sv) = sel else { return };
-        let mode = sv.mode;
         self.canvas.peek = None;
         self.canvas.beside = Some(sv);
-        match mode {
-            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Beside.key("editor"), false),
-            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key(crate::focus::NOTE), false),
+        if let Some(sc) = self.canvas_beside_scope() {
+            self.focus_mounted_scope(&sc, true, tx);
         }
     }
 
@@ -2515,24 +2548,32 @@ impl App {
     }
 
     pub fn canvas_set_beside_mode(&mut self, mode: Mode, tx: &mut Tx) {
+        if let Some(sc) = self.canvas_beside_scope()
+            && matches!(sc, crate::note_view::ViewScope::Mounted { mode: Mode::Edit, .. })
+        {
+            self.in_view(&sc, |s| s.wysiwym_commit_active());
+        }
         if let Some(bv) = &mut self.canvas.beside {
             bv.mode = mode;
             bv.layout = None;
         }
-        match mode {
-            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Beside.key("editor"), false),
-            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Beside.key(crate::focus::NOTE), false),
+        if let Some(sc) = self.canvas_beside_scope() {
+            self.focus_mounted_scope(&sc, false, tx);
         }
     }
 
     pub fn canvas_set_peek_mode(&mut self, mode: Mode, tx: &mut Tx) {
+        if let Some(sc) = self.canvas_peek_scope()
+            && matches!(sc, crate::note_view::ViewScope::Mounted { mode: Mode::Edit, .. })
+        {
+            self.in_view(&sc, |s| s.wysiwym_commit_active());
+        }
         if let Some(pv) = &mut self.canvas.peek {
             pv.mode = mode;
             pv.layout = None;
         }
-        match mode {
-            Mode::Source | Mode::Edit => tx.focus(crate::note_view::ViewId::Peek.key("editor"), false),
-            Mode::Preview | Mode::Map | Mode::Board => tx.focus(crate::note_view::ViewId::Peek.key(crate::focus::NOTE), false),
+        if let Some(sc) = self.canvas_peek_scope() {
+            self.focus_mounted_scope(&sc, false, tx);
         }
     }
 
@@ -2680,7 +2721,7 @@ impl App {
                     let (mode, _) = node_view_and_layout(node);
                     match mode {
                         Mode::Source => {
-                            let ed = self.ensure_edit_for(&rel);
+                            let ed = self.ensure_source_edit_for(&ViewId::Card(id.clone()), &rel);
                             let end = ed.text.len();
                             ed.set_selection(end, end);
                             tx.focus(ViewId::Card(id).key("editor"), false);
@@ -4658,12 +4699,19 @@ impl App {
             return;
         }
         let cur = self.note_text_for(&sess.rel).to_string();
+        let mut updated = false;
         if let Some(updated_refs) = Self::find_lifted_session_refs(&sess, &cur)
             && let Some(doc) = &mut self.canvas.doc
             && let Some(n) = doc.nodes.iter_mut().find(|n| n.id == card_id)
             && let Ok(val) = serde_json::to_value(updated_refs)
         {
-            n.props.insert("blocks".into(), val);
+            if n.props.get("blocks") != Some(&val) {
+                n.props.insert("blocks".into(), val);
+                updated = true;
+            }
+        }
+        if updated {
+            self.save_active_canvas();
         }
     }
 
