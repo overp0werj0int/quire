@@ -634,11 +634,14 @@ impl App {
     /// from Preview, or straight back to the board when opened directly in Edit mode.
     pub fn sheet_escape(&mut self, tx: &mut Tx) {
         let now = self.now.get();
+        let Some(view_scope) = self.sheet().map(|sh| sh.view_scope.clone()) else { return };
         let Some(sh) = self.sheet_mut() else { return };
         if let Some(card) = sh.card {
             if !card.editing {
                 self.close_layer(tx);
-                self.keys_to_note(tx);
+                if view_scope.is_primary() {
+                    self.keys_to_note(tx);
+                }
                 return;
             }
             let armed = sh.armed.as_ref().is_some_and(|(at, txt)| now - *at < DISCARD && *txt == sh.edit.text);
@@ -651,7 +654,9 @@ impl App {
                     tx.focus("card-sheet-focus", false);
                 } else {
                     self.close_layer(tx);
-                    self.keys_to_note(tx);
+                    if view_scope.is_primary() {
+                        self.keys_to_note(tx);
+                    }
                 }
             } else {
                 sh.armed = Some((now, sh.edit.text.clone()));
@@ -662,7 +667,9 @@ impl App {
         let armed = sh.armed.as_ref().is_some_and(|(at, txt)| now - *at < DISCARD && *txt == sh.edit.text);
         if sh.edit.text == sh.orig || armed {
             self.close_layer(tx);
-            tx.blur();
+            if view_scope.is_primary() {
+                tx.blur();
+            }
         } else {
             sh.armed = Some((now, sh.edit.text.clone()));
             tx.wake_after(std::time::Duration::from_secs_f64(DISCARD + 0.05));

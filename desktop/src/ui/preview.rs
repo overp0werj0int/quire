@@ -885,7 +885,7 @@ pub fn preview(v: V) -> El {
     let bar_w = super::components::mini_bar_w(1);
     let bridge = 10.0;
     let in_margin = is_primary && !sidenotes_active && right_free >= bar_w + 16.0;
-    let gutter_l = if is_primary { col_geom.gutter.min(r(look.b * 4.0).max(48.0)) } else { 0.0 };
+    let gutter_l = if is_primary { col_geom.gutter.min(r(look.b * 4.0).max(48.0)) } else { col_geom.gutter };
     let gutter_r = if sidenotes_active {
         (sidenote_gap + sidenote_w).min(right_free)
     } else if in_margin {
@@ -1174,9 +1174,11 @@ pub fn preview(v: V) -> El {
                     {
                         let cid_p = cid.clone();
                         let cid_d = cid.clone();
+                        let grip_x = ((col_geom.gutter - 24.0) * 0.5).max(2.0);
                         Some(
-                            el().pin(Some(2.0), Some(0.0), None, None)
+                            el().pin(Some(grip_x), Some(0.0), None, None)
                                 .group_opacity(0.0, 1.0)
+                                .keeps_text_selection()
                                 .child(
                                     super::components::IconButton::new(
                                         v.p,

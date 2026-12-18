@@ -1,0 +1,25 @@
+A stepped-in card owns clicks, blank-area clicks, drags, and keyboard until Esc so typing never leaks to the canvas or creates stray notes/cards (MF3).
+note: Focus.md
+state: {"left_open": true}
+at: 5.0
+events: tap:canvas:Canvases|Stepped.canvas@0.2 tap:canvas-card:e1@0.6 key:Enter@0.9 tap:cv:e1:doc-scroll@1.2 type:_TAIL@1.5 key:Escape@2.0 tap:canvas-card:p1@2.3 key:Enter@2.6 tap:cv:p1:doc-scroll@2.9 type:nt@3.2 drag:cv:p1:doc-scroll>40,0,0.2@3.6 key:s+cmd@4.4
+expect: focus: cv:p1:note-keys (no ring)
+expect: file:Untitled*.md: none
+expect: filehas:Canvases/Stepped.canvas="text": false
+--- before
+# Focus
+
+Short line.
+--- file Canvases/Stepped.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"e1","type":"file","file":"Focus.md","x":0,"y":0,"width":360,"height":320,"props":{"view":"edit"}},
+  {"id":"p1","type":"file","file":"Focus.md","x":400,"y":0,"width":360,"height":320,"props":{"view":"preview"}}
+ ],
+ "edges": []
+}
+--- after
+# Focus
+
+Short line. TAIL

@@ -4038,7 +4038,7 @@ impl App {
             }
             let is_p = matches!(&ev.key, Key::Command('p'))
                 || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("p"));
-            if is_p && m.shift {
+            if is_p && m.shift && self.canvas.stepped_in.is_none() && self.canvas.peek.is_none() {
                 if self.canvas.play.is_some() {
                     self.canvas_play_stop(tx);
                 } else {
@@ -4058,7 +4058,7 @@ impl App {
             }
             let is_g = matches!(&ev.key, Key::Command('g'))
                 || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("g"));
-            if is_g {
+            if is_g && self.canvas.stepped_in.is_none() && self.canvas.peek.is_none() {
                 if m.shift {
                     self.canvas_ungroup_selected(tx);
                 } else {
@@ -4068,7 +4068,7 @@ impl App {
             }
             let is_a = matches!(&ev.key, Key::Command('a'))
                 || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("a"));
-            if is_a && !m.shift {
+            if is_a && !m.shift && self.canvas.stepped_in.is_none() && self.canvas.peek.is_none() {
                 if let Some(doc) = &self.canvas.doc {
                     self.canvas.selected = doc.nodes.iter().map(|n| n.id.clone()).collect();
                 }
@@ -4096,8 +4096,8 @@ impl App {
             }
         }
 
-        // While stepped into a note card, don't hijack single-letter typing keys.
-        if self.canvas.stepped_in.is_some() {
+        // While stepped into a note card or Peek is open, never hijack single-letter typing keys.
+        if self.canvas.stepped_in.is_some() || self.canvas.peek.is_some() {
             return false;
         }
 
@@ -4520,6 +4520,40 @@ impl App {
         self.canvas.selected = vec![id.clone()];
         self.save_active_canvas();
         Some(id)
+    }
+
+    /// `Shift+L` inside a stepped-in Preview card: lifts the selected multi-block span directly
+    /// when text is selected (`S2`), otherwise opens the lift picker menu.
+    pub fn canvas_lift_selected_or_picker(&mut self, src_card_id: &str, tx: &mut Tx) {
+        if let Some(rel) = self
+            .canvas
+            .doc
+            .as_ref()
+            .and_then(|d| d.nodes.iter().find(|n| n.id == src_card_id))
+            .and_then(|n| n.file.clone())
+        {
+            let doc = self.doc_for(&rel);
+            if let Some((first, last)) = self.selected_block_span(&doc, tx) {
+                let line = doc.blocks[first].lines.start;
+                if last >= first {
+                    let blocks = self.canvas_indexed_blocks(&rel);
+                    let lo = doc.blocks[first].lines.start;
+                    let hi = doc.blocks[last].lines.end.saturating_sub(1);
+                    let multi: Vec<canvas::BlockRef> = blocks
+                        .iter()
+                        .filter(|b| b.lines.start >= lo && b.lines.start <= hi)
+                        .map(|b| b.block_ref.clone())
+                        .collect();
+                    if !multi.is_empty() {
+                        let _ = self.canvas_lift_blocks(src_card_id, multi, tx);
+                        return;
+                    }
+                    let _ = self.canvas_lift_line(src_card_id, line, tx);
+                    return;
+                }
+            }
+        }
+        self.canvas_open_lift_picker(src_card_id, tx);
     }
 
     /// Lifts the block covering 0-based `line` from note card `src_card_id` (or all blocks inside

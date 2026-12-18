@@ -1672,13 +1672,24 @@ impl App {
     }
 
     /// The inclusive span of top-level blocks touched by the active text selection.
+    /// Works identically in `Primary` (`pb-...`) and mounted views (`cv:<id>:pb-...`,
+    /// `peek:pb-...`, `beside:pb-...`, `S2`).
     pub(crate) fn selected_block_span(&self, doc: &Doc, tx: &Tx) -> Option<(usize, usize)> {
         let sel = tx.text_selection()?;
         let mut first: Option<usize> = None;
         let mut last: Option<usize> = None;
         for t in sel.texts().iter().filter(|t| t.is_selected()) {
-            let Some(k) = t.path().split('/').find(|seg| seg.starts_with("pb-")) else { continue };
-            let Some(i) = (0..doc.blocks.len()).position(|i| self.row_key(&doc, i) == k) else { continue };
+            let Some(k) = t.path().split('/').find_map(|seg| {
+                let raw = seg.rsplit(':').next().unwrap_or(seg);
+                raw.starts_with("pb-").then_some(raw)
+            }) else {
+                continue;
+            };
+            let Some(i) = (0..doc.blocks.len())
+                .position(|i| self.row_key(doc, i) == k || doc.blocks.get(i).is_some_and(|b| block_key(b) == k))
+            else {
+                continue;
+            };
             first = Some(first.map_or(i, |f| f.min(i)));
             last = Some(last.map_or(i, |l| l.max(i)));
         }

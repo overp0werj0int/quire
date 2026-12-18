@@ -1034,7 +1034,26 @@ impl App {
             if matches!(open.layer, Layer::Drawer(_)) {
                 self.map_drawer_closed(tx);
             }
-            self.give_back(open.back, tx);
+            // S7: When closing a layer opened from a mounted view (card, Peek, Open-beside) and
+            // no parent layer remains, return keyboard focus to that mounted view instead of
+            // falling back to `canvas-stage`.
+            if self.layers.is_empty()
+                && let crate::note_view::ViewScope::Mounted { id, mode, .. } = &open.view_scope
+            {
+                let prefix = id.prefix().unwrap_or_default();
+                let back_in_view = open.back.as_deref().is_some_and(|k| k.starts_with(&prefix));
+                if back_in_view {
+                    self.give_back(open.back, tx);
+                } else {
+                    let target = match mode {
+                        Mode::Source | Mode::Edit => id.key("editor"),
+                        _ => id.key(crate::focus::NOTE),
+                    };
+                    tx.focus(target, false);
+                }
+            } else {
+                self.give_back(open.back, tx);
+            }
         }
     }
 

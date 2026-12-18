@@ -75,25 +75,30 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
         Mode::Board => board::board(cv),
     };
 
-    // Real per-view keyboard anchor (`cv:<id>:note-keys`, `peek:note-keys`, `beside:note-keys`),
-    // mirroring the primary window's `ui::focus::note_anchor()`. Putting `.on_key` on the anchor
-    // ensures keys like `Tab` in Map run `map.add-child` BEFORE Rune's focus traversal, and
-    // `Delete` / `F2` / `Alt+arrows` / `Space` / `L` route cleanly through `App::in_view`.
+    // Real per-view keyboard & pointer-barrier container (`cv:<id>:note-keys`, `peek:note-keys`,
+    // `beside:note-keys`), wrapping `body` so clicks/drags on plain text or blank space inside a
+    // stepped-in card, Peek, or Open-beside focus this view (never bubbling to `canvas-stage`),
+    // preserve native Rune `selection_group` drag-selection in Preview (no `.on_drag`), and route
+    // every key through `App::in_view` until Esc (`MF3`, `S2`).
     let anchor_key = spec.id.key(crate::focus::NOTE);
     let sc_key = spec.scope();
     let vid_key = spec.id.clone();
-    let anchor = el()
-        .key(anchor_key.clone())
-        .absolute(0.0, 0.0)
-        .size(1.0, 1.0)
+    el().key(anchor_key.clone())
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .clip_rounded(0.0)
         .focusable(true)
         .tab_index(-1)
         .no_focus_ring()
         .focus_return(anchor_key)
         .label("Note")
+        .on_press(|s: &mut App| {
+            s.touch_activity();
+            s.canvas.space_opened_peek = false;
+        })
         .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
-            // In Peek, Space closes Peek unless inside a text field or Map/Board handles it?
-            // Wait: in Map, Space folds a node; in Preview, Space peeks/scrolls; Peek Esc closes Peek.
             let is_esc = matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default();
             if matches!(vid_key, crate::note_view::ViewId::Peek)
                 && matches!(&ev.key, rune::Key::Text(t) if t == " ")
@@ -101,6 +106,19 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
                 && !matches!(sc_key, crate::note_view::ViewScope::Mounted { mode: Mode::Map | Mode::Board, .. })
             {
                 s.canvas_close_peek(tx);
+                return true;
+            }
+            // Shift+L inside a stepped-in Preview card lifts selected lines (S2) or opens the lift picker.
+            if let crate::note_view::ViewId::Card(ref cid) = vid_key
+                && ev.mods.shift
+                && !ev.mods.ctrl
+                && !ev.mods.cmd
+                && !ev.mods.alt
+                && !ev.mods.logo
+                && matches!(&ev.key, rune::Key::Text(t) if t.eq_ignore_ascii_case("l"))
+                && matches!(sc_key, crate::note_view::ViewScope::Mounted { mode: Mode::Preview, .. })
+            {
+                s.canvas_lift_selected_or_picker(cid, tx);
                 return true;
             }
             let consumed = s.in_view(&sc_key, |s| crate::keys::on_key(s, ev, tx));
@@ -126,15 +144,13 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
                     crate::note_view::ViewId::Primary => {}
                 }
             }
-            false
-        });
-
-    el().key(spec.id.key("view-root"))
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .clip_rounded(0.0)
-        .child(anchor)
+            // Never leak plain/shifted keys (e.g. `n`, `t`, `Delete`, `Backspace`) to `canvas-stage`
+            // while focused inside a stepped-in card, Peek, or Open-beside (`MF3`, `S7`).
+            !ev.mods.cmd
+                && !ev.mods.ctrl
+                && !ev.mods.alt
+                && !ev.mods.logo
+                && !matches!(ev.key, rune::Key::Tab)
+        })
         .child(body)
 }
