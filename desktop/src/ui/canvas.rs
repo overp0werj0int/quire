@@ -348,27 +348,21 @@ pub(super) fn view(v: V) -> El {
     .live_offset(&s.canvas.live_dot_pan)
     .inert();
 
-    // Visible world bounding box + wide cull window (`N1`):
-    // - Up to 48 nodes: render all nodes so panning never hides a far card or needs a rebuild.
-    // - Above 48 nodes: keep a wide `cull_bounds` window (1.5× viewport margin) and reuse it
-    //   until `canvas_pan_can_live_only()` detects the camera leaving it and triggers a rebuild.
+    // Visible world bounding box + cull margin (`N1`, `S1`, `MF4`):
+    // Cull at EVERY card count ("Only cards near the visible area and large enough to read are
+    // live"), keeping a viewport margin reused across live-only pan frames until
+    // `canvas_pan_can_live_only()` detects the camera reaching the margin edge and triggers one
+    // rebuild to shift the window.
     let vis = s.canvas_visible_world();
-    let cull_rect: Option<[f32; 4]> = if doc.nodes.len() <= 48 {
-        s.canvas.cull_bounds.set(None);
-        None
-    } else {
-        let existing = s.canvas.cull_bounds.get().filter(|b| {
-            vis[0] >= b[0] && vis[1] >= b[1] && vis[0] + vis[2] <= b[2] && vis[1] + vis[3] <= b[3]
-        });
-        let b = existing.unwrap_or_else(|| {
-            let mx = (vis[2] * 1.5).max(800.0 / cam.zoom.max(0.2));
-            let my = (vis[3] * 1.5).max(800.0 / cam.zoom.max(0.2));
-            let nb = [vis[0] - mx, vis[1] - my, vis[0] + vis[2] + mx, vis[1] + vis[3] + my];
-            s.canvas.cull_bounds.set(Some(nb));
-            nb
-        });
-        Some(b)
-    };
+    let existing = s.canvas_pan_can_live_only().then(|| s.canvas.cull_bounds.get()).flatten();
+    let cull_rect = Some(existing.unwrap_or_else(|| {
+        let z = cam.zoom.max(0.2);
+        let mx = (vis[2] * 0.25).clamp(200.0 / z, 360.0 / z);
+        let my = (vis[3] * 0.25).clamp(200.0 / z, 360.0 / z);
+        let nb = [vis[0] - mx, vis[1] - my, vis[0] + vis[2] + mx, vis[1] + vis[3] + my];
+        s.canvas.cull_bounds.set(Some(nb));
+        nb
+    }));
 
     let mut world = el()
         .key("canvas-world")
@@ -2159,6 +2153,7 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
     let header = card_header_bar(v, &node.id, rel, Some(mode), stepped_in);
     let live_view = super::note_view::render(v, &spec);
 
+    let id_orig = node.id.clone();
     let mut body = el()
         .key(format!("canvas-body:{}", node.id))
         .w_full()
@@ -2166,6 +2161,9 @@ fn file_card_body(v: V, node: &CanvasNode, doc: &canvas::CanvasDoc, nw: f32, nh:
         .shrink()
         .min_h(0.0)
         .clip_rounded(0.0)
+        .on_layout_tx(move |s: &mut App, rect, tx| {
+            s.canvas_record_card_body_origin(&id_orig, [rect[0], rect[1]], tx);
+        })
         .child(live_view);
     if !stepped_in {
         body = body.inert();

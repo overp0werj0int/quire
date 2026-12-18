@@ -1222,7 +1222,7 @@ pub fn preview(v: V) -> El {
                     } = sc_row
                     {
                         let cid = cid.clone();
-                        band = band.on_drawn_layout_tx(move |s: &mut App, rect, tx| {
+                        band = band.on_layout_tx(move |s: &mut App, rect, tx| {
                             s.canvas_record_block_rect(&cid, line, rect, tx);
                         });
                     }

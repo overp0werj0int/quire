@@ -140,7 +140,7 @@ pub fn wysiwym(v: V) -> El {
         } = sc_l
         {
             let cid = cid.clone();
-            block_el = block_el.on_drawn_layout_tx(move |s: &mut App, rect, tx| {
+            block_el = block_el.on_layout_tx(move |s: &mut App, rect, tx| {
                 s.canvas_record_block_rect(&cid, line, rect, tx);
             });
         }

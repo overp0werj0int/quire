@@ -317,9 +317,11 @@ pub struct CanvasState {
     blocks_cache: RefCell<HashMap<(u64, u64, String), Rc<Vec<canvas::IndexedBlock>>>>,
     /// `(from_card_id, to_card_id, source_block_line)` (`m5`, `S18`).
     wikilinks_cache: RefCell<Option<((u64, u64, u64), Vec<(String, String, Option<usize>)>)>>,
-    /// Real laid-out block rects per canvas card in card-local world coords (`S3`, `m5`):
-    /// `card_id -> (0-based line -> [lx, ly, lw, lh])`.
+    /// Real laid-out block rects per canvas card in unscaled layout coords (`S3`, `m5`, `MF4`):
+    /// `card_id -> (0-based line -> [x, y, w, h])`.
     pub card_block_rects: RefCell<HashMap<String, BTreeMap<usize, [f32; 4]>>>,
+    /// Unscaled layout-space origins of each card's `canvas-body:{id}` container (`MF4`).
+    pub card_body_origins: RefCell<HashMap<String, [f32; 2]>>,
 }
 
 impl Default for CanvasState {
@@ -380,6 +382,7 @@ impl Default for CanvasState {
             blocks_cache: RefCell::new(HashMap::new()),
             wikilinks_cache: RefCell::new(None),
             card_block_rects: RefCell::new(HashMap::new()),
+            card_body_origins: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -418,6 +421,7 @@ impl CanvasState {
         self.ov_xform.set(None);
         self.cull_bounds.set(None);
         self.card_block_rects.borrow_mut().clear();
+        self.card_body_origins.borrow_mut().clear();
         self.doc_gen = self.doc_gen.wrapping_add(1);
     }
 
@@ -705,15 +709,31 @@ impl App {
     /// window, so a pure pan event may safely call `tx.live_only()` without leaving newly entering
     /// cards missing or violating Rune's live-only contract (`N1`).
     pub fn canvas_pan_can_live_only(&self) -> bool {
-        let Some(doc) = &self.canvas.doc else { return false };
-        if doc.nodes.len() <= 48 {
-            return true;
-        }
+        let Some(doc) = &self.canvas.doc else {
+            return false;
+        };
         let Some([cx0, cy0, cx1, cy1]) = self.canvas.cull_bounds.get() else {
             return false;
         };
         let vis = self.canvas_visible_world();
-        vis[0] >= cx0 && vis[1] >= cy0 && vis[0] + vis[2] <= cx1 && vis[1] + vis[3] <= cy1
+        if vis[0] >= cx0 && vis[1] >= cy0 && vis[0] + vis[2] <= cx1 && vis[1] + vis[3] <= cy1 {
+            return true;
+        }
+        // Only trigger a cull-window rebuild when a node outside the built set actually enters
+        // the visible viewport (zero wasted rebuilds while panning, 100% N1-safe).
+        let vx0 = vis[0];
+        let vy0 = vis[1];
+        let vx1 = vis[0] + vis[2];
+        let vy1 = vis[1] + vis[3];
+        doc.nodes.iter().all(|n| {
+            let nx0 = n.x as f32;
+            let ny0 = n.y as f32;
+            let nw = (n.width as f32).max(28.0);
+            let nh = (n.height as f32).max(28.0);
+            let was_built = !(nx0 + nw < cx0 || nx0 > cx1 || ny0 + nh < cy0 || ny0 > cy1);
+            let now_vis = !(nx0 + nw < vx0 || nx0 > vx1 || ny0 + nh < vy0 || ny0 > vy1);
+            was_built || !now_vis
+        })
     }
 
     pub(crate) fn set_canvas_camera(&mut self, cam: CanvasCamera) {
@@ -2829,39 +2849,43 @@ impl App {
         Some(id)
     }
 
-    /// Records a real laid-out block or list-item window rect for canvas card `card_id` in
-    /// card-local world coordinates (`S3`, `m5`). Calls `tx.live_only()` when unchanged so layout
-    /// recording never loops or slows panning.
+    /// Records the unscaled layout origin of `canvas-body:{card_id}` (`MF4`: never fires on pan/zoom).
+    pub fn canvas_record_card_body_origin(&mut self, card_id: &str, origin: [f32; 2], tx: &mut Tx) {
+        self.canvas.card_body_origins.borrow_mut().insert(card_id.to_string(), origin);
+        tx.live_only();
+    }
+
+    /// Records a real laid-out block or list-item rect in unscaled layout coordinates (`S3`, `m5`,
+    /// `MF4`). Because `on_layout_tx` is independent of camera pan/zoom (`live_offset`/`live_scale`),
+    /// panning and zooming never fire this callback or trigger view rebuilds.
     pub fn canvas_record_block_rect(
         &mut self,
         card_id: &str,
         line: usize,
-        win_rect: [f32; 4],
+        layout_rect: [f32; 4],
         tx: &mut Tx,
     ) {
-        let Some(doc) = &self.canvas.doc else { return };
-        let Some(node) = doc.nodes.iter().find(|n| n.id == card_id) else { return };
-        let z = self.canvas_camera().zoom.max(0.05);
-        let tl = self.canvas_win_to_world([win_rect[0], win_rect[1]]);
-        let local = [
-            tl[0] - node.x as f32,
-            tl[1] - node.y as f32,
-            win_rect[2] / z,
-            win_rect[3] / z,
-        ];
+        let Some(doc) = &self.canvas.doc else {
+            tx.live_only();
+            return;
+        };
+        let Some(node) = doc.nodes.iter().find(|n| n.id == card_id) else {
+            tx.live_only();
+            return;
+        };
         let mut map = self.canvas.card_block_rects.borrow_mut();
         let entry = map.entry(card_id.to_string()).or_default();
         let same = entry.get(&line).is_some_and(|p| {
-            (p[0] - local[0]).abs() < 0.75
-                && (p[1] - local[1]).abs() < 0.75
-                && (p[2] - local[2]).abs() < 0.75
-                && (p[3] - local[3]).abs() < 0.75
+            (p[0] - layout_rect[0]).abs() < 0.75
+                && (p[1] - layout_rect[1]).abs() < 0.75
+                && (p[2] - layout_rect[2]).abs() < 0.75
+                && (p[3] - layout_rect[3]).abs() < 0.75
         });
         if same {
             tx.live_only();
             return;
         }
-        entry.insert(line, local);
+        entry.insert(line, layout_rect);
         drop(map);
         // Only request a redraw if an edge, wikilink, or lifted trail anchors on this card.
         let has_anchor = doc.edges.iter().any(|e| {
@@ -2932,16 +2956,27 @@ impl App {
             Mode::Preview | Mode::Edit => {
                 let map = self.canvas.card_block_rects.borrow();
                 let rects = map.get(&node.id)?;
-                if let Some(&r) = rects.get(&line) {
-                    return Some(r);
-                }
-                // Fall back to the nearest enclosing recorded block at or before `line` (only if
-                // within 2 lines, e.g. continuation line of a paragraph).
-                rects
-                    .range(..=line)
-                    .next_back()
-                    .filter(|(l, _)| line.saturating_sub(**l) <= 2)
-                    .map(|(_, r)| *r)
+                let raw = rects.get(&line).copied().or_else(|| {
+                    // Fall back to the nearest enclosing recorded block at or before `line` (only if
+                    // within 2 lines, e.g. continuation line of a paragraph).
+                    rects
+                        .range(..=line)
+                        .next_back()
+                        .filter(|(l, _)| line.saturating_sub(**l) <= 2)
+                        .map(|(_, r)| *r)
+                })?;
+                let origin = self
+                    .canvas
+                    .card_body_origins
+                    .borrow()
+                    .get(&node.id)
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
+                let scroll_y = self
+                    .view_slots
+                    .get(&ViewId::Card(node.id.clone()))
+                    .map_or(0.0, |sl| sl.reader.scroll.get()[0]);
+                Some([raw[0] - origin[0], 28.0 + (raw[1] - origin[1]) - scroll_y, raw[2], raw[3]])
             }
             Mode::Board => {
                 let rel = node.file.as_deref()?;

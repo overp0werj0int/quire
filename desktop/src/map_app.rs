@@ -666,6 +666,13 @@ impl App {
         let ([px, py], z) = self.map_camera_of(view);
         let [w, h] = self.map_size_of(view);
         let past = |m: f32| [(-px - m) / z, (-py - m) / z, (w - px + m) / z, (h - py + m) / z];
+        // On a canvas card, clip strictly near the card bounds instead of expanding by full-window
+        // `REACH` (640 pt) so off-card nodes are never built or drawn (`MF4`).
+        if let Some(sp) = view
+            && matches!(sp.id, crate::note_view::ViewId::Card(_))
+        {
+            return past(if sp.interactive { 32.0 } else { 8.0 });
+        }
         let need = past(OVERSCAN);
         let Some(v) = self.map_view_of(view) else { return need };
         if let Some((r, at)) = v.mount.get()
@@ -698,14 +705,22 @@ impl App {
         let l = self.map_drawn_of(view).laid.clone();
         let [x0, y0, x1, y1] = self.map_region_of(view);
         let meets = |[a0, b0, a1, b1]: [f32; 4]| a1 >= x0 && a0 <= x1 && b1 >= y0 && b0 <= y1;
+        // On a non-stepped-in canvas Map card, skip deep leaf nodes too small to read on screen
+        // (`< 4.5 pt` tall) while keeping root and top branches so the fitted map silhouette stays
+        // intact without building thousands of unreadable glyphs (`MF4`).
+        let card_min_h = view.and_then(|sp| {
+            (matches!(sp.id, crate::note_view::ViewId::Card(_)) && !sp.interactive)
+                .then(|| 4.5 / (self.map_camera_of(view).1 * sp.zoom).max(0.05))
+        });
         let mut nodes = Vec::new();
         let mut links = Vec::new();
         for &i in &l.shown {
             let Some(p) = l.at[i] else { continue };
-            if meets(p.reach()) {
+            let tiny_leaf = card_min_h.is_some_and(|min_h| t.nodes[i].depth > 1 && p.h < min_h);
+            if !tiny_leaf && meets(p.reach()) {
                 nodes.push(i);
             }
-            if l.branch(&t, i).is_some_and(|b| meets(b.bbox(b.end))) {
+            if !tiny_leaf && l.branch(&t, i).is_some_and(|b| meets(b.bbox(b.end))) {
                 links.push(i);
             }
         }
@@ -719,7 +734,7 @@ impl App {
 
     /// The zoom level used for detail switches in `view` (`None` = `Primary`).
     pub fn map_detail_zoom_of(&self, view: Option<&crate::note_view::NoteViewSpec>) -> f32 {
-        match &self.map_of(view).glide {
+        let base = match &self.map_of(view).glide {
             Some(g) => {
                 let cur = self.map_camera_of(view).1;
                 if g.to.1 > g.from.1 && cur >= 0.50 {
@@ -729,6 +744,10 @@ impl App {
                 }
             }
             None => self.map_camera_of(view).1,
+        };
+        match view {
+            Some(sp) if matches!(sp.id, crate::note_view::ViewId::Card(_)) => base * sp.zoom,
+            _ => base,
         }
     }
 

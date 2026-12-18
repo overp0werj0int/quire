@@ -169,7 +169,7 @@ pub(super) fn list(cx: &Cx, l: &List, tone: Tone) -> El {
         {
             let cid = cid.clone();
             let iline = it.line;
-            item_el = item_el.on_drawn_layout_tx(move |s: &mut App, rect, tx| {
+            item_el = item_el.on_layout_tx(move |s: &mut App, rect, tx| {
                 s.canvas_record_block_rect(&cid, iline, rect, tx);
             });
         }

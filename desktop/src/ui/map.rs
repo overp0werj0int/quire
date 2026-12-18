@@ -295,7 +295,8 @@ pub(super) fn canvas(v: V) -> El {
         let k = 1.0 / s.map_bar_zoom_of(v.view);
         (new, map_app::kind_bar_box(&l, i, g, k), k)
     });
-    if plain_label {
+    let batch_static_links = plain_label || (!v.is_primary() && !v.interactive());
+    if batch_static_links {
         let mut static_links = Vec::new();
         for &i in &links {
             let a = dim(i);
@@ -316,7 +317,7 @@ pub(super) fn canvas(v: V) -> El {
     // Paint vertical curly brackets in the links layer (before selection masks) so the opaque
     // selection mask passes smoothly over braces identically to horizontal underlines, with no
     // unmount/fade animation when selection moves.
-    if !plain_label {
+    if !plain_label && !(!v.is_primary() && !v.interactive() && lite) {
         for &i in &nodes {
             let Some(p) = l.at[i] else { continue };
             if !p.braced() {
