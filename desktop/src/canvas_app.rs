@@ -4604,23 +4604,31 @@ impl App {
         self.canvas.selected = vec![id.clone()];
         self.save_active_canvas();
         // S4: If the newly lifted card would land clipped or off-screen, glide the camera smoothly
-        // to bring it cleanly into view so it never appears to vanish.
+        // by the minimum delta needed to bring it cleanly into view so it never appears to vanish
+        // without displacing visible sibling cards vertically.
         let vis = self.canvas_visible_world();
-        let pad = 24.0 / self.canvas_camera().zoom.max(0.2);
+        let cam_now = self.canvas_camera();
+        let pad = 24.0 / cam_now.zoom.max(0.2);
         let nx0 = x as f32;
         let ny0 = y as f32;
         let nx1 = (x + w) as f32;
         let ny1 = (y + h) as f32;
-        let off_screen = nx0 < vis[0] + pad
-            || ny0 < vis[1] + pad
-            || nx1 > vis[0] + vis[2] - pad
-            || ny1 > vis[1] + vis[3] - pad;
-        if off_screen {
-            let sr = self.canvas.stage_rect.get();
-            let mut cam = self.canvas_camera();
-            let center = [nx0 + (w as f32) * 0.5, ny0 + (h as f32) * 0.5];
-            cam.pan[0] = sr[2] * 0.5 - center[0] * cam.zoom;
-            cam.pan[1] = sr[3] * 0.5 - center[1] * cam.zoom;
+        let mut shift_x = 0.0f32;
+        if nx1 > vis[0] + vis[2] - pad {
+            shift_x = (vis[0] + vis[2] - pad) - nx1;
+        } else if nx0 < vis[0] + pad {
+            shift_x = (vis[0] + pad) - nx0;
+        }
+        let mut shift_y = 0.0f32;
+        if ny1 > vis[1] + vis[3] - pad {
+            shift_y = (vis[1] + vis[3] - pad) - ny1;
+        } else if ny0 < vis[1] + pad {
+            shift_y = (vis[1] + pad) - ny0;
+        }
+        if shift_x.abs() > 0.5 || shift_y.abs() > 0.5 {
+            let mut cam = cam_now;
+            cam.pan[0] += shift_x * cam.zoom;
+            cam.pan[1] += shift_y * cam.zoom;
             cam.fitted = true;
             self.canvas_glide_to(cam, Some(tx));
         }

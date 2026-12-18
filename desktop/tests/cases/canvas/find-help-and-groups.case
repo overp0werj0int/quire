@@ -1,13 +1,15 @@
-Ctrl+F finds across canvas cards, ? opens Canvas keyboard help, and groups support click-name focus, fold/unfold, Ctrl+C/V unit copy, and Delete (S4, S9, S12).
+Ctrl+F finds across canvas cards, scrolls a long card to the match and highlights it, and groups support click-name focus, fold/unfold, Ctrl+C/V unit copy, and Delete (S3, S8, S12).
 note: Alpha.md
 state: {"left_open": true}
 at: 4.5
-events: tap:canvas:Canvases|Work.canvas@0.2 tap:canvas-group-name:g1@0.6 key:c+cmd@0.85 key:v+cmd@1.1 tap:canvas-group-fold:g1@1.4 tap:canvas-group-name:g2@1.75 key:Delete@2.0 key:f@2.25 key:f+cmd@2.6 type:Beta_target@2.9
+events: tap:canvas:Canvases|Work.canvas@0.2 tap:canvas-group-name:g1@0.6 key:c+cmd@0.85 key:v+cmd@1.1 tap:canvas-group-fold:g1@1.4 tap:canvas-group-name:g2@1.75 key:Delete@2.0 key:f@2.25 key:f+cmd@2.6 type:Beta_target@2.9 key:Enter@3.3 key:Enter@3.7
 expect: rect:canvas-card:g2: None
 expect: rect:canvas-card:a: None
 expect: text:canvas-group-name:g1: 'Core · 2'
-expect: text:canvas-find-count: '1 of 2'
+expect: text:canvas-find-count: '3 of 3'
 expect: rect:canvas-find-bar: [937.16, 62.0, 326.84, 40.0]
+expect: rect:canvas-card:c: [591.72, 303.03, 345.56, 243.92]
+expect: rect:cv:c:find-cur: [630.35, 511.34, 83.24, 28.46]
 --- before
 # Alpha
 
@@ -16,13 +18,60 @@ Alpha body.
 # Beta
 
 Beta target word.
+--- file Long.md
+# Long
+
+Paragraph 1 filler text for scroll verification.
+
+Paragraph 2 filler text for scroll verification.
+
+Paragraph 3 filler text for scroll verification.
+
+Paragraph 4 filler text for scroll verification.
+
+Paragraph 5 filler text for scroll verification.
+
+Paragraph 6 filler text for scroll verification.
+
+Paragraph 7 filler text for scroll verification.
+
+Paragraph 8 filler text for scroll verification.
+
+Paragraph 9 filler text for scroll verification.
+
+Paragraph 10 filler text for scroll verification.
+
+Paragraph 11 filler text for scroll verification.
+
+Paragraph 12 filler text for scroll verification.
+
+Paragraph 13 filler text for scroll verification.
+
+Paragraph 14 filler text for scroll verification.
+
+Paragraph 15 filler text for scroll verification.
+
+Paragraph 16 filler text for scroll verification.
+
+Paragraph 17 filler text for scroll verification.
+
+Paragraph 18 filler text for scroll verification.
+
+Paragraph 19 filler text for scroll verification.
+
+Paragraph 20 filler text for scroll verification.
+
+Paragraph 21 filler text for scroll verification.
+
+Beta target word at bottom.
 --- file Canvases/Work.canvas
 {
  "version": 1,
  "nodes": [
   {"id":"g1","type":"group","x":0,"y":0,"width":740,"height":340,"props":{"name":"Core","members":["a","b"]}},
   {"id":"a","type":"file","file":"Alpha.md","x":24,"y":44,"width":320,"height":260,"props":{"view":"preview"}},
-  {"id":"b","type":"file","file":"Beta.md","x":384,"y":44,"width":320,"height":260,"props":{"view":"preview"}}
+  {"id":"b","type":"file","file":"Beta.md","x":384,"y":44,"width":320,"height":260,"props":{"view":"preview"}},
+  {"id":"c","type":"file","file":"Long.md","x":0,"y":380,"width":340,"height":240,"props":{"view":"source"}}
  ],
  "edges": []
 }

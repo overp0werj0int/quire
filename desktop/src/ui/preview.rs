@@ -895,6 +895,8 @@ pub fn preview(v: V) -> El {
         (sidenote_gap + sidenote_w).min(right_free)
     } else if in_margin {
         (bar_w + bridge).min(right_free)
+    } else if !is_primary {
+        right_free
     } else {
         0.0
     };
@@ -1179,9 +1181,9 @@ pub fn preview(v: V) -> El {
                     {
                         let cid_p = cid.clone();
                         let cid_d = cid.clone();
-                        let grip_x = ((col_geom.gutter - 24.0) * 0.5).max(2.0);
+                        let grip_r = ((gutter_r - 24.0) * 0.5).max(2.0);
                         Some(
-                            el().pin(Some(grip_x), Some(0.0), None, None)
+                            el().pin(None, Some(0.0), Some(grip_r), None)
                                 .group_opacity(0.0, 1.0)
                                 .keeps_text_selection()
                                 .child(

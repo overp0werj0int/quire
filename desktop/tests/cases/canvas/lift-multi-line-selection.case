@@ -1,4 +1,4 @@
-Dragging across two paragraphs in a stepped-in Preview card selects both blocks, the lift grip sits in the left margin clear of text, and clicking it lifts both blocks into one card (MF3, S2, S5).
+Dragging across two paragraphs in a stepped-in Preview card selects both blocks, the lift grip sits in the right margin clear of text and task checkboxes, and clicking it lifts both blocks into one card (MF3, S2, S5).
 note: Multi.md
 state: {"left_open": true}
 at: 3.4

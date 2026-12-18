@@ -119,20 +119,23 @@ def parse_events(arg):
         return d["events"] if isinstance(d, dict) else d
     events = []
     for tok in arg.split():
-        m = re.fullmatch(r"(tap|rtap|hover|key|type|pastepng|pastehtml|paste|pick|scroll|drag|wheel|pinch|swipe|drop|write|delete):(.*)@([0-9.]+)", tok)
+        m = re.fullmatch(r"(tap|rtap|hover|key|keyup|type|pastepng|pastehtml|paste|pick|scroll|drag|wheel|pinch|swipe|drop|write|delete):(.*)@([0-9.]+)", tok)
         if not m:
             raise SystemExit("probe: cannot read %r (see --help)" % tok)
         kind, body, t = m.group(1), m.group(2), float(m.group(3))
         if kind in ("tap", "rtap", "hover"):
             events.append(dict({"t": t, "type": {"tap": "tap", "rtap": "secondary-click", "hover": "move"}[kind]}, **at(body)))
-        elif kind == "key":
+        elif kind in ("key", "keyup"):
             if body == "+":
                 name, mods = "+", []
             elif body.startswith("++"):
                 name, mods = "+", body[2:].split("+")
             else:
                 name, *mods = body.split("+")
-            events.append(dict({"t": t, "type": "key", "name": name}, **{m: True for m in mods}))
+            if name == "Space":
+                name = " "
+            ev_type = "key-up" if kind == "keyup" else "key"
+            events.append(dict({"t": t, "type": ev_type, "name": name}, **{m: True for m in mods}))
         elif kind == "drag":
             body, *mods = body.split("+")
             src, _, by = body.partition(">")
