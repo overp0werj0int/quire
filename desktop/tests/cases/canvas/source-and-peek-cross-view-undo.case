@@ -1,0 +1,26 @@
+Ctrl+Z inside a stepped-in Source card or Peek still undoes the note's last edits even after another Source card edited the same note (F3).
+note: Start.md
+state: {"left_open": true}
+at: 5.8
+events: tap:canvas:Canvases|C.canvas@0.2 tap:canvas-card:s@0.6 key:Enter@0.9 key:End+cmd@1.05 type:AAA@1.2 key:Escape@1.6 tap:canvas-card:s2@1.9 key:Enter@2.2 key:End+cmd@2.35 type:BBB@2.5 key:Escape@2.9 tap:canvas-card:s@3.2 key:Enter@3.5 key:z+cmd@3.8 key:Escape@4.1 tap:canvas-card:s@4.35 type:_@4.55 tap:peek:editor@4.8 key:z+cmd@5.05 key:s+cmd@5.3
+expect: filehas:N.md=AAA: false
+expect: filehas:N.md=BBB: false
+expect: filehas:N.md=- two: true
+--- before
+# Start
+--- file N.md
+# Title
+
+- one
+- two
+--- file Canvases/C.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"s","type":"file","file":"N.md","x":0,"y":0,"width":340,"height":280,"props":{"view":"source"}},
+  {"id":"s2","type":"file","file":"N.md","x":380,"y":0,"width":340,"height":280,"props":{"view":"source"}}
+ ],
+ "edges": []
+}
+--- after
+# Start

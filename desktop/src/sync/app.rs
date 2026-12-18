@@ -356,6 +356,7 @@ impl App {
             if let Some(v) = &mut self.vault {
                 v.take(&p);
             }
+            self.purge_note_editors(&p);
             self.writer.send(Op::Delete { root: root.clone(), rel: p.clone() });
             if self.tabs.contains(&p) {
                 self.close_tab(&p);

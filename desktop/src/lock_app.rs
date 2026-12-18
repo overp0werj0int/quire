@@ -88,8 +88,10 @@ impl App {
     }
 
     /// An unlocked note changed outside the app, through sync or another app. The new text
-    /// opens with the key in memory, or the note locks again.
+    /// opens with the key in memory, or the note locks again. Updates every mounted view through
+    /// `sync_note_text_across_views` or clears plaintext across all views via `purge_note_editors`.
     pub(crate) fn outside_locked_text(&mut self, rel: &str, text: String) {
+        let old_plain = self.unlocked.get(rel).map(|u| u.text.clone());
         let opened = match self.unlocked.get(rel) {
             Some(u) if lock::is_locked(&text) => lock::open_with(&u.key, &text).map(Some),
             Some(_) => Ok(None),
@@ -103,22 +105,16 @@ impl App {
                 if let Some(u) = self.unlocked.get_mut(rel) {
                     u.set_text(plain.clone());
                 }
-                if let Some(e) = self.edits.get_mut(rel) {
-                    let (a, b) = (e.anchor.min(plain.len()), e.focus.min(plain.len()));
-                    e.replace_text(plain);
-                    e.set_selection(a, b);
-                }
+                self.sync_note_text_across_views(rel, old_plain.as_deref(), &plain, None, true);
             }
             // The password was removed elsewhere: the note is plain now.
             Ok(None) => {
                 self.unlocked.remove(rel);
-                if let Some(e) = self.edits.get_mut(rel) {
-                    e.replace_text(text);
-                }
+                self.sync_note_text_across_views(rel, old_plain.as_deref(), &text, None, true);
             }
             Err(_) => {
                 self.unlocked.remove(rel);
-                self.edits.remove(rel);
+                self.purge_note_editors(rel);
                 self.notice = Some(format!("{} has another password now. Unlock it again.", crate::md::base(rel)));
             }
         }
@@ -205,7 +201,7 @@ impl App {
         }
         self.flush_notes();
         self.unlocked.remove(rel);
-        self.edits.remove(rel);
+        self.purge_note_editors(rel);
         if self.active.as_deref() == Some(rel) {
             self.drop_find();
             self.unlock_error = None;
@@ -224,7 +220,7 @@ impl App {
         }
         self.flush_notes();
         self.unlocked.remove(&a);
-        self.edits.remove(&a);
+        self.purge_note_editors(&a);
         self.drop_find();
         self.unlock_error = None;
         self.fields.remove("unlock-pass");
@@ -254,7 +250,7 @@ impl App {
         let keys: Vec<String> = self.unlocked.keys().cloned().collect();
         self.unlocked.clear();
         for k in keys {
-            self.edits.remove(&k);
+            self.purge_note_editors(&k);
         }
         self.clear_parked_unlocked();
         self.drop_find();
@@ -418,8 +414,9 @@ impl App {
                         if is_dialog {
                             self.close_layer(tx);
                         }
-                        self.edits.remove(&rel);
-                        self.unlocked.insert(rel, Unlocked::new(key, plain));
+                        self.purge_note_editors(&rel);
+                        self.unlocked.insert(rel.clone(), Unlocked::new(key, plain.clone()));
+                        self.sync_note_text_across_views(&rel, None, &plain, None, false);
                         self.rebuild_names_pub();
                         self.touch_activity();
                         if is_active {

@@ -1,0 +1,35 @@
+An outside change to a note while a Source card is entered updates the card's buffer via the single note-text replacement path so typing next keeps both the outside change and the typed text (F1).
+note: Start.md
+state: {"left_open": true}
+at: 3.4
+events: tap:canvas:Canvases|C.canvas@0.2 tap:canvas-card:s@0.6 key:Enter@0.9 key:End+cmd@1.1 write:N.md@1.4 key:r+cmd@1.7 type:BB@2.3 key:s+cmd@2.9
+expect: filehas:N.md=EXTERNAL top line: true
+expect: filehas:N.md=BB: true
+--- before
+# Start
+--- file N.md
+# Title
+
+alpha bravo
+
+- one
+- two
+--- outside N.md
+# Title
+
+EXTERNAL top line
+
+alpha bravo
+
+- one
+- two
+--- file Canvases/C.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"s","type":"file","file":"N.md","x":40,"y":40,"width":360,"height":320,"props":{"view":"source"}}
+ ],
+ "edges": []
+}
+--- after
+# Start

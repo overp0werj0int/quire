@@ -291,6 +291,9 @@ pub struct CanvasState {
     /// Nesting guard preventing `in_view` auto-undo capture while applying undo/redo or compound
     /// atomic canvas+note mutations.
     pub(crate) suppress_auto_undo: usize,
+    /// Set by `canvas_source_undo_in_view` when a mounted Source editor handled `Ctrl+Z`/`Ctrl+Y`
+    /// inside `in_view`, telling `in_view` not to record the undone text as a new forward edit.
+    pub(crate) undo_handled_in_view: bool,
 
     /// S4: Floating canvas-wide find bar state (`Ctrl+F`).
     pub find_open: bool,
@@ -367,6 +370,7 @@ impl Default for CanvasState {
             picker_anchor: None,
             history: HashMap::new(),
             suppress_auto_undo: 0,
+            undo_handled_in_view: false,
             find_open: false,
             find_query: TextEdit::new(""),
             find_hits: Vec::new(),
@@ -1100,6 +1104,124 @@ impl App {
         self.canvas.history.entry(rel).or_default().undo.push(inverse);
         let _ = tx;
         true
+    }
+
+    /// Handles `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` inside a mounted Source editor (stepped-in
+    /// card, Peek, or Open beside) (`F3`): uses the editor's own local coalesced history first
+    /// (keeping `canvas.history` in lockstep), then seamlessly falls through to `canvas.history`
+    /// when another view edited the note or Peek was freshly opened.
+    pub(crate) fn canvas_source_undo_in_view(&mut self, redo: bool) -> bool {
+        let Some(note_rel) = self.active.clone() else { return false };
+        let canvas_rel = self
+            .canvas
+            .loaded_path
+            .clone()
+            .filter(|p| self.canvases().contains_key(p));
+
+        let (u, r) = self.cur_edit().history_len();
+        let has_local = if redo { r > 0 } else { u > 0 };
+        if has_local {
+            let before = self.active_text().to_string();
+            let e = self.cur_edit();
+            if redo {
+                e.redo();
+            } else {
+                e.undo();
+            }
+            let after = e.text.clone();
+            if after != before {
+                if let Some(ref crel) = canvas_rel
+                    && let Some(hist) = self.canvas.history.get_mut(crel)
+                {
+                    hist.last_typing = None;
+                    let (src, dst) = if redo { (&mut hist.redo, &mut hist.undo) } else { (&mut hist.undo, &mut hist.redo) };
+                    if src.last().is_some_and(|st| {
+                        st.canvas.is_none() && st.notes.len() == 1 && st.notes[0].0 == note_rel && st.notes[0].1 == after
+                    }) {
+                        src.pop();
+                        dst.push(UndoStep { canvas: None, notes: vec![(note_rel.clone(), before)] });
+                    }
+                }
+                self.canvas.undo_handled_in_view = true;
+                self.after_edit();
+                return true;
+            }
+        }
+
+        let Some(crel) = canvas_rel else { return true };
+        let can_pop = self.canvas.history.get(&crel).is_some_and(|h| {
+            let stack = if redo { &h.redo } else { &h.undo };
+            stack.last().is_some_and(|st| st.notes.iter().any(|(p, _)| p == &note_rel))
+        });
+        if !can_pop {
+            return true;
+        }
+        let Some(step) = self.canvas.history.get_mut(&crel).and_then(|h| {
+            h.last_typing = None;
+            if redo { h.redo.pop() } else { h.undo.pop() }
+        }) else {
+            return true;
+        };
+
+        let mut inverse_notes = Vec::with_capacity(step.notes.len());
+        self.canvas.suppress_auto_undo += 1;
+        for (rel, restore_text) in step.notes {
+            let cur_text = self.note_text_for(&rel).to_string();
+            inverse_notes.push((rel.clone(), cur_text));
+            if rel == note_rel {
+                let ed = self.cur_edit();
+                let (start, old_end, new_end) = crate::wysiwym::utf8_diff(&ed.text, &restore_text);
+                let focused = ed.focused;
+                let mut pos = new_end.min(restore_text.len());
+                while pos > 0 && !restore_text.is_char_boundary(pos) {
+                    pos -= 1;
+                }
+                let _ = (start, old_end);
+                ed.replace_text(restore_text);
+                ed.set_selection(pos, pos);
+                ed.focused = focused;
+                self.after_edit();
+            } else {
+                self.canvas_write_note_text(&rel, restore_text);
+            }
+        }
+        let inverse_canvas = if let Some(restore_doc) = step.canvas {
+            let cur_doc = self.canvas.doc.clone();
+            self.canvas.doc = Some(restore_doc);
+            self.save_active_canvas();
+            cur_doc
+        } else {
+            None
+        };
+        self.canvas.suppress_auto_undo -= 1;
+        let inverse = UndoStep { canvas: inverse_canvas, notes: inverse_notes };
+        let hist = self.canvas.history.entry(crel).or_default();
+        if redo {
+            hist.undo.push(inverse);
+        } else {
+            hist.redo.push(inverse);
+        }
+        self.canvas.undo_handled_in_view = true;
+        true
+    }
+
+    /// Steps cleanly out of a mounted Source editor back to `canvas-stage` on `Esc`.
+    pub(crate) fn canvas_escape_from_mounted_editor(&mut self, tx: &mut Tx) {
+        match self.active_view {
+            ViewId::Peek => {
+                self.canvas.peek = None;
+                tx.focus("canvas-stage", false);
+            }
+            ViewId::Beside => {
+                self.canvas.beside = None;
+                tx.focus("canvas-stage", false);
+            }
+            ViewId::Card(_) => {
+                self.canvas.stepped_in = None;
+                tx.focus("canvas-stage", false);
+            }
+            ViewId::Primary => {}
+        }
     }
 
     /// Saves the active parsed canvas to disk via `Writer`. Never overwrites an unparseable file,

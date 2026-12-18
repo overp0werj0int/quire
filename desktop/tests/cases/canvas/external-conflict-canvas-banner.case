@@ -1,0 +1,32 @@
+When a mounted Source card has unsaved typing and the note changes on disk, saving pauses with the same conflict banner as a note tab (never silently overwriting either version), and Use disk updates the card buffer so subsequent typing keeps disk text (F1).
+note: Start.md
+state: {"left_open": true}
+at: 4.0
+events: tap:canvas:Canvases|C.canvas@0.2 tap:canvas-card:s@0.6 key:Enter@0.9 key:End+cmd@1.05 type:OURS@1.2 write:N.md@1.4 key:s+cmd@1.55 tap:conflict-use-disk@2.1 tap:cv:s:editor@2.5 key:End+cmd@2.7 type:AFTER@2.9 key:s+cmd@3.4
+expect: rect:conflict-banner: None
+expect: filehas:N.md=EXTERNAL disk line: true
+expect: filehas:N.md=AFTER: true
+--- before
+# Start
+--- file N.md
+# Title
+
+- one
+- two
+--- outside N.md
+# Title
+
+EXTERNAL disk line
+
+- one
+- two
+--- file Canvases/C.canvas
+{
+ "version": 1,
+ "nodes": [
+  {"id":"s","type":"file","file":"N.md","x":40,"y":40,"width":360,"height":320,"props":{"view":"source"}}
+ ],
+ "edges": []
+}
+--- after
+# Start

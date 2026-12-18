@@ -2064,23 +2064,59 @@ impl App {
     }
 
     /// Ctrl+R: read the note from disk off the main thread, through the watcher's inbox (RD-18).
+    /// When on a canvas tab, reads the canvas and every clean note placed on it (or open in
+    /// Peek / Open beside) so external changes refresh immediately on `Ctrl+R` too (`F1`).
     pub fn read_from_disk(&mut self) {
         if self.is_attachments_tab() {
             self.invalidate_attachments();
             return;
         }
         let (Some(a), Some(v), Some(w)) = (self.active.clone(), &self.vault, &self.watcher) else { return };
-        if self.disk_sync.is_dirty(&a) {
-            return;
+        let mut rels = Vec::new();
+        if crate::canvas::is_canvas(&a) {
+            rels.push(a.clone());
+            let mut seen = std::collections::HashSet::new();
+            let mut push_note = |rel: &str| {
+                if crate::canvas_app::is_note_path(rel)
+                    && !self.disk_sync.is_dirty(rel)
+                    && seen.insert(rel.to_string())
+                {
+                    rels.push(rel.to_string());
+                }
+            };
+            if let Some(p) = self.canvas.peek.as_ref() {
+                push_note(&p.file);
+            }
+            if let Some(b) = self.canvas.beside.as_ref() {
+                push_note(&b.file);
+            }
+            if let Some(doc) = self.canvas.doc.as_ref() {
+                for n in &doc.nodes {
+                    if let Some(rel) = n.file.as_deref() {
+                        push_note(rel);
+                    }
+                }
+            }
+        } else {
+            if self.disk_sync.is_dirty(&a) {
+                return;
+            }
+            rels.push(a);
         }
-        let path = v.path.join(&a);
+        let root = v.path.clone();
         let inbox = w.inbox.clone();
         let waker = self.waker.clone();
         let _ = std::thread::Builder::new().name("quire-read".into()).spawn(move || {
-            if let Ok(text) = std::fs::read_to_string(&path)
+            let mut loaded = Vec::new();
+            for rel in rels {
+                if let Ok(text) = std::fs::read_to_string(root.join(&rel)) {
+                    loaded.push((rel, text));
+                }
+            }
+            if !loaded.is_empty()
                 && let Ok(mut box_) = inbox.lock()
             {
-                box_.changed.push((a, text));
+                box_.changed.extend(loaded);
                 if let Some(wake) = waker {
                     wake();
                 }

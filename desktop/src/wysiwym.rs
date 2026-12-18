@@ -51,6 +51,9 @@ pub struct WysiwymState {
     pub active: Option<ActiveBlock>,
     /// Last edited 0-based source line per note path so tab/mode switches restore place.
     pub remembered_line: HashMap<String, usize>,
+    /// Last edited global byte offset per note path so re-entering an Edit card lands on the
+    /// exact line and caret inside multi-line blocks such as lists (`F4`).
+    pub remembered_byte: HashMap<String, usize>,
 }
 
 /// Computes a UTF-8-safe minimal diff `(start, old_end, new_end)` between `old` and `new`
@@ -189,6 +192,9 @@ impl App {
         let block_start = line_bytes(&synced_text, &lines).start;
         let global_anchor = (block_start + local_anchor).min(text_len);
         let global_focus = (block_start + local_focus).min(text_len);
+        let caret_line = md::line_col(&synced_text, global_focus).0;
+        self.wysiwym.remembered_line.insert(rel.clone(), caret_line);
+        self.wysiwym.remembered_byte.insert(rel.clone(), global_focus);
 
         if self.note_text(&rel).is_some() {
             self.ensure_edit_of(&rel);
@@ -241,7 +247,8 @@ impl App {
             .get(&rel)
             .copied()
             .unwrap_or(0);
-        let (lines, caret) = self.wysiwym_pick_block_for_line(target_line, None, true);
+        let target_byte = self.wysiwym.remembered_byte.get(&rel).copied();
+        let (lines, caret) = self.wysiwym_pick_block_for_line(target_line, target_byte, true);
         self.wysiwym_set_active_block(&rel, &text, lines, caret);
     }
 
@@ -289,7 +296,14 @@ impl App {
         let mut edit = TextEdit::new(slice);
         edit.set_selection(pos, pos);
         edit.focused = true;
-        self.wysiwym.remembered_line.insert(rel.to_string(), lines.start);
+        let global_pos = if text.is_empty() {
+            0
+        } else {
+            (line_bytes(text, &lines).start + pos).min(text.len())
+        };
+        let caret_line = md::line_col(text, global_pos).0;
+        self.wysiwym.remembered_line.insert(rel.to_string(), caret_line);
+        self.wysiwym.remembered_byte.insert(rel.to_string(), global_pos);
         self.wysiwym.active = Some(ActiveBlock {
             rel: rel.to_string(),
             lines,
@@ -466,8 +480,16 @@ impl App {
                 self.board_enforce_kanban(None);
             }
             if self.active_view == crate::note_view::ViewId::Primary {
-                self.sync_note_editors_except(&rel, &new_note_text, Some(&crate::note_view::ViewId::Primary));
+                self.sync_note_text_across_views(&rel, None, &new_note_text, Some(&crate::note_view::ViewId::Primary), false);
             }
+        }
+        if let Some(ab) = self.wysiwym.active.as_ref() {
+            let block_start = line_bytes(&ab.synced_text, &ab.lines).start;
+            let gf = (block_start + ab.edit.focus.min(ab.edit.text.len())).min(ab.synced_text.len());
+            let cl = md::line_col(&ab.synced_text, gf).0;
+            let r = ab.rel.clone();
+            self.wysiwym.remembered_line.insert(r.clone(), cl);
+            self.wysiwym.remembered_byte.insert(r, gf);
         }
         self.ac_after_edit();
         self.quiet_record_typing(tx);
@@ -752,12 +774,16 @@ impl App {
         if let Some(line) = self.wysiwym.remembered_line.remove(from) {
             self.wysiwym.remembered_line.insert(to.to_string(), line);
         }
+        if let Some(byte) = self.wysiwym.remembered_byte.remove(from) {
+            self.wysiwym.remembered_byte.insert(to.to_string(), byte);
+        }
     }
 
     /// Clears active WYSIWYM state when switching vaults or dropping tabs.
     pub(crate) fn wysiwym_clear(&mut self) {
         self.wysiwym.active = None;
         self.wysiwym.remembered_line.clear();
+        self.wysiwym.remembered_byte.clear();
     }
 }
 

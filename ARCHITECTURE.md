@@ -630,14 +630,26 @@ and the MCP server.
   (even if the user kept typing after an autosave before the 1.5 s watcher ticked), or matching
   `confirmed_rev` (mtime-only touches) is ignored without triggering false conflicts or stale
   reverts.
-- Clean notes reload in place (`ingest_external_note`).
-- Dirty notes never silently overwrite a genuine outside change. Both `apply_outside_changes`
-  (`on_watcher_changed` / `on_watcher_removed`) and `Writer`'s `expect_rev` check
-  (`WriteOutcome::Conflict` -> `on_write_conflict`) detect when the file on disk changed or was
-  removed by another process, pause autosave for that note, and surface the inline
-  `conflict-banner` in `ui/editor.rs` (`Compare` / `Hide diff` with `DiffView`, `Use disk`,
-  `Keep mine`, or `Close tab` when removed). On quit (`flush_all`), an unresolved external
-  conflict writes the local unsaved text to a conflict copy instead of clobbering disk.
+- Clean notes reload in place (`ingest_external_note`), routing through the single canonical
+  text-replacement path `App::sync_note_text_across_views` (`desktop/src/note_view.rs`) so
+  `Primary` (`App::edits`, `App::wysiwym`, `App::map`, `App::board`), every mounted canvas
+  `ViewSlot` (`source_edit`, `wysiwym`, `map`, `board`), and any active lifted-card edit session
+  all receive the new text with UTF-8-clamped carets and selections (while relock, password change
+  elsewhere, and deletion clear all mounted views via `App::purge_note_editors`). Every other
+  non-keystroke note-text replacement (`set_text`, `outside_locked_text`, sync apply, `"Use disk"`,
+  conflict apply, unlock, trash/undo restore, rename/move link rewrites, canvas undo/redo, lifted
+  edits, put-back, and move-to-note) routes through `sync_note_text_across_views` as well.
+  `Ctrl+R` (`App::read_from_disk`) on a canvas tab reads both the canvas and every clean note
+  mounted on it (cards, Peek, and Open beside).
+- Dirty notes never silently overwrite a genuine outside change, in a normal note tab or in any
+  mounted canvas view (Source, Edit, lifted card, Peek, Open beside, Map, or Board). Both
+  `apply_outside_changes` (`on_watcher_changed` / `on_watcher_removed`) and `Writer`'s
+  `expect_rev` check (`WriteOutcome::Conflict` -> `on_write_conflict`) detect when the file on
+  disk changed or was removed by another process, pause autosave for that note, and surface the
+  inline `conflict-banner` in `ui/editor.rs` (`App::conflict_banner_note` resolves the active
+  note or the highest-priority conflicted canvas note: `Compare` / `Hide diff` with `DiffView`,
+  `Use disk`, `Keep mine`, or `Close tab` when removed). On quit (`flush_all`), an unresolved
+  external conflict writes the local unsaved text to a conflict copy instead of clobbering disk.
 
 ### Sync
 
@@ -763,7 +775,7 @@ deleted. Otherwise the next sync would upload the old text over the newer remote
 | `roles.rs` | The preview page's colours and code colours, derived from the active palette (`docs/reader-writer/`, decision 0005), OKLab lightness contrast lifting (`Roles::readable_on`: linear sRGB ↔ OKLab with constant-hue sRGB gamut clipping to preserve vividness at WCAG contrast targets, `P-MD-08`), and the side panels' text colours, made readable on the sidebar (`Roles::panel`, decision 0008). |
 | `sample.rs` | The "Field Notes" sample folder and non-destructive `fresh_restore_path` (`Field Notes (sample)`, `Field Notes (sample 2)`, …) so `"Restore sample notes"` never overwrites user edits. |
 | `canvas.rs` (`quire-core`) | JSON Canvas (`Canvases/*.canvas`) pure data model in `quire_core::canvas`: lossless parse/serialize preserving unknown keys and node types (`CanvasDoc`, `CanvasNode`, `CanvasEdge`, `CanvasProps`), pure content-fingerprint block indexing and resolution for lifted note excerpts (`BlockRef`, `IndexedBlock`, `ResolvedBlock`, `index_note_blocks`, `resolve_block_ref`, `replace_note_lines`, `move_note_lines`), and zero-dependency PDF page-count scanner (`scan_pdf_page_count`). |
-| `note_view.rs` | Multi-instance live note view host (`ViewId::{Primary, Card, Peek, Beside}`, `ViewScope`, `ViewSlot`, `NoteViewStore`): stores full `Reader`, `MapState`, `BoardState`, and `WysiwymState` per live view so the main window, canvas note cards, modal Peek, and Open-beside split pane all render through the single canonical view builders (`ui::board::board`, `ui::map::canvas`, `ui::preview::preview`, `ui::wysiwym::wysiwym`, `ui::editor::source`) via `App::in_view` and prefixed element keys (`ViewScope::vk`), with zero parallel `_in` builders. |
+| `note_view.rs` | Multi-instance live note view host (`ViewId::{Primary, Card, Peek, Beside}`, `ViewScope`, `ViewSlot`, `NoteViewStore`): stores full `Reader`, `MapState`, `BoardState`, `WysiwymState`, and an independent per-view Source `TextEdit` (`ViewSlot::source_edit`) per live view so the main window, canvas note cards, modal Peek, and Open-beside split pane all render through the single canonical view builders (`ui::board::board`, `ui::map::canvas`, `ui::preview::preview`, `ui::wysiwym::wysiwym`, `ui::editor::source`) via `App::in_view` and prefixed element keys (`ViewScope::vk`), with zero parallel `_in` builders. Owns the single canonical note-text replacement path (`App::sync_note_text_across_views`), plaintext/editor purge (`App::purge_note_editors`), and per-view path remapping (`App::remap_view_slots_note_path`). |
 | `canvas_app.rs` | Infinite canvas controller on `App` (`CanvasState`, `CanvasCamera`, `CanvasDrag`, `CanvasUndo`, `CanvasTool`, `CanvasShow`, `CanvasPlay`): pan/zoom/auto-fit/minimap navigation, card selection/move/resize/snap/undo, wider-view neighbour pushing, modal Peek & Open-beside, block/section lifting & put-back/move, stickies/shapes/freehand pen/scenes/links & sketchy style toggle, story paths/play/prose export, nested canvas navigation stack with cycle guard, nearby notes & live folder/tag/search piles, and PNG export to `Attachments/`. |
 | `sync/` | Sync. See above. |
 | `mcp.rs` | The MCP server (notes, folders, links, tags, and canvases: `list_canvases`, `read_canvas`, `create_canvas`, `update_canvas`, shared with `cli.rs`). |

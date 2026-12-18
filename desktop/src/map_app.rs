@@ -2466,6 +2466,39 @@ impl App {
         t
     }
 
+    /// Reconciles one `MapState`'s folds, selection, and inline-edit anchor across an external
+    /// reload (`was` -> `now` via `s`). Shared by Primary and every mounted `ViewSlot` (`F1`).
+    pub(crate) fn reconcile_map_state_reload(
+        map: &mut MapState,
+        rel: &str,
+        was: &Tree,
+        now: &Tree,
+        s: &map::Splice,
+    ) {
+        let Some(v) = map.views.get_mut(rel) else { return };
+        let picked = v.selected;
+        // A selected node the change removed gives way to the nearest node at or above where
+        // it stood, rather than to the section around it.
+        let gone = map::follow(was, now, s, picked)
+            .is_none()
+            .then(|| was.find(picked).map(|i| &was.nodes[i].own))
+            .flatten();
+        v.follow(was, now, s);
+        if let Some(own) = gone {
+            let line = s.lines.start + own.start.saturating_sub(s.lines.start).min(s.with.len());
+            let above = now
+                .nodes
+                .iter()
+                .filter(|n| !n.own.is_empty() && n.own.start <= line)
+                .max_by_key(|n| n.own.start);
+            v.selected = above.map_or(now.root().id, |n| n.id);
+        }
+        if let Some(e) = map.inline.as_mut().filter(|e| e.rel == rel && matches!(e.what, Editing::New(_))) {
+            e.anchor = map::follow(was, now, s, e.anchor).unwrap_or(v.selected);
+            v.selected = picked;
+        }
+    }
+
     /// Note `rel` changed outside the app from `old` (MAP-068): its map's folds and selection
     /// follow their nodes into the new text, and its camera stays. Returns the new `Tree` when
     /// the note had a live map view so downstream views can reconcile too.
@@ -2476,21 +2509,7 @@ impl App {
         }
         let tree = |text: &str| map::build(&crate::blocks::build(text), text, rel);
         let (was, now, s) = (tree(old), tree(&new), map::diff(old, &new));
-        let v = self.map.views.get_mut(rel)?;
-        let picked = v.selected;
-        // A selected node the change removed gives way to the nearest node at or above where
-        // it stood, rather than to the section around it.
-        let gone = map::follow(&was, &now, &s, picked).is_none().then(|| was.find(picked).map(|i| &was.nodes[i].own)).flatten();
-        v.follow(&was, &now, &s);
-        if let Some(own) = gone {
-            let line = s.lines.start + own.start.saturating_sub(s.lines.start).min(s.with.len());
-            let above = now.nodes.iter().filter(|n| !n.own.is_empty() && n.own.start <= line).max_by_key(|n| n.own.start);
-            v.selected = above.map_or(now.root().id, |n| n.id);
-        }
-        if let Some(e) = self.map.inline.as_mut().filter(|e| e.rel == rel && matches!(e.what, Editing::New(_))) {
-            e.anchor = map::follow(&was, &now, &s, e.anchor).unwrap_or(v.selected);
-            v.selected = picked;
-        }
+        Self::reconcile_map_state_reload(&mut self.map, rel, &was, &now, &s);
         Some(now)
     }
 

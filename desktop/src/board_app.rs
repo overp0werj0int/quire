@@ -2032,24 +2032,49 @@ impl App {
         }
     }
 
+    /// Reconciles one `BoardState` (expanded cards, folded columns, selection, and open inline
+    /// composer column anchor) across an outside reload (`F1`).
+    pub(crate) fn reconcile_board_state_reload(
+        board: &mut BoardState,
+        rel: &str,
+        was: Option<&map::Tree>,
+        new: &map::Tree,
+        s: Option<&map::Splice>,
+    ) {
+        if let Some(set) = board.expanded.get_mut(rel) {
+            set.retain(|&id| new.find(id).is_some());
+        }
+        if let Some(set) = board.folded_cols.get_mut(rel) {
+            set.retain(|&id| new.find(id).is_some());
+        }
+        board.multi_sel.retain(|&id| new.find(id).is_some());
+        if board.multi_anchor.is_some_and(|a| new.find(a).is_none()) {
+            board.multi_anchor = None;
+        }
+        if board.hovered_card.is_some_and(|h| new.find(h).is_none()) {
+            board.hovered_card = None;
+        }
+        if board.hovered_subtask.is_some_and(|h| new.find(h).is_none()) {
+            board.hovered_subtask = None;
+        }
+        if let Some(c) = board.composer.as_mut()
+            && c.rel == rel
+        {
+            if let (Some(was), Some(s)) = (was, s) {
+                if let Some(next_col) = map::follow(was, new, s, c.col) {
+                    c.col = next_col;
+                } else if new.find(c.col).is_none() {
+                    board.composer = None;
+                }
+            } else if new.find(c.col).is_none() {
+                board.composer = None;
+            }
+        }
+    }
+
     /// Carries expanded parent card `NodeId`s and folded columns across an outside reload.
     pub(crate) fn board_reloaded(&mut self, rel: &str, new: &map::Tree) {
-        if let Some(set) = self.board.expanded.get_mut(rel) {
-            set.retain(|&id| new.find(id).is_some());
-        }
-        if let Some(set) = self.board.folded_cols.get_mut(rel) {
-            set.retain(|&id| new.find(id).is_some());
-        }
-        self.board.multi_sel.retain(|&id| new.find(id).is_some());
-        if self.board.multi_anchor.is_some_and(|a| new.find(a).is_none()) {
-            self.board.multi_anchor = None;
-        }
-        if self.board.hovered_card.is_some_and(|h| new.find(h).is_none()) {
-            self.board.hovered_card = None;
-        }
-        if self.board.hovered_subtask.is_some_and(|h| new.find(h).is_none()) {
-            self.board.hovered_subtask = None;
-        }
+        Self::reconcile_board_state_reload(&mut self.board, rel, None, new, None);
     }
 
     /// Clicks a card (opens card mini window in Preview mode) or a column header (selects, or

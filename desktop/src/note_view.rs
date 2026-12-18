@@ -472,11 +472,12 @@ impl App {
         );
         if after_ver != before_ver {
             let after_owned = self.note_text_for(note).to_string();
-            self.sync_note_editors_except(note, &after_owned, Some(id));
+            self.sync_note_text_across_views(note, None, &after_owned, Some(id), false);
         }
 
+        let undo_handled = std::mem::take(&mut self.canvas.undo_handled_in_view);
         let is_lifted_edit = matches!(id, ViewId::Card(cid) if self.canvas.lifted_edit_session.as_ref().is_some_and(|sess| sess.card_id == *cid));
-        if let Some(before) = before_note_text {
+        if !undo_handled && let Some(before) = before_note_text {
             let after = self.note_text_for(note);
             if after != before {
                 if is_lifted_edit {
@@ -733,10 +734,25 @@ impl App {
         &mut slot.source_edit.as_mut().expect("initialized above").1
     }
 
-    /// Synchronizes every other mounted Source and Edit (`WYSIWYM`) editor for `rel` to `new_text`,
-    /// adjusting each editor's caret/selection via UTF-8 diff without stealing focus or losing text
-    /// (`MF1`, `MF2`).
-    pub fn sync_note_editors_except(&mut self, rel: &str, new_text: &str, exclude: Option<&ViewId>) {
+    /// Single canonical path for updating every mounted editor and view (`Primary` + every
+    /// `ViewSlot` Source, Edit/WYSIWYM, Map, Board, and `canvas.lifted_edit_session`) whenever a
+    /// note's readable text changes outside a single editor's live keystroke: external watcher
+    /// reload, sync apply, "Use disk", conflict resolution, unlock/password-change, task ticks,
+    /// Board/Map edits, link rewrites, trash/undo restore, canvas undo/redo, lifted edits, put
+    /// back, or move-to-note (`F1`, `MF1`, `MF2`).
+    ///
+    /// - `exclude`: the `ViewId` whose own editor already holds `new_text` (live typing), or
+    ///   `None` when the text came from outside all editors.
+    /// - `old_text`: previous readable text when available, used to reconcile Map/Board state
+    ///   when `reconcile_spatial` is true.
+    pub(crate) fn sync_note_text_across_views(
+        &mut self,
+        rel: &str,
+        old_text: Option<&str>,
+        new_text: &str,
+        exclude: Option<&ViewId>,
+        reconcile_spatial: bool,
+    ) {
         fn clamp_char(s: &str, mut p: usize) -> usize {
             p = p.min(s.len());
             while p > 0 && !s.is_char_boundary(p) {
@@ -766,6 +782,11 @@ impl App {
             ed.focused = focused;
         }
         fn sync_wysiwym_active(ws: &mut WysiwymState, rel: &str, new_text: &str) {
+            if let Some(b) = ws.remembered_byte.get_mut(rel) {
+                *b = clamp_char(new_text, *b);
+                let cl = crate::md::line_col(new_text, *b).0;
+                ws.remembered_line.insert(rel.to_string(), cl);
+            }
             let Some(ab) = ws.active.as_mut() else { return };
             if ab.rel != rel || ab.synced_text == new_text {
                 return;
@@ -797,6 +818,75 @@ impl App {
             ab.synced_text = new_text.to_string();
             ab.base_text = new_text.to_string();
             ab.dirty_in_block = false;
+            let block_start = crate::sheet::line_bytes(new_text, &ab.lines).start;
+            let gf = clamp_char(new_text, block_start + ab.edit.focus.min(ab.edit.text.len()));
+            ws.remembered_byte.insert(rel.to_string(), gf);
+            ws.remembered_line.insert(rel.to_string(), crate::md::line_col(new_text, gf).0);
+        }
+
+        // Reconcile any active lifted-card edit session for `rel` when updated from outside that card.
+        let lifted_card_id = self
+            .canvas
+            .lifted_edit_session
+            .as_ref()
+            .filter(|sess| sess.rel == rel && exclude != Some(&ViewId::Card(sess.card_id.clone())))
+            .map(|sess| sess.card_id.clone());
+        if let Some(cid) = lifted_card_id {
+            let resolved_lines = self
+                .canvas
+                .doc
+                .as_ref()
+                .and_then(|d| d.nodes.iter().find(|n| n.id == cid))
+                .and_then(|n| n.blocks())
+                .and_then(|brefs| {
+                    let mut lo = usize::MAX;
+                    let mut hi = 0usize;
+                    for br in &brefs {
+                        match self.canvas_resolve_block_cached(rel, br) {
+                            crate::canvas::ResolvedBlock::Exact(ib) => {
+                                lo = lo.min(ib.lines.start);
+                                hi = hi.max(ib.lines.end);
+                            }
+                            crate::canvas::ResolvedBlock::Changed { .. } => return None,
+                        }
+                    }
+                    (lo < hi).then_some(lo..hi)
+                });
+            match resolved_lines {
+                Some(new_lines) => {
+                    if let Some(sess) = self.canvas.lifted_edit_session.as_mut() {
+                        sess.range = new_lines.clone();
+                        sess.before_note = new_text.to_string();
+                    }
+                    if let Some(slot) = self.view_slots.get_mut(&ViewId::Card(cid.clone()))
+                        && let Some(ab) = slot.wysiwym.active.as_mut()
+                        && ab.rel == rel
+                    {
+                        ab.lines = new_lines;
+                        let new_slice = if new_text.is_empty() {
+                            ""
+                        } else {
+                            let r = crate::sheet::line_bytes(new_text, &ab.lines);
+                            &new_text[r]
+                        };
+                        sync_text_edit(&mut ab.edit, new_slice);
+                        ab.synced_text = new_text.to_string();
+                        ab.base_text = new_text.to_string();
+                        ab.dirty_in_block = false;
+                    }
+                }
+                None => {
+                    // Outside edit rewrote/deleted the lifted block: cancel stale edit session so
+                    // "This line changed" appears instead of letting stale edits clobber disk.
+                    self.canvas.lifted_edit_session = None;
+                    if self.canvas.stepped_in.as_deref() == Some(cid.as_str()) {
+                        self.canvas.stepped_in = None;
+                    }
+                    if let Some(slot) = self.view_slots.get_mut(&ViewId::Card(cid)) {
+                        slot.wysiwym.active = None;
+                    }
+                }
+            }
         }
 
         if exclude != Some(&ViewId::Primary) {
@@ -815,6 +905,132 @@ impl App {
                 sync_text_edit(ed, new_text);
             }
             sync_wysiwym_active(&mut slot.wysiwym, rel, new_text);
+        }
+
+        if reconcile_spatial
+            && let Some(old) = old_text
+            && old != new_text
+        {
+            let any_spatial = self.map.views.contains_key(rel)
+                || self.board.expanded.contains_key(rel)
+                || self.board.folded_cols.contains_key(rel)
+                || self.board.composer.as_ref().is_some_and(|c| c.rel == rel)
+                || self.view_slots.values().any(|sl| {
+                    sl.map.views.contains_key(rel)
+                        || sl.board.expanded.contains_key(rel)
+                        || sl.board.folded_cols.contains_key(rel)
+                        || sl.board.composer.as_ref().is_some_and(|c| c.rel == rel)
+                });
+            if any_spatial {
+                let was = crate::map::build(&blocks::build(old), old, rel);
+                let now = crate::map::build(&blocks::build(new_text), new_text, rel);
+                let splice = crate::map::diff(old, new_text);
+                if exclude != Some(&ViewId::Primary) {
+                    Self::reconcile_map_state_reload(&mut self.map, rel, &was, &now, &splice);
+                    Self::reconcile_board_state_reload(&mut self.board, rel, Some(&was), &now, Some(&splice));
+                }
+                for (vid, slot) in self.view_slots.iter_mut() {
+                    if exclude == Some(vid) {
+                        continue;
+                    }
+                    Self::reconcile_map_state_reload(&mut slot.map, rel, &was, &now, &splice);
+                    Self::reconcile_board_state_reload(&mut slot.board, rel, Some(&was), &now, Some(&splice));
+                }
+            }
+        }
+    }
+
+    /// Drops every cached editor buffer and inline editing session for `rel` across `Primary` and
+    /// all mounted `ViewSlot`s (used on relock, password change elsewhere, lock-all, and external
+    /// deletion so locked plaintext or deleted note text never lingers in any mounted view).
+    pub(crate) fn purge_note_editors(&mut self, rel: &str) {
+        self.edits.remove(rel);
+        if self.wysiwym.active.as_ref().is_some_and(|ab| ab.rel == rel) {
+            self.wysiwym.active = None;
+        }
+        if self.map.inline.as_ref().is_some_and(|e| e.rel == rel) {
+            self.map.inline = None;
+        }
+        if self.board.composer.as_ref().is_some_and(|c| c.rel == rel) {
+            self.board.composer = None;
+        }
+        if self.canvas.lifted_edit_session.as_ref().is_some_and(|s| s.rel == rel) {
+            self.canvas.lifted_edit_session = None;
+        }
+        for slot in self.view_slots.values_mut() {
+            if slot.source_edit.as_ref().is_some_and(|(p, _)| p == rel) {
+                slot.source_edit = None;
+            }
+            if slot.wysiwym.active.as_ref().is_some_and(|ab| ab.rel == rel) {
+                slot.wysiwym.active = None;
+            }
+            if slot.map.inline.as_ref().is_some_and(|e| e.rel == rel) {
+                slot.map.inline = None;
+            }
+            if slot.board.composer.as_ref().is_some_and(|c| c.rel == rel) {
+                slot.board.composer = None;
+            }
+        }
+    }
+
+    /// Remaps all per-view editor, reader, map, board, and lifted-edit references from `from` to
+    /// `to` when a note or folder is renamed or moved (`F1`).
+    pub(crate) fn remap_view_slots_note_path(&mut self, from: &str, to: &str) {
+        if let Some(sess) = self.canvas.lifted_edit_session.as_mut()
+            && sess.rel == from
+        {
+            sess.rel = to.to_string();
+        }
+        if let Some(p) = self.canvas.peek.as_mut()
+            && p.file == from
+        {
+            p.file = to.to_string();
+        }
+        if let Some(b) = self.canvas.beside.as_mut()
+            && b.file == from
+        {
+            b.file = to.to_string();
+        }
+        for slot in self.view_slots.values_mut() {
+            if let Some((path, _)) = slot.source_edit.as_mut()
+                && path == from
+            {
+                *path = to.to_string();
+            }
+            if let Some(ab) = slot.wysiwym.active.as_mut()
+                && ab.rel == from
+            {
+                ab.rel = to.to_string();
+            }
+            if let Some(line) = slot.wysiwym.remembered_line.remove(from) {
+                slot.wysiwym.remembered_line.insert(to.to_string(), line);
+            }
+            if let Some(byte) = slot.wysiwym.remembered_byte.remove(from) {
+                slot.wysiwym.remembered_byte.insert(to.to_string(), byte);
+            }
+            slot.reader.remap_position(from, to);
+            if let Some(mv) = slot.map.views.remove(from) {
+                slot.map.views.insert(to.to_string(), mv);
+            }
+            if let Some(inl) = slot.map.inline.as_mut()
+                && inl.rel == from
+            {
+                inl.rel = to.to_string();
+            }
+            if let Some(exp) = slot.board.expanded.remove(from) {
+                slot.board.expanded.insert(to.to_string(), exp);
+            }
+            if let Some(fc) = slot.board.folded_cols.remove(from) {
+                slot.board.folded_cols.insert(to.to_string(), fc);
+            }
+            if let Some(rc) = slot.board.radial_cam.remove(from) {
+                slot.board.radial_cam.insert(to.to_string(), rc);
+            }
+            if let Some(c) = slot.board.composer.as_mut()
+                && c.rel == from
+            {
+                c.rel = to.to_string();
+            }
         }
     }
 

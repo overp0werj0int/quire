@@ -193,10 +193,12 @@ pub fn body(v: V) -> El {
 /// active note has an external on-disk change while dirty, is a sync conflict copy
 /// (`<stem> (conflict <device>).md`), OR is an original note with conflict copies alongside it.
 fn conflict_banner(v: V) -> Option<El> {
-    if !v.has_doc() || v.focus() {
+    if !(v.has_doc() || v.s.is_canvas_tab()) || v.focus() {
         return None;
     }
-    let active = v.s.active.as_deref()?;
+    let active_owned = v.s.conflict_banner_note()?;
+    let active = active_owned.as_str();
+    let on_canvas = v.s.is_canvas_tab();
     let p = v.p;
     let c = Roles::new(p);
     let bg = crate::roles::mix(p.bg, p.err, if p.dark { 0.14 } else { 0.08 });
@@ -217,7 +219,11 @@ fn conflict_banner(v: V) -> Option<El> {
         let diff_open = v.s.conflict_diff.as_deref() == Some(active);
         match ext {
             crate::app::ExternalConflict::Modified { .. } => {
-                let msg = "Changed on disk while you had unsaved edits · Autosave paused".to_string();
+                let msg = if on_canvas {
+                    format!("{} changed on disk while you had unsaved edits · Autosave paused", md::base(active))
+                } else {
+                    "Changed on disk while you had unsaved edits · Autosave paused".to_string()
+                };
                 let buttons = row()
                     .gap(6.0)
                     .center_y()
@@ -243,7 +249,11 @@ fn conflict_banner(v: V) -> Option<El> {
                 ("External change conflict", msg, buttons)
             }
             crate::app::ExternalConflict::Deleted => {
-                let msg = "Removed on disk while you had unsaved edits · Autosave paused".to_string();
+                let msg = if on_canvas {
+                    format!("{} removed on disk while you had unsaved edits · Autosave paused", md::base(active))
+                } else {
+                    "Removed on disk while you had unsaved edits · Autosave paused".to_string()
+                };
                 let buttons = row()
                     .gap(6.0)
                     .center_y()
@@ -370,10 +380,11 @@ fn conflict_banner(v: V) -> Option<El> {
 /// conflicts) or the original note against the active sync conflict copy, shown directly below
 /// `conflict-banner` when toggled via `conflict-diff`.
 fn conflict_diff_view(v: V) -> Option<El> {
-    if !v.has_doc() || v.focus() {
+    if !(v.has_doc() || v.s.is_canvas_tab()) || v.focus() {
         return None;
     }
-    let active = v.s.active.as_deref()?;
+    let active_owned = v.s.conflict_banner_note()?;
+    let active = active_owned.as_str();
     if v.s.conflict_diff.as_deref() != Some(active) {
         return None;
     }
@@ -1682,9 +1693,28 @@ fn on_editor_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if s.active_view != crate::note_view::ViewId::Primary {
-            return false;
+            s.canvas_escape_from_mounted_editor(tx);
+            return true;
         }
         return s.writer_escape(tx);
+    }
+    // F3: Inside a mounted Source editor (card, Peek, or Open beside), handle Ctrl+Z / Ctrl+Shift+Z
+    // / Ctrl+Y so undo seamlessly falls through to canvas/note history when another view edited
+    // the note or Peek was freshly opened.
+    if s.active_view != crate::note_view::ViewId::Primary
+        && (ev.mods.cmd || ev.mods.ctrl)
+        && !ev.mods.alt
+        && !ev.mods.logo
+    {
+        let is_z = matches!(&ev.key, Key::Command('z') | Key::Command('Z'))
+            || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("z"));
+        let is_y = !ev.mods.shift
+            && (matches!(&ev.key, Key::Command('y') | Key::Command('Y'))
+                || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("y")));
+        if is_z || is_y {
+            let redo = is_y || ev.mods.shift;
+            return s.canvas_source_undo_in_view(redo);
+        }
     }
     if s.ac_active() {
         if ev.mods == rune::Mods::default() {

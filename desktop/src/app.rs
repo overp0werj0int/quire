@@ -2005,6 +2005,7 @@ impl App {
                         any = true;
                         names_changed = true;
                     }
+                    self.purge_note_editors(&rel);
                     if self.tabs.contains(&rel) {
                         self.close_tab(&rel);
                     }
@@ -2075,9 +2076,11 @@ impl App {
         changed
     }
 
-    /// Unified external-change note ingestion shared by the folder watcher (`apply_outside_changes`)
-    /// and sync (`sync/app.rs::apply_sync`): updates locked/unlocked state, clamps editor selection,
-    /// updates `vault`, and reconciles both Map and Board views.
+    /// Unified external-change note ingestion shared by the folder watcher (`apply_outside_changes`),
+    /// sync (`sync/app.rs::apply_sync`), and "Use disk" (`resolve_external_use_disk`): updates
+    /// locked/unlocked state, updates `vault`, and routes through `sync_note_text_across_views` so
+    /// every mounted editor (window, cards, Peek, Open beside, lifted, Map, Board) takes the new
+    /// text with clamped carets (`F1`).
     pub(crate) fn ingest_external_note(&mut self, rel: &str, text: String, ensure_folders: bool) {
         self.disk_sync.seed_from_disk(rel, &text);
         self.note_reloaded(rel);
@@ -2086,11 +2089,6 @@ impl App {
             return;
         }
         let old = self.files().get(rel).cloned();
-        if let Some(e) = self.edits.get_mut(rel) {
-            let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
-            e.replace_text(text.clone());
-            e.set_selection(a, b);
-        }
         if let Some(v) = &mut self.vault {
             let now = now_ns();
             let (born_ns, mod_ns) = vault::file_times(&v.path.join(rel), now);
@@ -2108,12 +2106,12 @@ impl App {
                 }
             }
             v.set_modified(rel.to_string(), mod_ns);
-            v.put(rel.to_string(), text);
+            v.put(rel.to_string(), text.clone());
         }
-        if let Some(old) = old
-            && let Some(now) = self.map_reloaded(rel, &old)
-        {
-            self.board_reloaded(rel, &now);
+        if crate::lock::is_locked(&text) {
+            self.purge_note_editors(rel);
+        } else {
+            self.sync_note_text_across_views(rel, old.as_deref(), &text, None, true);
         }
     }
 
@@ -2136,6 +2134,7 @@ impl App {
         self.drop_map(from);
         self.board_remap_path(from, to);
         self.wysiwym_remap_path(from, to);
+        self.remap_view_slots_note_path(from, to);
     }
 
     /// Dismisses any visible notice banner and clears its open-conflict link.
@@ -2425,28 +2424,21 @@ impl App {
         }
     }
 
-    /// Changes a note's text from outside the editor (a task box, a link rewrite).
+    /// Changes a note's text from outside a single editor's keystroke (a task box, link rewrite,
+    /// board/map edit, conflict apply, etc.), routing through `sync_note_text_across_views` (`F1`).
     pub fn set_text(&mut self, rel: &str, text: String) {
         if self.unlocked.contains_key(rel) {
-            if let Some(e) = self.edits.get_mut(rel)
+            self.store_unlocked(rel, text.clone());
+            if self.active_view == crate::note_view::ViewId::Primary {
+                self.sync_note_text_across_views(rel, None, &text, None, false);
+            } else if let Some(e) = self.edits.get_mut(rel)
                 && e.text != text
             {
                 let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
-                e.replace_text(text.clone());
+                e.replace_text(text);
                 e.set_selection(a, b);
             }
-            self.store_unlocked(rel, text.clone());
-            if self.active_view == crate::note_view::ViewId::Primary {
-                self.sync_note_editors_except(rel, &text, Some(&crate::note_view::ViewId::Primary));
-            }
             return;
-        }
-        if let Some(e) = self.edits.get_mut(rel)
-            && e.text != text
-        {
-            let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
-            e.replace_text(text.clone());
-            e.set_selection(a, b);
         }
         if let Some(v) = &mut self.vault {
             v.put(rel.to_string(), text.clone());
@@ -2454,7 +2446,13 @@ impl App {
         }
         self.mark_dirty(rel);
         if self.active_view == crate::note_view::ViewId::Primary {
-            self.sync_note_editors_except(rel, &text, Some(&crate::note_view::ViewId::Primary));
+            self.sync_note_text_across_views(rel, None, &text, None, false);
+        } else if let Some(e) = self.edits.get_mut(rel)
+            && e.text != text
+        {
+            let (a, b) = (e.anchor.min(text.len()), e.focus.min(text.len()));
+            e.replace_text(text);
+            e.set_selection(a, b);
         }
     }
 
@@ -3097,7 +3095,7 @@ impl App {
             if changed && let Some(text) = self.edits.get(&a).map(|e| e.text.clone()) {
                 self.store_unlocked(&a, text.clone());
                 if self.active_view == crate::note_view::ViewId::Primary {
-                    self.sync_note_editors_except(&a, &text, Some(&crate::note_view::ViewId::Primary));
+                    self.sync_note_text_across_views(&a, None, &text, Some(&crate::note_view::ViewId::Primary), false);
                 }
             }
             return;
@@ -3122,7 +3120,7 @@ impl App {
             }
             self.board_enforce_kanban(None);
             if self.active_view == crate::note_view::ViewId::Primary {
-                self.sync_note_editors_except(&a, &text, Some(&crate::note_view::ViewId::Primary));
+                self.sync_note_text_across_views(&a, None, &text, Some(&crate::note_view::ViewId::Primary), false);
             }
         }
     }
@@ -3904,6 +3902,7 @@ impl App {
                             }
                         }
                         v.folders.sort();
+                        let mut restored_notes = Vec::new();
                         for (rel, text, born, modified) in files {
                             if crate::canvas::is_canvas(&rel) {
                                 v.set_born(rel.clone(), born);
@@ -3913,7 +3912,15 @@ impl App {
                                 self.disk_sync.seed_from_disk(&rel, &text);
                                 v.set_born(rel.clone(), born);
                                 v.set_modified(rel.clone(), modified);
-                                v.put(rel, text);
+                                v.put(rel.clone(), text.clone());
+                                restored_notes.push((rel, text));
+                            }
+                        }
+                        for (rel, text) in restored_notes {
+                            if crate::lock::is_locked(&text) {
+                                self.purge_note_editors(&rel);
+                            } else {
+                                self.sync_note_text_across_views(&rel, None, &text, None, false);
                             }
                         }
                     }
@@ -4171,16 +4178,7 @@ impl App {
         }
         // The rename goes to disk first, then any rewritten notes, the renamed one included.
         self.writer.send(Op::Rename { root, from: old.clone(), to: np.clone() });
-        if let Some(u) = self.unlocked.remove(&old) {
-            self.unlocked.insert(np.clone(), u);
-        }
-        if let Some(ed) = self.edits.remove(&old) {
-            self.edits.insert(np.clone(), ed);
-        }
-        self.disk_sync.remap_path(&old, &np);
-        if self.conflict_diff.as_deref() == Some(old.as_str()) {
-            self.conflict_diff = Some(np.clone());
-        }
+        self.remap_note_path(&old, &np);
         for p in rewritten {
             let t = self.files().get(&p).cloned().unwrap_or_default();
             self.set_text(&p, t);
@@ -5216,16 +5214,64 @@ impl App {
         false
     }
 
-    /// Toggles the inline line-by-line conflict diff view for the active sync conflict copy.
+    /// Resolves which note should display the inline `conflict-banner` / `conflict-diff-view`:
+    /// on a note tab, the active note; on a canvas tab, the highest-priority mounted or placed
+    /// note with an unresolved external conflict (Peek -> Open beside -> stepped-in -> placed card)
+    /// so dirty mounted editors get the exact same conflict handling as the window (`F1`).
+    pub(crate) fn conflict_banner_note(&self) -> Option<String> {
+        let active = self.active.as_deref()?;
+        if !crate::canvas::is_canvas(active) {
+            return Some(active.to_string());
+        }
+        let has_banner = |rel: &str| {
+            self.disk_sync.conflict(rel).is_some()
+                || md::conflict_origin(rel).is_some()
+                || !self.conflict_copies_for(rel).is_empty()
+        };
+        if let Some(p) = self.canvas.peek.as_ref()
+            && has_banner(&p.file)
+        {
+            return Some(p.file.clone());
+        }
+        if let Some(b) = self.canvas.beside.as_ref()
+            && has_banner(&b.file)
+        {
+            return Some(b.file.clone());
+        }
+        if let Some(sid) = self.canvas.stepped_in.as_deref()
+            && let Some(rel) = self
+                .canvas
+                .doc
+                .as_ref()
+                .and_then(|d| d.nodes.iter().find(|n| n.id == sid))
+                .and_then(|n| n.file.as_deref())
+            && has_banner(rel)
+        {
+            return Some(rel.to_string());
+        }
+        if let Some(doc) = self.canvas.doc.as_ref() {
+            for n in &doc.nodes {
+                if let Some(rel) = n.file.as_deref()
+                    && crate::canvas_app::is_note_path(rel)
+                    && self.disk_sync.conflict(rel).is_some()
+                {
+                    return Some(rel.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    /// Toggles the inline line-by-line conflict diff view for the active note or conflicted canvas note.
     pub fn toggle_conflict_diff(&mut self) {
-        let Some(active) = self.active.clone() else {
+        let Some(target) = self.conflict_banner_note() else {
             self.conflict_diff = None;
             return;
         };
-        if self.conflict_diff.as_deref() == Some(active.as_str()) {
+        if self.conflict_diff.as_deref() == Some(target.as_str()) {
             self.conflict_diff = None;
         } else {
-            self.conflict_diff = Some(active);
+            self.conflict_diff = Some(target);
         }
     }
 
@@ -5257,7 +5303,7 @@ impl App {
             self.splice_note(orig, 0..old_len, &text);
         } else {
             if let Some(v) = &mut self.vault {
-                v.put(orig.to_string(), text);
+                v.put(orig.to_string(), text.clone());
                 let now = now_ns();
                 v.set_born(orig.to_string(), now);
                 v.set_modified(orig.to_string(), now);
@@ -5270,6 +5316,7 @@ impl App {
                 }
                 v.folders.sort();
             }
+            self.sync_note_text_across_views(orig, None, &text, None, false);
             self.mark_dirty(orig);
             self.rebuild_names();
         }
@@ -5328,6 +5375,7 @@ impl App {
         if let Some(v) = &mut self.vault {
             v.take(rel);
         }
+        self.purge_note_editors(rel);
         if self.tabs.contains(&rel.to_string()) {
             self.close_tab(rel);
         }

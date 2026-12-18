@@ -574,16 +574,7 @@ impl App {
                 }
             }
         }
-        if let Some(u) = self.unlocked.remove(from) {
-            self.unlocked.insert(to.clone(), u);
-        }
-        if let Some(e) = self.edits.remove(from) {
-            self.edits.insert(to.clone(), e);
-        }
-        self.disk_sync.remap_path(from, &to);
-        if self.conflict_diff.as_deref() == Some(from) {
-            self.conflict_diff = Some(to.clone());
-        }
+        self.remap_note_path(from, &to);
         for p in rewritten {
             let t = self.files().get(&p).cloned().unwrap_or_default();
             self.set_text(&p, t);
@@ -914,13 +905,7 @@ impl App {
             v.put(mv.from.clone(), text);
             v.remap_times(&mv.to, &mv.from);
             self.writer.send(Op::Rename { root, from: mv.to.clone(), to: mv.from.clone() });
-            if let Some(u) = self.unlocked.remove(&mv.to) {
-                self.unlocked.insert(mv.from.clone(), u);
-            }
-            if let Some(e) = self.edits.remove(&mv.to) {
-                self.edits.insert(mv.from.clone(), e);
-            }
-            self.disk_sync.remap_path(&mv.to, &mv.from);
+            self.remap_note_path(&mv.to, &mv.from);
             for (p, old_t) in mv.rewritten {
                 let target = if p == mv.to { mv.from.clone() } else { p };
                 if self.files().contains_key(&target) {
@@ -992,6 +977,7 @@ impl App {
         }
         let root = v.path.clone();
         self.writer.send(Op::Restore { root: root.clone(), rel: d.rel.clone() });
+        let mut restored_notes = Vec::new();
         for (p, text, born, modified) in d.notes {
             if let Some(b) = born {
                 v.set_born(p.clone(), b);
@@ -1000,7 +986,8 @@ impl App {
                 v.set_modified(p.clone(), m);
             }
             self.disk_sync.seed_from_disk(&p, &text);
-            v.put(p, text);
+            v.put(p.clone(), text.clone());
+            restored_notes.push((p, text));
         }
         for (p, text, born, modified) in d.canvases {
             if let Some(b) = born {
@@ -1017,23 +1004,21 @@ impl App {
             }
         }
         v.folders.sort();
+        let mut synced_overwrite: Option<(String, String)> = None;
+        let mut purged_overwrite: Option<String> = None;
         if let Some((orig, prev)) = d.overwrite {
             match prev {
                 Some(old_text) => {
                     self.disk_sync.record_unconditional_write(&orig, &old_text);
                     v.put(orig.clone(), old_text.clone());
-                    if let Some(e) = self.edits.get_mut(&orig) {
-                        let (a, b) = (e.anchor.min(old_text.len()), e.focus.min(old_text.len()));
-                        e.replace_text(old_text.clone());
-                        e.set_selection(a, b);
-                    }
+                    synced_overwrite = Some((orig.clone(), old_text.clone()));
                     self.writer.send(Op::Write { root, rel: orig, text: old_text, expect_rev: None });
                 }
                 None => {
                     self.disk_sync.remove(&orig);
                     v.take(&orig);
                     v.remove_times(&orig);
-                    self.edits.remove(&orig);
+                    purged_overwrite = Some(orig.clone());
                     self.tabs.retain(|t| t != &orig);
                     self.pinned.retain(|p| p != &orig);
                     if self.active.as_deref() == Some(orig.as_str()) {
@@ -1042,6 +1027,19 @@ impl App {
                     self.writer.send(Op::Delete { root, rel: orig });
                 }
             }
+        }
+        for (p, text) in restored_notes {
+            if crate::lock::is_locked(&text) {
+                self.purge_note_editors(&p);
+            } else {
+                self.sync_note_text_across_views(&p, None, &text, None, false);
+            }
+        }
+        if let Some((orig, old_text)) = synced_overwrite {
+            self.sync_note_text_across_views(&orig, None, &old_text, None, false);
+        }
+        if let Some(orig) = purged_overwrite {
+            self.purge_note_editors(&orig);
         }
         for (i, t) in d.tabs {
             let i = i.min(self.tabs.len());
