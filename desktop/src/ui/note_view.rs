@@ -65,7 +65,8 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
     let cv = v.with_view(spec);
     let body = match spec.mode {
         Mode::Source => {
-            let pad_x = (spec.size[0] * 0.06).clamp(12.0, 28.0);
+            // m4: leave enough room for hanging `#` heading marks plus a 12 pt left margin.
+            let pad_x = (spec.size[0] * 0.11).clamp(36.0, 46.0);
             let width = (spec.size[0] - 2.0 * pad_x).max(80.0);
             editor::source(cv, width, pad_x)
         }
@@ -82,8 +83,10 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
     // every key through `App::in_view` until Esc (`MF3`, `S2`).
     let anchor_key = spec.id.key(crate::focus::NOTE);
     let sc_key = spec.scope();
+    let sc_drop = spec.scope();
     let vid_key = spec.id.clone();
-    el().key(anchor_key.clone())
+    let mut root = el()
+        .key(anchor_key.clone())
         .w_full()
         .h_full()
         .min_w(0.0)
@@ -97,7 +100,19 @@ pub(crate) fn render(v: V, spec: &NoteViewSpec) -> El {
         .on_press(|s: &mut App| {
             s.touch_activity();
             s.canvas.space_opened_peek = false;
-        })
+        });
+    // S6: Dropping an image file onto a stepped-in card, Peek, or Open-beside inserts it directly
+    // into that note through `App::insert_images`, identically to a normal note tab.
+    if spec.interactive {
+        root = root
+            .accepts_extensions(&crate::md::IMAGE_EXT)
+            .on_drop_files(move |s: &mut App, files, tx| {
+                s.in_view(&sc_drop, |s| {
+                    s.insert_images(files, tx);
+                });
+            });
+    }
+    root
         .on_key(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
             let is_esc = matches!(ev.key, rune::Key::Escape) && ev.mods == rune::Mods::default();
             if matches!(vid_key, crate::note_view::ViewId::Peek)

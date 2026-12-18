@@ -708,15 +708,18 @@ impl App {
         // On a non-stepped-in canvas Map card, skip deep leaf nodes too small to read on screen
         // (`< 4.5 pt` tall) while keeping root and top branches so the fitted map silhouette stays
         // intact without building thousands of unreadable glyphs (`MF4`).
+        let sel = self.map_selected_of(view);
+        let finding_card = view.is_some_and(|sp| matches!(sp.id, crate::note_view::ViewId::Card(_)))
+            && self.canvas_find_query().is_some();
         let card_min_h = view.and_then(|sp| {
-            (matches!(sp.id, crate::note_view::ViewId::Card(_)) && !sp.interactive)
+            (matches!(sp.id, crate::note_view::ViewId::Card(_)) && !sp.interactive && !finding_card)
                 .then(|| 4.5 / (self.map_camera_of(view).1 * sp.zoom).max(0.05))
         });
         let mut nodes = Vec::new();
         let mut links = Vec::new();
         for &i in &l.shown {
             let Some(p) = l.at[i] else { continue };
-            let tiny_leaf = card_min_h.is_some_and(|min_h| t.nodes[i].depth > 1 && p.h < min_h);
+            let tiny_leaf = i != sel && card_min_h.is_some_and(|min_h| t.nodes[i].depth > 1 && p.h < min_h);
             if !tiny_leaf && meets(p.reach()) {
                 nodes.push(i);
             }
@@ -1959,7 +1962,7 @@ impl App {
                         crate::note_view::ViewId::Card(id) => Some(id.as_str()),
                         _ => None,
                     };
-                if !stepped {
+                if !stepped && self.canvas_find_query().is_none() {
                     let cam = if self.map_tree().nodes.len() == 1 {
                         self.opening_camera(self.map_selected())
                     } else {

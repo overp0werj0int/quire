@@ -672,6 +672,7 @@ impl App {
     /// Active canvas camera (creates default if missing).
     pub fn canvas_camera(&self) -> CanvasCamera {
         self.active_canvas()
+            .or(self.canvas.loaded_path.as_deref())
             .and_then(|rel| self.canvas.cameras.get(rel).copied())
             .unwrap_or_default()
     }
@@ -3801,8 +3802,23 @@ impl App {
         }
     }
 
-    /// S4: Scrolls a matched note card's live view to the first match of `canvas.find_query` so
-    /// finding text inside a long card lands directly on the matching block/line.
+    /// Active canvas find query (`S3`) when the canvas find bar is open and non-empty.
+    pub fn canvas_find_query(&self) -> Option<&str> {
+        if !self.canvas.find_open {
+            return None;
+        }
+        let q = self.canvas.find_query.text.trim();
+        (!q.is_empty()).then_some(q)
+    }
+
+    /// Compiled case-insensitive `FindMatcher` for active canvas find highlighting (`S3`).
+    pub fn canvas_find_matcher(&self) -> Option<std::rc::Rc<crate::md::FindMatcher>> {
+        let q = self.canvas_find_query()?;
+        crate::md::FindMatcher::compile(q, crate::md::FindOpts::default()).ok().map(std::rc::Rc::new)
+    }
+
+    /// S3/S4: Scrolls a matched note card's live view to the first match of `canvas.find_query` so
+    /// finding text inside a long card lands directly on the matching block/line in all five views.
     fn canvas_find_scroll_card(&mut self, card_id: &str, tx: &mut Tx) {
         let q = self.canvas.find_query.text.trim().to_string();
         if q.is_empty() {
@@ -3812,14 +3828,15 @@ impl App {
             return;
         };
         let q_low = q.to_lowercase();
-        let scroll_key = ViewId::Card(card_id.to_string()).key(crate::reader::SCROLL);
+        let vid = ViewId::Card(card_id.to_string());
+        let scroll_key = vid.key(crate::reader::SCROLL);
         self.in_view(&sc, |s| {
             let text = s.active_text().to_string();
             let Some(match_line) = text.lines().position(|l| l.to_lowercase().contains(&q_low)) else {
                 return;
             };
             match s.mode {
-                Mode::Preview | Mode::Edit => {
+                Mode::Preview => {
                     let doc = s.doc();
                     if let Some(bi) = doc
                         .blocks
@@ -3827,14 +3844,32 @@ impl App {
                         .position(|b| b.lines.start <= match_line && match_line < b.lines.end)
                         .or_else(|| doc.blocks.iter().rposition(|b| b.lines.start <= match_line))
                     {
-                        let rk = ViewId::Card(card_id.to_string()).key(&s.row_key(&doc, bi));
+                        let rk = vid.key(&s.row_key(&doc, bi));
+                        tx.scroll_into_view_in(scroll_key, rk);
+                    }
+                }
+                Mode::Edit => {
+                    let doc = s.doc();
+                    if let Some(bi) = doc
+                        .blocks
+                        .iter()
+                        .position(|b| b.lines.start <= match_line && match_line < b.lines.end)
+                        .or_else(|| doc.blocks.iter().rposition(|b| b.lines.start <= match_line))
+                    {
+                        let rk = vid.key(&format!("wysiwym-row:{}", s.row_key(&doc, bi)));
                         tx.scroll_into_view_in(scroll_key, rk);
                     }
                 }
                 Mode::Source => {
-                    let lh = (s.settings().size as f32 * 1.55).max(16.0);
-                    let y = (match_line as f32 * lh - 36.0).max(0.0);
-                    tx.scroll_to_instant(scroll_key, 0.0, y);
+                    let fk = vid.key(crate::reader::FIND_CUR);
+                    tx.scroll_into_view_in(scroll_key.clone(), fk);
+                    // Also nudge scroll immediately when the highlight commits on the next frame.
+                    let total_lines = text.lines().count().max(1) as f32;
+                    let max_y = s.reader.scroll.get()[1];
+                    if max_y > 1.0 {
+                        let frac = (match_line as f32 / total_lines).clamp(0.0, 1.0);
+                        tx.scroll_to_instant(scroll_key, 0.0, (frac * max_y).min(max_y));
+                    }
                 }
                 Mode::Map => {
                     let t = s.map_tree();
@@ -3844,16 +3879,30 @@ impl App {
                         .position(|n| n.own.start <= match_line && match_line < n.own.end)
                     {
                         s.map_select(idx, tx);
+                        s.map.glide = None;
+                        let laid = s.map_laid();
+                        if let Some(p) = laid.at[idx] {
+                            let sz = [s.view_w.get().max(120.0), s.view_h.get().max(80.0)];
+                            let z = s.map_camera().1.max(0.85);
+                            let cx = p.x + p.w * 0.5;
+                            let cy = p.y + p.h * 0.5;
+                            if let Some(v) = s.map_view_mut() {
+                                v.placed = true;
+                            }
+                            s.set_camera([sz[0] * 0.5 - cx * z, sz[1] * 0.5 - cy * z], z);
+                        }
                     }
                 }
                 Mode::Board => {
                     let t = s.map_tree();
-                    if let Some(n) = t
+                    if let Some((idx, n)) = t
                         .nodes
                         .iter()
-                        .find(|n| n.own.start <= match_line && match_line < n.own.end)
+                        .enumerate()
+                        .find(|(_, n)| n.own.start <= match_line && match_line < n.own.end)
                     {
                         s.board_select(n.id);
+                        s.board_scroll_to_item(idx, &t, tx);
                     }
                 }
             }
@@ -4554,6 +4603,27 @@ impl App {
         self.canvas.stepped_in = None;
         self.canvas.selected = vec![id.clone()];
         self.save_active_canvas();
+        // S4: If the newly lifted card would land clipped or off-screen, glide the camera smoothly
+        // to bring it cleanly into view so it never appears to vanish.
+        let vis = self.canvas_visible_world();
+        let pad = 24.0 / self.canvas_camera().zoom.max(0.2);
+        let nx0 = x as f32;
+        let ny0 = y as f32;
+        let nx1 = (x + w) as f32;
+        let ny1 = (y + h) as f32;
+        let off_screen = nx0 < vis[0] + pad
+            || ny0 < vis[1] + pad
+            || nx1 > vis[0] + vis[2] - pad
+            || ny1 > vis[1] + vis[3] - pad;
+        if off_screen {
+            let sr = self.canvas.stage_rect.get();
+            let mut cam = self.canvas_camera();
+            let center = [nx0 + (w as f32) * 0.5, ny0 + (h as f32) * 0.5];
+            cam.pan[0] = sr[2] * 0.5 - center[0] * cam.zoom;
+            cam.pan[1] = sr[3] * 0.5 - center[1] * cam.zoom;
+            cam.fitted = true;
+            self.canvas_glide_to(cam, Some(tx));
+        }
         Some(id)
     }
 

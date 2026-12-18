@@ -1219,7 +1219,17 @@ pub(super) fn source(v: V, width: f32, room: f32) -> El {
     let edit = s.source_edit_of(v.view);
     let caret = edit.map_or(0, |ed| ed.focus.min(doc.len()));
     let focus = (is_primary && set.paragraph_focus).then(|| md::para_range(doc, caret));
-    let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(room) };
+    let gutter = if doc.is_empty() {
+        0.0
+    } else if is_primary {
+        hang_gutter(e).min(room)
+    } else {
+        // m4: keep at least 12 pt breathing space to the left of hanging `#` marks in Source cards.
+        hang_gutter(e).min((room - 12.0).max(0.0))
+    };
+    let card_find_q = (!is_primary && matches!(v.view.map(|sp| &sp.id), Some(crate::note_view::ViewId::Card(_))))
+        .then(|| s.canvas_find_query())
+        .flatten();
     let pad_top = if is_primary && set.typewriter_scroll { v.vh * 0.5 } else { 0.0 };
     let wstate = v.wstate();
     let version = {
@@ -1246,6 +1256,7 @@ pub(super) fn source(v: V, width: f32, room: f32) -> El {
                 wstate.top_line.map(|(l, _)| l),
                 is_primary.then(|| s.find_query()).flatten(),
                 is_primary.then(|| s.find_query().map(|_| (s.find_opts(), s.reader.find.cur, s.reader.reveal.place_n()))).flatten(),
+                card_find_q,
             ),
         )
             .hash(&mut h);
@@ -1305,7 +1316,13 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
     // The field reaches a gutter left of the column, and every line starts at the column, so
     // marks hang in the gutter (WR-26). An empty note has no marks to hang, and Rune does not
     // indent a placeholder, so it takes no gutter: "Start writing…" sits on the column too.
-    let gutter = if doc.is_empty() { 0.0 } else { hang_gutter(e).min(room) };
+    let gutter = if doc.is_empty() {
+        0.0
+    } else if is_primary {
+        hang_gutter(e).min(room)
+    } else {
+        hang_gutter(e).min((room - 12.0).max(0.0))
+    };
     let (spans, strikes, para_styles) = s.source_spans_and_styles_of(v.view, e, &ink, focus, gutter);
     let mut marks = Vec::new();
     // Typewriter scrolling centres this character's line (WR-88).
@@ -1348,6 +1365,24 @@ fn build_source(v: V, width: f32, room: f32, preparing: bool) -> El {
                 marks.push(TextHighlight::new(r.clone(), Color::TRANSPARENT).key(crate::reader::place_key(n)));
             }
             marks.push(if k == cur { TextHighlight::new(r, c.find_current).color(c.find_current_text).key(crate::reader::FIND_CUR) } else { TextHighlight::new(r, c.find) });
+        }
+    } else if !is_primary
+        && matches!(v.view.map(|sp| &sp.id), Some(crate::note_view::ViewId::Card(_)))
+        && let Some(matcher) = s.canvas_find_matcher()
+    {
+        for (k, r) in matcher.find_ranges(doc).into_iter().enumerate() {
+            if r.is_empty() {
+                continue;
+            }
+            if k == 0 {
+                marks.push(
+                    TextHighlight::new(r, c.find_current)
+                        .color(c.find_current_text)
+                        .key(v.key(crate::reader::FIND_CUR)),
+                );
+            } else {
+                marks.push(TextHighlight::new(r, c.find));
+            }
         }
     }
     let fallback = TextEdit::new(if (preparing || !is_primary) && edit.is_none() { doc } else { "" });

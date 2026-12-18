@@ -370,16 +370,39 @@ pub(super) fn canvas(v: V) -> El {
                 .inert(),
         );
     }
-    let query = v.is_primary().then(|| s.find_query()).flatten();
-    let opts = s.find_opts();
-    let matcher = v.is_primary().then(|| s.find_matcher().ok().flatten()).flatten();
-    let cur = matcher.as_ref().and_then(|_| s.map_hits().get(s.reader.find.cur).copied());
+    let is_card = matches!(v.view.map(|sp| &sp.id), Some(crate::note_view::ViewId::Card(_)));
+    let query = if v.is_primary() {
+        s.find_query()
+    } else if is_card {
+        s.canvas_find_query()
+    } else {
+        None
+    };
+    let opts = if v.is_primary() { s.find_opts() } else { crate::md::FindOpts::default() };
+    let matcher = if v.is_primary() {
+        s.find_matcher().ok().flatten()
+    } else if is_card {
+        s.canvas_find_matcher()
+    } else {
+        None
+    };
+    let cur = if v.is_primary() {
+        matcher.as_ref().and_then(|_| s.map_hits().get(s.reader.find.cur).copied())
+    } else {
+        None
+    };
     for &i in &nodes {
         let found = query.zip(matcher.as_ref()).map(|(q, m)| Found {
             q,
             opts,
             matcher: m,
-            cur: cur.filter(|h| h.node == i).map(|h| (h.pid, h.k)),
+            cur: if v.is_primary() {
+                cur.filter(|h| h.node == i).map(|h| (h.pid, h.k))
+            } else if i == sel {
+                Some((None, 0))
+            } else {
+                None
+            },
         });
         // Hover lights every element under the pointer, so a node under the add toolbar shows none.
         let covered = bar.and_then(|(_, r, _)| Some((r, l.at[i]?))).is_some_and(|([x, y, w, h], p)| {

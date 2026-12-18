@@ -212,12 +212,25 @@ pub(super) fn board(v: V) -> El {
     let filters = s.board_filters_of(v.view);
     let ordered_tags = s.board_ordered_tags_of(v.view, &t, &model);
     let swimlanes_on = s.board_swimlanes_of(v.view);
-    let matcher = if v.is_primary() { s.find_matcher().ok().flatten() } else { None };
+    let is_card = matches!(v.view.map(|sp| &sp.id), Some(crate::note_view::ViewId::Card(_)));
+    let matcher = if v.is_primary() {
+        s.find_matcher().ok().flatten()
+    } else if is_card {
+        s.canvas_find_matcher()
+    } else {
+        None
+    };
     let find = if v.is_primary() {
         s.find_query().zip(matcher.as_ref()).map(|(q, m)| BoardFind {
             q,
             matcher: m,
             cur: s.board_hits().get(s.reader.find.cur).copied(),
+        })
+    } else if is_card {
+        s.canvas_find_query().zip(matcher.as_ref()).map(|(q, m)| BoardFind {
+            q,
+            matcher: m,
+            cur: sel.and_then(|id| t.find(id)).map(|node| crate::map_find::Hit { node, pid: None, k: 0 }),
         })
     } else {
         None

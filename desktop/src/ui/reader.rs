@@ -530,13 +530,15 @@ pub fn toast(v: V, msg: &str) -> El {
     let c = Roles::new(v.p);
     let left = if v.left_over() { super::sidebar::W } else { 0.0 };
     let right = if v.right_over() { super::outline::PANEL_W } else { 0.0 };
+    // Clear the floating bottom canvas tool bar (`bottom: 14, height: 36`) when a canvas is open.
+    let lift = if v.s.is_canvas_tab() { 62.0 } else { TOAST_LIFT };
     toast_bar(
         v.p,
         "toast-row",
         "toast",
         left,
         right,
-        TOAST_LIFT,
+        lift,
         radius::PILL,
         14.0,
         14.0,
@@ -683,13 +685,14 @@ pub fn undo_toast(v: V, d: &crate::folders::Deleted) -> El {
     let undo = undo_btn.on_press(|s: &mut App, tx| s.undo_delete(tx));
     let left = if v.left_over() { super::sidebar::W } else { 0.0 };
     let right = if v.right_over() { super::outline::PANEL_W } else { 0.0 };
+    let lift = if v.s.is_canvas_tab() { 62.0 } else { TOAST_LIFT };
     toast_bar(
         v.p,
         "toast-row",
         "toast",
         left,
         right,
-        TOAST_LIFT,
+        lift,
         radius::PILL,
         14.0,
         4.0,

@@ -41,6 +41,8 @@ pub fn wysiwym(v: V) -> El {
             }
             _ => None,
         }
+    } else if matches!(v.view.map(|sp| &sp.id), Some(crate::note_view::ViewId::Card(_))) {
+        s.canvas_find_matcher().map(|matcher| Hl::with_matcher(matcher, None))
     } else {
         None
     };

@@ -129,7 +129,9 @@ fn section_hdr(p: &crate::theme::Pal, sec: PalSection, count: usize, first: bool
 fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let p = v.p;
     let q = &pal.q;
-    let moving = matches!(d.mode, PalMode::MoveFolder | PalMode::CanvasInsert);
+    let inserting = d.mode == PalMode::CanvasInsert;
+    let moving = d.mode == PalMode::MoveFolder;
+    let single_mode = moving || inserting;
     let input_lbl = match d.mode {
         PalMode::MoveFolder => "Move to folder",
         PalMode::CanvasInsert => "Insert on canvas",
@@ -173,6 +175,8 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         });
     if moving {
         head_builder = head_builder.leading(tag_badge(p, "move"));
+    } else if inserting {
+        head_builder = head_builder.leading(tag_badge(p, "insert"));
     }
     let head_input = head_builder.build(
         text_input(q, styles::palette_input())
@@ -195,7 +199,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
             .on_input_key(on_pal_key),
     );
 
-    let scope_strip = (!moving).then(|| {
+    let scope_strip = (!single_mode).then(|| {
         let mut strip = row()
             .key("pal-scopes")
             .w_full()
@@ -257,7 +261,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     let lbl_style = nav(styles::scale::CONTROL, false);
     let icon_rest = Zone::Chrome.icon_rest(p);
     let err_ink = styles::error_ink(p);
-    let show_sections = !moving;
+    let show_sections = !single_mode;
     let empty_all = d.mode == PalMode::All && q.text.trim().is_empty();
     let mut cur_sec: Option<PalSection> = None;
 
@@ -426,7 +430,7 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
     // Snap the scrollport height to whole rows (accounting for section captions and scope bar)
     // so no row is sliced in half across the bottom edge on open (`PALFOLD`).
     let top = (v.vh * super::components::PICKER_TOP_FRAC).round();
-    let head_h = if moving { HEAD_H } else { HEAD_H + SCOPE_BAR_H };
+    let head_h = if single_mode { HEAD_H } else { HEAD_H + SCOPE_BAR_H };
     let avail = (v.vh - top - LAYER_BOTTOM - head_h - super::components::PICKER_FOOTER_H).clamp(0.0, 392.0);
     let mut y = LIST_PAD;
     let mut snap_h = 0.0f32;
@@ -493,15 +497,24 @@ fn palette_card(v: V, d: commands::PalData, pal: &Palette) -> Card {
         foot_hints.push(hint(nav_k, "Navigate"));
     }
     if !run_k.is_empty() {
-        foot_hints.push(hint(run_k, if moving { "Move" } else { "Open" }));
+        foot_hints.push(hint(
+            run_k,
+            if moving {
+                "Move"
+            } else if inserting {
+                "Insert"
+            } else {
+                "Open"
+            },
+        ));
     }
-    if !moving {
+    if !single_mode {
         foot_hints.push(hint(crate::keymap::label_of("Ctrl+Enter"), "New tab"));
         foot_hints.push(hint("Tab".into(), "Scope"));
     } else if !close_k.is_empty() {
         foot_hints.push(hint(close_k, "Close"));
     }
-    let foot_right = (!moving && d.total > 0).then(|| {
+    let foot_right = (!single_mode && d.total > 0).then(|| {
         label(
             format!("{} {}", d.total, if d.total == 1 { "match" } else { "matches" }),
             styles::small().features(styles::INTER_FEATURES_TNUM),

@@ -806,6 +806,9 @@ pub fn preview(v: V) -> El {
     let spec_owned = v.view.cloned();
     let doc = v.doc();
     let reader = v.reader();
+    let card_find_q = (!is_primary && matches!(v.view.map(|sp| &sp.id), Some(crate::note_view::ViewId::Card(_))))
+        .then(|| s.canvas_find_query())
+        .flatten();
     let find = if is_primary {
         match s.find_matcher() {
             Ok(Some(matcher)) => {
@@ -814,6 +817,8 @@ pub fn preview(v: V) -> El {
             }
             _ => None,
         }
+    } else if card_find_q.is_some() {
+        s.canvas_find_matcher().map(|matcher| Hl { matcher, cur: None, place: None })
     } else {
         None
     };
@@ -843,7 +848,7 @@ pub fn preview(v: V) -> El {
             (set.size, set.line_height, &set.preview_font, &set.code_font, s.sys_fonts_ready, layout),
             v.p as *const crate::theme::Pal as usize,
             (col_geom.width.to_bits(), col_geom.gutter.to_bits(), doc_w.to_bits()),
-            find.as_ref().map(|f| (s.find_query(), s.find_opts(), f.cur, f.place)),
+            (find.as_ref().map(|f| (s.find_query(), s.find_opts(), f.cur, f.place)), card_find_q),
             s.names_gen,
             s.images.epoch.get(),
             reader.copied.map(|(l, _)| l),
